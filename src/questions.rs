@@ -29,14 +29,17 @@ pub enum Sujet {
 pub enum Activite {
     Atelier,
     Construction,
+    Evolution,
 }
 
 impl Sujet {
-    /// L'argument de `kabiri mcp` : un numéro de ticket, « atelier » ou « construction ».
+    /// L'argument de `kabiri mcp` : un numéro de ticket, « atelier », « construction » ou
+    /// « evolution ».
     pub fn lire(texte: &str) -> Option<Self> {
         match texte {
             "atelier" => Some(Self::Activite(Activite::Atelier)),
             "construction" => Some(Self::Activite(Activite::Construction)),
+            "evolution" => Some(Self::Activite(Activite::Evolution)),
             numero => numero.parse().ok().map(Self::Ticket),
         }
     }
@@ -48,6 +51,7 @@ impl fmt::Display for Sujet {
             Self::Ticket(id) => write!(f, "{id}"),
             Self::Activite(Activite::Atelier) => f.write_str("atelier"),
             Self::Activite(Activite::Construction) => f.write_str("construction"),
+            Self::Activite(Activite::Evolution) => f.write_str("evolution"),
         }
     }
 }

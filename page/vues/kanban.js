@@ -202,7 +202,10 @@ function carteEnCours(etat, t, redessiner) {
 // Une commande qui avance sans ticket a sa carte dans « En cours ».
 function carteLibre(etat) {
   const suivi = enCommande(etat);
-  if (!suivi || ticketsDe(etat).some((t) => t.commande === suivi.debut)) return null;
+  // Un ticket tout juste pris n'a pas encore sa commande, alors que le suivi est déjà ouvert.
+  const porte = (t) =>
+    t.commande === suivi?.debut || (t.statut === 'en-cours' && !t.commande && !t.cause);
+  if (!suivi || ticketsDe(etat).some(porte)) return null;
   const nom =
     suivi.arguments && suivi.commande !== 'release' ? suivi.arguments : COMMANDES[suivi.commande];
   return ticket({

@@ -1,5 +1,6 @@
 // La page : en-tête et onglets, avis, vue de l'adresse, redessinés à chaque lecture.
-import { avis, bouton, cacherBulle, entete, h } from './composants.js';
+import { lesAvis } from './avis.js';
+import { cacherBulle, entete, h } from './composants.js';
 import { suivre } from './donnees.js';
 import { vueEnCours } from './vues/en-cours.js';
 import { enGlisse, outilsKanban, vueKanban } from './vues/kanban.js';
@@ -43,44 +44,6 @@ function retenirTheme(theme) {
   }
 }
 
-// Kabiri arrêté, l'action reste visible et désactivée.
-function modifiante(texte) {
-  const element = bouton(texte, { principal: true });
-  element.disabled = etat.arrete;
-  return element;
-}
-
-const DE = { atelier: "L'atelier", construction: 'La construction' };
-function avisQuestion(question) {
-  const { entree, outil } = question;
-  const demande = outil === 'AskUserQuestion';
-  const de = question.ticket ? `#${question.ticket}` : DE[question.activite];
-  const texte = demande
-    ? entree.questions.map((q) => q.question).join(' · ')
-    : [outil, entree.description].filter(Boolean).join('\u00a0: ');
-  const action = modifiante('Répondre');
-  action.dataset.cle = `question-${question.id}`;
-  return avis({
-    debut: `${de} ${demande ? 'te pose une question.' : 'demande une autorisation.'}`,
-    texte,
-    action,
-  });
-}
-
-function lesAvis() {
-  const arret = etat.arrete
-    ? avis({
-        debut: 'Kabiri est arrêté.',
-        texte: [
-          "Dernier état connu, rien n'est modifiable. Relance ",
-          h('code', null, 'kabiri'),
-          ' dans le dossier du projet\u00a0: la page repartira seule.',
-        ],
-      })
-    : null;
-  return [arret, ...(etat.kanban?.questions ?? []).map(avisQuestion)].filter(Boolean);
-}
-
 // Remplace les seuls blocs qui changent : les autres gardent leur focus et leur sélection.
 function poser(blocs) {
   const focus = document.activeElement?.dataset.cle;
@@ -120,7 +83,8 @@ function dessiner() {
   contenu.id = actif === 'en-cours' ? 'direct' : '';
   document.title = `${etat.kanban?.questions?.length ? '⏸ ' : ''}${nom}`;
   const outils = actif === 'kanban' ? outilsKanban(etat) : null;
-  poser([outils, ...lesAvis(), ...VUES[vue](etat, dessiner, reste)].filter(Boolean));
+  const lesVues = VUES[vue](etat, dessiner, reste);
+  poser([outils, ...lesAvis(etat, actif === 'kanban', dessiner), ...lesVues].filter(Boolean));
   affichee = location.hash;
 }
 

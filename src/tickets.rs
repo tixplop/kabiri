@@ -21,6 +21,7 @@ const FICHIER: &str = "factory/suivis/kanban.json";
 const DOUBLE: &str = "factory/suivis/kanban.js";
 const VERROU: &str = "factory/suivis/.kanban.lock";
 const SUIVI: &str = "factory/suivis/suivi.json";
+const HISTORIQUE: &str = "factory/suivis/historique.js";
 const SCHEMA: &str =
     "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/kanban.schema.json";
 pub(crate) const TITRE_MAX: usize = 80;
@@ -91,7 +92,7 @@ impl Genre {
     }
 
     /// La commande de la factory qui traite un ticket de ce genre.
-    fn commande(self) -> &'static str {
+    pub(crate) fn commande(self) -> &'static str {
         match self {
             Self::Demande => "improve",
             Self::Livraison => "release",
@@ -877,25 +878,109 @@ pub fn prendre(
     Ok((lire(memoire)?, texte))
 }
 
-/// Ferme le suivi resté ouvert après un verdict : il passerait pour une commande en cours.
-fn fermer(memoire: &Memoire, scripts: &Path, ticket: &Ticket, fin: &str) -> Result<(), Erreur> {
+/// Le suivi d'une commande qui n'est pas finie.
+fn suivi_ouvert(memoire: &Memoire) -> Option<Value> {
     let suivi = suivi(memoire);
     let ouvert = ["en-cours", "en-attente"]
         .map(Some)
         .contains(&suivi["statut"].as_str());
-    if ouvert && suivi["debut"].as_str() == ticket.commande.as_deref() {
-        // Le verdict du ticket vaut même si le suivi ne se ferme pas.
-        script(scripts, memoire.projet(), "suivi.sh")
-            .args(["fin", fin])
-            .output()?;
+    ouvert.then_some(suivi)
+}
+
+/// Le suivi de la commande en cours qu'aucun ticket ne porte.
+pub(crate) fn commande_libre(memoire: &Memoire) -> Result<Option<Value>, Erreur> {
+    let Some(suivi) = suivi_ouvert(memoire) else {
+        return Ok(None);
+    };
+    let debut = suivi["debut"].as_str();
+    let porte = lire(memoire)?
+        .tickets
+        .iter()
+        .any(|t| t.commande.is_some() && t.commande.as_deref() == debut);
+    Ok((!porte).then_some(suivi))
+}
+
+/// La demande de la dernière commande `improve` qui en avait une : suivie, sinon passée.
+pub(crate) fn derniere_demande(memoire: &Memoire) -> io::Result<Option<String>> {
+    let demande = |commande: &Value| {
+        let improve = commande["commande"] == Genre::Demande.commande();
+        let texte = en_une_ligne(commande["arguments"].as_str().unwrap_or_default());
+        (improve && !texte.is_empty()).then_some(texte)
+    };
+    if let Some(texte) = demande(&suivi(memoire)) {
+        return Ok(Some(texte));
+    }
+    let historique = memoire.lire(HISTORIQUE)?.unwrap_or_default();
+    Ok(historique.lines().rev().find_map(|ligne| {
+        let commande = ligne.strip_prefix("demande(")?.strip_suffix(");")?;
+        demande(&serde_json::from_str(commande).ok()?)
+    }))
+}
+
+/// Ferme le suivi resté ouvert d'une commande `commande` qu'aucun ticket ne porte.
+pub(crate) fn fermer_commande_libre(
+    memoire: &Memoire,
+    scripts: &Path,
+    commande: &str,
+    fin: &str,
+) -> Result<(), Erreur> {
+    if commande_libre(memoire)?.is_some_and(|suivi| suivi["commande"] == commande) {
+        clore(memoire, scripts, fin)?;
     }
     Ok(())
+}
+
+/// Ferme le suivi resté ouvert après un verdict : il passerait pour une commande en cours.
+fn fermer(memoire: &Memoire, scripts: &Path, ticket: &Ticket, fin: &str) -> Result<(), Erreur> {
+    let debut = suivi_ouvert(memoire).map(|s| s["debut"].as_str().map(String::from));
+    if debut.is_some_and(|debut| debut == ticket.commande) {
+        // Le verdict du ticket vaut même si le suivi ne se ferme pas.
+        clore(memoire, scripts, fin)?;
+    }
+    Ok(())
+}
+
+fn clore(memoire: &Memoire, scripts: &Path, fin: &str) -> Result<(), Erreur> {
+    script(scripts, memoire.projet(), "suivi.sh")
+        .args(["fin", fin])
+        .output()?;
+    Ok(())
+}
+
+/// Les fichiers modifiés et non commités du projet ; sans dépôt à la racine, aucun.
+pub(crate) fn non_commites(projet: &Path) -> Result<Vec<String>, Erreur> {
+    if !projet.join(".git").exists() {
+        return Ok(Vec::new());
+    }
+    // Sans verrou facultatif : une session commite peut-être au même moment.
+    let sortie = git(
+        projet,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+        ],
+    )?;
+    if !sortie.status.success() {
+        let erreur = String::from_utf8_lossy(&sortie.stderr);
+        return Err(Erreur::Panne(format!("git status : {}", erreur.trim())));
+    }
+    // Chaque entrée : deux lettres d'état, une espace, le chemin.
+    Ok(sortie
+        .stdout
+        .split(|&octet| octet == 0)
+        .filter_map(|entree| entree.get(3..))
+        .map(|chemin| String::from_utf8_lossy(chemin).into_owned())
+        .collect())
 }
 
 /// Passe le ticket en cours dans « Fait ».
 pub fn faire(memoire: &Memoire, scripts: &Path, id: u64) -> Result<(), Erreur> {
     let projet = memoire.projet();
-    if projet.join(".git").exists() && !git(projet, &["status", "--porcelain"])?.stdout.is_empty() {
+    if !non_commites(projet)?.is_empty() {
         return Err(Erreur::refus(format!(
             "le code a des modifications non commitées : le ticket #{id} n'est pas fait"
         )));

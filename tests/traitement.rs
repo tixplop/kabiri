@@ -11,75 +11,13 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use commun::{Appel, Kabiri, Projet, attendre_que, git, kanban, page, reussie, revue, ticket};
+use commun::{
+    Appel, Projet, REUSSIE, agir, attendre_que, aucune_session, continuer, demande,
+    dossier_de_session, git, kanban, lancer, lever_la_pause, pas_de_session, pret, projet, reussie,
+    revue, session, ticket,
+};
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
-const REUSSIE: &str = r#"{"is_error": false, "result": "fini"}"#;
-/// Plusieurs relectures du kanban : assez pour voir partir une session qui ne doit pas.
-const CALME: Duration = Duration::from_millis(700);
-
-fn projet() -> Projet {
-    let projet = Projet::nouveau();
-    fs::create_dir_all(projet.memoire("sessions")).expect("sessions");
-    projet
-}
-
-/// Lance Kabiri ; `delai` : les secondes qu'un ticket passe dans « Prêt ».
-fn lancer(projet: &Projet, delai: &str) -> Kabiri {
-    let claude = projet.cache.join("claude");
-    projet.lancer_avec(&[
-        ("KABIRI_DELAI", delai),
-        // Ni les transcriptions de ce poste, ni le dépôt de Kabiri.
-        ("CLAUDE_CONFIG_DIR", claude.to_str().expect("chemin")),
-        ("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR")),
-    ])
-}
-
-/// Une action de la page, qui doit réussir.
-fn agir(projet: &Projet, action: Value) {
-    let (statut, corps) = page(projet, &action.to_string());
-    assert_eq!(statut, 200, "{corps}");
-}
-
-/// Un nouveau ticket à la fin de « Prêt ».
-fn pret(projet: &Projet, champs: Value) {
-    let mut action = champs;
-    action["action"] = json!("creer");
-    action["statut"] = json!("prêt");
-    agir(projet, action);
-}
-
-fn demande(projet: &Projet, texte: &str) {
-    pret(projet, json!({"texte": texte}));
-}
-
-fn continuer(projet: &Projet) -> (u16, Value) {
-    page(projet, r#"{"action":"continuer"}"#)
-}
-
-/// Lève la pause dès qu'elle est là.
-fn lever_la_pause(projet: &Projet) {
-    attendre_que("pause levée", || continuer(projet).0 == 200);
-}
-
-fn dossier_de_session(projet: &Projet, rang: usize) -> PathBuf {
-    projet.memoire(&format!("sessions/{rang}"))
-}
-
-/// La session de ce rang, une fois en cours.
-fn session(projet: &Projet, rang: usize) -> Appel {
-    Appel::attendre(dossier_de_session(projet, rang))
-}
-
-fn pas_de_session(projet: &Projet, rang: usize) {
-    assert!(!dossier_de_session(projet, rang).exists(), "session {rang}");
-}
-
-/// Pour les cas où rien d'observable ne prouve que la session ne partira pas.
-fn aucune_session(projet: &Projet, rang: usize) {
-    sleep(CALME);
-    pas_de_session(projet, rang);
-}
 
 /// Le `kanban.sh` que la consigne donne à la session.
 fn script(appel: &Appel) -> PathBuf {

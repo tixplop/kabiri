@@ -1,0 +1,139 @@
+// Les avis (C-004), dans l'ordre de design.md : questions, pause, attentes des tickets, arrêt.
+import { avis, bouton, chargement, h } from './composants.js';
+import { agir } from './donnees.js';
+import { COMMANDES, pluriel, quand } from './format.js';
+import { colonneDe } from './vues/ticket.js';
+
+const PRET = '«\u00a0Prêt\u00a0»';
+const DE = {
+  atelier: "L'atelier",
+  construction: 'La construction',
+  evolution: "L'évolution",
+};
+// Les fichiers non commités montrés avant « et N autres ».
+const FICHIERS = 5;
+
+// L'échec du dernier « Continuer » ou « Terminer » : son action et son message.
+let echec = null;
+
+// Kabiri arrêté, l'action reste visible et désactivée.
+function modifiante(etat, texte, action) {
+  const element = bouton(texte, { principal: true, action });
+  element.disabled = etat.arrete;
+  return element;
+}
+
+// « Continuer » ou « Terminer » : envoyé au traitement, en chargement jusqu'à la réponse.
+function duTraitement(etat, texte, action, redessiner) {
+  const element = modifiante(etat, texte, async () => {
+    echec = null;
+    const reposer = chargement(element);
+    try {
+      await agir({ action });
+    } catch (erreur) {
+      echec = { action, message: erreur.message };
+      reposer();
+      redessiner();
+    }
+  });
+  element.dataset.cle = action;
+  return element;
+}
+
+function avisQuestion(etat, question) {
+  const { entree, outil } = question;
+  const demande = outil === 'AskUserQuestion';
+  const de = question.ticket ? `#${question.ticket}` : DE[question.activite];
+  const texte = demande
+    ? entree.questions.map((q) => q.question).join(' · ')
+    : [outil, entree.description].filter(Boolean).join('\u00a0: ');
+  const action = modifiante(etat, 'Répondre');
+  action.dataset.cle = `question-${question.id}`;
+  return avis({
+    debut: `${de} ${demande ? 'te pose une question.' : 'demande une autorisation.'}`,
+    texte,
+    action,
+  });
+}
+
+const REPRISE = `Rien ne démarre avant que tu mettes un ticket dans ${PRET} ou que tu continues.`;
+const PAUSES = {
+  echec: (n, cause) =>
+    `#${n} n'a pas abouti\u00a0: ${cause}. Il est revenu dans «\u00a0À trier\u00a0». ${REPRISE}`,
+  coupure: (n, cause) =>
+    `La session de #${n} s'est coupée\u00a0: ${cause}. Il sera repris en premier quand tu continueras.`,
+  refus: (n) => `#${n} n'est pas livré, à ta demande. Il reste dans ${PRET}. ${REPRISE}`,
+};
+
+function avisPause(etat, { ticket, genre, cause }, redessiner) {
+  // La phrase ajoute son point.
+  return avis({
+    debut: 'En pause.',
+    texte: PAUSES[genre](ticket, cause.replace(/[.\s]+$/, '')),
+    action: duTraitement(etat, 'Continuer', 'continuer', redessiner),
+  });
+}
+
+function avisAttente(etat, attente, redessiner) {
+  if (attente.genre === 'evolution') {
+    return avis({
+      debut: 'Évolution inachevée.',
+      texte: `«\u00a0${attente.demande}\u00a0» n'est pas finie. Les tickets attendent.`,
+      action: duTraitement(etat, 'Terminer', 'terminer', redessiner),
+    });
+  }
+  // Les autres attentes ne se disent que si un ticket attend.
+  if (!colonneDe(etat, 'prêt').length) return null;
+  if (attente.genre === 'atelier') {
+    return avis({
+      debut: 'Atelier en cours.',
+      texte: `Les tickets de ${PRET} attendent sa fin ou son arrêt.`,
+    });
+  }
+  if (attente.genre === 'construction') {
+    return avis({
+      debut: 'Construction en cours.',
+      texte: `Les tickets de ${PRET} attendent sa fin.`,
+    });
+  }
+  if (attente.genre === 'commande') {
+    const nom = COMMANDES[attente.commande] ?? attente.commande;
+    return avis({
+      debut: 'Commande en cours.',
+      texte: `«\u00a0${nom}\u00a0» a été lancée hors du kanban, ${quand(attente.debut)}. Les tickets de ${PRET} attendent sa fin.`,
+    });
+  }
+  const { fichiers } = attente;
+  const autres = fichiers.length - FICHIERS;
+  return avis({
+    debut: 'Fichiers non commités.',
+    texte: 'Commite-les\u00a0: le prochain ticket démarrera seul.',
+    fichiers: autres > 0 ? [...fichiers.slice(0, FICHIERS), `et ${pluriel(autres, 'autre')}`] : fichiers,
+  });
+}
+
+const avisArret = () =>
+  avis({
+    debut: 'Kabiri est arrêté.',
+    texte: [
+      "Dernier état connu, rien n'est modifiable. Relance ",
+      h('code', null, 'kabiri'),
+      ' dans le dossier du projet\u00a0: la page repartira seule.',
+    ],
+  });
+
+// La pause et les attentes ne se montrent que dans le kanban.
+export function lesAvis(etat, kanban, redessiner) {
+  const { pause, attente } = (kanban && etat.traitement) || {};
+  // Ce que visait l'action refusée n'est plus là : son alerte non plus.
+  if (kanban && echec && !(echec.action === 'continuer' ? pause : attente?.genre === 'evolution')) {
+    echec = null;
+  }
+  return [
+    ...(etat.kanban?.questions ?? []).map((q) => avisQuestion(etat, q)),
+    echec && kanban ? avis({ texte: echec.message, echec: true }) : null,
+    pause ? avisPause(etat, pause, redessiner) : null,
+    attente ? avisAttente(etat, attente, redessiner) : null,
+    etat.arrete ? avisArret() : null,
+  ].filter(Boolean);
+}

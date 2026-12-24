@@ -1,13 +1,15 @@
 //! Le traitement de « Prêt » : un ticket à la fois, de haut en bas, chacun dans une session neuve.
 //! Un ticket qui n'aboutit pas met en pause, levée par « Continuer » ou par un ticket mis dans
-//! « Prêt ». La pause ne survit pas à l'arrêt de Kabiri.
+//! « Prêt ». La pause ne survit pas à l'arrêt de Kabiri. Une commande hors du kanban, une
+//! évolution inachevée ou des fichiers non commités font attendre les tickets.
 
 use std::collections::HashSet;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use serde_json::json;
+use serde::Serialize;
+use serde_json::{Value, json};
 use tokio::time::sleep;
 
 use crate::claude::{Claude, Session, Travail};
@@ -18,6 +20,8 @@ use crate::tickets::{self, Erreur, Genre, Statut, Ticket};
 
 /// Intervalle entre deux lectures du kanban.
 const PAS: Duration = Duration::from_millis(200);
+/// Entre deux contrôles de ce qui retient les tickets : ils lancent `git`.
+const PAS_ATTENTE: Duration = Duration::from_secs(1);
 /// Secondes laissées à un ticket mis dans « Prêt », le temps de corriger un geste ou de ranger
 /// la colonne ; la variable d'environnement les remplace dans les tests.
 const DELAI: u64 = 15;
@@ -35,11 +39,152 @@ enum Accord {
     SansObjet,
 }
 
+/// Pourquoi le traitement s'est mis en pause.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Arret {
+    /// Le ticket est revenu dans « À trier ».
+    Echec,
+    /// La session s'est coupée : le ticket reste « En cours ».
+    Coupure,
+    /// L'humain a refusé la livraison, qui reste dans « Prêt ».
+    Refus,
+}
+
+#[derive(Clone, Serialize)]
+struct Pause {
+    ticket: u64,
+    genre: Arret,
+    cause: String,
+    /// « Prêt » au moment de la pause : un ticket mis depuis la lève.
+    #[serde(skip)]
+    avant: HashSet<(u64, Option<String>)>,
+}
+
+/// Ce qui retient les tickets de « Prêt ».
+#[derive(Serialize)]
+#[serde(tag = "genre", rename_all = "lowercase")]
+enum Attente {
+    Atelier,
+    Construction,
+    /// Une autre commande lancée hors du kanban.
+    Commande {
+        commande: String,
+        debut: String,
+    },
+    Evolution {
+        demande: String,
+    },
+    Fichiers {
+        fichiers: Vec<String>,
+    },
+}
+
+#[derive(Default)]
+struct Interne {
+    pause: Option<Pause>,
+    /// « Terminer » demandé ; vrai jusqu'à la fin de sa session.
+    terminer: bool,
+}
+
+/// L'état du traitement, partagé avec la page.
+#[derive(Default)]
+pub(crate) struct Etat(Mutex<Interne>);
+
+impl Etat {
+    fn interne(&self) -> MutexGuard<'_, Interne> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Lève la pause.
+    pub fn continuer(&self) -> Result<(), Erreur> {
+        match self.interne().pause.take() {
+            Some(_) => Ok(()),
+            None => Err(Erreur::refus("le kanban n'est pas en pause")),
+        }
+    }
+
+    /// Demande à finir l'évolution inachevée ; les tickets repartent ensuite.
+    pub fn terminer(&self, memoire: &Memoire) -> Result<(), Erreur> {
+        let attente = self.attente(memoire)?;
+        let mut interne = self.interne();
+        if interne.terminer || !matches!(attente, Some(Attente::Evolution { .. })) {
+            return Err(Erreur::refus("aucune évolution à finir"));
+        }
+        interne.terminer = true;
+        interne.pause = None;
+        Ok(())
+    }
+
+    /// La pause et l'attente, telles que la page les montre.
+    pub fn vue(&self, memoire: &Memoire) -> Result<Value, Erreur> {
+        let attente = self.attente(memoire)?;
+        Ok(json!({"pause": self.interne().pause, "attente": attente}))
+    }
+
+    /// Aucune attente tant qu'un ticket est en cours, ou pendant qu'une évolution se finit.
+    fn attente(&self, memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
+        if self.interne().terminer || tickets::lire(memoire)?.premier(Statut::EnCours).is_some() {
+            return Ok(None);
+        }
+        empechement(memoire)
+    }
+}
+
+/// Ce qui empêche de prendre un ticket, le plus pressant d'abord.
+fn empechement(memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
+    let libre = tickets::commande_libre(memoire)?;
+    let champ = |nom: &str| libre.as_ref().and_then(|suivi| suivi[nom].as_str());
+    match champ("commande") {
+        Some("ideate") => return Ok(Some(Attente::Atelier)),
+        Some("build") => return Ok(Some(Attente::Construction)),
+        _ => {}
+    }
+    // Avant la commande hors du kanban : une évolution coupée laisse son suivi ouvert, parfois
+    // après sa dernière tâche.
+    let ouverte = champ("commande") == Some(Genre::Demande.commande());
+    if let Some(demande) = evolution_inachevee(memoire, ouverte)? {
+        return Ok(Some(Attente::Evolution { demande }));
+    }
+    if let Some(commande) = champ("commande") {
+        return Ok(Some(Attente::Commande {
+            commande: commande.to_string(),
+            debut: champ("debut").unwrap_or_default().to_string(),
+        }));
+    }
+    let fichiers = tickets::non_commites(memoire.projet())?;
+    Ok((!fichiers.is_empty()).then_some(Attente::Fichiers { fichiers }))
+}
+
+/// Ce que demandait l'évolution dont le suivi est resté ouvert, ou dont le plan a encore une
+/// tâche à faire.
+fn evolution_inachevee(memoire: &Memoire, ouverte: bool) -> io::Result<Option<String>> {
+    let plan = memoire.lire("factory/plan.md")?.unwrap_or_default();
+    let mut titre = None;
+    let mut a_faire = None;
+    for ligne in plan.lines() {
+        if let Some(tache) = ligne.strip_prefix("### T-") {
+            titre = Some(tache.split_once('—').map_or(tache, |(_, t)| t).trim());
+        } else if ligne.starts_with("##") {
+            titre = None;
+        } else if titre.is_some() && ligne.starts_with("Statut: à-faire") {
+            a_faire = titre;
+            break;
+        }
+    }
+    if a_faire.is_none() && !ouverte {
+        return Ok(None);
+    }
+    let demande = tickets::derniere_demande(memoire)?;
+    Ok(Some(demande.unwrap_or_else(|| {
+        a_faire.unwrap_or("évolution commencée").to_string()
+    })))
+}
+
 pub(crate) struct Traitement {
     memoire: Arc<Memoire>,
     claude: Arc<Claude>,
-    /// Vrai tant que le traitement attend l'humain.
-    pause: Arc<AtomicBool>,
+    etat: Arc<Etat>,
     delai: u64,
 }
 
@@ -50,11 +195,11 @@ fn delai(reglage: Option<&str>) -> u64 {
 }
 
 impl Traitement {
-    pub fn new(memoire: Arc<Memoire>, claude: Arc<Claude>, pause: Arc<AtomicBool>) -> Self {
+    pub fn new(memoire: Arc<Memoire>, claude: Arc<Claude>, etat: Arc<Etat>) -> Self {
         Self {
             memoire,
             claude,
-            pause,
+            etat,
             delai: delai(std::env::var(REGLAGE_DELAI).ok().as_deref()),
         }
     }
@@ -67,8 +212,17 @@ impl Traitement {
         }
     }
 
-    /// Mène le ticket en cours, sinon le premier de « Prêt » une fois son délai passé.
+    /// Finit l'évolution si « Terminer » l'a demandé. Sinon, hors pause, mène le ticket en cours,
+    /// ou le premier de « Prêt » une fois son délai passé et si rien ne le retient.
     async fn avancer(&self) {
+        if self.etat.interne().terminer {
+            self.finir_l_evolution().await;
+            self.etat.interne().terminer = false;
+            return;
+        }
+        if self.en_pause() {
+            return;
+        }
         // Un kanban illisible est signalé à qui le modifie.
         let Ok(kanban) = tickets::lire(&self.memoire) else {
             return;
@@ -85,6 +239,12 @@ impl Traitement {
             if ticket.pret.as_ref().is_some_and(|pret| *pret > seuil) {
                 return;
             }
+            let memoire = self.memoire.clone();
+            match hors_des_requetes(move || empechement(&memoire)).await {
+                Ok(None) => {}
+                Ok(Some(_)) => return sleep(PAS_ATTENTE).await,
+                Err(e) => return self.interrompre(ticket.id, &e.to_string()).await,
+            }
             let manquants = match ticket.genre {
                 Genre::Livraison => kanban.manquants(ticket),
                 _ => Vec::new(),
@@ -92,7 +252,7 @@ impl Traitement {
             if !manquants.is_empty() {
                 match self.confirmer(ticket.id, &manquants).await {
                     Ok(Accord::Donne) => {}
-                    Ok(Accord::Refuse) => return self.suspendre().await,
+                    Ok(Accord::Refuse) => return self.suspendre(ticket.id, Arret::Refus, ""),
                     Ok(Accord::SansObjet) => return,
                     Err(e) => return self.interrompre(ticket.id, &e.to_string()).await,
                 }
@@ -176,7 +336,49 @@ impl Traitement {
                 };
                 self.interrompre(id, cause).await;
             }
-            _ => self.suspendre().await,
+            _ => {
+                let kanban = tickets::lire(&self.memoire).unwrap_or_default();
+                let cause = kanban.trouver(id).ok().and_then(|t| t.cause.as_deref());
+                self.suspendre(id, Arret::Echec, cause.unwrap_or_default());
+            }
+        }
+    }
+
+    /// La session `improve` sans demande, qui reprend l'évolution inachevée.
+    async fn finir_l_evolution(&self) {
+        let session = match memoire::uuid() {
+            Ok(session) => session,
+            Err(e) => return eprintln!("Impossible de finir l'évolution : {e}"),
+        };
+        let texte = format!("/factory:{}", Genre::Demande.commande());
+        let fin = self
+            .claude
+            .session(Session {
+                travail: Travail::Evolution,
+                id: &session,
+                reprise: false,
+                texte: &texte,
+            })
+            .await;
+        // Arrêté pendant la session : « Terminer » sera proposé au lancement suivant.
+        if self.claude.arrete() {
+            return;
+        }
+        let statut = if fin.reussie {
+            "terminé"
+        } else {
+            eprintln!("L'évolution n'est pas finie : {}", fin.cause);
+            "échec"
+        };
+        // Resté ouvert, le suivi de la session retiendrait les tickets.
+        let memoire = self.memoire.clone();
+        let scripts = self.claude.scripts();
+        let commande = Genre::Demande.commande();
+        let ferme = hors_des_requetes(move || {
+            tickets::fermer_commande_libre(&memoire, &scripts, commande, statut)
+        });
+        if let Err(e) = ferme.await {
+            eprintln!("Impossible de fermer le suivi de l'évolution : {e}");
         }
     }
 
@@ -185,15 +387,13 @@ impl Traitement {
         let session = memoire::uuid().map_err(|e| Erreur::Panne(e.to_string()))?;
         let memoire = self.memoire.clone();
         let scripts = self.claude.scripts();
-        // Des scripts sont lancés : hors des fils qui servent les requêtes.
-        tokio::task::spawn_blocking(move || {
+        hors_des_requetes(move || {
             let (kanban, _) = tickets::prendre(&memoire, &scripts, id, Some(&session))?;
             let ticket = kanban.trouver(id)?;
             let texte = tickets::demande_de_session(ticket, &scripts, memoire.projet())?;
             Ok((session, ticket.genre, texte))
         })
         .await
-        .unwrap_or_else(|e| Err(Erreur::Panne(e.to_string())))
     }
 
     /// Note sur le ticket pourquoi il s'est arrêté, puis met en pause. Encore dans « Prêt », il
@@ -209,20 +409,32 @@ impl Traitement {
         if let Err(e) = note {
             eprintln!("Impossible de noter pourquoi le ticket #{id} s'est arrêté : {e}");
         }
-        self.suspendre().await;
+        let arret = match self.statut(id) {
+            Some(Statut::EnCours) => Arret::Coupure,
+            _ => Arret::Echec,
+        };
+        self.suspendre(id, arret, cause);
     }
 
-    /// Attend « Continuer », ou un ticket mis dans « Prêt » à partir de maintenant.
-    async fn suspendre(&self) {
+    /// Met en pause jusqu'à « Continuer », ou un ticket mis dans « Prêt » à partir de maintenant.
+    fn suspendre(&self, ticket: u64, genre: Arret, cause: &str) {
         let avant = self.prets();
-        self.pause.store(true, Ordering::SeqCst);
-        while self.pause.load(Ordering::SeqCst)
-            && !self.claude.arrete()
-            && self.prets().is_subset(&avant)
-        {
-            sleep(PAS).await;
-        }
-        self.pause.store(false, Ordering::SeqCst);
+        self.etat.interne().pause = Some(Pause {
+            ticket,
+            genre,
+            cause: cause.to_string(),
+            avant,
+        });
+    }
+
+    /// Lève la pause si un ticket a été mis dans « Prêt » depuis qu'elle est là.
+    fn en_pause(&self) -> bool {
+        let prets = self.prets();
+        let mut interne = self.etat.interne();
+        interne
+            .pause
+            .take_if(|pause| !prets.is_subset(&pause.avant));
+        interne.pause.is_some()
     }
 
     /// Les tickets de « Prêt », chacun avec la date où il y a été mis.
@@ -240,6 +452,15 @@ impl Traitement {
         let kanban = tickets::lire(&self.memoire).ok()?;
         kanban.trouver(id).ok().map(|t| t.statut)
     }
+}
+
+/// Git et les scripts bloquent : hors des fils qui servent les requêtes.
+pub(crate) async fn hors_des_requetes<T: Send + 'static>(
+    travail: impl FnOnce() -> Result<T, Erreur> + Send + 'static,
+) -> Result<T, Erreur> {
+    tokio::task::spawn_blocking(travail)
+        .await
+        .unwrap_or_else(|e| Err(Erreur::Panne(e.to_string())))
 }
 
 #[cfg(test)]

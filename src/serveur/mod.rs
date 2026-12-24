@@ -8,7 +8,6 @@ pub mod tls;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use axum::extract::{ConnectInfo, Request, State};
@@ -23,7 +22,7 @@ use crate::acces;
 use crate::claude::Claude;
 use crate::memoire::Memoire;
 use crate::questions;
-use crate::traitement::Traitement;
+use crate::traitement::{Etat, Traitement};
 
 /// Intervalle de relecture du réglage d'accès.
 const RELECTURE: Duration = Duration::from_millis(200);
@@ -121,11 +120,11 @@ pub async fn servir(
 ) -> io::Result<()> {
     let titres = claude.clone();
     tokio::spawn(async move { titres.titrer_les_tickets().await });
-    let pause = Arc::new(AtomicBool::new(false));
-    let traitement = Traitement::new(memoire.clone(), claude.clone(), pause.clone());
+    let etat = Arc::new(Etat::default());
+    let traitement = Traitement::new(memoire.clone(), claude.clone(), etat.clone());
     tokio::spawn(traitement.traiter());
     tokio::pin!(arret);
-    let routes = page::routes(memoire.clone()).merge(api::routes(memoire.clone(), pause));
+    let routes = page::routes(memoire.clone()).merge(api::routes(memoire.clone(), etat));
     let routes = connexion::proteger(routes, memoire.clone()).layer(
         middleware::from_fn_with_state(memoire.clone(), filtrer_le_reseau),
     );

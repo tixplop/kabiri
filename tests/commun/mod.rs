@@ -10,9 +10,10 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
 const PREMIER_PORT: &str = "KABIRI_PREMIER_PORT";
@@ -363,7 +364,7 @@ pub fn attendre_que(quoi: &str, mut condition: impl FnMut() -> bool) {
     let limite = Instant::now() + Duration::from_secs(10);
     while !condition() {
         assert!(Instant::now() < limite, "toujours pas : {quoi}");
-        std::thread::sleep(Duration::from_millis(20));
+        sleep(Duration::from_millis(20));
     }
 }
 
@@ -638,4 +639,72 @@ pub fn reussie(sortie: Output) -> String {
 pub fn refusee(sortie: Output) -> String {
     assert_eq!(sortie.status.code(), Some(2), "{sortie:?}");
     String::from_utf8(sortie.stderr).expect("erreur en UTF-8")
+}
+
+/// Ce qu'une session du faux claude répond quand elle réussit.
+pub const REUSSIE: &str = r#"{"is_error": false, "result": "fini"}"#;
+/// Plusieurs relectures du kanban : assez pour voir partir une session qui ne doit pas.
+pub const CALME: Duration = Duration::from_millis(700);
+
+pub fn projet() -> Projet {
+    let projet = Projet::nouveau();
+    fs::create_dir_all(projet.memoire("sessions")).expect("sessions");
+    projet
+}
+
+/// Lance Kabiri ; `delai` : les secondes qu'un ticket passe dans « Prêt ».
+pub fn lancer(projet: &Projet, delai: &str) -> Kabiri {
+    let claude = projet.cache.join("claude");
+    projet.lancer_avec(&[
+        ("KABIRI_DELAI", delai),
+        // Ni les transcriptions de ce poste, ni le dépôt de Kabiri.
+        ("CLAUDE_CONFIG_DIR", claude.to_str().expect("chemin")),
+        ("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR")),
+    ])
+}
+
+/// Une action de la page, qui doit réussir.
+pub fn agir(projet: &Projet, action: Value) {
+    let (statut, corps) = page(projet, &action.to_string());
+    assert_eq!(statut, 200, "{corps}");
+}
+
+/// Un nouveau ticket à la fin de « Prêt ».
+pub fn pret(projet: &Projet, champs: Value) {
+    let mut action = champs;
+    action["action"] = json!("creer");
+    action["statut"] = json!("prêt");
+    agir(projet, action);
+}
+
+pub fn demande(projet: &Projet, texte: &str) {
+    pret(projet, json!({"texte": texte}));
+}
+
+pub fn continuer(projet: &Projet) -> (u16, Value) {
+    page(projet, r#"{"action":"continuer"}"#)
+}
+
+/// Lève la pause dès qu'elle est là.
+pub fn lever_la_pause(projet: &Projet) {
+    attendre_que("pause levée", || continuer(projet).0 == 200);
+}
+
+pub fn dossier_de_session(projet: &Projet, rang: usize) -> PathBuf {
+    projet.memoire(&format!("sessions/{rang}"))
+}
+
+/// La session de ce rang, une fois en cours.
+pub fn session(projet: &Projet, rang: usize) -> Appel {
+    Appel::attendre(dossier_de_session(projet, rang))
+}
+
+pub fn pas_de_session(projet: &Projet, rang: usize) {
+    assert!(!dossier_de_session(projet, rang).exists(), "session {rang}");
+}
+
+/// Pour les cas où rien d'observable ne prouve que la session ne partira pas.
+pub fn aucune_session(projet: &Projet, rang: usize) {
+    sleep(CALME);
+    pas_de_session(projet, rang);
 }

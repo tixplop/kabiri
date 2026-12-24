@@ -30,8 +30,9 @@ function saisieCachee(fichierPid) {
   }
 }
 
-// Sans `motDePasse`, Kabiri est lancé sans saisie.
-export async function lancerKabiri({ motDePasse } = {}) {
+// Sans `motDePasse`, Kabiri est lancé sans saisie. `delai` : les secondes qu'un ticket passe dans
+// « Prêt » ; par défaut, il n'est pas traité pendant un test de la page.
+export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
   mkdirSync(join(RACINE, '.test-data'), { recursive: true });
   const base = mkdtempSync(join(RACINE, '.test-data', 'e2e-'));
   const dossier = join(base, 'recettes');
@@ -45,8 +46,7 @@ export async function lancerKabiri({ motDePasse } = {}) {
       XDG_CACHE_HOME: join(base, 'cache'),
       KABIRI_PREMIER_PORT: String(await portLibre()),
       SHELL: '/bin/sh',
-      // « Prêt » n'est pas traité pendant un test de la page.
-      KABIRI_DELAI: '3600',
+      KABIRI_DELAI: String(delai),
       KABIRI: join(RACINE, 'target', 'debug', 'kabiri'),
       PID: pid,
     },
@@ -101,5 +101,8 @@ export async function lancerKabiri({ motDePasse } = {}) {
     mkdirSync(dirname(fichier), { recursive: true });
     writeFileSync(fichier, typeof contenu === 'string' ? contenu : JSON.stringify(contenu));
   };
-  return { adresse, dossier, ecrire, arreter, couper, relancer };
+  // `kabiri kanban …`, comme une session le lance.
+  const kanban = (args, entree = '') =>
+    execFileSync(options.env.KABIRI, ['kanban', ...args], { ...options, input: entree });
+  return { adresse, dossier, ecrire, kanban, arreter, couper, relancer };
 }

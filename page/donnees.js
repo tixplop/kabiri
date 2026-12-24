@@ -12,7 +12,10 @@ const SOURCES = {
   tests: 'tests.js',
   historique: 'historique.js',
   revues: 'revues.json',
+  traitement: 'traitement.json',
 };
+// Ce que rend aussi une action : une lecture partie avant elle ne le défait pas.
+const RENDUES = ['kanban', 'traitement'];
 const ARRET = 'Kabiri ne répond pas. Relance kabiri, puis réessaie.';
 // L'envoi attend le verrou des tickets : plus longtemps qu'une lecture.
 const DELAI_ENVOI = 30_000;
@@ -59,7 +62,7 @@ export function suivre(surLecture) {
     try {
       const valeurs = await Promise.all(Object.values(SOURCES).map(lire));
       Object.keys(SOURCES).forEach((cle, i) => {
-        const depassee = cle === 'kanban' && actions !== avant;
+        const depassee = RENDUES.includes(cle) && actions !== avant;
         if (valeurs[i] !== undefined && !depassee) etat[cle] = valeurs[i];
       });
       etat.arrete = false;
@@ -73,7 +76,8 @@ export function suivre(surLecture) {
   tour();
 }
 
-// Une action sur les tickets ; la page montre aussitôt le kanban rendu. Un refus est une erreur.
+// Une action sur les tickets ou leur traitement ; la page montre aussitôt l'état rendu.
+// Un refus est une erreur.
 export async function agir(corps) {
   let reponse;
   let recu;
@@ -91,6 +95,6 @@ export async function agir(corps) {
   }
   if (!reponse.ok) throw new Error(recu.erreur);
   actions += 1;
-  etat.kanban = recu.kanban;
+  for (const cle of RENDUES) if (cle in recu) etat[cle] = recu[cle];
   recevoir(etat);
 }
