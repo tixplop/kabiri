@@ -1,4 +1,9 @@
 //! Kabiri.
 
+pub mod cli;
+pub mod memoire;
+pub mod projet;
+pub mod serveur;
+
 /// Ligne affichée par `kabiri --version`, tirée du manifeste.
 pub const VERSION: &str = concat!("kabiri ", env!("CARGO_PKG_VERSION"));

@@ -1,0 +1,73 @@
+//! La mémoire du projet, dans `.kabiri/` : chemins, écriture atomique, verrou.
+
+use std::fs::{self, File, OpenOptions, Permissions, TryLockError};
+use std::io::{self, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+const DOSSIER: &str = ".kabiri";
+
+pub struct Memoire {
+    dossier: PathBuf,
+}
+
+impl Memoire {
+    /// Ouvre la mémoire du projet, en la créant au besoin ; elle s'ignore elle-même dans git.
+    pub fn ouvrir(projet: &Path) -> io::Result<Self> {
+        let memoire = Self {
+            dossier: projet.join(DOSSIER),
+        };
+        fs::create_dir_all(&memoire.dossier)?;
+        if !memoire.chemin(".gitignore").try_exists()? {
+            memoire.ecrire(".gitignore", "*\n", 0o644)?;
+        }
+        Ok(memoire)
+    }
+
+    pub fn chemin(&self, nom: &str) -> PathBuf {
+        self.dossier.join(nom)
+    }
+
+    /// Le texte d'un fichier, ou `None` s'il n'existe pas.
+    pub fn lire(&self, nom: &str) -> io::Result<Option<String>> {
+        match fs::read_to_string(self.chemin(nom)) {
+            Ok(texte) => Ok(Some(texte)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Remplace un fichier d'un seul coup : un lecteur voit l'ancien ou le nouveau, jamais un morceau.
+    pub fn ecrire(&self, nom: &str, contenu: &str, droits: u32) -> io::Result<()> {
+        let provisoire = self.chemin(&format!("{nom}.tmp-{}", std::process::id()));
+        let mut fichier = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(droits)
+            .open(&provisoire)?;
+        fichier.write_all(contenu.as_bytes())?;
+        fichier.sync_all()?;
+        fs::rename(&provisoire, self.chemin(nom))
+    }
+
+    /// Restreint les droits d'un fichier existant.
+    pub fn proteger(&self, nom: &str, droits: u32) -> io::Result<()> {
+        fs::set_permissions(self.chemin(nom), Permissions::from_mode(droits))
+    }
+
+    /// Prend le verrou `nom`, tenu tant que le fichier rendu reste ouvert ;
+    /// `None` si un autre processus le tient.
+    pub fn verrouiller(&self, nom: &str) -> io::Result<Option<File>> {
+        let fichier = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.chemin(nom))?;
+        match fichier.try_lock() {
+            Ok(()) => Ok(Some(fichier)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(e),
+        }
+    }
+}
