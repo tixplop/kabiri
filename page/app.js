@@ -3,6 +3,7 @@ import { lesAvis } from './avis.js';
 import { cacherBulle, entete, h } from './composants.js';
 import { suivre } from './donnees.js';
 import { demanderAccord, notifier } from './notifications.js';
+import { vueAtelier } from './vues/atelier.js';
 import { vueEnCours } from './vues/en-cours.js';
 import { vueImport } from './vues/import.js';
 import { enGlisse, outilsKanban, vueKanban } from './vues/kanban.js';
@@ -15,7 +16,7 @@ import { vueVersions } from './vues/versions.js';
 // Une vue rend ses blocs ; les onglets sans vue n'en ont pas encore. `d` : le détail d'une
 // demande, dans l'onglet Statistiques.
 const VUES = {
-  atelier: () => [],
+  atelier: vueAtelier,
   kanban: vueKanban,
   revues: vueRevues,
   statistiques: vueStatistiques,
@@ -23,7 +24,7 @@ const VUES = {
   versions: vueVersions,
   'en-cours': vueEnCours,
 };
-const ETROITES = ['atelier', 'versions', 'd'];
+const ETROITES = ['versions', 'd'];
 
 const main = document.querySelector('main');
 const contenu = h('div', { class: 'contenu' });
@@ -52,10 +53,19 @@ function poser(blocs) {
   const focus = document.activeElement?.dataset.cle;
   // Les colonnes défilent dans leur zone : un bloc remplacé garde sa place.
   const defilement = contenu.querySelector('.tableau-k')?.scrollLeft;
+  // Un bloc qu'une vue garde d'une lecture à l'autre n'est pas déplacé : il y perdrait le focus.
+  const gardes = new Set(blocs);
   blocs.forEach((bloc, i) => {
+    if (bloc.parentNode === contenu) {
+      while (contenu.children[i] !== bloc && !gardes.has(contenu.children[i])) {
+        contenu.children[i].remove();
+      }
+    }
     const ancien = contenu.children[i];
     if (!ancien) contenu.append(bloc);
-    else if (!ancien.isEqualNode(bloc)) ancien.replaceWith(bloc);
+    else if (gardes.has(ancien)) {
+      if (ancien !== bloc) ancien.before(bloc);
+    } else if (!ancien.isEqualNode(bloc)) ancien.replaceWith(bloc);
   });
   while (contenu.children.length > blocs.length) contenu.lastElementChild.remove();
   const zone = contenu.querySelector('.tableau-k');
@@ -101,7 +111,7 @@ function dessiner() {
   document.title = `${etat.kanban?.questions?.length ? '⏸ ' : ''}${nom}`;
   const outils = actif === 'kanban' ? outilsKanban(etat) : null;
   const lesVues = VUES[vue](etat, dessiner, reste);
-  poser([outils, ...lesAvis(etat, actif === 'kanban', dessiner), ...lesVues].filter(Boolean));
+  poser([outils, ...lesAvis(etat, actif, dessiner), ...lesVues].filter(Boolean));
   suivreQuestion(etat);
   affichee = location.hash;
 }

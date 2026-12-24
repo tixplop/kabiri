@@ -1,10 +1,10 @@
 //! Une seule activité à la fois (ticket, atelier, construction, évolution à finir), et l'atelier
 //! mené depuis la page : le commencer, l'arrêter, le reprendre. Son état est dans
-//! `factory/suivis/atelier.json` jusqu'à sa validation ; sa phase vient de la spec qu'il écrit.
+//! `factory/suivis/atelier.json` jusqu'à l'atelier suivant ; sa phase vient de la spec qu'il écrit.
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -35,7 +35,7 @@ const PHASES: [&str; 7] = [
 const EN_COURS: &str = "Atelier: en cours";
 const TERMINE: &str = "Atelier: terminé";
 
-/// L'atelier commencé depuis la page et pas encore validé.
+/// L'atelier commencé depuis la page.
 #[derive(Default, Serialize, Deserialize)]
 struct Atelier {
     idee: String,
@@ -47,6 +47,8 @@ struct Atelier {
     cause: String,
     /// Les specs validées avant lui : elles ne le valident pas.
     validees: Vec<PathBuf>,
+    /// Sa spec, une fois validé : la page la montre jusqu'à l'atelier suivant.
+    validee: Option<PathBuf>,
 }
 
 struct Occupation {
@@ -151,7 +153,9 @@ impl Activites {
             ));
         }
         let reservation = self.reserver_l_atelier("commencer")?;
-        if self.lu()?.is_some() || phase_inachevee(&self.memoire)?.is_some() {
+        if self.lu()?.is_some_and(|a| a.validee.is_none())
+            || phase_inachevee(&self.memoire)?.is_some()
+        {
             return Err(Erreur::refus(
                 "Un atelier n'est pas terminé. Reprends-le avant d'en commencer un autre.",
             ));
@@ -162,8 +166,16 @@ impl Activites {
     /// Reprend l'atelier qui n'est pas validé, à sa phase.
     pub fn reprendre(self: &Arc<Self>) -> Result<(), Erreur> {
         let reservation = self.reserver_l_atelier("reprendre")?;
-        let lu = self.lu()?;
-        let ecrite = phase_inachevee(&self.memoire)?.is_some();
+        let mut lu = self.lu()?;
+        let mut ecrite = phase_inachevee(&self.memoire)?.is_some();
+        if let Some(spec) = lu.as_mut().and_then(|a| a.validee.take())
+            && !ecrite
+        {
+            ecrite = rouvrir(&self.memoire, &spec)?;
+            if !ecrite {
+                lu = None;
+            }
+        }
         if lu.is_none() && !ecrite {
             return Err(Erreur::refus("aucun atelier à reprendre"));
         }
@@ -262,17 +274,16 @@ impl Activites {
         self.clore(&fin, true)
     }
 
-    /// Ferme le suivi resté ouvert et garde le coût de la session ; validé, l'atelier est oublié.
+    /// Ferme le suivi resté ouvert et garde le coût de la session ; validé, l'atelier garde sa
+    /// spec, abandonné il est oublié.
     fn clore(&self, fin: &Fin, arretee: bool) -> Result<(), Erreur> {
         let Some(mut atelier) = self.lu()? else {
             return Ok(());
         };
         // Validé : plus de spec en cours, et la session l'a dit, par le suivi ou par sa spec.
+        let spec = spec_validee_depuis(&self.memoire, &atelier)?;
         let validee = phase_inachevee(&self.memoire)?.is_none()
-            && (tickets::suivi(&self.memoire)["statut"] == "terminé"
-                || specs_validees(&self.memoire)?
-                    .iter()
-                    .any(|spec| !atelier.validees.contains(spec)));
+            && (tickets::suivi(&self.memoire)["statut"] == "terminé" || spec.is_some());
         let statut = match (arretee, fin.reussie) {
             (true, _) => "arrêté",
             (false, false) => "échec",
@@ -280,12 +291,13 @@ impl Activites {
             (false, true) => "arrêté",
         };
         self.fermer_le_suivi(statut)?;
-        if validee {
+        if validee && spec.is_none() {
             return Ok(self.memoire.supprimer(ETAT)?);
         }
+        atelier.validee = spec.filter(|_| validee);
         atelier.cout += self.cout_de_la_session(&atelier);
         atelier.debut = None;
-        if !arretee && !fin.reussie {
+        if !validee && !arretee && !fin.reussie {
             atelier.cause.clone_from(&fin.cause);
         }
         self.ecrire(&atelier)
@@ -318,10 +330,18 @@ impl Activites {
         let occupee = self.occupee();
         let lu = self.lu()?;
         let phase = phase_inachevee(&self.memoire)?;
+        let validee = match lu.as_ref().and_then(|a| a.validee.as_ref()) {
+            Some(chemin) if phase.is_none() => specs(&self.memoire)?
+                .into_iter()
+                .find(|(c, texte)| c == chemin && est_validee(texte)),
+            _ => None,
+        };
         let (etat, verbe) = if occupee == Some(ATELIER) || self.suivi_d_atelier_ouvert()? {
             ("en-cours", None)
-        } else if lu.is_some() || phase.is_some() {
+        } else if lu.as_ref().is_some_and(|a| a.validee.is_none()) || phase.is_some() {
             ("arrete", Some("reprendre"))
+        } else if validee.is_some() {
+            ("aucun", Some("reprendre"))
         } else {
             ("aucun", Some("commencer"))
         };
@@ -330,8 +350,29 @@ impl Activites {
             None => None,
         };
         let cout = lu.as_ref().map(|a| a.cout + self.cout_de_la_session(a));
+        let est_une_validee = etat == "aucun" && validee.is_some();
+        // La spec que la page donne à lire, l'atelier arrêté ou validé.
+        let spec = match etat {
+            "arrete" => spec_inachevee(&self.memoire)?,
+            "aucun" => validee,
+            _ => None,
+        };
+        let spec = spec.map(|(chemin, texte)| {
+            let fichier = chemin.file_name().unwrap_or_default().to_string_lossy();
+            json!({"fichier": fichier, "texte": texte})
+        });
+        // Validée pendant que la session finit : la dernière phase, pas la première.
+        let phase = match (phase, lu.as_ref().filter(|a| a.validee.is_none())) {
+            (None, Some(atelier)) if etat == "en-cours" => {
+                spec_validee_depuis(&self.memoire, atelier)?.map(|_| PHASES.len())
+            }
+            _ => phase,
+        };
         Ok(json!({
             "etat": etat,
+            "validee": est_une_validee,
+            "spec": spec,
+            "idee": lu.as_ref().map(|a| a.idee.as_str()).unwrap_or_default(),
             "phases": PHASES,
             "phase": (etat != "aucun").then(|| phase.unwrap_or(1)),
             "cout": cout,
@@ -394,22 +435,63 @@ fn specs(memoire: &Memoire) -> io::Result<Vec<(PathBuf, String)>> {
         .collect()
 }
 
+fn est_validee(texte: &str) -> bool {
+    texte.lines().any(|l| l.starts_with(TERMINE))
+}
+
 fn specs_validees(memoire: &Memoire) -> io::Result<Vec<PathBuf>> {
-    let validee = |texte: &str| texte.lines().any(|l| l.starts_with(TERMINE));
     Ok(specs(memoire)?
         .into_iter()
-        .filter(|(_, texte)| validee(texte))
+        .filter(|(_, texte)| est_validee(texte))
         .map(|(chemin, _)| chemin)
         .collect())
 }
 
-/// La phase de la première spec dont l'atelier n'est pas validé ; `None` s'il n'y en a pas.
+/// La spec que cet atelier a validée : validée, et pas avant lui.
+fn spec_validee_depuis(memoire: &Memoire, atelier: &Atelier) -> io::Result<Option<PathBuf>> {
+    Ok(specs_validees(memoire)?
+        .into_iter()
+        .find(|spec| !atelier.validees.contains(spec)))
+}
+
+/// Remet la spec validée en cours, à sa dernière phase ; `false` si elle n'est plus là.
+fn rouvrir(memoire: &Memoire, chemin: &Path) -> Result<bool, Erreur> {
+    let Some((_, texte)) = specs(memoire)?.into_iter().find(|(c, _)| c == chemin) else {
+        return Ok(false);
+    };
+    let en_cours = format!("{EN_COURS} · Phase: {}", PHASES.len());
+    let lignes = texte.split('\n').map(|l| {
+        if l.starts_with(TERMINE) {
+            en_cours.as_str()
+        } else {
+            l
+        }
+    });
+    let nom = chemin.file_name().unwrap_or_default().to_string_lossy();
+    memoire.ecrire(
+        &format!("specs/{nom}"),
+        &lignes.collect::<Vec<_>>().join("\n"),
+        0o644,
+    )?;
+    Ok(true)
+}
+
+/// La première spec dont l'atelier n'est pas validé.
+fn spec_inachevee(memoire: &Memoire) -> io::Result<Option<(PathBuf, String)>> {
+    let inachevee = |texte: &str| texte.lines().any(|l| l.starts_with(EN_COURS));
+    Ok(specs(memoire)?
+        .into_iter()
+        .find(|(_, texte)| inachevee(texte)))
+}
+
+/// Sa phase ; `None` s'il n'y en a pas.
 fn phase_inachevee(memoire: &Memoire) -> io::Result<Option<usize>> {
-    Ok(specs(memoire)?.iter().find_map(|(_, texte)| {
-        let ligne = texte.lines().find(|l| l.starts_with(EN_COURS))?;
-        let phase = ligne
-            .split_once("Phase:")
+    Ok(spec_inachevee(memoire)?.map(|(_, texte)| {
+        let phase = texte
+            .lines()
+            .find(|l| l.starts_with(EN_COURS))
+            .and_then(|ligne| ligne.split_once("Phase:"))
             .and_then(|(_, n)| n.trim().parse().ok());
-        Some(phase.unwrap_or(1).clamp(1, PHASES.len()))
+        phase.unwrap_or(1).clamp(1, PHASES.len())
     }))
 }

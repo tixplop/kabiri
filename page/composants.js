@@ -20,7 +20,7 @@ let compteur = 0;
 const identifiant = (prefixe) => `${prefixe}-${++compteur}`;
 
 // Message d'erreur, vide tant qu'il n'y a rien à dire.
-const zoneErreur = () => h('p', { class: 'erreur', role: 'alert', id: identifiant('erreur') });
+export const zoneErreur = () => h('p', { class: 'erreur', role: 'alert', id: identifiant('erreur') });
 
 // C-001
 export const bouton = (texte, { action, principal = false } = {}) =>
@@ -257,11 +257,15 @@ export function question({
     // Faux si la question est incomplète : l'erreur s'affiche et la première option a le focus.
     verifier() {
       const { choix, libre: saisi } = reponse();
-      const complete = choix.length > 0 || saisi !== '';
+      const repondu = choix.length > 0 || saisi !== '';
+      // Demander un ajustement sans dire lequel n'apprend rien à la session.
+      const sansCommentaire = saisi === '' && choix.some((c) => /^Ajuster\b/.test(c));
       const demande = libre ? 'Choisis une réponse, ou écris la tienne' : 'Choisis une réponse';
-      erreur.textContent = complete ? '' : `${demande} : « ${sujet} ».`;
-      if (!complete) cases[0]?.focus();
-      return complete;
+      let message = repondu ? '' : `${demande} : « ${sujet} ».`;
+      if (sansCommentaire) message = "Dis ce qu'il faut changer.";
+      erreur.textContent = message;
+      if (message) (sansCommentaire ? reponseLibre : cases[0])?.focus();
+      return !message;
     },
   };
 }

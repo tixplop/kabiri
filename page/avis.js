@@ -127,14 +127,19 @@ const avisArret = () =>
   });
 
 // La pause et les attentes ne se montrent que dans le kanban.
-export function lesAvis(etat, kanban, redessiner) {
+export function lesAvis(etat, vue, redessiner) {
+  const kanban = vue === 'kanban';
+  // L'onglet Atelier montre les questions de l'atelier en entier : pas d'avis pour elles.
+  const questions = (etat.kanban?.questions ?? []).filter(
+    (q) => vue !== 'atelier' || q.activite !== 'atelier',
+  );
   const { pause, attente } = (kanban && etat.traitement) || {};
   // Ce que visait l'action refusée n'est plus là : son alerte non plus.
   if (kanban && echec && !(echec.action === 'continuer' ? pause : attente?.genre === 'evolution')) {
     echec = null;
   }
   return [
-    ...(etat.kanban?.questions ?? []).map((q) => avisQuestion(etat, q)),
+    ...questions.map((q) => avisQuestion(etat, q)),
     echec && kanban ? avis({ texte: echec.message, echec: true }) : null,
     pause ? avisPause(etat, pause, redessiner) : null,
     attente ? avisAttente(etat, attente, redessiner) : null,

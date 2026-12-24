@@ -71,21 +71,22 @@ export function montrer(contenu) {
 export const fermerPanneau = () => courant?.element.open && courant.fermer();
 
 // Un envoi à la fois ; l'erreur s'affiche dans le panneau, qui reste ouvert.
-export const envoyer = (action) => async (evenement) => {
-  const p = courant;
+export const envoyerDepuis = (cible) => (action) => async (evenement) => {
+  const p = cible();
   const boutons = [...p.element.querySelectorAll('button:not(:disabled)')];
   const repos = chargement(evenement.currentTarget);
   for (const b of boutons) b.disabled = true;
   p.signaler('');
   try {
     await action();
-    p.fermer();
+    p.fermer?.();
   } catch (erreur) {
     p.signaler(erreur.message);
   }
   repos();
   for (const b of boutons) b.disabled = false;
 };
+export const envoyer = envoyerDepuis(() => courant);
 export const envoi = (texte, action, principal = false) =>
   bouton(texte, { action: envoyer(action), principal });
 

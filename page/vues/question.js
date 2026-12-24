@@ -1,12 +1,13 @@
-// V-005 — question ou autorisation d'une session, dans un panneau.
+// V-005 — question ou autorisation d'une session, dans un panneau ; celles de l'atelier sont dans
+// son onglet (V-003).
 import { bouton, champ, h, question as blocQuestion } from '../composants.js';
 import { agir } from '../donnees.js';
-import { envoi, envoyer, montrer, nomTicket, ticketsDe } from './ticket.js';
+import { envoyer, montrer, nomTicket, ticketsDe } from './ticket.js';
 
 export const DEMANDER = 'AskUserQuestion';
-const ACTIVITES = { atelier: 'Atelier', construction: 'Construction', evolution: 'Évolution' };
+const ACTIVITES = { construction: 'Construction', evolution: 'Évolution' };
 // Les maquettes qu'une question cite par leur chemin.
-const IMAGES = /maquettes\/[\p{L}\p{N}_./-]+\.(?:png|jpe?g|webp)/gu;
+export const IMAGES = /maquettes\/[\p{L}\p{N}_./-]+\.(?:png|jpe?g|webp)/gu;
 
 export const questionsDe = (etat, t) =>
   (etat.kanban?.questions ?? []).filter((q) => q.ticket === t.id);
@@ -41,7 +42,7 @@ const reponseEcrite = ({ choix, libre }) => {
   return coches && libre ? `${coches}. Précisions\u00a0: ${libre}` : coches || libre;
 };
 
-function contenuQuestion(etat, { id, entree }) {
+function contenuQuestion(etat, { id, entree }, envoyeur, libelle) {
   const blocs = entree.questions.map((q) =>
     blocQuestion({
       sujet: q.header || 'Question',
@@ -55,11 +56,11 @@ function contenuQuestion(etat, { id, entree }) {
       multiple: q.multiSelect,
     }),
   );
-  const repondre = envoyer(() => {
+  const repondre = envoyeur(() => {
     const reponses = blocs.map((b, i) => [entree.questions[i].question, reponseEcrite(b.reponse())]);
     return agir({ action: 'repondre', question: id, reponses: Object.fromEntries(reponses) });
   });
-  const envoyerLaReponse = bouton('Envoyer la réponse', {
+  const envoyerLaReponse = bouton(libelle, {
     principal: true,
     // Toutes vérifiées, de la dernière à la première : le focus va à la première incomplète.
     action: (e) =>
@@ -85,16 +86,17 @@ function detail(outil, entree) {
   return [h('pre', null, command), Object.keys(reste).length ? json(reste) : null];
 }
 
-function contenuAutorisation(etat, { id, outil, entree }) {
+function contenuAutorisation(etat, { id, outil, entree }, envoyeur) {
   const raison = champ({ libelle: 'En cas de refus, pourquoi ?', exemple: 'Facultatif' });
   const dire = (texte, accord) =>
     quandEnvoyable(
       etat,
-      envoi(
-        texte,
-        () => agir({ action: 'repondre', question: id, accord, message: raison.saisie.value }),
-        accord,
-      ),
+      bouton(texte, {
+        principal: accord,
+        action: envoyeur(() =>
+          agir({ action: 'repondre', question: id, accord, message: raison.saisie.value }),
+        ),
+      }),
     );
   return {
     titre: outil === 'Bash' ? 'Autoriser cette commande ?' : `Autoriser ${outil} ?`,
@@ -113,9 +115,20 @@ function origine(etat, { ticket, activite }) {
   return [`Ticket #${ticket}`, t && nomTicket(t)].filter(Boolean).join(' · ');
 }
 
-export function ouvrirQuestion(etat, question) {
+// Le titre, le contenu et les boutons d'une question ou d'une autorisation ; `envoyeur` envoie la
+// réponse d'un clic, `libelle` nomme le bouton d'une question.
+export function contenuDe(etat, question, envoyeur = envoyer, libelle = 'Envoyer la réponse') {
   const contenu = question.outil === DEMANDER ? contenuQuestion : contenuAutorisation;
-  const p = montrer({ sousTitre: origine(etat, question), ample: true, ...contenu(etat, question) });
+  return contenu(etat, question, envoyeur, libelle);
+}
+
+export function ouvrirQuestion(etat, question) {
+  // L'onglet Atelier montre les siennes en entier.
+  if (question.activite === 'atelier') {
+    location.hash = '#/atelier';
+    return;
+  }
+  const p = montrer({ sousTitre: origine(etat, question), ample: true, ...contenuDe(etat, question) });
   p.element.dataset.question = question.id;
   suivreQuestion(etat);
 }

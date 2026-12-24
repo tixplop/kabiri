@@ -13,9 +13,10 @@ const SOURCES = {
   historique: 'historique.js',
   revues: 'revues.json',
   traitement: 'traitement.json',
+  atelier: 'atelier.json',
 };
 // Ce que rend aussi une action : une lecture partie avant elle ne le défait pas.
-const RENDUES = ['projet', 'kanban', 'traitement'];
+const RENDUES = ['projet', 'kanban', 'traitement', 'atelier'];
 const ARRET = 'Kabiri ne répond pas. Relance kabiri, puis réessaie.';
 // L'envoi attend le verrou des tickets : plus longtemps qu'une lecture.
 const DELAI_ENVOI = 30_000;

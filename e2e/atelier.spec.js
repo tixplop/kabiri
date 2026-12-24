@@ -1,0 +1,279 @@
+// V-003 — l'atelier mené depuis l'onglet Atelier.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { lancerKabiri } from './aides.js';
+
+const IDEE = 'un carnet de recettes pour retrouver vite ce que je cuisine';
+const IDEE_VIDE = 'Écris ton idée en une phrase avant de commencer.';
+const SUITE = 'Kabiri prépare la suite…';
+const REUSSIE = '{"is_error": false, "result": "fini"}';
+const MAQUETTE = '.kabiri/factory/maquettes/atelier/recettes/recherche.png';
+// Un PNG d'un pixel.
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const ECRANS = {
+  header: 'Parcours 1',
+  question: 'Tu cherches quoi cuisiner. Ces écrans te conviennent-ils ?',
+  options: [
+    { label: 'Approuver (Recommandé)', preview: MAQUETTE },
+    { label: 'Ajuster', description: 'Les maquettes seront refaites.' },
+  ],
+};
+// Les écrans refaits, avec une autre question.
+const DEUX = [
+  ECRANS,
+  { header: 'Photos', question: 'Une photo par recette ?', options: [{ label: 'Plus tard' }] },
+];
+const SPEC = (statut) => `# Carnet de recettes
+Atelier: ${statut}
+Slug: carnet
+
+## Fonctionnalités
+### Ajouter une recette
+- Exemple : un titre → la recette paraît
+- Exemple : sans titre → un message
+### Chercher par ingrédient
+- Exemple : « courgettes » → deux recettes
+
+## Interface
+Interface: web · Approuvée: 2026-12-24
+### Parcours d'exemple
+#### Parcours 1 — chercher
+### Maquettes
+#### Recherche — parcours 1
+${MAQUETTE}
+`;
+
+let kabiri;
+test.afterEach(() => kabiri?.arreter());
+
+const lu = (chemin) => readFileSync(join(kabiri.dossier, '.kabiri', chemin), 'utf8');
+const questions = () => JSON.parse(lu('factory/suivis/kanban.json')).questions;
+const bouton = (page, nom) => page.getByRole('button', { name: nom, exact: true });
+// Deux lectures de l'atelier, sans attendre leur période : la page s'est redessinée avec ce qui
+// vient d'être écrit.
+async function relue(page) {
+  for (let i = 0; i < 2; i++) {
+    let lue = false;
+    const reponse = page.waitForResponse(/donnees\/atelier\.json/).then(() => {
+      lue = true;
+    });
+    await expect
+      .poll(
+        async () => {
+          await page.clock.runFor(1000);
+          return lue;
+        },
+        { intervals: [20] },
+      )
+      .toBe(true);
+    await reponse;
+  }
+}
+
+// Avance l'horloge de la page jusqu'à ce que `cible` paraisse, sans attendre la période de lecture.
+async function paraitre(page, cible) {
+  await expect(async () => {
+    await page.clock.runFor(1000);
+    await expect(cible).toBeVisible({ timeout: 50 });
+  }).toPass({ intervals: [20], timeout: 5000 });
+}
+
+test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)', async ({ page }) => {
+  kabiri = await lancerKabiri();
+  mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
+  const image = join(kabiri.dossier, MAQUETTE);
+  mkdirSync(dirname(image), { recursive: true });
+  writeFileSync(image, Buffer.from(PNG, 'base64'));
+  await page.clock.install();
+  await page.goto(kabiri.adresse);
+  await expect(page).toHaveURL(/#\/atelier$/);
+  await expect(page.getByRole('heading', { name: 'Que veux-tu construire ?' })).toBeVisible();
+  await expect(page.getByText('Tu as déjà des spécifications ?')).toContainText('.kabiri/specs/');
+
+  // Idée vide : le message, et rien ne démarre.
+  const idee = page.getByRole('textbox', { name: 'Ton idée' });
+  await idee.fill('   ');
+  await bouton(page, "Commencer l'atelier").click();
+  await expect(page.getByRole('alert')).toHaveText(IDEE_VIDE);
+  await expect(idee).toHaveAttribute('aria-invalid', 'true');
+  await expect(idee).toHaveAccessibleDescription(IDEE_VIDE);
+  await expect(idee).toBeFocused();
+  await relue(page);
+  await expect(page.getByRole('alert')).toHaveText(IDEE_VIDE);
+  expect(existsSync(kabiri.session(1, 'pid'))).toBe(false);
+  await expect(page.getByRole('heading', { name: 'Que veux-tu construire ?' })).toBeVisible();
+
+  await idee.fill(IDEE);
+  await bouton(page, "Commencer l'atelier").click();
+  await kabiri.attendreSession(1);
+  const attente = page.getByRole('status').filter({ hasText: SUITE });
+  const arreter = bouton(page, "Arrêter l'atelier");
+  const phases = page.getByRole('complementary', { name: 'Phases' });
+  const courante = phases.locator('[aria-current="step"]');
+  await expect(attente).toBeVisible();
+  await expect(arreter).toBeEnabled();
+  await expect(phases.getByRole('listitem')).toHaveCount(7);
+  await expect(courante).toHaveText('1Problème');
+  await expect(phases).toContainText("Coût estimé de l'atelier : 0,00 $");
+
+  // La phase 5 et ses écrans, en images.
+  kabiri.ecrire('specs/produit.md', SPEC('en cours · Phase: 5'));
+  const decision = kabiri.demander('atelier', 'AskUserQuestion', {
+    questions: [ECRANS],
+  });
+  const ecrans = page.getByRole('group', { name: 'Parcours 1' });
+  await paraitre(page, ecrans);
+  await expect(ecrans).toContainText(ECRANS.question);
+  await expect(courante).toHaveText('5Interface');
+  await expect(page.getByRole('heading', { name: 'Interface' })).toBeVisible();
+  await expect(attente).toHaveCount(0);
+  const maquette = ecrans.getByRole('img', { name: 'Maquette recherche.png' });
+  await expect.poll(() => maquette.evaluate((i) => i.naturalWidth)).toBe(1);
+  await expect(ecrans.getByRole('link', { name: 'Ouvrir en grand' })).toHaveAttribute(
+    'target',
+    '_blank',
+  );
+  // Ni avis ni panneau : l'onglet montre la question en entier.
+  await expect(page.getByText("L'atelier te pose une question.")).toHaveCount(0);
+
+  // « Ajuster » sans commentaire : le message, et rien n'est envoyé.
+  const envoyer = bouton(page, 'Envoyer la réponse');
+  const commentaire = ecrans.getByRole('textbox', {
+    name: 'Autre réponse ou précisions',
+  });
+  await ecrans.getByRole('radio', { name: /Ajuster/ }).check();
+  await envoyer.click();
+  await expect(ecrans.getByRole('alert')).toHaveText("Dis ce qu'il faut changer.");
+  await expect(commentaire).toBeFocused();
+  expect(questions()).toHaveLength(1);
+  // Une mise à jour garde la saisie, le choix et le focus.
+  await commentaire.fill('Des photos plus grandes');
+  kabiri.ecrire('specs/produit.md', SPEC('en cours · Phase: 6'));
+  await expect(courante).toHaveText('6Relecture');
+  await relue(page);
+  await expect(commentaire).toHaveValue('Des photos plus grandes');
+  await expect(commentaire).toBeFocused();
+  await expect(ecrans.getByRole('radio', { name: /Ajuster/ })).toBeChecked();
+  await envoyer.click();
+  expect((await decision).updatedInput.answers).toEqual({
+    [ECRANS.question]: 'Ajuster. Précisions\u00a0: Des photos plus grandes',
+  });
+
+  // Entre deux questions.
+  await paraitre(page, attente);
+  await expect(arreter).toBeEnabled();
+
+  // Ailleurs, l'avis et « Répondre » mènent à l'onglet Atelier.
+  const nav = page.getByRole('navigation', { name: 'Vues' });
+  await nav.getByRole('link', { name: 'Kanban' }).click();
+  const deux = kabiri.demander('atelier', 'AskUserQuestion', {
+    questions: DEUX,
+  });
+  const avis = page.getByRole('status').filter({ hasText: "L'atelier te pose une question." });
+  await paraitre(page, avis);
+  await avis.getByRole('button', { name: 'Répondre' }).click();
+  await expect(page).toHaveURL(/#\/atelier$/);
+  await expect(page.getByRole('group', { name: 'Photos' })).toBeVisible();
+  await expect(avis).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  for (const nom of ['Approuver (Recommandé)', 'Plus tard']) {
+    await page.getByRole('radio', { name: nom }).check();
+  }
+  await bouton(page, 'Envoyer les réponses').click();
+  expect(Object.values((await deux).updatedInput.answers)).toEqual([
+    'Approuver (Recommandé)',
+    'Plus tard',
+  ]);
+
+  // La session coupée, puis arrêtée : la page propose de reprendre.
+  kabiri.finir(1, '{"is_error": true, "result": "limite d\'usage atteinte."}');
+  await paraitre(page, page.getByRole('heading', { name: 'Atelier arrêté' }));
+  await expect(page.getByText("La session s'est coupée : limite d'usage atteinte.")).toBeVisible();
+  await expect(page.getByText('Phase 6 : Relecture')).toBeVisible();
+  await expect(page.getByText(IDEE)).toBeVisible();
+  await bouton(page, "Reprendre l'atelier").click();
+  await kabiri.attendreSession(2);
+  await expect(attente).toBeVisible();
+
+  // Validée : son résumé et ses trois actions.
+  kabiri.ecrire('specs/produit.md', SPEC('terminé'));
+  kabiri.finir(2, REUSSIE);
+  const titre = page.getByRole('heading', { name: 'Spec validée' });
+  await paraitre(page, titre);
+  await expect(page.getByText('Prête à construire')).toBeVisible();
+  await expect(
+    page.getByText(
+      'Carnet de recettes : 2 fonctionnalités, 3 exemples, 1 parcours et 1 maquette approuvés.',
+    ),
+  ).toBeVisible();
+  await expect(page.locator('ul.simple li')).toHaveText([
+    'Ajouter une recette',
+    'Chercher par ingrédient',
+  ]);
+  await expect(bouton(page, 'Construire')).toBeEnabled();
+  await expect(bouton(page, 'Construire')).toHaveClass(/fort/);
+  await expect(courante).toHaveCount(0);
+  await expect(phases.getByRole('img', { name: 'fait' })).toHaveCount(7);
+
+  const lire = bouton(page, 'Lire la spec');
+  await lire.click();
+  const panneau = page.getByRole('dialog', { name: 'Spec' });
+  await expect(panneau.getByRole('heading', { name: 'Ajouter une recette' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(lire).toBeFocused();
+
+  // Elle reste après un rechargement, et l'atelier se reprend.
+  await page.reload();
+  await bouton(page, "Reprendre l'atelier").click();
+  await kabiri.attendreSession(3);
+  expect(readFileSync(kabiri.session(3, 'entree'), 'utf8')).toBe('/factory:ideate');
+  expect(lu('specs/produit.md')).toContain('Atelier: en cours · Phase: 7');
+  await expect(courante).toHaveText('7Validation');
+  // Kabiri arrêté : « Arrêter l'atelier » ne s'envoie plus.
+  await expect(arreter).toBeEnabled();
+  await kabiri.couper();
+  await expect(arreter).toBeDisabled();
+});
+
+test('REQ017_AC5 : ticket #7 en cours, l’atelier attend et l’idée reste modifiable', async ({
+  page,
+}) => {
+  kabiri = await lancerKabiri({ delai: 0 });
+  mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  kabiri.ecrire('factory/suivis/kanban.json', {
+    $schema:
+      'https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/kanban.schema.json',
+    format: 1,
+    suivant: 7,
+    questions: [],
+    tickets: [],
+  });
+  kabiri.kanban(['soumettre', 'prêt'], 'Importer une recette');
+  await kabiri.attendreSession(1);
+  await page.clock.install();
+  await page.goto(`${kabiri.adresse}/#/atelier`);
+
+  const commencer = bouton(page, "Commencer l'atelier");
+  const raison = "Le ticket #7 est en cours. L'atelier pourra commencer quand il sera fini.";
+  await expect(commencer).toBeDisabled();
+  await expect(commencer).toHaveAccessibleDescription(raison);
+  await expect(page.getByText(raison)).toBeVisible();
+  // Le produit existe : la question porte sur ce qui change.
+  await expect(page.getByRole('heading', { name: 'Que veux-tu changer ?' })).toBeVisible();
+  await expect(page.getByText('Tu as déjà des spécifications ?')).toBeHidden();
+  const idee = page.getByRole('textbox', { name: 'Ton idée' });
+  await idee.fill(IDEE);
+  await relue(page);
+  await expect(idee).toHaveValue(IDEE);
+  await expect(idee).toBeEditable();
+
+  // Le ticket fini, le bouton redevient actif et la saisie est restée.
+  kabiri.kanban(['fait', '7']);
+  kabiri.finir(1, REUSSIE);
+  await expect(commencer).toBeEnabled();
+  await expect(commencer).toHaveAccessibleDescription('');
+  await expect(idee).toHaveValue(IDEE);
+});

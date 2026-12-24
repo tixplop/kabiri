@@ -196,6 +196,11 @@ fn REQ016_AC3_la_page_lit_les_phases_celle_en_cours_et_le_cout() {
     fait(reprendre(&projet));
     session(&projet, 2);
     assert_eq!(atelier(&projet)["cout"], json!(cout));
+
+    // La spec validée, la session pas encore finie : la dernière phase.
+    spec(&projet, "terminé");
+    let lu = atelier(&projet);
+    assert_eq!((&lu["etat"], &lu["phase"]), (&json!("en-cours"), &json!(7)));
 }
 
 #[test]

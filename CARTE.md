@@ -41,7 +41,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer — vueKanban(), outilsKanban()
 - page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, modifier, déplacer, supprimer, en cours), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
 - page/vues/import.js — V-002 : import d'un projet simple-factory, ses chiffres, la copie, « Pas maintenant » — vueImport()
-- page/vues/question.js — V-005 : panneau d'une question (maquettes citées comprises) ou d'une autorisation, et sa réponse — ouvrirQuestion(), suivreQuestion()
+- page/vues/question.js — V-005 : panneau d'une question (maquettes citées comprises) ou d'une autorisation, et sa réponse ; celles de l'atelier vont dans son onglet — ouvrirQuestion(), contenuDe(), suivreQuestion()
+- page/vues/atelier.js — V-003 : idée, phases et coût, questions et écrans, atelier arrêté, spec validée et sa lecture — vueAtelier()
 - page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, durée des tests (cases à alléger), coûts — vueEnCours()
 - page/vues/revues.js — V-007 : liste et lecture des rapports, constats et leurs tickets — vueRevues(), compte()
 - page/vues/statistiques.js — V-008 : filtres, chiffres, graphiques, demandes, détail d'une demande ou d'une tâche (`#/d/…`) — vueStatistiques(), vueDetail()
@@ -75,7 +76,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-006 factory adaptée à `.kabiri/` → factory/plugin/scripts/, src/claude.rs, factory/tests/, tests/sessions.rs, tests/traitement.rs
 - REQ-013, REQ-014 traiter « Prêt », échec, pause et reprise → src/traitement.rs, src/tickets.rs, src/serveur/api.rs, tests/traitement.rs, page/avis.js, e2e/avis.spec.js
 - REQ-015 tickets en attente, raison affichée → src/traitement.rs, src/tickets.rs, src/serveur/api.rs, page/avis.js, tests/attente.rs, e2e/avis.spec.js
-- REQ-015, REQ-016, REQ-017 atelier : un seul à la fois, commencer, arrêter, reprendre → src/activites.rs, src/claude.rs, src/traitement.rs, src/serveur/api.rs, factory/plugin/skills/ideate/, tests/atelier.rs
+- REQ-015, REQ-016, REQ-017 atelier : un seul à la fois, commencer, arrêter, reprendre → src/activites.rs, src/claude.rs, src/traitement.rs, src/serveur/api.rs, factory/plugin/skills/ideate/, tests/atelier.rs, page/vues/atelier.js, e2e/atelier.spec.js
 - REQ-012 gérer les tickets → src/tickets.rs, src/commandes.rs, src/serveur/api.rs, src/rapports.rs, src/claude.rs, tests/tickets.rs, tests/rapports.rs, tests/sessions.rs, page/vues/kanban.js, page/vues/ticket.js
 - REQ-003 vérifier Claude Code au lancement → src/claude.rs, src/main.rs, tests/controles.rs
 - REQ-004 reconnaître le type de dossier → src/projet.rs, src/main.rs, tests/controles.rs
