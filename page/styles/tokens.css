@@ -1,0 +1,12 @@
+/* Tokens du design system. Thème sombre par défaut, thème clair avec data-theme="jour" sur la racine. */
+:root { --fond:#0a1020; --halo-g:#1c4a80; --halo-d:#17506a; --carte:#17203a; --texte:#eaf0ff; --doux:#a0add0; --trait:#28345a; --bord:#ffffff14; --reflet:#ffffff12; --ombre:0 8px 24px #00000040; --piste:#101830; --bande:#26325a; --col:#0d1529;
+  --accent:#5cc8ff; --sur-plein:#04182a; --ok:#4ade9f; --ok-texte:#4ade9f; --alerte:#ffc05c; --alerte-texte:#ffc05c; --erreur:#ff8593; --livre:#8ea2ff; --neutre:#7280ab; --survol:#1d2847;
+  --fond-attente:#12335a; --fond-alerte:#33290f; --fond-erreur:#3a1a2a; --fond-ok:#0f3330; color-scheme:dark; }
+:root[data-theme=jour] { --fond:#f1f6ff; --halo-g:#a9d2ff; --halo-d:#b5ecea; --carte:#fff; --texte:#12203f; --doux:#4f5d80; --trait:#d9e2f3; --bord:#1d3f8a1f; --reflet:#ffffff; --ombre:0 8px 24px #2a55a01c; --piste:#e3ebf9; --bande:#dbe5f7; --col:#f8fbff;
+  --accent:#0a66cc; --sur-plein:#fff; --ok:#0b7d57; --ok-texte:#0a6b4b; --alerte:#a85f00; --alerte-texte:#8a4e00; --erreur:#c22a45; --livre:#4d5fd6; --neutre:#64729a; --survol:#eef4ff;
+  --fond-attente:#dcedff; --fond-alerte:#fff0d3; --fond-erreur:#ffe6ea; --fond-ok:#d9f5e9; color-scheme:light; }
+:root { --texte-famille:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; --mono:ui-monospace,monospace;
+  --t-xs:12px; --t-s:13px; --t-m:14px; --t-base:15px; --t-l:17px; --t-xl:22px; --t-2xl:28px; --t-3xl:40px;
+  --e-2:2px; --e-4:4px; --e-8:8px; --e-12:12px; --e-16:16px; --e-20:20px; --e-24:24px; --e-32:32px; --e-48:48px;
+  --r-s:8px; --r-l:16px; --r-xl:20px; --r-plein:99px; --h-controle:44px; --voile:#00000066;
+  --duree-c:.15s; --duree-l:.4s; --z-colle:3; --z-bulle:5; }

@@ -9,6 +9,9 @@ Une ligne par fonctionnalité : REQ → fichiers.
 
 ## Page
 - page/ — page web (HTML, CSS, JS sans étape de construction) ; ses tests `*.test.mjs` sont à côté
+- page/styles/tokens.css — tokens du design system : thème sombre sur `:root`, clair sur `data-theme=jour` — tokens.test.mjs vérifie les contrastes
+- page/styles/composants.css — styles des composants C-001 à C-017 et des vues de simple-factory, repris des maquettes
+- page/composants.js — composants du design system, en nœuds DOM sans HTML interprété — h(), bouton(), champ()
 
 ## Factory jointe
 - factory/plugin/ — copie du plugin simple-factory 0.38.0 (agents, skills, scripts), hors du lint
@@ -18,6 +21,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 ## Tests et outils
 - tests/ — tests d'intégration Rust — version.rs
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
+- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017 ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps et rapport JUnit des tests Rust
 - outils/installer.sh — installe nextest, les paquets npm, Chromium et les crates

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Galerie des composants</title>
+<link rel="stylesheet" href="../page/styles/tokens.css">
+<link rel="stylesheet" href="../page/styles/composants.css">
+</head>
+<body>
+<main></main>
+<script type="module">
+// Page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017, et le journal
+// de leurs actions.
+import * as C from '../page/composants.js';
+
+const journal = [];
+const noter = (quoi) => () => journal.push(quoi);
+const HTML = '<img src=x onerror="window.injecte=1">';
+const section = (nom, ...contenu) => C.h('section', { 'aria-label': nom }, ...contenu);
+
+const continuer = C.bouton('Continuer', { principal: true, action: noter('continuer') });
+const envoyer = C.bouton('Envoyer', { principal: true });
+const titre = C.champ({ libelle: 'Titre', valeur: 'Exporter en PDF', aide: 'Quelques mots.' });
+const champs = [
+  titre,
+  C.champ({ libelle: 'Mot de passe', variante: 'motdepasse' }),
+  C.champ({ libelle: 'Ton idée', variante: 'courte', exemple: 'Une phrase suffit.' }),
+  C.champ({ libelle: 'Demande', variante: 'zone' }),
+  C.champ({ libelle: 'Période', variante: 'liste', options: ['Depuis le début', 'Ce mois'], valeur: 'Ce mois' }),
+  C.champ({ libelle: 'Chercher', variante: 'recherche', libelleCache: true, exemple: 'Mot, T-nnn, version…' }),
+  C.champ({ libelle: 'Numéro', desactive: true }),
+];
+const partage = C.question({
+  sujet: 'Partage',
+  question: 'Qui peut voir tes recettes ?',
+  options: [
+    { libelle: 'Moi seulement', description: 'Le plus simple.', apercu: 'recettes/\n  soupe.md' },
+    { libelle: 'Ma famille' },
+  ],
+});
+const usages = C.question({
+  sujet: 'Usages',
+  question: 'Où ?',
+  multiple: true,
+  libre: false,
+  images: [{ nom: 'cuisine', url: 'maquette.svg' }],
+  options: [{ libelle: 'Cuisine', coche: true }, { libelle: 'Courses' }],
+});
+const panneau = C.panneau({
+  titre: 'Ticket',
+  sousTitre: 'Ticket #7',
+  contenu: [C.champ({ libelle: 'Raison' }).element],
+  actions: [C.bouton('Autoriser', { principal: true })],
+});
+const ample = C.panneau({ titre: 'Spec', ample: true });
+
+document.querySelector('main').append(...[
+  C.entete('recettes', 'kanban', { surTheme: (t) => journal.push(t) }),
+  section('boutons',
+    continuer,
+    C.indisponible(C.bouton('Construire', { action: noter('construire') }), 'Un atelier est en cours.'),
+    envoyer),
+  section('champs', champs.map((c) => c.element)),
+  section('questions', partage.element, usages.element),
+  section('avis',
+    C.avis({ debut: '#7 te pose une question.', texte: HTML, action: C.bouton('Répondre', { principal: true, action: noter('repondre') }) }),
+    C.avis({ debut: 'Fichiers non commités.', texte: 'Commite-les.', fichiers: ['src/main.rs', HTML] }),
+    C.avis({ debut: 'Échec.', texte: 'Le ticket reste.', echec: true })),
+  section('cartes',
+    ['', 'dense', 'etroit', 'connexion'].map((v) =>
+      C.h('div', { class: `carte ${v}`.trim() }, `Carte ${v || 'normale'}`))),
+  section('pastilles', C.h('div', { class: 'rang' },
+    ['neutre', 'information', 'fait', 'alerte', 'erreur'].map((v) => C.pastille(`claire ${v}`, { variante: v })),
+    ['information', 'fait', 'alerte', 'erreur'].map((v) => C.pastille(`pleine ${v}`, { variante: v, pleine: true })),
+    C.jeton('Attend ta réponse'))),
+  section('étapes',
+    C.etapes([
+      { titre: 'Problème', etat: 'fait' },
+      { titre: 'Périmètre', etat: 'en-cours' },
+      { titre: 'Comportements', etat: 'à-faire' },
+    ], { courte: true }),
+    C.etapes([
+      { titre: 'Spécifier', etat: 'fait', detail: '11 exigences', droite: '9 min' },
+      { titre: 'Stack', etat: 'en-cours' },
+      { titre: 'Design', etat: 'bloquée' },
+      { titre: 'Plan', etat: 'échec' },
+      { titre: 'Tâches', etat: 'ignorée' },
+      { titre: 'Suite', etat: 'à-faire' },
+    ]),
+    C.attente('Kabiri prépare la suite…')),
+  section('barres',
+    C.barre(45, { libelle: 'Commande', grande: true }),
+    C.barre(100 / 3, { libelle: 'Tiers' }),
+    C.barre(100, { libelle: 'Fini', variante: 'fait' }),
+    C.barre(60, { libelle: 'Bloqué', variante: 'bloqué' }),
+    C.barre(130, { libelle: 'Échec', variante: 'échec' }),
+    C.barre(Number.NaN, { libelle: 'Inconnu', texte: 'à venir' }),
+    C.barre(20, { libelle: 'Ticket', jauge: true, texte: '' })),
+  section('panneaux',
+    C.bouton('Ouvrir le ticket', { action: () => panneau.ouvrir() }),
+    C.bouton('Lire la spec', { action: () => ample.ouvrir() })),
+  section('maquettes',
+    C.maquettes([
+      { nom: 'recherche', url: 'maquette.svg' },
+      { nom: 'absente', url: 'absente.png' },
+    ])),
+].flat());
+
+window.galerie = { journal, titre, partage, usages, panneau, envoyer, chargement: C.chargement };
+</script>
+</body>
+</html>
