@@ -32,12 +32,14 @@ pub struct Memoire {
 }
 
 impl Memoire {
-    /// Ouvre la mémoire du projet, en la créant au besoin ; elle s'ignore elle-même dans git.
+    /// Ouvre la mémoire du projet, en la créant au besoin ; elle est réservée à l'utilisateur
+    /// et s'ignore elle-même dans git.
     pub fn ouvrir(projet: &Path) -> io::Result<Self> {
         let memoire = Self {
             dossier: projet.join(DOSSIER),
         };
         fs::create_dir_all(&memoire.dossier)?;
+        fs::set_permissions(&memoire.dossier, Permissions::from_mode(0o700))?;
         if !memoire.chemin(".gitignore").try_exists()? {
             memoire.ecrire(".gitignore", "*\n", 0o644)?;
         }

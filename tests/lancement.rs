@@ -26,6 +26,16 @@ fn assert_deja_lance(sortie: &Output, attendu: &str) {
     assert_eq!(texte(&sortie.stdout), attendu);
 }
 
+fn droits(projet: &Projet, nom: &str) -> u32 {
+    let infos = std::fs::metadata(projet.memoire(nom)).expect("fichier de la mémoire");
+    infos.permissions().mode() & 0o777
+}
+
+fn elargir(projet: &Projet, nom: &str, mode: u32) {
+    std::fs::set_permissions(projet.memoire(nom), std::fs::Permissions::from_mode(mode))
+        .expect("droits");
+}
+
 fn pris(pris: u16, servi: u16) -> String {
     format!("Le port {pris} est pris : page sur {servi} pour cette fois.")
 }
@@ -55,29 +65,36 @@ fn REQ001_AC1_dossier_vide_cree_la_memoire_et_sert_la_page_en_https() {
 fn REQ001_AC2_certificat_cree_une_fois_et_cle_reservee_a_l_utilisateur() {
     let projet = Projet::nouveau();
     let lire = |nom: &str| std::fs::read(projet.memoire(nom)).expect("fichier de la mémoire");
-    let droits = || {
-        let cle = std::fs::metadata(projet.memoire("cle.pem")).expect("clé");
-        cle.permissions().mode() & 0o777
-    };
     assert!(!projet.memoire("certificat.pem").exists());
 
     let premier = projet.lancer(&[]);
     let (certificat, cle) = (lire("certificat.pem"), lire("cle.pem"));
-    assert_eq!(droits(), 0o600);
+    assert_eq!(droits(&projet, "cle.pem"), 0o600);
     drop(premier);
 
     // Des droits élargis entre deux lancements sont resserrés.
-    std::fs::set_permissions(
-        projet.memoire("cle.pem"),
-        std::fs::Permissions::from_mode(0o644),
-    )
-    .expect("droits");
+    elargir(&projet, "cle.pem", 0o644);
     let _second = projet.lancer(&[]);
 
     assert_eq!(lire("certificat.pem"), certificat);
     assert_eq!(lire("cle.pem"), cle);
-    assert_eq!(droits(), 0o600);
+    assert_eq!(droits(&projet, "cle.pem"), 0o600);
     projet.page(projet.base);
+}
+
+#[test]
+fn REQ001_AC7_dossier_de_la_memoire_reserve_a_l_utilisateur() {
+    let projet = Projet::nouveau();
+    assert!(!projet.memoire("").exists());
+
+    let premier = projet.lancer(&[]);
+    assert_eq!(droits(&projet, ""), 0o700);
+    drop(premier);
+
+    // Un dossier ouvert aux autres est refermé au lancement suivant.
+    elargir(&projet, "", 0o755);
+    let _second = projet.lancer(&[]);
+    assert_eq!(droits(&projet, ""), 0o700);
 }
 
 #[test]

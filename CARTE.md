@@ -19,7 +19,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - installer-kabiri.sh — installe la dernière version publiée sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
 - .github/workflows/livraison.yml — à chaque envoi, tests (Rust minimal de `Cargo.toml`) et programme (musl, sans dépendance, Rust fixé dans le fichier) ; seul un tag `v…` publie une release, marquée « Latest » (REQ-027) — tester, construire, publier
 - src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits — proposition(), possible(), importer()
-- src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, verrou — Memoire
+- src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, dossier en droits 700, verrou — Memoire
 - src/connus.rs — REQ-028 : projets connus (`kabiri/projets` dans le dossier d'état), accord demandé dans `/dev/tty` avant d'ouvrir un `.kabiri/` inconnu, nettoyage à l'accord — Inscription::accueil(), preparer(), demander_accord()
 - src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, retrait, vérification ; essais comptés par adresse (256 retenues) et plafond commun (REQ-021) ; jeton de l'adresse sans mot de passe (`.kabiri/jeton`, REQ-020) et adresse du terminal — appliquer(), tirer_jeton(), adresse(), Acces, EssaisParAdresse
 - src/projet.rs — type de dossier, emplacement de la mémoire simple-factory, port retenu (`.kabiri/port`) et instance unique (`.kabiri/instance`) — verifier_dossier(), prendre_instance(), port_retenu()
