@@ -1,7 +1,9 @@
 //! L'accès à la page : le mot de passe du projet (`.kabiri/acces`), qui ouvre l'accès au réseau,
 //! et le jeton (`.kabiri/jeton`) de l'adresse sans mot de passe.
 
+use std::collections::HashMap;
 use std::io;
+use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
@@ -16,6 +18,11 @@ const LONGUEUR_MIN: usize = 8;
 /// Saisies fausses avant l'attente.
 const ESSAIS: u32 = 5;
 const ATTENTE: Duration = Duration::from_secs(60);
+/// Saisies fausses, toutes adresses ensemble, avant l'attente commune ; elles sont comptées sur
+/// une fenêtre de la durée de l'attente.
+const PLAFOND: u32 = 50;
+/// Adresses retenues au plus, pour que la mémoire reste bornée.
+const ADRESSES: usize = 256;
 
 /// Vrai si un mot de passe est fixé : Kabiri écoute alors le réseau.
 pub fn ouvert(memoire: &Memoire) -> bool {
@@ -147,26 +154,31 @@ impl Acces {
     }
 }
 
-/// Les saisies fausses, comptées pour tous les appareils ensemble.
+/// Les secondes, arrondies au-dessus, jusqu'à la fin d'une attente ; `None` si elle est finie.
+fn secondes_restantes(fin: Instant, maintenant: Instant) -> Option<u64> {
+    let reste = fin.saturating_duration_since(maintenant);
+    (!reste.is_zero()).then(|| reste.as_secs() + u64::from(reste.subsec_nanos() > 0))
+}
+
+/// Les saisies fausses d'une adresse.
 #[derive(Default)]
-pub struct Essais {
+struct Essais {
     faux: u32,
     bloque: Option<Instant>,
 }
 
 impl Essais {
     /// Les secondes à attendre avant une nouvelle saisie, s'il le faut.
-    pub fn attente(&mut self, maintenant: Instant) -> Option<u64> {
-        let reste = self.bloque?.saturating_duration_since(maintenant);
-        if reste.is_zero() {
+    fn attente(&mut self, maintenant: Instant) -> Option<u64> {
+        let reste = secondes_restantes(self.bloque?, maintenant);
+        if reste.is_none() {
             *self = Self::default();
-            return None;
         }
-        Some(reste.as_secs() + u64::from(reste.subsec_nanos() > 0))
+        reste
     }
 
     /// Compte une saisie fausse : les essais qui restent, ou les secondes à attendre.
-    pub fn echec(&mut self, maintenant: Instant) -> Result<u32, u64> {
+    fn echec(&mut self, maintenant: Instant) -> Result<u32, u64> {
         self.faux += 1;
         if self.faux < ESSAIS {
             return Ok(ESSAIS - self.faux);
@@ -174,9 +186,68 @@ impl Essais {
         self.bloque = Some(maintenant + ATTENTE);
         Err(ATTENTE.as_secs())
     }
+}
 
-    pub fn reussite(&mut self) {
-        *self = Self::default();
+/// Les saisies fausses : comptées par adresse, et toutes ensemble sous un plafond commun.
+#[derive(Default)]
+pub struct EssaisParAdresse {
+    /// Le compte de chaque adresse et l'instant de sa dernière saisie fausse.
+    adresses: HashMap<IpAddr, (Essais, Instant)>,
+    /// Début de la fenêtre du compte commun.
+    debut: Option<Instant>,
+    communs: u32,
+    bloque: Option<Instant>,
+}
+
+impl EssaisParAdresse {
+    /// Les secondes avant une nouvelle saisie depuis cette adresse, s'il faut attendre.
+    pub fn attente(&mut self, adresse: IpAddr, maintenant: Instant) -> Option<u64> {
+        let commune = self
+            .bloque
+            .and_then(|fin| secondes_restantes(fin, maintenant));
+        let propre = self
+            .adresses
+            .get_mut(&adresse)
+            .and_then(|(essais, _)| essais.attente(maintenant));
+        propre.max(commune)
+    }
+
+    /// Compte une saisie fausse : les essais qui restent à cette adresse, ou les secondes à
+    /// attendre.
+    pub fn echec(&mut self, adresse: IpAddr, maintenant: Instant) -> Result<u32, u64> {
+        if self
+            .debut
+            .is_none_or(|debut| maintenant.saturating_duration_since(debut) >= ATTENTE)
+        {
+            self.debut = Some(maintenant);
+            self.communs = 0;
+        }
+        self.communs += 1;
+        if self.adresses.len() >= ADRESSES && !self.adresses.contains_key(&adresse) {
+            let ancienne = self
+                .adresses
+                .iter()
+                .min_by_key(|(_, (_, derniere))| derniere);
+            if let Some(ancienne) = ancienne.map(|(adresse, _)| *adresse) {
+                self.adresses.remove(&ancienne);
+            }
+        }
+        let (essais, derniere) = self
+            .adresses
+            .entry(adresse)
+            .or_insert_with(|| (Essais::default(), maintenant));
+        *derniere = maintenant;
+        let propre = essais.echec(maintenant);
+        if self.communs < PLAFOND {
+            return propre;
+        }
+        self.bloque = Some(maintenant + ATTENTE);
+        Err(ATTENTE.as_secs())
+    }
+
+    /// Efface le compte de cette adresse ; le compte commun reste.
+    pub fn reussite(&mut self, adresse: IpAddr) {
+        self.adresses.remove(&adresse);
     }
 }
 
@@ -200,5 +271,91 @@ mod tests {
         let apres = debut + Duration::from_secs(60);
         assert_eq!(essais.attente(apres), None);
         assert_eq!(essais.echec(apres), Ok(4));
+    }
+
+    fn adresse(n: u32) -> IpAddr {
+        IpAddr::from(n.to_be_bytes())
+    }
+
+    #[test]
+    fn REQ021_AC3_chaque_adresse_a_ses_essais_et_son_attente() {
+        let debut = Instant::now();
+        let mut essais = EssaisParAdresse::default();
+        for restants in [4, 3, 2, 1] {
+            assert_eq!(essais.echec(adresse(1), debut), Ok(restants));
+        }
+        assert_eq!(essais.echec(adresse(1), debut), Err(60));
+        assert_eq!(essais.attente(adresse(1), debut), Some(60));
+
+        assert_eq!(essais.attente(adresse(2), debut), None);
+        assert_eq!(essais.echec(adresse(2), debut), Ok(4));
+        essais.reussite(adresse(2));
+        assert_eq!(essais.echec(adresse(2), debut), Ok(4));
+        assert_eq!(essais.attente(adresse(1), debut), Some(60));
+
+        let apres = debut + ATTENTE;
+        assert_eq!(essais.attente(adresse(1), apres), None);
+        assert_eq!(essais.echec(adresse(1), apres), Ok(4));
+    }
+
+    #[test]
+    fn REQ021_AC3_la_table_garde_les_256_dernieres_adresses_trompees() {
+        let debut = Instant::now();
+        let mut essais = EssaisParAdresse::default();
+        // Une lecture de la page ne crée rien.
+        assert_eq!(essais.attente(adresse(0), debut), None);
+        assert!(essais.adresses.is_empty());
+
+        // Une saisie fausse toutes les 2 s : le plafond commun n'est jamais atteint.
+        let instant = |n: u32| debut + Duration::from_secs(2 * u64::from(n));
+        for n in 0..256 {
+            assert_eq!(essais.echec(adresse(n), instant(n)), Ok(4));
+        }
+        // La première redevient la plus récente : la deuxième est la plus ancienne.
+        assert_eq!(essais.echec(adresse(0), instant(256)), Ok(3));
+        assert_eq!(essais.echec(adresse(256), instant(257)), Ok(4));
+        assert_eq!(essais.adresses.len(), 256);
+        assert!(!essais.adresses.contains_key(&adresse(1)));
+        assert_eq!(essais.echec(adresse(0), instant(258)), Ok(2));
+        // L'adresse oubliée retrouve ses 5 essais.
+        assert_eq!(essais.echec(adresse(1), instant(259)), Ok(4));
+        assert_eq!(essais.adresses.len(), 256);
+    }
+
+    #[test]
+    fn REQ021_AC9_cinquante_saisies_fausses_en_une_minute_bloquent_toutes_les_adresses() {
+        let debut = Instant::now();
+        let mut essais = EssaisParAdresse::default();
+        for n in 0..49 {
+            assert_eq!(essais.echec(adresse(n % 13), debut), Ok(4));
+            // Une réussite n'efface pas le compte commun.
+            essais.reussite(adresse(n % 13));
+        }
+        let cinquantieme = debut + Duration::from_millis(59_999);
+        assert_eq!(essais.attente(adresse(99), cinquantieme), None);
+        assert_eq!(essais.echec(adresse(20), cinquantieme), Err(60));
+        for n in [0, 20, 99] {
+            assert_eq!(essais.attente(adresse(n), cinquantieme), Some(60), "{n}");
+        }
+        let presque = cinquantieme + Duration::from_millis(59_001);
+        assert_eq!(essais.attente(adresse(99), presque), Some(1));
+
+        let apres = cinquantieme + ATTENTE;
+        assert_eq!(essais.attente(adresse(99), apres), None);
+        assert_eq!(essais.echec(adresse(99), apres), Ok(4));
+        assert_eq!(essais.attente(adresse(98), apres), None);
+    }
+
+    #[test]
+    fn REQ021_AC9_des_erreurs_etalees_sur_plus_d_une_minute_ne_bloquent_personne() {
+        let debut = Instant::now();
+        let mut essais = EssaisParAdresse::default();
+        for n in 0..49 {
+            assert_eq!(essais.echec(adresse(n), debut), Ok(4));
+        }
+        // Une minute après la première, la fenêtre est finie : le compte repart de zéro.
+        let apres = debut + ATTENTE;
+        assert_eq!(essais.echec(adresse(49), apres), Ok(4));
+        assert_eq!(essais.attente(adresse(99), apres), None);
     }
 }

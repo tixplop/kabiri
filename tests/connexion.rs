@@ -42,12 +42,15 @@ fn origine(projet: &Projet) -> String {
 }
 
 fn envoyer(projet: &Projet, mot_de_passe: &str) -> Reponse {
+    envoyer_avec(projet, mot_de_passe, &[])
+}
+
+/// `envoyer`, avec ces options de curl en plus.
+fn envoyer_avec(projet: &Projet, mot_de_passe: &str, args: &[&str]) -> Reponse {
     let origine = origine(projet);
-    projet.requete(
-        "localhost",
-        "/connexion",
-        &["-H", &origine, "--data-binary", mot_de_passe],
-    )
+    let mut tous = vec!["-H", origine.as_str(), "--data-binary", mot_de_passe];
+    tous.extend(args);
+    projet.requete("localhost", "/connexion", &tous)
 }
 
 /// `nom=valeur` du cookie posé par une connexion réussie.
@@ -387,6 +390,19 @@ fn REQ021_AC3_essais_restants_puis_attente_d_une_minute() {
     let page = projet.requete("localhost", "/", &[]);
     let dit = |s| page.corps.contains(&format!("data-attente=\"{s}\""));
     assert!((55..=60).any(dit), "{}", page.corps);
+
+    // Une autre adresse garde ses 5 essais, n'attend pas et peut se connecter.
+    let autre = AUTRE.to_string();
+    let depuis = ["--interface", autre.as_str()];
+    let faux = envoyer_avec(&projet, "mauvais mot", &depuis);
+    assert_eq!((faux.statut, faux.corps.as_str()), (401, "4"));
+    let page = projet.requete("localhost", "/", &depuis);
+    assert!(page.corps.contains("data-attente=\"0\""), "{}", page.corps);
+    let juste = envoyer_avec(&projet, MOT_DE_PASSE, &depuis);
+    assert_eq!(juste.statut, 204, "{}", juste.corps);
+    assert!(juste.entete("set-cookie").is_some());
+    // La première adresse attend toujours.
+    assert_eq!(envoyer(&projet, MOT_DE_PASSE).statut, 429);
     // Les appareils déjà connectés ne sont pas gênés.
     assert!(est_le_projet(&accueil(&projet, &connu)));
 }

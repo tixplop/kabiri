@@ -21,7 +21,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits — proposition(), possible(), importer()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, verrou — Memoire
 - src/connus.rs — REQ-028 : projets connus (`kabiri/projets` dans le dossier d'état), accord demandé dans `/dev/tty` avant d'ouvrir un `.kabiri/` inconnu, nettoyage à l'accord — Inscription::accueil(), preparer(), demander_accord()
-- src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, retrait, vérification, essais ; jeton de l'adresse sans mot de passe (`.kabiri/jeton`, REQ-020) et adresse du terminal — appliquer(), tirer_jeton(), adresse(), Acces, Essais
+- src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, retrait, vérification ; essais comptés par adresse (256 retenues) et plafond commun (REQ-021) ; jeton de l'adresse sans mot de passe (`.kabiri/jeton`, REQ-020) et adresse du terminal — appliquer(), tirer_jeton(), adresse(), Acces, EssaisParAdresse
 - src/projet.rs — type de dossier, emplacement de la mémoire simple-factory, port retenu (`.kabiri/port`) et instance unique (`.kabiri/instance`) — verifier_dossier(), prendre_instance(), port_retenu()
 - src/tickets.rs — tickets (`kanban.json` et `kanban.js`) : contrôles, colonnes, verrou, prise, fait, bloqué, demande d'une évolution validée — modifier(), Kanban, prendre()
 - src/rapports.rs — rapports de `.kabiri/reviews/` : lecture, constats bloquants, demande d'un constat, `revues.json` et `revues.js` — rapport(), publier()

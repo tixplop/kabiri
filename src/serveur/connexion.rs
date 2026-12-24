@@ -1,13 +1,13 @@
 //! La connexion des appareils : page de connexion, envoi du mot de passe, échange du jeton de
 //! l'adresse contre le cookie et contrôle des requêtes.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use axum::Router;
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE,
     X_CONTENT_TYPE_OPTIONS,
@@ -19,7 +19,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::post;
 
 use super::page::{CSS, Fichier, JS, statiques};
-use crate::acces::{self, Acces, Essais};
+use crate::acces::{self, Acces, EssaisParAdresse};
 use crate::memoire::Memoire;
 
 const PAGE: &str = include_str!("../../page/connexion.html");
@@ -69,7 +69,7 @@ struct Connexion {
     cookie: String,
     /// Nom du poste, admis comme hôte.
     poste: Option<String>,
-    essais: Mutex<Essais>,
+    essais: Mutex<EssaisParAdresse>,
 }
 
 /// Ajoute la connexion à ces routes : toutes l'exigent, sauf la page de connexion, ses fichiers
@@ -182,12 +182,12 @@ impl Connexion {
     }
 
     /// 204 et le cookie si le mot de passe est juste ; 401 et les essais restants s'il est faux ;
-    /// 429 et les secondes à attendre après trop d'essais.
-    fn essayer(&self, mot_de_passe: &str) -> Response {
+    /// 429 et les secondes à attendre après trop d'essais, de cette adresse ou de toutes ensemble.
+    fn essayer(&self, adresse: IpAddr, mot_de_passe: &str) -> Response {
         // Tenu pendant la vérification : des envois simultanés ne dépassent pas le compte.
         let mut essais = self.essais.lock().unwrap_or_else(PoisonError::into_inner);
         let attendre = |s: u64| (StatusCode::TOO_MANY_REQUESTS, s.to_string()).into_response();
-        if let Some(secondes) = essais.attente(Instant::now()) {
+        if let Some(secondes) = essais.attente(adresse, Instant::now()) {
             return attendre(secondes);
         }
         let acces = match Acces::lire(&self.memoire) {
@@ -201,22 +201,22 @@ impl Connexion {
         };
         match acces.verifier(mot_de_passe) {
             Some(jeton) => {
-                essais.reussite();
+                essais.reussite(adresse);
                 (StatusCode::NO_CONTENT, [(SET_COOKIE, self.retenir(jeton))]).into_response()
             }
-            None => match essais.echec(Instant::now()) {
+            None => match essais.echec(adresse, Instant::now()) {
                 Ok(restants) => (StatusCode::UNAUTHORIZED, restants.to_string()).into_response(),
                 Err(secondes) => attendre(secondes),
             },
         }
     }
 
-    fn page_de_connexion(&self) -> Response {
+    fn page_de_connexion(&self, adresse: IpAddr) -> Response {
         let attente = acces::ouvert(&self.memoire).then(|| {
             self.essais
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .attente(Instant::now())
+                .attente(adresse, Instant::now())
                 .unwrap_or(0)
         });
         let nom = self.memoire.projet().file_name().unwrap_or_default();
@@ -243,15 +243,22 @@ fn remplir(projet: &str, attente: Option<u64>) -> String {
         .replace("{{projet}}", &projet)
 }
 
-async fn envoyer(State(connexion): State<Arc<Connexion>>, mot_de_passe: String) -> Response {
+async fn envoyer(
+    State(connexion): State<Arc<Connexion>>,
+    ConnectInfo(appareil): ConnectInfo<SocketAddr>,
+    mot_de_passe: String,
+) -> Response {
+    // Une adresse IPv4 reçue par l'écoute IPv6 est la même.
+    let adresse = appareil.ip().to_canonical();
     // La vérification prend du temps : hors des fils qui servent les requêtes.
-    tokio::task::spawn_blocking(move || connexion.essayer(&mot_de_passe))
+    tokio::task::spawn_blocking(move || connexion.essayer(adresse, &mot_de_passe))
         .await
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 async fn controler(
     State(connexion): State<Arc<Connexion>>,
+    ConnectInfo(appareil): ConnectInfo<SocketAddr>,
     requete: Request,
     suite: Next,
 ) -> Response {
@@ -272,7 +279,7 @@ async fn controler(
     } else if libre || connexion.connecte(requete.headers()) {
         suite.run(requete).await
     } else if lecture && chemin == "/" {
-        connexion.page_de_connexion()
+        connexion.page_de_connexion(appareil.ip().to_canonical())
     } else {
         (StatusCode::UNAUTHORIZED, "Connexion requise.").into_response()
     };
