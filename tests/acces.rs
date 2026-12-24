@@ -95,8 +95,11 @@ fn REQ020_AC1_sans_mot_de_passe_le_poste_seul_et_sans_rien_demander() {
 
     assert_eq!(ecoutes(projet.base), poste_seul());
     assert!(TcpStream::connect((AUTRE, projet.base)).is_err());
-    assert!(projet.page(projet.base).contains("<title>Kabiri</title>"));
     assert_eq!(kabiri.lignes.len(), 2, "{:?}", kabiri.lignes);
+    // L'adresse affichée suffit : aucune saisie, et ce navigateur est retenu.
+    let adresse = projet.adresse_a_jeton(projet.base);
+    assert_eq!(kabiri.lignes[0], format!("Kabiri tourne : {adresse}"));
+    assert!(projet.page(projet.base).contains("<title>Kabiri</title>"));
 }
 
 #[test]

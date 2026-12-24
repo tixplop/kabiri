@@ -249,7 +249,13 @@ fn REQ022_AC2_le_readme_explique_de_l_installation_au_telephone() {
         ("Prérequis", &["Claude Code", "connecté", "git"]),
         (
             "Premier lancement",
-            &["\nkabiri\n", "Kabiri tourne : https://localhost:8443"],
+            &[
+                "\nkabiri\n",
+                "Kabiri tourne : https://localhost:8443/?jeton=<jeton>",
+                "Ouvre cette adresse complète une fois",
+                "ce navigateur est ensuite retenu",
+                "Ne la partage pas",
+            ],
         ),
         (
             "Importer un projet simple-factory",
@@ -260,6 +266,7 @@ fn REQ022_AC2_le_readme_explique_de_l_installation_au_telephone() {
             &[
                 "kabiri --mot-de-passe",
                 "Depuis un autre appareil : https://",
+                "l'adresse à jeton",
                 "### Avec WSL 2",
                 "networkingMode=mirrored",
                 "netsh interface portproxy add v4tov4",
@@ -272,7 +279,12 @@ fn REQ022_AC2_le_readme_explique_de_l_installation_au_telephone() {
         ),
         (
             "Limites connues",
-            &["notifications sur Chrome Android", "ramené à 0.1.0"],
+            &[
+                "notifications sur Chrome Android",
+                "ramené à 0.1.0",
+                "aux autres comptes du poste",
+                "supprime `.kabiri/jeton`",
+            ],
         ),
     ];
     for (titre, textes) in attendus {

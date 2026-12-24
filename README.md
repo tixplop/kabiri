@@ -59,9 +59,14 @@ mkdir mon-projet && cd mon-projet
 kabiri
 ```
 
-Le terminal affiche `Kabiri tourne : https://localhost:8443`. Ouvre cette adresse, et accepte
-l'[avertissement du navigateur](#avertissement-du-navigateur). Sur un nouveau projet, la page
-s'ouvre sur l'atelier : écris ton idée, réponds aux questions, puis « Construire ».
+Le terminal affiche `Kabiri tourne : https://localhost:8443/?jeton=<jeton>`.
+Ouvre cette adresse complète une fois, et accepte
+l'[avertissement du navigateur](#avertissement-du-navigateur) :
+ce navigateur est ensuite retenu, et `https://localhost:8443` lui suffit. Sur un nouveau projet, la
+page s'ouvre sur l'atelier : écris ton idée, réponds aux questions, puis « Construire ».
+
+L'adresse à jeton ouvre le projet à qui l'a. Ne la partage pas. Pour la revoir, relance `kabiri`
+dans le dossier du projet.
 
 - Un nouveau projet est un dossier vide, ou qui ne contient qu'un README, une licence, un
   `.gitignore` et `.git/`. Kabiri ne reprend pas un code existant, sauf un projet simple-factory
@@ -79,9 +84,9 @@ accord dans le terminal avant de l'ouvrir : ce `.kabiri/`, venu d'un tiers, pour
 Claude Code à ta place. Ne réponds « oui » que si tu fais confiance à tout le projet. Toute autre
 réponse arrête Kabiri sans rien changer.
 
-Un « oui » retire le mot de passe et le certificat du projet (sans nouveau mot de passe, la page ne
-s'ouvre que sur ce poste) et ramène les tickets « Prêt » et « En cours » dans « À trier ». La
-question n'est ensuite plus posée. Un dossier déplacé ou renommé la repose.
+Un « oui » retire le mot de passe, le jeton de l'adresse et le certificat du projet (sans nouveau
+mot de passe, la page ne s'ouvre que sur ce poste) et ramène les tickets « Prêt » et « En cours »
+dans « À trier ». La question n'est ensuite plus posée. Un dossier déplacé ou renommé la repose.
 
 Les projets utilisés avec une version précédente la posent aussi une fois. Arrête d'abord l'ancien
 Kabiri (Ctrl+C) avant de lancer le nouveau : tant qu'il tourne, rien n'est retiré.
@@ -98,7 +103,8 @@ de tickets et de rapports.
 
 ## Accès depuis un téléphone
 
-Sans mot de passe, la page ne s'ouvre que sur le poste. Pour l'ouvrir au réseau local :
+Sans mot de passe, la page ne s'ouvre que sur le poste, avec l'adresse à jeton. Pour l'ouvrir au
+réseau local :
 
 ```sh
 kabiri --mot-de-passe
@@ -161,5 +167,8 @@ outre : en général « Paramètres avancés » (ou « Avancé », « Afficher l
 ## Limites connues
 
 - Pas de notifications sur Chrome Android ; tout reste affiché sur la page.
+- Un clic sur l'adresse à jeton dans le terminal peut la montrer un court instant
+  aux autres comptes du poste, parmi les commandes en cours. En cas de doute,
+  supprime `.kabiri/jeton` puis relance Kabiri : il en tire un nouveau.
 - À la construction, un projet sans tag git dont les manifestes portent une version plus haute
   (par exemple 2.3.0) est ramené à 0.1.0.

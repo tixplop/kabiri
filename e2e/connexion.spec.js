@@ -1,4 +1,4 @@
-// V-001 — connexion d'un appareil (parcours P-003, étape 1).
+// V-001 — connexion d'un appareil (parcours P-003, étape 1, et P-005).
 import { expect, test } from '@playwright/test';
 import { lancerKabiri, textePied, verifierLogo } from './aides.js';
 
@@ -100,4 +100,57 @@ test('REQ021_AC6_AC7 REQ023_AC1_AC4_AC5_AC7 REQ024_AC7 REQ026_AC6 : mot de passe
   await expect(alerte).toHaveText(/^Trop d'essais\. Réessaie dans \d+ s\.$/);
   await expect(champ).toBeDisabled();
   await expect(bouton).toBeDisabled();
+});
+
+test('REQ020_AC1_AC9_AC10_AC12 : sans mot de passe, l\'adresse du terminal ouvre le projet et le navigateur est retenu', async ({
+  page,
+}) => {
+  const libre = await lancerKabiri();
+  try {
+    libre.ecrire('factory/plan.md', 'Produit: recettes\n');
+    await page.setViewportSize({ width: 390, height: 844 });
+    const demandes = [];
+    page.on('request', (demande) => demandes.push(new URL(demande.url()).pathname));
+    const kanban = page.getByRole('button', { name: 'Nouveau ticket' });
+    const pageDAide = async () => {
+      await verifierLogo(page, 'recettes');
+      await expect(page).toHaveTitle('Connexion · recettes');
+      await expect(
+        page.getByText(
+          "Pour ouvrir ce projet, utilise l'adresse affichée dans le terminal. Copie-la jusqu'au bout. Ce navigateur sera ensuite retenu.",
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByText(
+          "Adresse introuvable ? Lance kabiri dans le dossier du projet : elle s'affichera de nouveau.",
+        ),
+      ).toBeVisible();
+      await expect(page.locator('input, button, a')).toHaveCount(0);
+      await expect(page.locator('.connexion .doux')).toHaveCSS('margin-bottom', '0px');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    };
+
+    await page.goto(libre.adresse);
+    await pageDAide();
+    await page.waitForLoadState('networkidle');
+    // Le logo posé, la page ne demande rien du projet.
+    expect(demandes.filter((chemin) => chemin === '/connexion' || chemin.startsWith('/donnees/'))).toEqual(
+      [],
+    );
+    await page.goto(`${libre.adresse}/?jeton=faux`);
+    await pageDAide();
+
+    await page.goto(libre.adresseComplete);
+    await expect(kanban).toBeVisible();
+    expect(new URL(page.url()).search).toBe('');
+    expect(page.url()).not.toContain('jeton');
+    await page.goto(libre.adresse);
+    await expect(kanban).toBeVisible();
+
+    // L'onglet reste ouvert : sa lecture suivante est refusée.
+    await page.context().clearCookies();
+    await pageDAide();
+  } finally {
+    libre.arreter();
+  }
 });

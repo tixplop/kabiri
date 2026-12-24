@@ -1,4 +1,4 @@
-//! La connexion des appareils : page de saisie, envoi du mot de passe, échange du jeton de
+//! La connexion des appareils : page de connexion, envoi du mot de passe, échange du jeton de
 //! l'adresse contre le cookie et contrôle des requêtes.
 
 use std::net::IpAddr;
@@ -22,8 +22,20 @@ use crate::acces::{self, Acces, Essais};
 use crate::memoire::Memoire;
 
 const PAGE: &str = include_str!("../../page/connexion.html");
+/// Le texte de la page et l'aide sous la carte, avec un mot de passe.
+const AVEC_MOT_DE_PASSE: [&str; 2] = [
+    "Saisis le mot de passe fixé sur ton poste. Cet appareil sera retenu.",
+    "Oublié ? Lance <code>kabiri --mot-de-passe</code> sur ton poste.",
+];
+/// Les mêmes sans mot de passe, pour un navigateur qui n'est pas retenu.
+const SANS_MOT_DE_PASSE: [&str; 2] = [
+    "Pour ouvrir ce projet, utilise l'adresse affichée dans le terminal. Copie-la jusqu'au bout. \
+     Ce navigateur sera ensuite retenu.",
+    "Adresse introuvable\u{a0}? Lance <code>kabiri</code> dans le dossier du projet\u{a0}: elle s'affichera \
+     de nouveau.",
+];
 const ENVOI: &str = "/connexion";
-/// Ce qu'il faut à la page de saisie : servi sans connexion.
+/// Ce qu'il faut à la page de connexion : servi sans connexion.
 const FICHIERS: [Fichier; 5] = [
     (
         "/logo.svg",
@@ -59,7 +71,7 @@ struct Connexion {
     essais: Mutex<Essais>,
 }
 
-/// Ajoute la connexion à ces routes : toutes l'exigent, sauf la page de saisie, ses fichiers
+/// Ajoute la connexion à ces routes : toutes l'exigent, sauf la page de connexion, ses fichiers
 /// et l'envoi du mot de passe.
 pub(super) fn proteger(routes: Router, memoire: Arc<Memoire>) -> Router {
     let connexion = Arc::new(Connexion {
@@ -124,20 +136,24 @@ impl Connexion {
                 .is_some_and(|poste| nom.eq_ignore_ascii_case(poste))
     }
 
-    /// Vrai sans mot de passe, ou avec le jeton des appareils connectés.
+    /// Vrai avec le cookie du jeton des appareils connectés, ou, sans mot de passe, de celui de
+    /// l'adresse du terminal.
     fn connecte(&self, entetes: &HeaderMap) -> bool {
-        match Acces::lire(&self.memoire) {
-            Ok(None) => true,
-            Ok(Some(acces)) => entetes
-                .get_all(COOKIE)
-                .iter()
-                .filter_map(|valeur| valeur.to_str().ok())
-                .flat_map(|valeur| valeur.split(';'))
-                .filter_map(|paire| paire.trim().split_once('='))
-                .any(|(nom, jeton)| nom == self.cookie && acces.reconnait(jeton)),
-            // Réglage illisible : fermé.
-            Err(_) => false,
-        }
+        // Réglage illisible : fermé.
+        let Ok(acces) = Acces::lire(&self.memoire) else {
+            return false;
+        };
+        entetes
+            .get_all(COOKIE)
+            .iter()
+            .filter_map(|valeur| valeur.to_str().ok())
+            .flat_map(|valeur| valeur.split(';'))
+            .filter_map(|paire| paire.trim().split_once('='))
+            .filter(|(nom, _)| *nom == self.cookie)
+            .any(|(_, jeton)| match &acces {
+                Some(acces) => acces.reconnait(jeton),
+                None => acces::jeton_reconnu(&self.memoire, jeton),
+            })
     }
 
     /// L'en-tête `Set-Cookie` qui retient un appareil.
@@ -194,25 +210,35 @@ impl Connexion {
         }
     }
 
-    fn page_de_saisie(&self) -> Response {
-        let attente = self
-            .essais
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .attente(Instant::now());
+    fn page_de_connexion(&self) -> Response {
+        let attente = acces::ouvert(&self.memoire).then(|| {
+            self.essais
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .attente(Instant::now())
+                .unwrap_or(0)
+        });
         let nom = self.memoire.projet().file_name().unwrap_or_default();
-        Html(remplir(&nom.to_string_lossy(), attente.unwrap_or(0))).into_response()
+        Html(remplir(&nom.to_string_lossy(), attente)).into_response()
     }
 }
 
-/// La page de saisie de ce projet ; son nom reste du texte, jamais du HTML.
-fn remplir(projet: &str, attente: u64) -> String {
+/// La page de connexion de ce projet ; son nom reste du texte, jamais du HTML. `attente` : les
+/// secondes avant une nouvelle saisie ; `None` sans mot de passe, où rien n'est à saisir.
+fn remplir(projet: &str, attente: Option<u64>) -> String {
     let projet = projet
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;");
-    PAGE.replace("{{attente}}", &attente.to_string())
+    let [texte, aide] = match attente {
+        Some(_) => AVEC_MOT_DE_PASSE,
+        None => SANS_MOT_DE_PASSE,
+    };
+    let attente = attente.map_or_else(String::new, |s| s.to_string());
+    PAGE.replace("{{attente}}", &attente)
+        .replace("{{texte}}", texte)
+        .replace("{{aide}}", aide)
         .replace("{{projet}}", &projet)
 }
 
@@ -245,7 +271,7 @@ async fn controler(
     } else if libre || connexion.connecte(requete.headers()) {
         suite.run(requete).await
     } else if lecture && chemin == "/" {
-        connexion.page_de_saisie()
+        connexion.page_de_connexion()
     } else {
         (StatusCode::UNAUTHORIZED, "Connexion requise.").into_response()
     };
@@ -267,7 +293,7 @@ mod tests {
 
     #[test]
     fn REQ021_AC1_le_nom_du_projet_reste_du_texte() {
-        let page = remplir("<b>\"A&B\" {{attente}}", 7);
+        let page = remplir("<b>\"A&B\" {{attente}}", Some(7));
         assert!(page.contains("<h1>&lt;b&gt;&quot;A&amp;B&quot; {{attente}}</h1>"));
         assert!(page.contains("data-attente=\"7\""));
     }

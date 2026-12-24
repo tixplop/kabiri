@@ -193,7 +193,7 @@ fieldset.q legend{float:left;width:100%;font-weight:600;font-size:var(--t-m);col
 .atelier .bord > h2 { margin:0; } .atelier pre { white-space:pre-wrap; overflow-wrap:anywhere; }
 .etroit{max-width:640px;margin:var(--e-48) auto 0} .connexion{max-width:400px;margin:var(--e-48) auto 0}
 .etroit .chiffres { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); }
-.connexion .marque:has(> .logo){margin-bottom:var(--e-8)} .connexion .doux{margin:0 0 var(--e-16)} .connexion .actions .bouton{width:100%}
+.connexion .marque:has(> .logo){margin-bottom:var(--e-8)} .connexion .doux{margin:0 0 var(--e-16)} .connexion .doux:last-child{margin-bottom:0} .connexion .actions .bouton{width:100%}
 .etape:not(.fait):not(.en-cours):not(.bloquée):not(.échec) .icone{color:var(--doux)}
 ul.simple{margin:var(--e-8) 0 0;padding-left:var(--e-20)} ul.simple li{margin:var(--e-4) 0}
 @media(max-width:800px){.atelier{grid-template-columns:minmax(0,1fr)} .outils .petit{flex:1 1 100%}}

@@ -172,7 +172,9 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
   const adresse = new URL(adresseComplete).origin;
   // Ouvre l'adresse du terminal : les pages de ce contexte sont ensuite retenues.
   const connecter = async (context) => {
-    expect((await context.request.get(adresseComplete)).ok()).toBe(true);
+    // La page d'aide répond aussi 200 : c'est le projet qui doit revenir.
+    const reponse = await context.request.get(adresseComplete);
+    expect(await reponse.text()).toContain('<title>Kabiri</title>');
   };
   // Arrêt brutal : la mémoire reste telle quelle, comme la page l'a lue.
   const couper = async () => {

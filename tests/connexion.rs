@@ -6,7 +6,9 @@ mod commun;
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 
-use commun::{DEMARRE, Projet, Reponse, Terminal, adresses_du_poste, attendre_que, fixer};
+use commun::{
+    DEMARRE, FICHIER_KANBAN, Projet, Reponse, Terminal, adresses_du_poste, attendre_que, fixer,
+};
 
 const MOT_DE_PASSE: &str = "courgette farcie";
 /// Les réglages du cookie d'un appareil retenu.
@@ -57,6 +59,35 @@ fn est_le_projet(reponse: &Reponse) -> bool {
     reponse.statut == 200 && reponse.corps.contains("<title>Kabiri</title>")
 }
 
+/// La page sans mot de passe, qui renvoie au terminal.
+fn est_l_aide(reponse: &Reponse) -> bool {
+    est_la_saisie(reponse)
+        && reponse
+            .corps
+            .contains("l'adresse affichée dans le terminal")
+        && reponse.corps.contains("data-attente=\"\"")
+}
+
+/// Vérifie qu'avec ces en-têtes, aucune donnée n'est lue et aucun ticket n'est créé.
+fn rien_n_est_ouvert(projet: &Projet, args: &[&str]) {
+    let avant = std::fs::read(projet.memoire(FICHIER_KANBAN)).ok();
+    let origine = origine(projet);
+    let lecture = projet.requete("localhost", "/donnees/projet.json", args);
+    let mut envoi = vec!["-H", origine.as_str(), "--data-raw", CREER];
+    envoi.extend(args);
+    let ecriture = projet.requete("localhost", "/api/kanban", &envoi);
+    for refus in [lecture, ecriture] {
+        assert_eq!(
+            (refus.statut, refus.corps.as_str()),
+            (401, "Connexion requise."),
+            "{args:?}"
+        );
+    }
+    assert_eq!(std::fs::read(projet.memoire(FICHIER_KANBAN)).ok(), avant);
+}
+
+const CREER: &str = r#"{"action":"creer","texte":"trier la liste"}"#;
+
 #[test]
 fn REQ020_AC9_l_adresse_a_jeton_pose_le_cookie_et_mene_a_l_accueil() {
     let projet = Projet::nouveau();
@@ -97,6 +128,121 @@ fn REQ020_AC9_l_adresse_a_jeton_pose_le_cookie_et_mene_a_l_accueil() {
 }
 
 #[test]
+fn REQ020_AC8_sans_jeton_valable_rien_n_est_lu_ni_change() {
+    let projet = Projet::nouveau();
+    let _kabiri = projet.lancer(&[]);
+    let jeton = projet.jeton();
+    let retenu = projet.requete("localhost", &format!("/?jeton={jeton}"), &[]);
+    let cookie = retenu.entete("set-cookie").expect("cookie");
+    let paire = cookie.split(';').next().expect("cookie");
+    let (nom, _) = paire.split_once('=').expect("cookie");
+
+    // Sans cookie, puis avec un jeton faux : comme une absence de jeton.
+    let faux = format!("Cookie: {nom}={}", "0".repeat(64));
+    for args in [&[][..], &["-H", faux.as_str()]] {
+        rien_n_est_ouvert(&projet, args);
+        let page = projet.requete("localhost", "/", args);
+        assert!(est_l_aide(&page), "{}", page.corps);
+        assert!(!page.corps.contains(&*projet.dossier.to_string_lossy()));
+    }
+    // Le jeton dans l'adresse d'une donnée n'ouvre rien.
+    let chemin = format!("/donnees/projet.json?jeton={jeton}");
+    assert_eq!(projet.requete("localhost", &chemin, &[]).statut, 401);
+
+    // Le navigateur retenu, lui, lit et écrit.
+    let entete = format!("Cookie: {paire}");
+    let lecture = projet.requete("localhost", "/donnees/projet.json", &["-H", &entete]);
+    assert_eq!(lecture.statut, 200, "{}", lecture.corps);
+    let origine = origine(&projet);
+    let ecriture = projet.requete(
+        "localhost",
+        "/api/kanban",
+        &["-H", &entete, "-H", &origine, "--data-raw", CREER],
+    );
+    assert_eq!(ecriture.statut, 200, "{}", ecriture.corps);
+
+    // Jeton absent, vide ou illisible : fermé.
+    let fichier = projet.memoire("jeton");
+    let vide = format!("Cookie: {nom}=");
+    std::fs::remove_file(&fichier).expect("jeton");
+    rien_n_est_ouvert(&projet, &["-H", &entete]);
+    std::fs::write(&fichier, "\n").expect("jeton");
+    rien_n_est_ouvert(&projet, &["-H", &vide]);
+    std::fs::remove_file(&fichier).expect("jeton");
+    std::fs::create_dir(&fichier).expect("jeton illisible");
+    rien_n_est_ouvert(&projet, &["-H", &entete]);
+}
+
+#[test]
+fn REQ020_AC11_avec_un_mot_de_passe_le_jeton_n_ouvre_rien() {
+    let projet = Projet::nouveau();
+    let _kabiri = projet.lancer(&[]);
+    let chemin = format!("/?jeton={}", projet.jeton());
+    let retenu = projet.requete("localhost", &chemin, &[]);
+    let cookie = retenu.entete("set-cookie").expect("cookie");
+    let du_jeton = cookie.split(';').next().expect("cookie");
+    assert!(est_le_projet(&accueil(&projet, du_jeton)));
+
+    assert_eq!(fixer(&projet, MOT_DE_PASSE).0, Some(0));
+
+    let adresse = projet.requete("localhost", &chemin, &[]);
+    assert_eq!(adresse.entete("set-cookie"), None);
+    for page in [adresse, accueil(&projet, du_jeton)] {
+        assert!(est_la_saisie(&page), "{}", page.corps);
+        assert!(page.corps.contains("Saisis le mot de passe"));
+    }
+    let entete = format!("Cookie: {du_jeton}");
+    rien_n_est_ouvert(&projet, &["-H", &entete]);
+    let du_mot_de_passe = connecter(&projet, MOT_DE_PASSE);
+    assert!(est_le_projet(&accueil(&projet, &du_mot_de_passe)));
+
+    // Le mot de passe retiré, le cookie qu'il a donné n'ouvre plus rien.
+    assert_eq!(fixer(&projet, "").0, Some(0));
+    assert!(est_l_aide(&accueil(&projet, &du_mot_de_passe)));
+    let entete = format!("Cookie: {du_mot_de_passe}");
+    rien_n_est_ouvert(&projet, &["-H", &entete]);
+    assert!(est_le_projet(&accueil(&projet, du_jeton)));
+}
+
+#[test]
+fn REQ020_AC12_sans_jeton_ou_avec_un_jeton_faux_la_meme_page_d_aide() {
+    let projet = Projet::nouveau();
+    let _kabiri = projet.lancer(&[]);
+    let jeton = projet.jeton();
+    let nom = projet.dossier.file_name().expect("nom").to_string_lossy();
+
+    let page = projet.requete("localhost", "/", &[]);
+
+    assert_eq!(page.statut, 200);
+    for attendu in [
+        format!("<title>Connexion · {nom}</title>"),
+        format!("<h1>{nom}</h1>"),
+        "<p class=\"doux\">Pour ouvrir ce projet, utilise l'adresse affichée dans le terminal. \
+         Copie-la jusqu'au bout. Ce navigateur sera ensuite retenu.</p>"
+            .to_string(),
+        "<p class=\"note\">Adresse introuvable\u{a0}? Lance <code>kabiri</code> dans le dossier du \
+         projet\u{a0}: elle s'affichera de nouveau.</p>"
+            .to_string(),
+    ] {
+        assert!(page.corps.contains(&attendu), "{attendu} : {}", page.corps);
+    }
+    for absent in [
+        "<input",
+        "<button",
+        "<a ",
+        "data-attente=\"0",
+        "mot de passe",
+        &jeton,
+    ] {
+        assert!(!page.corps.contains(absent), "{absent} : {}", page.corps);
+    }
+    for faux in [&jeton[1..], "", &"0".repeat(64)] {
+        let autre = projet.requete("localhost", &format!("/?jeton={faux}"), &[]);
+        assert_eq!((autre.statut, &autre.corps), (200, &page.corps), "{faux}");
+    }
+}
+
+#[test]
 fn REQ020_AC10_jeton_tire_au_hasard_garde_en_600_le_meme_apres_redemarrage() {
     let projet = Projet::nouveau();
     let droits = || {
@@ -126,6 +272,7 @@ fn REQ020_AC10_jeton_tire_au_hasard_garde_en_600_le_meme_apres_redemarrage() {
     assert_eq!(projet.jeton().len(), 64);
     assert_ne!(projet.jeton(), jeton);
     assert_eq!(droits(), 0o600);
+    assert!(est_l_aide(&accueil(&projet, paire)));
 
     let autre = Projet::nouveau();
     let _voisin = autre.lancer(&[]);
