@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json",
+  "title": "Une commande terminée de la factory",
+  "description": "project/factory/suivis/historique.js : après une ligne projet({…}) ($schema, format 1, produit), une ligne demande({…}) par commande terminée ; ce schéma décrit l'objet passé à demande(). Écrit par plugin/scripts/suivi.sh à la fin de la commande, lu par projet.html. Aucun total n'y figure : le coût d'une commande ou d'une tâche est la somme de ses agents.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "debut",
+    "fin",
+    "commande",
+    "arguments",
+    "statut",
+    "factory",
+    "version",
+    "actif",
+    "agents",
+    "etapes",
+    "taches"
+  ],
+  "properties": {
+    "debut": {
+      "$ref": "#/$defs/date",
+      "description": "Début de la commande : son identifiant."
+    },
+    "fin": {
+      "$ref": "#/$defs/date"
+    },
+    "commande": {
+      "enum": [
+        "build",
+        "improve",
+        "release",
+        "review",
+        "security",
+        "ideate"
+      ]
+    },
+    "arguments": {
+      "type": "string",
+      "description": "La demande, telle que donnée."
+    },
+    "statut": {
+      "enum": [
+        "terminé",
+        "échec",
+        "arrêté"
+      ],
+      "description": "arrêté : aussi une commande remplacée par une autre sans avoir fini."
+    },
+    "factory": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Versions de la factory, dans l'ordre ; vide si inconnue."
+    },
+    "version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Version du produit livrée par cette commande (build, release), sinon null."
+    },
+    "actif": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Temps de travail en secondes : pauses de plus de 15 min entre deux appels exclues."
+    },
+    "agents": {
+      "$ref": "#/$defs/agents"
+    },
+    "etapes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "actif",
+          "usd"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "actif": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "usd": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "taches": {
+      "type": "array",
+      "description": "Tâches travaillées pendant la commande.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "titre",
+          "statut",
+          "corrections",
+          "relances",
+          "commit",
+          "debut",
+          "fin",
+          "actif",
+          "agents",
+          "phases"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^T-[0-9]+$"
+          },
+          "titre": {
+            "type": "string"
+          },
+          "statut": {
+            "enum": [
+              "fait",
+              "bloquée",
+              "en-cours",
+              "à-faire"
+            ]
+          },
+          "corrections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "relances": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "debut": {
+            "$ref": "#/$defs/date"
+          },
+          "fin": {
+            "$ref": "#/$defs/date"
+          },
+          "actif": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "agents": {
+            "$ref": "#/$defs/agents"
+          },
+          "phases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "phase",
+                "duree",
+                "usd"
+              ],
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "développement",
+                    "correction",
+                    "contrôles",
+                    "relecture"
+                  ]
+                },
+                "duree": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "usd": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "agents": {
+      "type": "array",
+      "description": "Usage par agent et par modèle.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agent",
+          "modele",
+          "appels",
+          "entree",
+          "cache_ecriture",
+          "cache_lecture",
+          "sortie",
+          "usd",
+          "sans_tarif"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "orchestrateur, ou le nom de l'agent (developer, reviewer…)."
+          },
+          "modele": {
+            "type": "string"
+          },
+          "appels": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "entree": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cache_ecriture": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cache_lecture": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sortie": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "usd": {
+            "type": "number",
+            "minimum": 0
+          },
+          "sans_tarif": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Appels d'un modèle absent de prix.tsv, non comptés dans usd."
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/kanban.schema.json",
+  "title": "Kanban d'un projet de la factory",
+  "description": "project/factory/suivis/kanban.json : les tickets du projet. Écrit uniquement par plugin/scripts/kanban.mjs (page projet.html servie en local, ou kanban.sh), lu par projet.html. L'ordre du tableau est l'ordre dans chaque colonne. La version qui a livré un ticket se déduit de historique.js, par sa commande.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "format", "suivant", "tickets"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "format": { "const": 1 },
+    "suivant": { "type": "integer", "minimum": 1, "description": "Numéro du prochain ticket : un numéro ne sert qu'une fois." },
+    "questions": {
+      "type": "array",
+      "description": "Questions et demandes d'autorisation des sessions de tickets, en attente d'une réponse sur la page.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "ticket", "date", "outil", "entree"],
+        "properties": {
+          "id": { "type": "string" },
+          "ticket": { "type": "integer" },
+          "date": { "$ref": "#/$defs/date" },
+          "outil": { "type": "string", "description": "AskUserQuestion : une question ; sinon l'outil à autoriser." },
+          "entree": { "type": "object", "description": "Entrée de l'outil, abrégée au-delà de 4 000 caractères pour une autorisation." }
+        }
+      }
+    },
+    "tickets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "type", "texte", "statut", "version", "local", "cree", "pret", "pris", "fini", "commande", "session", "cause", "bloque"],
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 },
+          "type": { "enum": ["demande", "livraison", "revue", "audit"], "description": "demande : traitée par improve ; livraison : par release ; revue : par review ; audit : par security." },
+          "titre": { "type": ["string", "null"], "maxLength": 80, "description": "Titre court d'une demande ; null pour une livraison, ou tant qu'il n'est pas trouvé. Absent des tickets d'avant la 0.36.0." },
+          "titre_auto": { "type": "boolean", "description": "Trouvé par la factory d'après la demande : retrouvé si elle change. Faux si l'humain l'a donné." },
+          "texte": { "type": "string", "maxLength": 4000, "description": "La demande ; vide pour une livraison." },
+          "statut": { "enum": ["à-trier", "prêt", "en-cours", "fait"] },
+          "version": { "type": ["string", "null"], "pattern": "^(patch|minor|major|v[0-9]+\\.[0-9]+\\.[0-9]+)$", "description": "Livraison : version choisie par l'humain ; null : calculée par la factory." },
+          "local": { "type": "boolean", "description": "Livraison : taguer sans pousser." },
+          "perimetre": { "type": "string", "pattern": "^(tout|non-livré|v[0-9]+\\.[0-9]+\\.[0-9]+)$", "description": "Revue ou audit : ce qu'il faut relire ; une version : depuis cette version." },
+          "rapport": { "type": ["string", "null"], "description": "Revue ou audit : le fichier de project/reviews/ qui en est sorti." },
+          "constat": {
+            "type": "object",
+            "description": "Demande née d'un constat d'un rapport.",
+            "additionalProperties": false,
+            "required": ["rapport", "id", "severite", "bloquant"],
+            "properties": {
+              "rapport": { "type": "string", "description": "Fichier de project/reviews/." },
+              "id": { "type": "string", "description": "Numéro du constat dans ce rapport : R-01, S-01…" },
+              "severite": { "enum": ["critique", "majeure", "mineure", "info"] },
+              "bloquant": { "type": "boolean", "description": "À corriger avant de livrer : une livraison qui partirait sans lui demande confirmation." }
+            }
+          },
+          "cree": { "$ref": "#/$defs/date" },
+          "pret": { "$ref": "#/$defs/dateOuNull", "description": "Entrée dans « Prêt »." },
+          "pris": { "$ref": "#/$defs/dateOuNull", "description": "Pris par la factory." },
+          "fini": { "$ref": "#/$defs/dateOuNull" },
+          "commande": { "$ref": "#/$defs/dateOuNull", "description": "Début de la commande qui le traite : son identifiant dans suivi.json et historique.js." },
+          "session": { "type": ["string", "null"], "description": "Session Claude Code qui le traite ou l'a traité (claude --resume)." },
+          "cause": { "type": ["string", "null"], "description": "Pourquoi il est revenu dans « À trier », ou pourquoi son traitement est interrompu (en-cours)." },
+          "bloque": { "$ref": "#/$defs/dateOuNull", "description": "Quand il y est revenu." }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "date": { "type": "string", "format": "date-time" },
+    "dateOuNull": { "type": ["string", "null"], "format": "date-time" }
+  }
+}

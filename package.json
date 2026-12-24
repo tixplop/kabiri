@@ -1,0 +1,10 @@
+{
+  "name": "kabiri",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@playwright/test": "1.66.1",
+    "jscpd": "5.4.4"
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/suivi.schema.json",
+  "title": "Suivi d'une commande de la factory",
+  "description": "project/factory/suivis/suivi.json (et suivi-precedent.json) : étapes de la commande en cours (build, improve, release, review, security, ideate), progression par étape et globale, messages, alertes et erreurs. Écrit uniquement par plugin/scripts/suivi.sh, à chaque étape ou changement d'état.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "format", "commande", "arguments", "produit", "statut", "debut", "mise_a_jour", "fin", "progression", "etape_courante", "activite", "compteurs", "etapes", "messages"],
+  "properties": {
+    "$schema": { "type": "string", "description": "URL publique de ce schéma (son $id)." },
+    "format": { "const": 1, "description": "Version de ce format." },
+    "commande": { "enum": ["build", "improve", "release", "review", "security", "ideate"] },
+    "arguments": { "type": "string", "description": "Arguments de la commande, tels que donnés." },
+    "produit": { "type": "string", "description": "Slug du dépôt produit (ligne Produit: de plan.md), vide tant qu'il n'y a pas de plan." },
+    "factory": { "type": "array", "items": { "type": "string" }, "description": "Versions de la factory qui ont mené la commande, dans l'ordre (plusieurs si elle a été mise à jour en route). Absent des suivis écrits avant son ajout." },
+    "statut": {
+      "enum": ["en-cours", "en-attente", "terminé", "échec", "arrêté"],
+      "description": "en-attente : une question attend la réponse de l'humain. terminé, échec, arrêté : la commande est finie."
+    },
+    "debut": { "$ref": "#/$defs/date" },
+    "mise_a_jour": { "$ref": "#/$defs/date" },
+    "fin": { "$ref": "#/$defs/dateOuNull" },
+    "progression": { "$ref": "#/$defs/pourcentage", "description": "Progression globale : moyenne des étapes non ignorées, pondérée par leur poids." },
+    "etape_courante": { "type": ["string", "null"], "description": "id de la dernière étape passée en cours." },
+    "activite": {
+      "description": "Dernier relevé de la surveillance de l'agent en cours (toutes les 5 min).",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object", "additionalProperties": false, "required": ["date", "texte"],
+          "properties": { "date": { "$ref": "#/$defs/date" }, "texte": { "type": "string" } }
+        }
+      ]
+    },
+    "compteurs": {
+      "type": "object", "additionalProperties": false, "required": ["info", "alerte", "erreur"],
+      "description": "Nombre de messages par niveau.",
+      "properties": {
+        "info": { "type": "integer", "minimum": 0 },
+        "alerte": { "type": "integer", "minimum": 0 },
+        "erreur": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "cout": { "$ref": "#/$defs/cout", "description": "Coût de toute la commande, de son début à sa fin (ou à maintenant). Absent des suivis écrits avant son ajout." },
+    "tarifs": { "type": "string", "description": "Date du relevé des tarifs publics de l'API utilisés pour les prix (plugin/scripts/prix.tsv), vide si aucun." },
+    "modeles": {
+      "type": "array",
+      "description": "Modèles réellement utilisés par la commande, par nom, avec le coût de chacun. Leur somme est le coût de la commande. Absent des suivis écrits avant son ajout.",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["modele", "cout"],
+        "properties": { "modele": { "type": "string" }, "cout": { "$ref": "#/$defs/cout" } }
+      }
+    },
+    "etapes": { "type": "array", "items": { "$ref": "#/$defs/etape" } },
+    "taches": {
+      "type": "array", "items": { "$ref": "#/$defs/tache" },
+      "description": "Tâches de plan.md, dans son ordre (vide sans plan). Statut, corrections et relances relus dans plan.md à chaque écriture. Absent des suivis écrits avant son ajout."
+    },
+    "messages": {
+      "type": "array", "maxItems": 1000,
+      "description": "Messages, alertes et erreurs, du plus ancien au plus récent (les 1000 derniers).",
+      "items": { "$ref": "#/$defs/message" }
+    }
+  },
+  "$defs": {
+    "date": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "dateOuNull": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/date" }] },
+    "pourcentage": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "etape": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "titre", "poids", "statut", "progression", "faits", "total", "detail", "debut", "fin"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z-]+$" },
+        "titre": { "type": "string" },
+        "poids": { "type": "integer", "minimum": 1, "description": "Part de l'étape dans la progression globale." },
+        "statut": {
+          "enum": ["à-faire", "en-cours", "fait", "ignorée", "bloquée", "échec"],
+          "description": "ignorée : rien à faire pour cette commande (exclue de la progression globale)."
+        },
+        "progression": { "$ref": "#/$defs/pourcentage", "description": "faits / total si total est connu ; 100 si fait ; sinon 0." },
+        "faits": { "type": ["integer", "null"], "minimum": 0, "description": "Éléments traités (tâches faites ou bloquées pour la boucle)." },
+        "total": { "type": ["integer", "null"], "minimum": 0 },
+        "detail": { "type": "string", "description": "Qui fait quoi, ou la cause d'un blocage ou d'un échec." },
+        "debut": { "$ref": "#/$defs/dateOuNull" },
+        "fin": { "$ref": "#/$defs/dateOuNull" },
+        "cout": { "$ref": "#/$defs/cout", "description": "Appels faits entre le début et la fin de l'étape, tâches comprises. Un appel ne compte que pour une étape : la plus récemment ouverte de celles en cours à son heure (une étape ouverte pendant une autre lui prend ses appels). La somme des étapes est le coût de la commande." }
+      }
+    },
+    "tache": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "titre", "statut", "phase", "progression", "corrections", "relances", "detail", "debut", "fin"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^T-[0-9]+$" },
+        "titre": { "type": "string" },
+        "statut": {
+          "enum": ["à-faire", "en-cours", "fait", "bloquée"],
+          "description": "en-cours : à-faire dans plan.md avec une phase ; fait et bloquée : lus dans plan.md."
+        },
+        "phase": {
+          "enum": ["développement", "correction", "contrôles", "relecture", null],
+          "description": "Phase de la tâche en cours (gardée pour une tâche bloquée, null une fois faite) : développement (developer), correction (passe de correction comptée), contrôles (verifier-tache.sh), relecture (reviewer)."
+        },
+        "progression": { "$ref": "#/$defs/pourcentage", "description": "Selon la phase : développement 25, correction 40, contrôles 60, relecture 80 ; fait 100 ; à-faire 0 ; bloquée : celle du blocage." },
+        "corrections": { "type": "integer", "minimum": 0, "description": "Passes de correction (2 au plus avant blocage)." },
+        "relances": { "type": "integer", "minimum": 0, "description": "Agents relancés sur la tâche." },
+        "detail": { "type": "string", "description": "Détail de la dernière phase (agent, correction n/2)." },
+        "debut": { "$ref": "#/$defs/dateOuNull", "description": "Première phase de la tâche." },
+        "fin": { "$ref": "#/$defs/dateOuNull", "description": "Tâche faite ou bloquée." },
+        "cout": { "$ref": "#/$defs/cout", "description": "Appels faits entre la première phase et la fin de la tâche." }
+      }
+    },
+    "cout": {
+      "type": "object", "additionalProperties": false,
+      "required": ["appels", "entree", "cache_ecriture", "cache_lecture", "sortie", "usd", "sans_tarif"],
+      "description": "Usage des appels API de la session Claude Code de la commande et de ses sous-agents (transcriptions de Claude Code), attribués par leur heure. usd : estimation aux tarifs publics de l'API ; rien n'est facturé à l'appel avec un abonnement.",
+      "properties": {
+        "appels": { "type": "integer", "minimum": 0, "description": "Réponses de l'API comptées." },
+        "entree": { "type": "integer", "minimum": 0, "description": "Tokens d'entrée hors cache." },
+        "cache_ecriture": { "type": "integer", "minimum": 0, "description": "Tokens écrits dans le cache (5 min et 1 h)." },
+        "cache_lecture": { "type": "integer", "minimum": 0, "description": "Tokens lus dans le cache." },
+        "sortie": { "type": "integer", "minimum": 0, "description": "Tokens de sortie, réflexion comprise." },
+        "usd": { "type": "number", "minimum": 0, "description": "Prix estimé en dollars US, appels sans tarif exclus." },
+        "sans_tarif": { "type": "integer", "minimum": 0, "description": "Appels d'un modèle absent de prix.tsv : comptés en tokens, pas en dollars." }
+      }
+    },
+    "message": {
+      "type": "object", "additionalProperties": false,
+      "required": ["date", "niveau", "etape", "source", "texte"],
+      "properties": {
+        "date": { "$ref": "#/$defs/date" },
+        "niveau": { "enum": ["info", "alerte", "erreur"] },
+        "etape": { "type": ["string", "null"], "description": "Étape courante au moment du message." },
+        "source": { "type": "string", "description": "Script qui l'a écrit (commit-tache, suite, surveillance…) ou orchestrateur." },
+        "texte": { "type": "string" }
+      }
+    }
+  }
+}

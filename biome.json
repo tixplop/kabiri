@@ -1,0 +1,5 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "files": { "includes": ["**", "!factory", "!e2e/reference", "!target", "!.test-data"] },
+  "linter": { "rules": { "preset": "recommended" } }
+}

@@ -1,0 +1,23 @@
+# Tarifs publics de l'API Anthropic, en $ par million de tokens, relevés le 2026-12-22 (à mettre à jour à chaque
+# changement de tarif : la ligne Relevé: est reprise dans le suivi). Lu par suivi.sh pour estimer le coût d'une commande.
+# Colonnes (tabulations) : modèle, entrée, écriture cache 5 min, écriture cache 1 h, lecture cache, sortie,
+# facteur du mode rapide (speed: fast), seuil de prompt en tokens (0 : aucun) et facteur appliqué au-delà.
+Relevé: 2026-12-22
+claude-fable-5-2	8	10	16	0.20	40	2	0	1
+claude-mythos-5-2	8	10	16	0.20	40	2	0	1
+claude-fable-5-1	10	12.5	20	0.25	50	1	0	1
+claude-mythos-5-1	10	12.5	20	0.25	50	1	0	1
+claude-fable-5	10	12.5	20	1	50	1	0	1
+claude-mythos-5	10	12.5	20	1	50	1	0	1
+claude-opus-5-6	4	5	8	0.20	20	2	0	1
+claude-opus-5-5	4	5	8	0.20	20	2	0	1
+claude-opus-5	5	6.25	10	0.50	25	2	0	1
+claude-opus-4-8	5	6.25	10	0.50	25	2	0	1
+claude-opus-4-7	5	6.25	10	0.50	25	1	0	1
+claude-opus-4-6	5	6.25	10	0.50	25	1	0	1
+claude-sonnet-5-6	2	2.5	4	0.10	10	1	0	1
+claude-sonnet-5-5	2	2.5	4	0.10	10	1	0	1
+claude-sonnet-5	2	2.5	4	0.20	10	1	0	1
+claude-sonnet-4-6	3	3.75	6	0.30	15	1	0	1
+claude-haiku-5-5	0.10	0.125	0.20	0.01	0.50	1	100000	5
+claude-haiku-4-5	1	1.25	2	0.10	5	1	0	1

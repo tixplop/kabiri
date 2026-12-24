@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Version du produit dans ses manifestes : la seule façon de l'écrire. Source : le tag (version_cible).
+# Usage : version.sh lire                       version de chaque manifeste, et la version à livrer
+#         version.sh ecrire vX.Y.Z              écrit la version (et les fichiers de verrouillage), commite chore(version)
+#         version.sh aligner [patch|minor|major|vX.Y.Z]
+#                                               écrit la version à livrer si un manifeste en diffère (fin de build et d'improve)
+# pubspec.yaml : le numéro de build (+N) augmente de 1 à chaque écriture. Code 1 : rien d'écrit (déjà aligné).
+D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
+exiger_produit
+git -C "$S" rev-parse -q --verify HEAD >/dev/null || erreur "le dépôt $S n'a aucun commit"
+
+remplacer() { # fichier, programme awk qui lit la version dans v : réécrit le fichier en place
+  awk -v v="$2" "$3" "$S/$1" >"$S/$1.tmp" && mv "$S/$1.tmp" "$S/$1"
+}
+
+# Fichier de verrouillage voisin : entrée [[package]] du paquet lui-même (Cargo.lock, uv.lock, poetry.lock).
+verrou_toml() { # dossier, nom du paquet, version
+  for l in Cargo.lock uv.lock poetry.lock; do
+    vf=$1$l; [ -f "$S/$vf" ] || continue
+    awk -v n="$2" -v v="$3" '/^\[\[package\]\]/ {p = 0} $0 == "name = \"" n "\"" {p = 1}
+      p && /^version = "/ {print "version = \"" v "\""; p = 0; next} {print}' "$S/$vf" >"$S/$vf.tmp" && mv "$S/$vf.tmp" "$S/$vf"
+    git -C "$S" add "$vf"
+  done
+}
+
+ecrire() { # vX.Y.Z
+  v=${1#v}
+  echo "$v" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || erreur "version invalide : $1"
+  n=0
+  for f in $(manifestes); do
+    a=$(version_de "$f"); [ -n "$a" ] || continue
+    dir=$(dirname "$f")/; [ "$dir" = ./ ] && dir=
+    case "$f" in
+      *package.json)
+        remplacer "$f" "$v" '!f && /^[[:blank:]]*"version": *"/ {sub(/"version": *"[^"]*"/, "\"version\": \"" v "\""); f = 1} {print}'
+        nom=$(sed -n 's/^[[:blank:]]*"name": *"\([^"]*\)".*/\1/p' "$S/$f" | head -1)
+        if [ -f "$S/${dir}package-lock.json" ]; then
+          awk -v n="$nom" -v v="$v" 'k && /"version": *"/ {sub(/"version": *"[^"]*"/, "\"version\": \"" v "\""); k = 0; c++} {k = (c < 2 && $0 ~ "^[[:blank:]]*\"name\": *\"" n "\""); print}' \
+            "$S/${dir}package-lock.json" >"$S/${dir}package-lock.json.tmp" && mv "$S/${dir}package-lock.json.tmp" "$S/${dir}package-lock.json"
+          git -C "$S" add "${dir}package-lock.json"
+        fi ;;
+      *Cargo.toml | *pyproject.toml)
+        remplacer "$f" "$v" '/^\[/ {s = ($0 ~ /^\[(package|workspace\.package|project|tool\.poetry)\]/)} s && !f && /^version *= *"/ {print "version = \"" v "\""; f = 1; next} {print}'
+        nom=$(awk '/^\[/ {s = ($0 ~ /^\[(package|project|tool\.poetry)\]/)} s && /^name *= *"/ {sub(/^name *= *"/, ""); sub(/".*/, ""); print; exit}' "$S/$f")
+        [ -n "$nom" ] && verrou_toml "$dir" "$nom" "$v" ;;
+      *pubspec.yaml)
+        case "$a" in *+*) nv="$v+$((${a##*+} + 1))" ;; *) nv=$v ;; esac
+        remplacer "$f" "$nv" '!f && /^version: / {print "version: " v; f = 1; next} {print}' ;;
+    esac
+    git -C "$S" add "$f"; n=$((n + 1))
+    echo "ÉCRIT: $f $a → $(version_de "$f")"
+  done
+  [ $n -gt 0 ] || { echo "AUCUN MANIFESTE avec une version : rien à écrire"; return 1; }
+  if git -C "$S" diff --cached --quiet; then echo "DÉJÀ ALIGNÉ: v$v"; return 1; fi
+  git -C "$S" commit -qm "chore(version): v$v" && echo "COMMIT: $(git -C "$S" log -1 --format='%h %s')"
+  # Une version écrite en dur ailleurs que dans les manifestes ne suivra pas : à signaler.
+  for x in $(for f in $(manifestes); do version_de "$f" HEAD~1; done | sed 's/+.*//' | sort -u); do
+    git -C "$S" grep -nF -- "$x" -- . ':!*.lock' ':!*package-lock.json' ':!CHANGELOG*' $(for f in $(manifestes); do echo ":!$f"; done) 2>/dev/null |
+      head -5 | sed "s/^/EN DUR (ancienne version $x) : /"
+  done
+}
+
+case "${1:-}" in
+  lire)
+    for f in $(manifestes); do echo "MANIFESTE: $f $(version_de "$f" || true)"; done | grep -v ' $' || echo "MANIFESTE: aucun avec une version"
+    version_cible "${2:-}"; echo "À LIVRER: $CIBLE ($RAISON)" ;;
+  ecrire) [ -n "${2:-}" ] || erreur "usage : version.sh ecrire vX.Y.Z"; ecrire "$2" ;;
+  aligner)
+    t=$(dernier_tag)
+    [ -z "$t" ] || [ -n "$(git -C "$S" log --format=%h "$t"..HEAD | head -1)" ] || { echo "RIEN À LIVRER: aucun commit depuis $t"; exit 0; }
+    version_cible "${2:-}"
+    ecart=$(for f in $(manifestes); do x=$(version_de "$f"); [ -z "$x" ] || [ "${x%%+*}" = "${CIBLE#v}" ] || echo "$f"; done)
+    if [ -z "$ecart" ]; then echo "DÉJÀ ALIGNÉ: $CIBLE ($RAISON)"; exit 0; fi
+    echo "À LIVRER: $CIBLE ($RAISON)"; ecrire "$CIBLE" || exit 0 ;;
+  *) erreur "usage : version.sh lire | ecrire vX.Y.Z | aligner [patch|minor|major|vX.Y.Z]" ;;
+esac
