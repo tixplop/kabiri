@@ -15,8 +15,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) — executer()
 - src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri — installer(), cache()
 - build.rs — inclut `factory/plugin/` dans le programme
-- installer-kabiri.sh — installe la dernière version livrée sur GitHub (WSL, Linux x86_64) ; livré avec elle — installer()
-- .github/workflows/livraison.yml — construit le programme (musl, sans dépendance) à chaque envoi ; un tag `v…` publie la version — construire, publier
+- installer-kabiri.sh — installe le dernier programme publié sur GitHub (WSL, Linux x86_64) ; publié avec lui — installer()
+- .github/workflows/livraison.yml — à chaque envoi, tests et programme (musl, sans dépendance) ; publié sous « dernier » depuis master, ou en version fixe par un tag `v…` — tester, construire, publier
 - src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits — proposition(), possible(), importer()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, verrou — Memoire
 - src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, enregistrement, retrait, vérification et compte des essais — appliquer(), Acces, Essais
