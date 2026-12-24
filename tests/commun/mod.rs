@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::env::{join_paths, split_paths};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -458,6 +458,8 @@ pub fn occuper(port: u16) -> TcpListener {
 }
 
 pub const DEMARRE: &str = "Ctrl+C pour l'arrêter.";
+/// Une adresse du poste que seul un serveur ouvert à toutes les adresses prend.
+pub const AUTRE: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
 
 /// Les adresses du poste sur ses réseaux, d'après le système.
 pub fn adresses_du_poste() -> Vec<String> {

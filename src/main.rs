@@ -1,3 +1,4 @@
+use std::net::IpAddr;
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
 
@@ -137,7 +138,7 @@ async fn lancer(
     };
     // Avant l'annonce du port : un second lancement le trouve toujours.
     acces::tirer_jeton(&memoire)?;
-    let tls = tls::configuration(&memoire).await?;
+    let (tls, empreinte) = tls::configuration(&memoire).await?;
 
     let retenu = projet::port_retenu(&memoire)?;
     let voulu = port_demande.or(retenu);
@@ -172,19 +173,64 @@ async fn lancer(
     // Avant l'annonce : un arrêt demandé dès qu'elle paraît est entendu.
     let arret = serveur::demande_d_arret()
         .map_err(|e| format!("Impossible d'écouter les demandes d'arrêt : {e}"))?;
-    println!("Kabiri tourne : {}", acces::adresse(&memoire, port)?);
-    if let Some(adresse) = serveur::adresse_du_poste().filter(|_| reseau) {
-        println!("Depuis un autre appareil : https://{adresse}:{port}");
+    let lignes = lignes_du_demarrage(
+        &acces::adresse(&memoire, port)?,
+        port,
+        serveur::adresse_du_poste().filter(|_| reseau),
+        reseau.then_some(empreinte.as_str()),
+    );
+    for ligne in lignes {
+        println!("{ligne}");
     }
-    println!("Ctrl+C pour l'arrêter.");
     serveur::servir(memoire, Arc::new(claude), arret, port, reseau, ecoutes, tls)
         .await
         .map_err(|e| format!("Le serveur s'est arrêté : {e}"))
+}
+
+/// Les lignes du démarrage. `poste` et `empreinte` ne sont donnés que si le réseau est ouvert ;
+/// l'empreinte s'affiche même quand l'adresse du poste est introuvable.
+fn lignes_du_demarrage(
+    adresse: &str,
+    port: u16,
+    poste: Option<IpAddr>,
+    empreinte: Option<&str>,
+) -> Vec<String> {
+    let mut lignes = vec![format!("Kabiri tourne : {adresse}")];
+    if let Some(poste) = poste {
+        lignes.push(format!("Depuis un autre appareil : https://{poste}:{port}"));
+    }
+    if let Some(empreinte) = empreinte {
+        lignes.push(
+            "Avant d'accepter le certificat, compare son empreinte SHA-256 à celle-ci :".into(),
+        );
+        lignes.push(empreinte.into());
+    }
+    lignes.push("Ctrl+C pour l'arrêter.".into());
+    lignes
 }
 
 fn premier_port() -> Result<u16, String> {
     match std::env::var(REGLAGE_PREMIER_PORT) {
         Ok(valeur) => cli::port(&valeur),
         Err(_) => Ok(PREMIER_PORT),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ029_AC6_adresse_du_poste_introuvable_seule_sa_ligne_manque() {
+        assert_eq!(
+            lignes_du_demarrage("https://localhost:8443", 8443, None, Some("AB:CD")),
+            [
+                "Kabiri tourne : https://localhost:8443",
+                "Avant d'accepter le certificat, compare son empreinte SHA-256 à celle-ci :",
+                "AB:CD",
+                "Ctrl+C pour l'arrêter.",
+            ]
+        );
     }
 }

@@ -4,10 +4,12 @@
 mod commun;
 
 use std::fs::Permissions;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 
 use commun::{
-    DEMARRE, FICHIER_KANBAN, Projet, Reponse, Terminal, adresses_du_poste, attendre_que, fixer,
+    AUTRE, DEMARRE, FICHIER_KANBAN, Projet, Reponse, Terminal, adresses_du_poste, attendre_que,
+    fixer,
 };
 
 const MOT_DE_PASSE: &str = "courgette farcie";
@@ -20,6 +22,19 @@ fn kabiri_protege(projet: &Projet) -> Terminal {
     terminal.saisir(MOT_DE_PASSE);
     terminal.attendre(DEMARRE);
     terminal
+}
+
+/// Fixe ou retire le mot de passe d'un Kabiri qui tourne, puis attend qu'il ait rouvert ses ports :
+/// entre la fermeture des anciens et l'ouverture des nouveaux, une connexion est refusée.
+fn changer_le_reseau(projet: &Projet, mot_de_passe: &str) {
+    assert_eq!(fixer(projet, mot_de_passe).0, Some(0));
+    let repond = |hote: IpAddr| TcpStream::connect((hote, projet.base)).is_ok();
+    let ouvert = !mot_de_passe.is_empty();
+    attendre_que("ports rouverts", || {
+        repond(AUTRE.into()) == ouvert
+            && repond(Ipv4Addr::LOCALHOST.into())
+            && repond(Ipv6Addr::LOCALHOST.into())
+    });
 }
 
 fn origine(projet: &Projet) -> String {
@@ -121,7 +136,7 @@ fn REQ020_AC9_l_adresse_a_jeton_pose_le_cookie_et_mene_a_l_accueil() {
         assert!(!refus.corps.contains(&jeton), "{}", refus.corps);
     }
     // Avec un mot de passe, le jeton n'ouvre rien.
-    assert_eq!(fixer(&projet, MOT_DE_PASSE).0, Some(0));
+    changer_le_reseau(&projet, MOT_DE_PASSE);
     let saisie = projet.requete("localhost", &chemin, &[]);
     assert!(est_la_saisie(&saisie), "{}", saisie.corps);
     assert_eq!(saisie.entete("set-cookie"), None);
@@ -183,7 +198,7 @@ fn REQ020_AC11_avec_un_mot_de_passe_le_jeton_n_ouvre_rien() {
     let du_jeton = cookie.split(';').next().expect("cookie");
     assert!(est_le_projet(&accueil(&projet, du_jeton)));
 
-    assert_eq!(fixer(&projet, MOT_DE_PASSE).0, Some(0));
+    changer_le_reseau(&projet, MOT_DE_PASSE);
 
     let adresse = projet.requete("localhost", &chemin, &[]);
     assert_eq!(adresse.entete("set-cookie"), None);
@@ -197,7 +212,7 @@ fn REQ020_AC11_avec_un_mot_de_passe_le_jeton_n_ouvre_rien() {
     assert!(est_le_projet(&accueil(&projet, &du_mot_de_passe)));
 
     // Le mot de passe retiré, le cookie qu'il a donné n'ouvre plus rien.
-    assert_eq!(fixer(&projet, "").0, Some(0));
+    changer_le_reseau(&projet, "");
     assert!(est_l_aide(&accueil(&projet, &du_mot_de_passe)));
     let entete = format!("Cookie: {du_mot_de_passe}");
     rien_n_est_ouvert(&projet, &["-H", &entete]);

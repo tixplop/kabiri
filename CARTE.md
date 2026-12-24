@@ -31,7 +31,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, page d'attente, arrêt sur signal — ouvrir(), servir(), demande_d_arret()
 - src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes — routes(), statiques()
 - src/serveur/connexion.rs — page de connexion (saisie, ou renvoi au terminal sans mot de passe), envoi du mot de passe, échange du jeton de l'adresse, cookie (REQ-020) ; contrôle de toute requête (hôte, origine, connexion) ; fichiers servis sans connexion, dont l'icône (REQ-023) — proteger()
-- src/serveur/tls.rs — certificat du projet (`certificat.pem`, `cle.pem`) — configuration()
+- src/serveur/tls.rs — certificat du projet (`certificat.pem`, `cle.pem`) et son empreinte SHA-256 — configuration()
 
 ## Page
 - page/ — page web (HTML, CSS, JS sans étape de construction) ; ses tests `*.test.mjs` sont à côté
@@ -103,3 +103,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-025 mise à jour par `kabiri --update` → src/cli.rs, src/main.rs, installer-kabiri.sh, README.md, tests/installation.rs, tests/version.rs
 - REQ-026 budget restant de Claude Code → src/budget.rs, src/claude.rs, src/serveur/api.rs, src/serveur/mod.rs, page/composants.js, page/styles/composants.css, page/donnees.js, page/app.js, tests/budget.rs, tests/connexion.rs, e2e/budget.spec.js, e2e/connexion.spec.js, e2e/import.spec.js
 - REQ-027 une release GitHub par version → .github/workflows/livraison.yml, README.md, installer-kabiri.sh, tests/installation.rs
+- REQ-029 empreinte du certificat au démarrage → src/serveur/tls.rs, src/main.rs, README.md, tests/acces.rs, tests/installation.rs

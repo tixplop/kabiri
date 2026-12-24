@@ -591,11 +591,13 @@ name = "kabiri"
 version = "0.3.0"
 dependencies = [
  "argon2",
+ "aws-lc-rs",
  "axum",
  "axum-server",
  "getrandom 0.4.4",
  "rcgen",
  "rpassword",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "time",

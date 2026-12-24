@@ -1,23 +1,45 @@
 //! Certificat https du projet : créé au premier lancement, puis réutilisé.
 
+use aws_lc_rs::digest::{SHA256, digest};
 use axum_server::tls_rustls::RustlsConfig;
 use rcgen::{CertifiedKey, generate_simple_self_signed};
+use rustls_pki_types::CertificateDer;
+use rustls_pki_types::pem::PemObject;
 
 use crate::memoire::Memoire;
 
 const CERTIFICAT: &str = "certificat.pem";
 const CLE: &str = "cle.pem";
 
-pub async fn configuration(memoire: &Memoire) -> Result<RustlsConfig, String> {
+/// La configuration du serveur et l'empreinte SHA-256 du certificat qu'il présente.
+pub async fn configuration(memoire: &Memoire) -> Result<(RustlsConfig, String), String> {
     preparer(memoire).map_err(|e| format!("Impossible de préparer le certificat https : {e}"))?;
-    RustlsConfig::from_pem_file(memoire.chemin(CERTIFICAT), memoire.chemin(CLE))
-        .await
-        .map_err(|e| {
-            format!(
-                "Certificat https illisible : {e}. Supprime .kabiri/certificat.pem et \
-                 .kabiri/cle.pem, puis relance kabiri."
-            )
-        })
+    charger(memoire).await.map_err(|e| {
+        format!(
+            "Certificat https illisible : {e}. Supprime .kabiri/certificat.pem et \
+             .kabiri/cle.pem, puis relance kabiri."
+        )
+    })
+}
+
+/// Lit chaque fichier une seule fois : l'empreinte est celle des octets donnés au serveur.
+async fn charger(memoire: &Memoire) -> Result<(RustlsConfig, String), Box<dyn std::error::Error>> {
+    let certificat = std::fs::read(memoire.chemin(CERTIFICAT))?;
+    let cle = std::fs::read(memoire.chemin(CLE))?;
+    // Le premier certificat du fichier : celui que le serveur présente comme le sien.
+    let empreinte = empreinte(&CertificateDer::from_pem_slice(&certificat)?);
+    let configuration = RustlsConfig::from_pem(certificat, cle).await?;
+    Ok((configuration, empreinte))
+}
+
+/// Le SHA-256 du certificat au format DER, écrit comme le fait `openssl x509 -fingerprint`.
+fn empreinte(certificat: &[u8]) -> String {
+    let octets: Vec<String> = digest(&SHA256, certificat)
+        .as_ref()
+        .iter()
+        .map(|octet| format!("{octet:02X}"))
+        .collect();
+    octets.join(":")
 }
 
 /// Retire la clé puis le certificat : ils seront recréés. En cas d'échec, dit lequel reste.

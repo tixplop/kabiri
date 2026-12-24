@@ -234,7 +234,7 @@ fn section<'a>(readme: &'a str, titre: &str) -> &'a str {
 }
 
 #[test]
-fn REQ022_AC2_le_readme_explique_de_l_installation_au_telephone() {
+fn REQ022_AC2_REQ029_AC4_AC5_AC7_le_readme_explique_de_l_installation_au_telephone() {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
     let rust = concat!("Rust ", env!("CARGO_PKG_RUST_VERSION"));
     let attendus: [(&str, &[&str]); 7] = [
@@ -291,6 +291,41 @@ fn REQ022_AC2_le_readme_explique_de_l_installation_au_telephone() {
         let texte = section(&readme, titre);
         for attendu in textes {
             assert!(texte.contains(attendu), "{titre} : {attendu:?}");
+        }
+    }
+    // Des phrases entières : leurs retours à la ligne ne comptent pas.
+    let phrases: [(&str, &[&str]); 2] = [
+        (
+            "Accès depuis un téléphone",
+            &[
+                "Avant de saisir le mot de passe, compare l'empreinte du certificat : \
+                 voir [Avertissement du navigateur](#avertissement-du-navigateur).",
+                "relance-le pour voir l'adresse et l'empreinte.",
+            ],
+        ),
+        (
+            "Avertissement du navigateur",
+            &[
+                "Sur le poste, vérifie que l'adresse est bien celle affichée par Kabiri",
+                "Depuis un autre appareil, avant d'accepter et de saisir le mot de passe :",
+                "1. Ouvre les détails du certificat dans le navigateur.",
+                "2. Compare son empreinte SHA-256 avec celle du terminal.",
+                "Prends celle du certificat, pas celle de la clé publique.",
+                "Les majuscules, les espaces et les « : » ne comptent pas.",
+                "3. Accepte seulement si elle est identique. Si elle diffère, refuse.",
+                "Si le navigateur ne la montre pas, refuse et essaies-en un autre.",
+                "Si l'avertissement revient plus tard, refuse, sauf si l'empreinte, \
+                 comparée de nouveau, est identique à celle du terminal.",
+                "Si tu as fixé le mot de passe pendant que Kabiri tournait, \
+                 arrête-le et relance-le pour la voir.",
+            ],
+        ),
+    ];
+    for (titre, attendues) in phrases {
+        let mots: Vec<&str> = section(&readme, titre).split_whitespace().collect();
+        let texte = mots.join(" ");
+        for attendue in attendues {
+            assert!(texte.contains(attendue), "{titre} : {attendue:?}");
         }
     }
 }

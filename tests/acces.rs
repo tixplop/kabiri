@@ -6,16 +6,17 @@ mod commun;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::process::Command;
 
 use commun::{
-    Connexion, DEMARRE, Projet, USAGE, acces, adresses_du_poste, attendre_que, convient, fixer,
+    AUTRE, Connexion, DEMARRE, Projet, USAGE, acces, adresses_du_poste, attendre_que, convient,
+    fixer,
 };
 
 const TROP_COURT: &str = "Mot de passe trop court : 8 caractères au moins. Rien n'a changé.";
 const ENREGISTRE: &str = "Mot de passe enregistré. Les appareils connectés devront le saisir.";
 const RETIRE: &str = "Mot de passe retiré. La page ne s'ouvre plus que sur ce poste.";
-/// Une adresse du poste que seul un serveur ouvert à toutes les adresses prend.
-const AUTRE: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
+const CONSIGNE: &str = "Avant d'accepter le certificat, compare son empreinte SHA-256 à celle-ci :";
 
 /// Les adresses sur lesquelles un programme écoute ce port, d'après le noyau.
 fn ecoutes(port: u16) -> Vec<IpAddr> {
@@ -68,6 +69,35 @@ fn adresse_annoncee(texte: &str, port: u16) -> String {
     adresse.to_string()
 }
 
+/// L'empreinte SHA-256 du certificat que le serveur présente sur ce port, d'après openssl.
+fn empreinte_presentee(port: u16) -> String {
+    let script = format!(
+        "openssl s_client -connect localhost:{port} </dev/null 2>/dev/null \
+         | openssl x509 -noout -fingerprint -sha256"
+    );
+    let sortie = Command::new("sh")
+        .args(["-c", &script])
+        .output()
+        .expect("lancement d'openssl");
+    let texte = String::from_utf8(sortie.stdout).expect("empreinte");
+    let (_, empreinte) = texte.trim().split_once('=').expect("empreinte du serveur");
+    empreinte.to_string()
+}
+
+/// Vérifie les lignes d'un démarrage avec mot de passe, dans l'ordre ; rend l'empreinte.
+fn empreinte_annoncee(lignes: &[&str], port: u16) -> String {
+    let [tourne, appareil, consigne, empreinte, fin] = lignes else {
+        panic!("cinq lignes attendues : {lignes:?}");
+    };
+    assert_eq!(*tourne, format!("Kabiri tourne : https://localhost:{port}"));
+    adresse_annoncee(appareil, port);
+    assert_eq!(*consigne, CONSIGNE);
+    assert_eq!(*fin, DEMARRE);
+    // Seule sur sa ligne, telle qu'openssl l'écrit pour le certificat reçu du serveur.
+    assert_eq!(*empreinte, empreinte_presentee(port));
+    empreinte.to_string()
+}
+
 fn contient(dossier: &Path, secret: &[u8]) -> Option<String> {
     for entree in std::fs::read_dir(dossier).expect("dossier") {
         let chemin = entree.expect("entrée").path();
@@ -88,7 +118,7 @@ fn contient(dossier: &Path, secret: &[u8]) -> Option<String> {
 }
 
 #[test]
-fn REQ020_AC1_sans_mot_de_passe_le_poste_seul_et_sans_rien_demander() {
+fn REQ020_AC1_REQ029_AC3_sans_mot_de_passe_le_poste_seul_et_sans_rien_demander() {
     let projet = Projet::nouveau();
 
     let kabiri = projet.lancer(&[]);
@@ -138,6 +168,32 @@ fn REQ020_AC2_AC6_AC7_saisie_cachee_puis_demarrage_ouvert_au_reseau() {
     let refus = projet.executer(&["--mot-de-passe", secret]);
     assert_eq!(refus.status.code(), Some(2));
     assert_eq!(String::from_utf8_lossy(&refus.stderr), USAGE);
+}
+
+#[test]
+fn REQ029_AC1_AC2_AC6_empreinte_du_certificat_presente_au_demarrage() {
+    let projet = Projet::nouveau();
+    let port = projet.base;
+    let mut terminal = projet.terminal(&["--mot-de-passe"]);
+    terminal.saisir("un mot de passe");
+    terminal.attendre(&format!("{DEMARRE}\r\n"));
+    let texte = terminal.texte();
+    let debut = texte.find("Kabiri tourne : ").expect("démarrage");
+    let lignes: Vec<&str> = texte[debut..].lines().collect();
+    let premiere = empreinte_annoncee(&lignes, port);
+    drop(terminal);
+
+    let relance = |projet: &Projet| {
+        let kabiri = projet.lancer(&[]);
+        let lignes: Vec<&str> = kabiri.lignes.iter().map(String::as_str).collect();
+        empreinte_annoncee(&lignes, port)
+    };
+    assert_eq!(relance(&projet), premiere);
+
+    for nom in ["cle.pem", "certificat.pem"] {
+        std::fs::remove_file(projet.memoire(nom)).expect("certificat à recréer");
+    }
+    assert_ne!(relance(&projet), premiere);
 }
 
 #[test]

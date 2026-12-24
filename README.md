@@ -111,12 +111,14 @@ kabiri --mot-de-passe
 ```
 
 Choisis un mot de passe de 8 caractères au moins (une saisie vide le retire). Au lancement, le
-terminal affiche alors `Depuis un autre appareil : https://<adresse>:<port>` : ouvre cette
-adresse sur le téléphone, connecté au même réseau, et saisis le mot de passe. Le mot de passe est
-propre au projet. N'ouvre pas ce port sur Internet.
+terminal affiche alors `Depuis un autre appareil : https://<adresse>:<port>`, puis l'empreinte du
+certificat. Ouvre cette adresse sur le téléphone, connecté au même réseau. Avant de saisir le mot
+de passe, compare l'empreinte du certificat : voir
+[Avertissement du navigateur](#avertissement-du-navigateur). Le mot de passe est propre au projet.
+N'ouvre pas ce port sur Internet.
 
 Si Kabiri tournait déjà, l'accès au réseau s'ouvre aussitôt ; arrête-le et relance-le pour voir
-l'adresse.
+l'adresse et l'empreinte.
 
 ### Avec WSL 2
 
@@ -160,9 +162,25 @@ L'adresse de WSL peut changer à son redémarrage : refais alors la redirection.
 
 La page est servie en https avec un certificat que Kabiri crée lui-même pour le projet. Aucune
 autorité ne l'a signé : à la première visite, sur chaque appareil, le navigateur avertit que la
-connexion n'est pas privée. Vérifie que l'adresse est bien celle affichée par Kabiri, puis passe
-outre : en général « Paramètres avancés » (ou « Avancé », « Afficher les détails »), puis
+connexion n'est pas privée.
+
+Sur le poste, vérifie que l'adresse est bien celle affichée par Kabiri, puis passe outre : en
+général « Paramètres avancés » (ou « Avancé », « Afficher les détails »), puis
 « Continuer vers le site » (ou « Accepter le risque »).
+
+Depuis un autre appareil, avant d'accepter et de saisir le mot de passe :
+
+1. Ouvre les détails du certificat dans le navigateur.
+2. Compare son empreinte SHA-256 avec celle du terminal. Prends celle du certificat, pas celle de
+   la clé publique. Les majuscules, les espaces et les « : » ne comptent pas.
+3. Accepte seulement si elle est identique. Si elle diffère, refuse. Si le navigateur ne la montre
+   pas, refuse et essaies-en un autre.
+
+Si l'avertissement revient plus tard, refuse, sauf si l'empreinte, comparée de nouveau, est
+identique à celle du terminal.
+
+L'empreinte s'affiche au démarrage. Si tu as fixé le mot de passe pendant que Kabiri tournait,
+arrête-le et relance-le pour la voir.
 
 ## Limites connues
 
