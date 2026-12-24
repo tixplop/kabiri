@@ -2,13 +2,16 @@
 
 use std::ffi::OsString;
 
-const USAGE: &str = "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --version";
+const USAGE: &str =
+    "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --version";
 /// Modes d'autorisation des sessions Claude Code.
 const MODES: [&str; 3] = ["auto", "acceptEdits", "manual"];
 
 #[derive(Debug, PartialEq)]
 pub enum Demande {
     Version,
+    /// Fixer ou retirer le mot de passe, puis lancer Kabiri s'il ne tourne pas.
+    MotDePasse,
     Lancer {
         port: Option<u16>,
         mode: Option<&'static str>,
@@ -20,6 +23,9 @@ pub fn lire(arguments: impl Iterator<Item = OsString>) -> Result<Demande, String
     let arguments: Vec<OsString> = arguments.collect();
     if arguments.as_slice() == ["--version"] {
         return Ok(Demande::Version);
+    }
+    if arguments.as_slice() == ["--mot-de-passe"] {
+        return Ok(Demande::MotDePasse);
     }
     let (mut port_demande, mut mode_demande) = (None, None);
     for paire in arguments.chunks(2) {

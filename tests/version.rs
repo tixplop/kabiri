@@ -23,6 +23,6 @@ fn option_inconnue_est_refusee() {
     assert!(sortie.stdout.is_empty());
     assert_eq!(
         String::from_utf8_lossy(&sortie.stderr),
-        "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --version\n"
+        "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --version\n"
     );
 }

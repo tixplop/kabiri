@@ -1,0 +1,276 @@
+// Les noms des tests citent l'exigence et le critère d'acceptation qu'ils prouvent.
+#![allow(non_snake_case)]
+
+mod commun;
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
+
+use argon2::{Argon2, PasswordVerifier};
+use commun::{Connexion, Projet, attendre_que};
+
+const TROP_COURT: &str = "Mot de passe trop court : 8 caractères au moins. Rien n'a changé.";
+const ENREGISTRE: &str = "Mot de passe enregistré. Les appareils connectés devront le saisir.";
+const RETIRE: &str = "Mot de passe retiré. La page ne s'ouvre plus que sur ce poste.";
+const DEMARRE: &str = "Ctrl+C pour l'arrêter.";
+/// Une adresse du poste que seul un serveur ouvert à toutes les adresses prend.
+const AUTRE: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
+
+/// Les adresses sur lesquelles un programme écoute ce port, d'après le noyau.
+fn ecoutes(port: u16) -> Vec<IpAddr> {
+    let mut adresses = Vec::new();
+    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let texte = std::fs::read_to_string(table).expect("table des connexions");
+        for ligne in texte.lines().skip(1) {
+            let champs: Vec<&str> = ligne.split_whitespace().collect();
+            let (adresse, numero) = champs[1].split_once(':').expect("adresse");
+            // « 0A » : en écoute.
+            if champs[3] != "0A" || u16::from_str_radix(numero, 16) != Ok(port) {
+                continue;
+            }
+            let octets: Vec<u8> = (0..adresse.len() / 8)
+                .flat_map(|i| {
+                    u32::from_str_radix(&adresse[i * 8..i * 8 + 8], 16)
+                        .expect("adresse en hexadécimal")
+                        .to_ne_bytes()
+                })
+                .collect();
+            adresses.push(match <[u8; 4]>::try_from(octets.as_slice()) {
+                Ok(v4) => IpAddr::from(v4),
+                Err(_) => IpAddr::from(<[u8; 16]>::try_from(octets.as_slice()).expect("IPv6")),
+            });
+        }
+    }
+    adresses.sort();
+    adresses
+}
+
+fn poste_seul() -> [IpAddr; 2] {
+    [Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()]
+}
+
+fn ouvert_au_reseau(port: u16) -> bool {
+    ecoutes(port).iter().any(IpAddr::is_unspecified) && TcpStream::connect((AUTRE, port)).is_ok()
+}
+
+/// Les adresses du poste sur ses réseaux, d'après le système.
+fn adresses_du_poste() -> Vec<String> {
+    let sortie = Command::new("hostname")
+        .arg("-I")
+        .output()
+        .expect("hostname");
+    let texte = String::from_utf8(sortie.stdout).expect("adresses");
+    texte.split_whitespace().map(String::from).collect()
+}
+
+/// La ligne du démarrage qui donne l'adresse du poste, vérifiée auprès du système.
+fn adresse_annoncee(texte: &str, port: u16) -> String {
+    let adresse = texte
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Depuis un autre appareil : https://"))
+        .and_then(|reste| reste.strip_suffix(&format!(":{port}")))
+        .unwrap_or_else(|| panic!("pas d'adresse du poste : {texte}"));
+    assert!(
+        adresses_du_poste().iter().any(|a| a == adresse),
+        "{adresse}"
+    );
+    adresse.to_string()
+}
+
+/// L'empreinte et le jeton enregistrés.
+fn acces(projet: &Projet) -> (String, String) {
+    let texte = std::fs::read_to_string(projet.memoire("acces")).expect("accès");
+    let mut lignes = texte.lines().map(String::from);
+    let empreinte = lignes.next().expect("empreinte");
+    (empreinte, lignes.next().expect("jeton"))
+}
+
+fn convient(mot_de_passe: &str, empreinte: &str) -> bool {
+    Argon2::default()
+        .verify_password(mot_de_passe.as_bytes(), empreinte)
+        .is_ok()
+}
+
+/// `kabiri --mot-de-passe` jusqu'à sa fin : code de sortie et texte du terminal.
+fn fixer(projet: &Projet, mot_de_passe: &str) -> (Option<i32>, String) {
+    let mut terminal = projet.terminal();
+    terminal.saisir(mot_de_passe);
+    terminal.fin()
+}
+
+fn contient(dossier: &Path, secret: &[u8]) -> Option<String> {
+    for entree in std::fs::read_dir(dossier).expect("dossier") {
+        let chemin = entree.expect("entrée").path();
+        let trouve = if chemin.is_dir() {
+            contient(&chemin, secret)
+        } else {
+            let octets = std::fs::read(&chemin).expect("fichier");
+            octets
+                .windows(secret.len())
+                .any(|w| w == secret)
+                .then(|| chemin.display().to_string())
+        };
+        if trouve.is_some() {
+            return trouve;
+        }
+    }
+    None
+}
+
+#[test]
+fn REQ020_AC1_sans_mot_de_passe_le_poste_seul_et_sans_rien_demander() {
+    let projet = Projet::nouveau();
+
+    let kabiri = projet.lancer(&[]);
+
+    assert_eq!(ecoutes(projet.base), poste_seul());
+    assert!(TcpStream::connect((AUTRE, projet.base)).is_err());
+    assert!(projet.page(projet.base).contains("<title>Kabiri</title>"));
+    assert_eq!(kabiri.lignes.len(), 2, "{:?}", kabiri.lignes);
+}
+
+#[test]
+fn REQ020_AC2_AC6_AC7_saisie_cachee_puis_demarrage_ouvert_au_reseau() {
+    let projet = Projet::nouveau();
+    let secret = "Sésame-très-secret";
+    let mut terminal = projet.terminal();
+
+    terminal.saisir(secret);
+    terminal.attendre(DEMARRE);
+
+    let texte = terminal.texte();
+    assert!(
+        texte.starts_with("Nouveau mot de passe (vide pour le retirer) : "),
+        "{texte}"
+    );
+    assert!(texte.contains(&format!("{ENREGISTRE}\r\n")), "{texte}");
+    assert!(!texte.contains(secret), "mot de passe affiché : {texte}");
+    let demarrage = format!("Kabiri tourne : https://localhost:{}\r\n", projet.base);
+    assert!(texte.find(ENREGISTRE) < texte.find(&demarrage), "{texte}");
+    let adresse = adresse_annoncee(&texte, projet.base);
+    assert!(ouvert_au_reseau(projet.base));
+    let mut distante = Connexion::ouvrir(&projet, &adresse, projet.base);
+    assert!(
+        distante
+            .demander("</html>")
+            .contains("<title>Kabiri</title>")
+    );
+
+    // AC6 : ni argument, ni fichier ; une valeur en argument est refusée.
+    assert_eq!(terminal.arguments()[1..], ["--mot-de-passe"]);
+    for dossier in [&projet.dossier, &projet.cache] {
+        assert_eq!(contient(dossier, secret.as_bytes()), None);
+    }
+    let droits = std::fs::metadata(projet.memoire("acces")).expect("accès");
+    assert_eq!(droits.permissions().mode() & 0o777, 0o600);
+    let (empreinte, _) = acces(&projet);
+    assert!(empreinte.starts_with("$argon2id$"), "{empreinte}");
+    assert!(convient(secret, &empreinte));
+    let refus = projet.executer(&["--mot-de-passe", secret]);
+    assert_eq!(refus.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&refus.stderr),
+        "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --version\n"
+    );
+}
+
+#[test]
+fn REQ020_AC3_AC7_moins_de_huit_caracteres_refuse_et_rien_ne_change() {
+    let projet = Projet::nouveau();
+    // Sept caractères, quatorze octets.
+    for court in ["abcdefg", "ééééééé"] {
+        let (code, texte) = fixer(&projet, court);
+        assert_eq!(code, Some(1), "{texte}");
+        assert!(texte.contains(&format!("{TROP_COURT}\r\n")), "{texte}");
+        assert!(!texte.contains("Kabiri tourne"), "{texte}");
+        assert!(!projet.memoire("").exists());
+    }
+
+    std::fs::create_dir(projet.memoire("")).expect("mémoire");
+    std::fs::write(projet.memoire("acces"), "ancien\njeton\n").expect("accès");
+    let (code, texte) = fixer(&projet, "abcdefg");
+    assert_eq!(code, Some(1), "{texte}");
+    assert_eq!(acces(&projet), ("ancien".into(), "jeton".into()));
+}
+
+#[test]
+fn REQ020_AC4_AC5_AC7_reseau_ouvert_puis_ferme_sans_relancer() {
+    let projet = Projet::nouveau();
+    let port = projet.base;
+    let mut kabiri = projet.lancer(&[]);
+    let mut locale = Connexion::ouvrir(&projet, "localhost", port);
+    locale.demander("</html>");
+
+    // Huit caractères : la longueur minimale.
+    let (code, texte) = fixer(&projet, "12345678");
+    assert_eq!(code, Some(0), "{texte}");
+    assert!(texte.contains(&format!("{ENREGISTRE}\r\n")), "{texte}");
+    assert!(!texte.contains("Kabiri tourne"), "{texte}");
+    attendre_que("réseau ouvert", || ouvert_au_reseau(port));
+    assert!(locale.demander("</html>").contains("200 OK"));
+    let (premiere, premier_jeton) = acces(&projet);
+    assert!(convient("12345678", &premiere));
+
+    assert_eq!(fixer(&projet, "un autre mot").0, Some(0));
+    let (seconde, second_jeton) = acces(&projet);
+    assert!(convient("un autre mot", &seconde));
+    assert!(!convient("12345678", &seconde));
+    assert_ne!(premier_jeton, second_jeton);
+
+    let adresses = adresses_du_poste();
+    let adresse = adresses.first().expect("poste en réseau");
+    let mut distante = Connexion::ouvrir(&projet, adresse, port);
+    assert!(distante.demander("</html>").contains("200 OK"));
+
+    let (code, texte) = fixer(&projet, "");
+    assert_eq!(code, Some(0), "{texte}");
+    assert!(texte.contains(&format!("{RETIRE}\r\n")), "{texte}");
+    assert!(!projet.memoire("acces").exists());
+    attendre_que("réseau fermé", || ecoutes(port) == poste_seul());
+    assert!(TcpStream::connect((AUTRE, port)).is_err());
+    // La connexion venue du réseau, restée ouverte, ne donne plus rien.
+    let refus = distante.demander("Accès au réseau fermé.");
+    assert!(refus.contains("403 Forbidden"), "{refus}");
+    assert!(!refus.contains("<title>"), "{refus}");
+    // La session du poste continue, et le programme n'a pas été relancé.
+    assert!(locale.demander("</html>").contains("200 OK"));
+    assert!(projet.page(port).contains("<title>Kabiri</title>"));
+    assert!(kabiri.tourne());
+}
+
+#[test]
+fn REQ020_AC4_adresse_reseau_prise_la_page_reste_servie_et_l_echec_est_dit() {
+    let projet = Projet::nouveau();
+    let port = projet.base;
+    let mut premier = projet.terminal();
+    premier.saisir("");
+    premier.attendre(DEMARRE);
+    let autre = TcpListener::bind((AUTRE, port)).expect("adresse à occuper");
+
+    assert_eq!(fixer(&projet, "12345678").0, Some(0));
+
+    premier.attendre("Impossible de changer l'accès au réseau : ");
+    assert!(projet.page(port).contains("<title>Kabiri</title>"));
+
+    // L'adresse libérée, un nouveau mot de passe ouvre le réseau.
+    drop(autre);
+    assert_eq!(fixer(&projet, "un autre mot").0, Some(0));
+    attendre_que("réseau ouvert", || ouvert_au_reseau(port));
+}
+
+#[test]
+fn REQ020_AC2_sans_terminal_la_saisie_est_refusee() {
+    let projet = Projet::nouveau();
+    // Sans terminal de contrôle : `setsid` détache Kabiri de celui des tests.
+    let sortie = projet.executer_detache(&["--mot-de-passe"]);
+
+    assert_eq!(sortie.status.code(), Some(1));
+    let erreur = String::from_utf8_lossy(&sortie.stderr);
+    assert!(
+        erreur.starts_with("Impossible de demander le mot de passe : "),
+        "{erreur}"
+    );
+    assert!(!projet.memoire("").exists());
+}

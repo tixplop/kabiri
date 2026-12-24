@@ -1,5 +1,6 @@
 //! Kabiri.
 
+pub mod acces;
 pub mod claude;
 pub mod cli;
 pub mod factory;

@@ -4,7 +4,7 @@ use kabiri::cli::{self, Demande};
 use kabiri::memoire::Memoire;
 use kabiri::projet::{self, Instance};
 use kabiri::serveur::{self, tls};
-use kabiri::{claude, factory};
+use kabiri::{acces, claude, factory};
 
 /// Premier port essayé quand le projet n'en retient pas.
 const PREMIER_PORT: u16 = 8443;
@@ -20,11 +20,15 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let Demande::Lancer { port, mode } = demande else {
-        println!("{}", kabiri::VERSION);
-        return ExitCode::SUCCESS;
+    let (port, mode, saisie) = match demande {
+        Demande::Version => {
+            println!("{}", kabiri::VERSION);
+            return ExitCode::SUCCESS;
+        }
+        Demande::MotDePasse => (None, None, true),
+        Demande::Lancer { port, mode } => (port, mode, false),
     };
-    match lancer(port, mode).await {
+    match lancer(port, mode, saisie).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
@@ -33,8 +37,13 @@ async fn main() -> ExitCode {
     }
 }
 
-/// Sert la page du projet du dossier courant, sauf si une instance le fait déjà.
-async fn lancer(port_demande: Option<u16>, mode_demande: Option<&str>) -> Result<(), String> {
+/// Sert la page du projet du dossier courant, sauf si une instance le fait déjà ;
+/// avec `saisie`, fixe d'abord le mot de passe.
+async fn lancer(
+    port_demande: Option<u16>,
+    mode_demande: Option<&str>,
+    saisie: bool,
+) -> Result<(), String> {
     claude::verifier()?;
     let dossier =
         std::env::current_dir().map_err(|e| format!("Impossible de lire ce dossier : {e}"))?;
@@ -43,10 +52,17 @@ async fn lancer(port_demande: Option<u16>, mode_demande: Option<&str>) -> Result
         std::env::var_os("XDG_CACHE_HOME"),
         std::env::var_os("HOME"),
     )?)?;
+    // Demandé avant de toucher au projet : un refus n'y change rien.
+    let mot_de_passe = saisie.then(acces::saisir).transpose()?;
     let memoire =
         Memoire::ouvrir(&dossier).map_err(|e| format!("Impossible de préparer .kabiri/ : {e}"))?;
+    if let Some(mot_de_passe) = mot_de_passe {
+        println!("{}", acces::appliquer(&memoire, &mot_de_passe)?);
+    }
     let mut verrou = match projet::prendre_instance(&memoire)? {
         Instance::Seule(verrou) => verrou,
+        // L'instance qui tourne relit le mot de passe d'elle-même.
+        Instance::DejaLancee(_) if saisie => return Ok(()),
         Instance::DejaLancee(port) => {
             println!("Kabiri tourne déjà : https://localhost:{port}");
             if port_demande.is_some() || mode_demande.is_some() {
@@ -63,7 +79,8 @@ async fn lancer(port_demande: Option<u16>, mode_demande: Option<&str>) -> Result
         Some(port) => port,
         None => premier_port()?,
     };
-    let (port, ecoutes) = serveur::ouvrir(premier)?;
+    let reseau = acces::ouvert(&memoire);
+    let (port, ecoutes) = serveur::ouvrir(premier, reseau)?;
     // Un port voulu mais pris reste retenu : il servira quand il sera libre.
     let a_retenir = voulu.unwrap_or(port);
     if retenu != Some(a_retenir) {
@@ -75,8 +92,11 @@ async fn lancer(port_demande: Option<u16>, mode_demande: Option<&str>) -> Result
         println!("Le port {voulu} est pris : page sur {port} pour cette fois.");
     }
     println!("Kabiri tourne : https://localhost:{port}");
+    if let Some(adresse) = serveur::adresse_du_poste().filter(|_| reseau) {
+        println!("Depuis un autre appareil : https://{adresse}:{port}");
+    }
     println!("Ctrl+C pour l'arrêter.");
-    serveur::servir(ecoutes, tls)
+    serveur::servir(memoire, port, reseau, ecoutes, tls)
         .await
         .map_err(|e| format!("Le serveur s'est arrêté : {e}"))
 }

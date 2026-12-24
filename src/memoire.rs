@@ -51,6 +51,14 @@ impl Memoire {
         fs::rename(&provisoire, self.chemin(nom))
     }
 
+    /// Efface un fichier ; qu'il n'existe pas n'est pas une erreur.
+    pub fn supprimer(&self, nom: &str) -> io::Result<()> {
+        match fs::remove_file(self.chemin(nom)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     /// Restreint les droits d'un fichier existant.
     pub fn proteger(&self, nom: &str, droits: u32) -> io::Result<()> {
         fs::set_permissions(self.chemin(nom), Permissions::from_mode(droits))

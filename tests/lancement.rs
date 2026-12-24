@@ -290,7 +290,7 @@ fn REQ002_valeur_de_port_invalide_refusee_sans_rien_creer() {
     assert_eq!(sans_valeur.status.code(), Some(2));
     assert_eq!(
         texte(&sans_valeur.stderr),
-        "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --version\n"
+        "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --version\n"
     );
     assert!(!projet.memoire("").exists());
 }

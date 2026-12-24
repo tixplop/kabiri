@@ -3,13 +3,13 @@
 #![allow(dead_code)]
 
 use std::env::{join_paths, split_paths};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
 const PREMIER_PORT: &str = "KABIRI_PREMIER_PORT";
@@ -94,6 +94,40 @@ impl Projet {
         commande.output().expect("lancement de kabiri")
     }
 
+    /// Lance Kabiri sans aucun terminal, et attend sa fin.
+    pub fn executer_detache(&self, args: &[&str]) -> Output {
+        let mut commande = self.preparer(Command::new("timeout"));
+        commande.args(["10", "setsid", "--wait", KABIRI]).args(args);
+        commande.output().expect("lancement de kabiri")
+    }
+
+    /// `kabiri --mot-de-passe` dans un pseudo-terminal ouvert par `script`.
+    pub fn terminal(&self) -> Terminal {
+        static SUIVANT: AtomicU16 = AtomicU16::new(0);
+        std::fs::create_dir_all(&self.cache).expect("cache");
+        let pid = self
+            .cache
+            .join(format!("pid-{}", SUIVANT.fetch_add(1, Ordering::Relaxed)));
+        let mut commande = self.preparer(Command::new("script"));
+        commande
+            .args([
+                "-qefc",
+                "echo $$ > \"$PID\"; exec \"$KABIRI\" --mot-de-passe",
+            ])
+            .arg("/dev/null")
+            .env("SHELL", "/bin/sh")
+            .env("KABIRI", KABIRI)
+            .env("PID", &pid)
+            .stdin(Stdio::piped());
+        let mut processus = demarrer(commande);
+        Terminal {
+            entree: processus.stdin.take().expect("entrée du terminal"),
+            flux: Flux::de(processus.stdout.take().expect("sortie du terminal")),
+            processus,
+            pid,
+        }
+    }
+
     pub fn memoire(&self, nom: &str) -> PathBuf {
         self.dossier.join(".kabiri").join(nom)
     }
@@ -136,6 +170,10 @@ pub struct Kabiri {
 }
 
 impl Kabiri {
+    pub fn tourne(&mut self) -> bool {
+        self.processus.try_wait().expect("état de kabiri").is_none()
+    }
+
     fn attendre(commande: Command) -> Self {
         let mut processus = demarrer(commande);
         let lignes = lire_lignes(&mut processus);
@@ -178,9 +216,13 @@ pub fn lire_lignes(processus: &mut Child) -> Receiver<String> {
 
 impl Drop for Kabiri {
     fn drop(&mut self) {
-        let _ = self.processus.kill();
-        let _ = self.processus.wait();
+        arreter(&mut self.processus);
     }
+}
+
+fn arreter(processus: &mut Child) {
+    let _ = processus.kill();
+    let _ = processus.wait();
 }
 
 pub fn est_libre(port: u16) -> bool {
@@ -202,4 +244,159 @@ pub fn ports_libres() -> u16 {
 /// Un autre programme qui écoute sur ce port, jusqu'à l'abandon de la valeur.
 pub fn occuper(port: u16) -> TcpListener {
     TcpListener::bind(("127.0.0.1", port)).expect("port à occuper")
+}
+
+/// Attend qu'une condition devienne vraie, en 10 s au plus.
+pub fn attendre_que(quoi: &str, mut condition: impl FnMut() -> bool) {
+    let limite = Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(Instant::now() < limite, "toujours pas : {quoi}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// La sortie d'un programme, lue au fil de l'eau, même sans fin de ligne.
+struct Flux {
+    reception: Receiver<Vec<u8>>,
+    octets: Vec<u8>,
+}
+
+impl Flux {
+    fn de(mut sortie: impl Read + Send + 'static) -> Self {
+        let (envoi, reception) = channel();
+        std::thread::spawn(move || {
+            let mut tampon = [0; 4096];
+            while let Ok(lus @ 1..) = sortie.read(&mut tampon) {
+                if envoi.send(tampon[..lus].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            reception,
+            octets: Vec::new(),
+        }
+    }
+
+    fn texte(&self) -> String {
+        String::from_utf8_lossy(&self.octets).into_owned()
+    }
+
+    /// Attend que ce motif paraisse au-delà de l'octet `depuis`.
+    fn attendre(&mut self, depuis: usize, motif: &str) -> String {
+        loop {
+            let suite = String::from_utf8_lossy(&self.octets[depuis..]).into_owned();
+            if suite.contains(motif) {
+                return suite;
+            }
+            let morceau = self
+                .reception
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("« {motif} » attendu, reçu : {}", self.texte()));
+            self.octets.extend(morceau);
+        }
+    }
+}
+
+/// Un Kabiri dans un terminal ; tué à la fermeture de celui-ci.
+pub struct Terminal {
+    processus: Child,
+    entree: ChildStdin,
+    flux: Flux,
+    pid: PathBuf,
+}
+
+impl Terminal {
+    pub fn texte(&self) -> String {
+        self.flux.texte()
+    }
+
+    pub fn attendre(&mut self, motif: &str) {
+        self.flux.attendre(0, motif);
+    }
+
+    fn pid(&self) -> String {
+        let texte = std::fs::read_to_string(&self.pid).expect("pid de kabiri");
+        texte.trim().to_string()
+    }
+
+    pub fn arguments(&self) -> Vec<String> {
+        let texte = std::fs::read_to_string(format!("/proc/{}/cmdline", self.pid()))
+            .expect("arguments de kabiri");
+        texte.split_terminator('\0').map(String::from).collect()
+    }
+
+    /// Tape le mot de passe, une fois la question posée et l'affichage de la saisie coupé.
+    pub fn saisir(&mut self, mot_de_passe: &str) {
+        self.attendre("Nouveau mot de passe (vide pour le retirer) : ");
+        let entree = format!("/proc/{}/fd/0", self.pid());
+        attendre_que("saisie cachée", || {
+            let reglages = Command::new("stty")
+                .args(["-a", "-F", &entree])
+                .output()
+                .expect("stty");
+            String::from_utf8_lossy(&reglages.stdout)
+                .split_whitespace()
+                .any(|r| r == "-echo")
+        });
+        writeln!(self.entree, "{mot_de_passe}").expect("saisie");
+    }
+
+    /// Attend la fin de Kabiri : son code de sortie et tout ce que le terminal a montré.
+    pub fn fin(mut self) -> (Option<i32>, String) {
+        let mut code = None;
+        attendre_que("fin de kabiri", || {
+            code = self.processus.try_wait().expect("état du terminal");
+            code.is_some()
+        });
+        while let Ok(morceau) = self.flux.reception.recv_timeout(Duration::from_secs(10)) {
+            self.flux.octets.extend(morceau);
+        }
+        (code.and_then(|c| c.code()), self.texte())
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        arreter(&mut self.processus);
+    }
+}
+
+/// Une connexion https gardée ouverte d'une requête à l'autre, par `openssl s_client`.
+pub struct Connexion {
+    processus: Child,
+    entree: ChildStdin,
+    flux: Flux,
+}
+
+impl Connexion {
+    pub fn ouvrir(projet: &Projet, hote: &str, port: u16) -> Self {
+        let mut processus = Command::new("openssl")
+            .args(["s_client", "-quiet", "-connect", &format!("{hote}:{port}")])
+            .arg("-CAfile")
+            .arg(projet.memoire("certificat.pem"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("lancement d'openssl");
+        Self {
+            entree: processus.stdin.take().expect("entrée d'openssl"),
+            flux: Flux::de(processus.stdout.take().expect("sortie d'openssl")),
+            processus,
+        }
+    }
+
+    /// Demande la page sur cette connexion ; la réponse, lue jusqu'à `fin`.
+    pub fn demander(&mut self, fin: &str) -> String {
+        let depuis = self.flux.octets.len();
+        write!(self.entree, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").expect("requête");
+        self.flux.attendre(depuis, fin)
+    }
+}
+
+impl Drop for Connexion {
+    fn drop(&mut self) {
+        arreter(&mut self.processus);
+    }
 }
