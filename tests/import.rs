@@ -95,7 +95,7 @@ fn lu(projet: &Projet, nom: &str) -> String {
 
 /// Ce que la page lit du projet.
 fn proposition(projet: &Projet) -> Value {
-    let reponse = projet.requete("localhost", "/donnees/projet.json", &[]);
+    let reponse = projet.requete_retenue("/donnees/projet.json", &[]);
     assert_eq!(reponse.statut, 200);
     let lu: Value = serde_json::from_str(&reponse.corps).expect("projet.json");
     lu["import"].clone()

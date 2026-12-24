@@ -54,7 +54,7 @@ fn ecrire_kanban(projet: &Projet, tickets: &[Value]) {
 /// Un dossier reçu d'un tiers : son mot de passe, son certificat, ses tickets.
 fn recu(tickets: &[Value]) -> Projet {
     let projet = Projet::nouveau();
-    for nom in ["acces", "cle.pem", "certificat.pem"] {
+    for nom in ["acces", "jeton", "cle.pem", "certificat.pem"] {
         ecrire(&projet, &format!(".kabiri/{nom}"), "d'un tiers\n");
     }
     ecrire_kanban(&projet, tickets);
@@ -65,8 +65,8 @@ fn recu(tickets: &[Value]) -> Projet {
 /// Ce que le terminal montre d'un démarrage sans rien d'autre.
 fn demarrage(projet: &Projet) -> String {
     format!(
-        "Kabiri tourne : https://localhost:{}\r\n{DEMARRE}\r\n",
-        projet.base
+        "Kabiri tourne : {}\r\n{DEMARRE}\r\n",
+        projet.adresse_a_jeton(projet.base)
     )
 }
 
@@ -154,6 +154,11 @@ fn REQ028_AC3_AC4_AC5_AC6_l_accord_nettoie_une_fois_puis_le_projet_est_connu() {
     let certificat = lu(&projet, "certificat.pem");
     assert_ne!(certificat, b"d'un tiers\n");
     assert_ne!(lu(&projet, "cle.pem"), b"d'un tiers\n");
+    // Un nouveau jeton : celui du tiers ne donne aucun cookie.
+    assert_ne!(projet.jeton(), "d'un tiers");
+    let du_tiers = projet.requete("localhost", "/?jeton=d'un%20tiers", &[]);
+    assert_eq!(du_tiers.entete("set-cookie"), None);
+    let jeton = projet.jeton();
     // Le serveur répond avec le nouveau certificat.
     assert!(projet.page(projet.base).contains("<title>Kabiri</title>"));
 
@@ -185,6 +190,7 @@ fn REQ028_AC3_AC4_AC5_AC6_l_accord_nettoie_une_fois_puis_le_projet_est_connu() {
     assert!(montre.starts_with("Kabiri tourne : "), "{montre}");
     assert_eq!(lu(&projet, "acces"), "gardé\ngardé\n".as_bytes());
     assert_eq!(lu(&projet, "certificat.pem"), certificat);
+    assert_eq!(projet.jeton(), jeton);
     assert_eq!(texte(&projet), avant);
     drop(terminal);
 
@@ -248,6 +254,7 @@ fn REQ028_AC7_AC12_un_nettoyage_impossible_arrete_kabiri_et_le_projet_reste_inco
     }
     // Un kanban illisible : rien n'est retiré.
     assert_eq!(lu(&illisible, "acces"), b"d'un tiers\n");
+    assert_eq!(lu(&illisible, "jeton"), b"d'un tiers\n");
     assert_eq!(lu(&illisible, "cle.pem"), b"d'un tiers\n");
 }
 
@@ -272,7 +279,8 @@ fn REQ028_AC14_un_kabiri_qui_tourne_deja_le_nettoyage_attend_son_arret() {
     let (code, montre) = terminal.fin();
     assert_eq!(code, Some(0), "{montre}");
     let deja = format!("Kabiri tourne déjà : https://localhost:{}", projet.base);
-    assert!(montre.contains(&deja), "{montre}");
+    // Un mot de passe est fixé : l'adresse finit la ligne, sans jeton.
+    assert!(montre.contains(&format!("{deja}\r\n")), "{montre}");
     assert_eq!(lu(&projet, "acces"), "gardé\ngardé\n".as_bytes());
     rien_n_est_nettoye();
 

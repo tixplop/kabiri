@@ -13,8 +13,9 @@ let kabiri;
 test.afterEach(() => kabiri?.arreter());
 
 // #1 en cours dans le projet « recettes ».
-async function preparer() {
+async function preparer(context) {
   kabiri = await lancerKabiri({ delai: 0 });
+  await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
   kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
   kabiri.kanban(['soumettre', 'prêt'], TITRE);
@@ -62,7 +63,7 @@ test('REQ010_AC1_AC4 : accord au premier bouton, question annoncée, un clic l�
   page,
   context,
 }) => {
-  await preparer();
+  await preparer(context);
   await page.addInitScript(espionner);
   await page.goto(kabiri.adresse);
   await expect(theme(page)).toBeVisible();
@@ -104,7 +105,7 @@ test('REQ010_AC1_AC4 : accord au premier bouton, question annoncée, un clic l�
 test('REQ010_AC3 : notifications refusées ou absentes, tout reste sur la page', async ({
   context,
 }) => {
-  await preparer();
+  await preparer(context);
   const erreurs = [];
   const pages = [];
   for (const reglage of ['refusees', 'absentes']) {

@@ -7,8 +7,9 @@ import { expect, test } from '@playwright/test';
 import { commande, historique, lancerKabiri } from './aides.js';
 
 let kabiri;
-test.beforeEach(async () => {
+test.beforeEach(async ({ context }) => {
   kabiri = await lancerKabiri();
+  await kabiri.connecter(context);
 });
 test.afterEach(() => kabiri?.arreter());
 

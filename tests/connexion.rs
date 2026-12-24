@@ -3,9 +3,14 @@
 
 mod commun;
 
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
+
 use commun::{DEMARRE, Projet, Reponse, Terminal, adresses_du_poste, attendre_que, fixer};
 
 const MOT_DE_PASSE: &str = "courgette farcie";
+/// Les réglages du cookie d'un appareil retenu.
+const REGLAGES: &str = "Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000";
 
 /// Un Kabiri protégé par `MOT_DE_PASSE`, qui tourne jusqu'à l'abandon du terminal.
 fn kabiri_protege(projet: &Projet) -> Terminal {
@@ -50,6 +55,81 @@ fn est_la_saisie(reponse: &Reponse) -> bool {
 
 fn est_le_projet(reponse: &Reponse) -> bool {
     reponse.statut == 200 && reponse.corps.contains("<title>Kabiri</title>")
+}
+
+#[test]
+fn REQ020_AC9_l_adresse_a_jeton_pose_le_cookie_et_mene_a_l_accueil() {
+    let projet = Projet::nouveau();
+    let _kabiri = projet.lancer(&[]);
+    let jeton = projet.jeton();
+    let chemin = format!("/?jeton={jeton}");
+
+    let reponse = projet.requete("localhost", &chemin, &[]);
+
+    assert_eq!(reponse.statut, 303, "{}", reponse.corps);
+    assert_eq!(reponse.entete("location"), Some("/"));
+    let cookie = reponse.entete("set-cookie").expect("cookie");
+    let (paire, reglages) = cookie.split_once("; ").expect("réglages");
+    let (nom, valeur) = paire.split_once('=').expect("cookie");
+    assert!(nom.starts_with("kabiri-"), "{nom}");
+    assert_eq!(valeur, jeton);
+    assert_eq!(reglages, REGLAGES);
+    assert!(est_le_projet(&accueil(&projet, paire)));
+
+    // Un jeton faux, coupé ou vide ne pose rien.
+    for faux in [&jeton[1..], "", &"0".repeat(64)] {
+        let reponse = projet.requete("localhost", &format!("/?jeton={faux}"), &[]);
+        assert_eq!(reponse.entete("set-cookie"), None, "{faux}");
+        assert_ne!(reponse.statut, 303, "{faux}");
+    }
+    // Les contrôles d'hôte et d'origine passent avant l'échange.
+    for entete in ["Host: site.example", "Origin: https://site.example"] {
+        let refus = projet.requete("localhost", &chemin, &["-H", entete]);
+        assert_eq!(refus.statut, 403, "{entete}");
+        assert_eq!(refus.entete("set-cookie"), None);
+        assert!(!refus.corps.contains(&jeton), "{}", refus.corps);
+    }
+    // Avec un mot de passe, le jeton n'ouvre rien.
+    assert_eq!(fixer(&projet, MOT_DE_PASSE).0, Some(0));
+    let saisie = projet.requete("localhost", &chemin, &[]);
+    assert!(est_la_saisie(&saisie), "{}", saisie.corps);
+    assert_eq!(saisie.entete("set-cookie"), None);
+}
+
+#[test]
+fn REQ020_AC10_jeton_tire_au_hasard_garde_en_600_le_meme_apres_redemarrage() {
+    let projet = Projet::nouveau();
+    let droits = || {
+        let fichier = std::fs::metadata(projet.memoire("jeton")).expect("jeton");
+        fichier.permissions().mode() & 0o777
+    };
+    let premier = projet.lancer(&[]);
+    let jeton = projet.jeton();
+    assert_eq!(droits(), 0o600);
+    let retenu = projet.requete("localhost", &format!("/?jeton={jeton}"), &[]);
+    let cookie = retenu.entete("set-cookie").expect("cookie");
+    let paire = cookie.split(';').next().expect("cookie");
+    drop(premier);
+
+    // Des droits élargis entre deux lancements sont resserrés.
+    std::fs::set_permissions(projet.memoire("jeton"), Permissions::from_mode(0o644))
+        .expect("droits");
+    let second = projet.lancer(&[]);
+    assert_eq!(projet.jeton(), jeton);
+    assert_eq!(droits(), 0o600);
+    assert!(est_le_projet(&accueil(&projet, paire)));
+    drop(second);
+
+    // Vide, il est tiré de nouveau, comme s'il manquait.
+    std::fs::write(projet.memoire("jeton"), "\n").expect("jeton");
+    let _troisieme = projet.lancer(&[]);
+    assert_eq!(projet.jeton().len(), 64);
+    assert_ne!(projet.jeton(), jeton);
+    assert_eq!(droits(), 0o600);
+
+    let autre = Projet::nouveau();
+    let _voisin = autre.lancer(&[]);
+    assert_ne!(autre.jeton(), projet.jeton());
 }
 
 #[test]
@@ -106,15 +186,7 @@ fn REQ021_AC2_mot_de_passe_juste_appareil_retenu_apres_redemarrage() {
     assert_eq!(reponse.statut, 204);
     let cookie = reponse.entete("set-cookie").expect("cookie");
     let (paire, reglages) = cookie.split_once("; ").expect("réglages");
-    for reglage in [
-        "Secure",
-        "HttpOnly",
-        "SameSite=Strict",
-        "Path=/",
-        "Max-Age=34560000",
-    ] {
-        assert!(reglages.split("; ").any(|r| r == reglage), "{reglages}");
-    }
+    assert_eq!(reglages, REGLAGES);
     assert!(est_le_projet(&accueil(&projet, paire)));
     // Parmi les cookies d'autres programmes du même hôte.
     assert!(est_le_projet(&accueil(

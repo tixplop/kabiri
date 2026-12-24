@@ -21,7 +21,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits — proposition(), possible(), importer()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, verrou — Memoire
 - src/connus.rs — REQ-028 : projets connus (`kabiri/projets` dans le dossier d'état), accord demandé dans `/dev/tty` avant d'ouvrir un `.kabiri/` inconnu, nettoyage à l'accord — Inscription::accueil(), preparer(), demander_accord()
-- src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, enregistrement, retrait, vérification et compte des essais — appliquer(), Acces, Essais
+- src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, retrait, vérification, essais ; jeton de l'adresse sans mot de passe (`.kabiri/jeton`, REQ-020) et adresse du terminal — appliquer(), tirer_jeton(), adresse(), Acces, Essais
 - src/projet.rs — type de dossier, emplacement de la mémoire simple-factory, port retenu (`.kabiri/port`) et instance unique (`.kabiri/instance`) — verifier_dossier(), prendre_instance(), port_retenu()
 - src/tickets.rs — tickets (`kanban.json` et `kanban.js`) : contrôles, colonnes, verrou, prise, fait, bloqué, demande d'une évolution validée — modifier(), Kanban, prendre()
 - src/rapports.rs — rapports de `.kabiri/reviews/` : lecture, constats bloquants, demande d'un constat, `revues.json` et `revues.js` — rapport(), publier()
@@ -30,7 +30,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
 - src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, page d'attente, arrêt sur signal — ouvrir(), servir(), demande_d_arret()
 - src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes — routes(), statiques()
-- src/serveur/connexion.rs — page de saisie, envoi du mot de passe, cookie ; contrôle de toute requête (hôte, origine, connexion) ; fichiers servis sans connexion, dont l'icône (REQ-023) — proteger()
+- src/serveur/connexion.rs — page de saisie, envoi du mot de passe, échange du jeton de l'adresse, cookie (REQ-020) ; contrôle de toute requête (hôte, origine, connexion) ; fichiers servis sans connexion, dont l'icône (REQ-023) — proteger()
 - src/serveur/tls.rs — certificat du projet (`certificat.pem`, `cle.pem`) — configuration()
 
 ## Page
@@ -64,11 +64,12 @@ Une ligne par fonctionnalité : REQ → fichiers.
 ## Tests et outils
 - tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, installation.rs, budget.rs, accord.rs
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session, un titre et la lecture du budget
-- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (inscrit d'avance dans sa liste des projets connus ; lancer_installe(), oublier()), Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer(), aides des tickets : page(), kanban(), ticket(), reussie(), refusee()
+- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (inscrit d'avance dans sa liste des projets connus ; lancer_installe(), oublier()), Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer()
+  - navigateur retenu (REQ-020) : requete_retenue(), jeton(), adresse_a_jeton() ; aides des tickets : page(), kanban(), ticket(), reussie(), refusee()
   - atelier et produit : atelier(), refus() ; produit livré : livrer(), version() ; factory_attendue() ; Appel : ce qu'a noté le faux claude
   - aides de la page et des sessions : acces(), convient(), donnees(), attente(), ecrire(), suivi_sh(), suivi(), depenser(), vit() ; Relais : `kabiri mcp` interrogé comme par Claude Code
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
-- e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, arrêt et relance, écriture dans `.kabiri/`, bouton par son nom, contrôles du logo et du pied de page — lancerKabiri(), bouton(), verifierLogo(), verifierPied()
+- e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, ouverture de l'adresse à jeton (connecter()), arrêt et relance, écriture dans `.kabiri/`, bouton par son nom, contrôles du logo et du pied de page — lancerKabiri(), bouton(), verifierLogo(), verifierPied()
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017 ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
@@ -79,7 +80,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 ## Fonctionnalités
 - REQ-001 démarrer dans un projet → src/main.rs, src/memoire.rs, src/projet.rs, src/serveur/, src/claude.rs, tests/lancement.rs, tests/sessions.rs
 - REQ-002 choisir et retenir le port → src/main.rs, src/cli.rs, src/projet.rs, src/serveur/mod.rs, tests/lancement.rs
-- REQ-020 accès réseau selon le mot de passe → src/acces.rs, src/cli.rs, src/main.rs, src/serveur/mod.rs, tests/acces.rs
+- REQ-020 accès réseau selon le mot de passe → src/acces.rs, src/cli.rs, src/main.rs, src/serveur/mod.rs, src/serveur/connexion.rs, tests/acces.rs, tests/connexion.rs
 - REQ-021 connexion d'un appareil → src/acces.rs, src/serveur/connexion.rs, page/connexion.js, tests/connexion.rs, e2e/connexion.spec.js
 - REQ-006 factory adaptée à `.kabiri/` → factory/plugin/scripts/, src/claude.rs, factory/tests/, tests/sessions.rs, tests/traitement.rs
 - REQ-013, REQ-014 traiter « Prêt », échec, pause et reprise → src/traitement.rs, src/tickets.rs, src/serveur/api.rs, tests/traitement.rs, page/avis.js, e2e/avis.spec.js

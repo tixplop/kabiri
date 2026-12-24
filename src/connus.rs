@@ -117,6 +117,7 @@ impl Inscription {
             // Le kanban d'abord : illisible, rien n'est retiré.
             tickets::tout_remettre_a_trier(memoire)?;
             acces::retirer(memoire).map_err(|e| format!("acces ne se retire pas ({e})"))?;
+            acces::retirer_jeton(memoire).map_err(|e| format!("jeton ne se retire pas ({e})"))?;
             tls::retirer(memoire)?;
             self.ajouter()
         };

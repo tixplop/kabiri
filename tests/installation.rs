@@ -45,7 +45,7 @@ fn REQ022_AC1_une_commande_installe_kabiri_qui_se_lance_depuis_un_autre_projet()
         let kabiri = projet.lancer_installe(&programmes);
         assert_eq!(
             kabiri.lignes[0],
-            format!("Kabiri tourne : https://localhost:{}", projet.base)
+            format!("Kabiri tourne : {}", projet.adresse_a_jeton(projet.base))
         );
         assert!(projet.page(projet.base).contains("<title>Kabiri</title>"));
     }

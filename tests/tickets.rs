@@ -213,8 +213,7 @@ fn REQ012_AC1_les_quatre_types_champs_controles_et_messages() {
 
     let avant = texte(&projet);
     let origine = "Origin: https://exemple.com";
-    let autre = projet.requete(
-        "localhost",
+    let autre = projet.requete_retenue(
         "/api/kanban",
         &[
             "-H",

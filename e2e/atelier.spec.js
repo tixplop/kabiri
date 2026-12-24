@@ -79,8 +79,9 @@ async function paraitre(page, cible) {
   }).toPass({ intervals: [20], timeout: 5000 });
 }
 
-test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)', async ({ page }) => {
+test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)', async ({ page, context }) => {
   kabiri = await lancerKabiri();
+  await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
   const image = join(kabiri.dossier, MAQUETTE);
   mkdirSync(dirname(image), { recursive: true });
@@ -239,8 +240,10 @@ test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)'
 
 test('REQ017_AC5 : ticket #7 en cours, l’atelier attend et l’idée reste modifiable', async ({
   page,
+  context,
 }) => {
   kabiri = await lancerKabiri({ delai: 0 });
+  await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
   kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
   kabiri.ecrire('factory/suivis/kanban.json', {

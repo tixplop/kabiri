@@ -96,9 +96,9 @@ fn les_modes_possibles_sont_acceptes_et_ne_changent_pas_une_instance_lancee() {
         assert_eq!(
             String::from_utf8_lossy(&sortie.stdout),
             format!(
-                "Kabiri tourne déjà : https://localhost:{}\n\
+                "Kabiri tourne déjà : {}\n\
                  Pour changer de port ou de mode, arrête-le d'abord (Ctrl+C).\n",
-                projet.base
+                projet.adresse_a_jeton(projet.base)
             )
         );
     }

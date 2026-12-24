@@ -157,7 +157,7 @@ fn REQ020_AC3_AC7_moins_de_huit_caracteres_refuse_et_rien_ne_change() {
 }
 
 #[test]
-fn REQ020_AC4_AC5_AC7_reseau_ouvert_puis_ferme_sans_relancer() {
+fn REQ020_AC4_AC5_AC7_AC13_reseau_ouvert_puis_ferme_sans_relancer() {
     let projet = Projet::nouveau();
     let port = projet.base;
     let mut kabiri = projet.lancer(&[]);
@@ -187,7 +187,10 @@ fn REQ020_AC4_AC5_AC7_reseau_ouvert_puis_ferme_sans_relancer() {
 
     let (code, texte) = fixer(&projet, "");
     assert_eq!(code, Some(0), "{texte}");
-    assert!(texte.contains(&format!("{RETIRE}\r\n")), "{texte}");
+    // La confirmation, puis sur la ligne suivante l'adresse à jeton, et rien d'autre.
+    let adresse_du_jeton = projet.adresse_a_jeton(port);
+    let fin = format!("{RETIRE}\r\nKabiri tourne déjà : {adresse_du_jeton}\r\n");
+    assert!(texte.ends_with(&fin), "{texte}");
     assert!(!projet.memoire("acces").exists());
     attendre_que("réseau fermé", || ecoutes(port) == poste_seul());
     assert!(TcpStream::connect((AUTRE, port)).is_err());
@@ -195,10 +198,44 @@ fn REQ020_AC4_AC5_AC7_reseau_ouvert_puis_ferme_sans_relancer() {
     let refus = distante.demander("Accès au réseau fermé.");
     assert!(refus.contains("403 Forbidden"), "{refus}");
     assert!(!refus.contains("<title>"), "{refus}");
+    // L'adresse affichée ouvre la page sur le poste.
+    let chemin = format!("/?jeton={}", projet.jeton());
+    let ouverture = projet.requete("localhost", &chemin, &[]);
+    assert_eq!(ouverture.statut, 303);
+    assert!(ouverture.entete("set-cookie").is_some());
     // La session du poste continue, et le programme n'a pas été relancé.
     assert!(locale.demander("</html>").contains("200 OK"));
     assert!(projet.page(port).contains("<title>Kabiri</title>"));
     assert!(kabiri.tourne());
+}
+
+#[test]
+fn REQ020_AC14_REQ001_AC1_AC6_avec_un_mot_de_passe_aucune_ligne_ne_donne_le_jeton() {
+    let projet = Projet::nouveau();
+    let mut premier = projet.terminal(&["--mot-de-passe"]);
+    premier.saisir("un mot de passe");
+    premier.attendre(DEMARRE);
+    // Tiré quand même : la page s'ouvrira avec lui si le mot de passe est retiré.
+    assert_eq!(projet.jeton().len(), 64);
+
+    let demarrage = premier.texte();
+    assert!(!demarrage.contains("?jeton="), "{demarrage}");
+    let adresse = format!("https://localhost:{}", projet.base);
+    assert!(
+        demarrage.contains(&format!("Kabiri tourne : {adresse}\r\n")),
+        "{demarrage}"
+    );
+    adresse_annoncee(&demarrage, projet.base);
+
+    let second = projet.executer(&[]);
+    assert_eq!(second.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&second.stdout),
+        format!("Kabiri tourne déjà : {adresse}\n")
+    );
+    let (code, texte) = fixer(&projet, "un autre mot");
+    assert_eq!(code, Some(0), "{texte}");
+    assert!(!texte.contains("?jeton="), "{texte}");
 }
 
 #[test]

@@ -266,7 +266,7 @@ fn REQ012_AC5_la_page_cree_les_tickets_des_constats() {
 fn REQ009_AC4_un_rapport_ecrit_hors_de_kabiri_parait_a_la_lecture() {
     let projet = projet();
     let kabiri = projet.lancer(&[]);
-    let lire = || projet.requete("localhost", "/donnees/revues.json", &[]);
+    let lire = || projet.requete_retenue("/donnees/revues.json", &[]);
     // Sans rapport, rien n'est écrit dans la mémoire.
     assert_eq!(lire().statut, 204);
     fs::write(projet.memoire("reviews/notes.md"), "# Notes\n\nTexte.\n").expect("rapport");

@@ -18,7 +18,7 @@ fn ecrire(projet: &Projet, nom: &str, contenu: &str) {
 
 fn lire(projet: &Projet, chemin: &str) -> Reponse {
     let adresse = format!("/donnees/maquettes/{chemin}");
-    projet.requete("localhost", &adresse, &["--path-as-is"])
+    projet.requete_retenue(&adresse, &["--path-as-is"])
 }
 
 #[test]

@@ -17,8 +17,10 @@ const PAUSE =
 
 test('REQ014_AC5 : en pause, l’avis cite le ticket et sa cause, puis « Continuer » (P-002)', async ({
   page,
+  context,
 }) => {
   kabiri = await lancerKabiri({ delai: 0 });
+  await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
   kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
   kabiri.kanban(['soumettre', 'prêt'], 'Copier la liste');
@@ -69,8 +71,9 @@ test('REQ014_AC5 : en pause, l’avis cite le ticket et sa cause, puis « Contin
   );
 });
 
-test('REQ015_AC4 : les avis d’attente des tickets et leurs débuts', async ({ page }) => {
+test('REQ015_AC4 : les avis d’attente des tickets et leurs débuts', async ({ page, context }) => {
   kabiri = await lancerKabiri();
+  await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
   const plan = (statut) =>
     kabiri.ecrire(

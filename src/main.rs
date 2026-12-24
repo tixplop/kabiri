@@ -117,21 +117,26 @@ async fn lancer(
         inscription.preparer(&memoire)?;
     }
     // Après le nettoyage, qui l'effacerait.
-    if let Some(mot_de_passe) = mot_de_passe {
-        println!("{}", acces::appliquer(&memoire, &mot_de_passe)?);
+    if let Some(mot_de_passe) = &mot_de_passe {
+        println!("{}", acces::appliquer(&memoire, mot_de_passe)?);
     }
     let mut verrou = match instance {
         Instance::Seule(verrou) => verrou,
-        // L'instance qui tourne relit le mot de passe d'elle-même.
-        Instance::DejaLancee(_) if saisie => return Ok(()),
+        // L'instance qui tourne relit le mot de passe d'elle-même. Fixé, son adresse ne change
+        // pas ; retiré, elle demande le jeton.
+        Instance::DejaLancee(_) if mot_de_passe.as_ref().is_some_and(|m| !m.is_empty()) => {
+            return Ok(());
+        }
         Instance::DejaLancee(port) => {
-            println!("Kabiri tourne déjà : https://localhost:{port}");
+            println!("Kabiri tourne déjà : {}", acces::adresse(&memoire, port)?);
             if port_demande.is_some() || mode_demande.is_some() {
                 println!("Pour changer de port ou de mode, arrête-le d'abord (Ctrl+C).");
             }
             return Ok(());
         }
     };
+    // Avant l'annonce du port : un second lancement le trouve toujours.
+    acces::tirer_jeton(&memoire)?;
     let tls = tls::configuration(&memoire).await?;
 
     let retenu = projet::port_retenu(&memoire)?;
@@ -167,7 +172,7 @@ async fn lancer(
     // Avant l'annonce : un arrêt demandé dès qu'elle paraît est entendu.
     let arret = serveur::demande_d_arret()
         .map_err(|e| format!("Impossible d'écouter les demandes d'arrêt : {e}"))?;
-    println!("Kabiri tourne : https://localhost:{port}");
+    println!("Kabiri tourne : {}", acces::adresse(&memoire, port)?);
     if let Some(adresse) = serveur::adresse_du_poste().filter(|_| reseau) {
         println!("Depuis un autre appareil : https://{adresse}:{port}");
     }

@@ -1,4 +1,5 @@
-//! Le mot de passe du projet (`.kabiri/acces`) : fixé, il ouvre l'accès au réseau.
+//! L'accès à la page : le mot de passe du projet (`.kabiri/acces`), qui ouvre l'accès au réseau,
+//! et le jeton (`.kabiri/jeton`) de l'adresse sans mot de passe.
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -9,6 +10,8 @@ use crate::memoire::{self, Memoire};
 
 /// Deux lignes : l'empreinte du mot de passe, puis le jeton des appareils connectés.
 const ACCES: &str = "acces";
+/// Une ligne : le jeton de l'adresse donnée par le terminal.
+const JETON: &str = "jeton";
 const LONGUEUR_MIN: usize = 8;
 /// Saisies fausses avant l'attente.
 const ESSAIS: u32 = 5;
@@ -39,6 +42,60 @@ pub fn saisir() -> Result<String, String> {
 /// Retire le mot de passe et les appareils connectés.
 pub(crate) fn retirer(memoire: &Memoire) -> io::Result<()> {
     memoire.supprimer(ACCES)
+}
+
+/// Le jeton gardé ; `None` s'il n'y en a pas ou s'il est vide.
+fn jeton(memoire: &Memoire) -> io::Result<Option<String>> {
+    let texte = memoire.lire(JETON)?.unwrap_or_default();
+    let jeton = texte.trim();
+    Ok((!jeton.is_empty()).then(|| jeton.to_string()))
+}
+
+/// Tire le jeton s'il manque ; sinon, resserre ses droits. Réservé à l'instance qui sert la page.
+pub fn tirer_jeton(memoire: &Memoire) -> Result<(), String> {
+    let erreur = |e: &dyn std::fmt::Display| format!("Impossible de préparer .kabiri/jeton : {e}");
+    if jeton(memoire).map_err(|e| erreur(&e))?.is_some() {
+        return memoire.proteger(JETON, 0o600).map_err(|e| erreur(&e));
+    }
+    let nouveau = memoire::alea().map_err(|e| erreur(&e))?;
+    memoire
+        .ecrire(JETON, &format!("{nouveau}\n"), 0o600)
+        .map_err(|e| erreur(&e))
+}
+
+/// Retire le jeton : le prochain lancement en tire un autre.
+pub(crate) fn retirer_jeton(memoire: &Memoire) -> io::Result<()> {
+    memoire.supprimer(JETON)
+}
+
+/// L'adresse de la page sur ce poste. Elle porte le jeton, sauf avec un mot de passe, ou si une
+/// ancienne version, qui n'en tire pas, est celle qui tourne.
+pub fn adresse(memoire: &Memoire, port: u16) -> Result<String, String> {
+    let adresse = format!("https://localhost:{port}");
+    if ouvert(memoire) {
+        return Ok(adresse);
+    }
+    let jeton = jeton(memoire).map_err(|e| format!("Impossible de lire .kabiri/jeton : {e}"))?;
+    Ok(match jeton {
+        Some(jeton) => format!("{adresse}/?jeton={jeton}"),
+        None => adresse,
+    })
+}
+
+/// Vrai si `recu` est le jeton gardé ; un jeton illisible ne reconnaît rien.
+pub fn jeton_reconnu(memoire: &Memoire, recu: &str) -> bool {
+    matches!(jeton(memoire), Ok(Some(jeton)) if egaux(&jeton, recu))
+}
+
+/// Comparaison de secrets, sans s'arrêter au premier écart ; un secret vide ne reconnaît rien.
+fn egaux(secret: &str, recu: &str) -> bool {
+    !secret.is_empty()
+        && recu.len() == secret.len()
+        && recu
+            .bytes()
+            .zip(secret.bytes())
+            .fold(0, |ecart, (a, b)| ecart | (a ^ b))
+            == 0
 }
 
 /// Enregistre le mot de passe, ou le retire s'il est vide ; rend la confirmation à afficher.
@@ -76,15 +133,9 @@ impl Acces {
         }))
     }
 
-    /// Vrai si c'est le jeton des appareils connectés ; comparé sans s'arrêter au premier écart.
+    /// Vrai si c'est le jeton des appareils connectés.
     pub fn reconnait(&self, jeton: &str) -> bool {
-        !self.jeton.is_empty()
-            && jeton.len() == self.jeton.len()
-            && jeton
-                .bytes()
-                .zip(self.jeton.bytes())
-                .fold(0, |ecart, (a, b)| ecart | (a ^ b))
-                == 0
+        egaux(&self.jeton, jeton)
     }
 
     /// Le jeton à donner à l'appareil, si le mot de passe est juste.

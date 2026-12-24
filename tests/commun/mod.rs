@@ -11,6 +11,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread::sleep;
@@ -45,6 +46,8 @@ pub struct Projet {
     etat: PathBuf,
     /// Ce qui est effacé à la fin : le dossier du projet et ce qui l'entoure.
     racine: PathBuf,
+    /// Le cookie d'un navigateur qui a ouvert l'adresse à jeton, une fois échangé.
+    cookie: OnceLock<String>,
 }
 
 impl Projet {
@@ -72,6 +75,7 @@ impl Projet {
             cache,
             etat,
             racine,
+            cookie: OnceLock::new(),
         };
         // Beaucoup de tests préparent `.kabiri/` avant le premier lancement.
         let liste = projet.liste();
@@ -284,9 +288,48 @@ impl Projet {
         }
     }
 
-    /// La page servie sur ce port à un navigateur non connecté.
+    /// Le jeton du projet, tel que Kabiri le garde.
+    pub fn jeton(&self) -> String {
+        let texte = fs::read_to_string(self.memoire("jeton")).expect("jeton");
+        texte.trim().to_string()
+    }
+
+    /// L'adresse que le terminal donne sans mot de passe.
+    pub fn adresse_a_jeton(&self, port: u16) -> String {
+        format!("https://localhost:{port}/?jeton={}", self.jeton())
+    }
+
+    /// L'en-tête `Cookie` d'un navigateur qui a ouvert l'adresse à jeton ; aucun avec un mot de
+    /// passe, où le jeton n'ouvre rien.
+    fn retenu(&self, port: u16) -> Vec<String> {
+        if self.memoire("acces").exists() {
+            return Vec::new();
+        }
+        let cookie = self.cookie.get_or_init(|| {
+            let chemin = format!("/?jeton={}", self.jeton());
+            let reponse = self.curl(port, "localhost", &chemin, &[]);
+            assert_eq!(reponse.statut, 303, "{}", reponse.corps);
+            let cookie = reponse.entete("set-cookie").expect("cookie");
+            cookie.split(';').next().expect("cookie").to_string()
+        });
+        vec!["-H".to_string(), format!("Cookie: {cookie}")]
+    }
+
+    fn curl_retenu(&self, port: u16, chemin: &str, args: &[&str]) -> Reponse {
+        let retenu = self.retenu(port);
+        let mut tous: Vec<&str> = retenu.iter().map(String::as_str).collect();
+        tous.extend(args);
+        self.curl(port, "localhost", chemin, &tous)
+    }
+
+    /// Comme `requete` sur `localhost`, d'un navigateur retenu.
+    pub fn requete_retenue(&self, chemin: &str, args: &[&str]) -> Reponse {
+        self.curl_retenu(self.base, chemin, args)
+    }
+
+    /// La page servie sur ce port : le projet sans mot de passe, la saisie avec.
     pub fn page(&self, port: u16) -> String {
-        let reponse = self.curl(port, "localhost", "/", &[]);
+        let reponse = self.curl_retenu(port, "/", &[]);
         assert_eq!(reponse.statut, 200);
         reponse.corps
     }
@@ -571,6 +614,13 @@ impl Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         arreter(&mut self.processus);
+        // Kabiri finit après `script` : un lancement suivant le trouverait encore là. Sans
+        // panique ici, qui interromprait le test pendant un autre échec.
+        let pid = fs::read_to_string(&self.pid).unwrap_or_default();
+        let limite = Instant::now() + Duration::from_secs(10);
+        while !pid.is_empty() && vit(pid.trim()) && Instant::now() < limite {
+            sleep(Duration::from_millis(5));
+        }
     }
 }
 
@@ -723,7 +773,7 @@ impl Drop for Relais {
 
 /// Une lecture de la page dans `/donnees/`.
 pub fn donnees(projet: &Projet, nom: &str) -> Value {
-    let reponse = projet.requete("localhost", &format!("/donnees/{nom}.json"), &[]);
+    let reponse = projet.requete_retenue(&format!("/donnees/{nom}.json"), &[]);
     assert_eq!(reponse.statut, 200, "{}", reponse.corps);
     serde_json::from_str(&reponse.corps).expect("JSON")
 }

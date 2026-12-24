@@ -19,8 +19,10 @@ test.afterEach(() => kabiri?.arreter());
 
 test('REQ018_AC3 : « Créer le ticket », puis « Voir le ticket » et un nouvel atelier', async ({
   page,
+  context,
 }) => {
   kabiri = await lancerKabiri();
+  await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
   kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
   kabiri.ecrire('specs/evolution-partage.md', SPEC);

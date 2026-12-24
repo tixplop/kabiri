@@ -7,6 +7,7 @@ test.beforeAll(async () => {
   kabiri = await lancerKabiri();
 });
 test.afterAll(() => kabiri?.arreter());
+test.beforeEach(({ context }) => kabiri.connecter(context));
 
 const INDISPONIBLE = 'Budget Claude indisponible';
 const LECTURE = 'Budget Claude : lecture en cours…';

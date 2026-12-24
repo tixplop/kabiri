@@ -38,13 +38,14 @@ const suivi = (...args) =>
     },
   });
 
-async function lancer() {
+async function lancer(context) {
   kabiri = await lancerKabiri();
+  await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
 }
 
-test('REQ019_AC1_AC3 : « Construire », puis la question sur la stack (P-001)', async ({ page }) => {
-  await lancer();
+test('REQ019_AC1_AC3 : « Construire », puis la question sur la stack (P-001)', async ({ page, context }) => {
+  await lancer(context);
   // Un atelier qui vient d'être validé.
   kabiri.ecrire('factory/suivis/atelier.json', {
     idee: 'des recettes',
@@ -119,8 +120,9 @@ test('REQ019_AC1_AC3 : « Construire », puis la question sur la stack (P-001)',
 
 test('REQ019_AC7 : construction interrompue, l’avis et « Reprendre la construction »', async ({
   page,
+  context,
 }) => {
-  await lancer();
+  await lancer(context);
   await page.goto(`${kabiri.adresse}/#/en-cours`);
   await expect(page.getByText(AUCUNE)).toBeVisible();
   await expect(page.locator('.avis')).toHaveCount(0);

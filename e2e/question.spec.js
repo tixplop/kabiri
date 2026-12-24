@@ -66,8 +66,10 @@ const repondreA8 = (page) =>
 
 test('REQ007_AC4_AC6_AC7_AC8_AC9 REQ011_AC3 : questions et autorisations sur ordinateur (P-002)', async ({
   page,
+  context,
 }) => {
   await preparer({ delai: 0 }, 'Copier la liste');
+  await kabiri.connecter(context);
   await kabiri.attendreSession(1);
   await page.goto(`${kabiri.adresse}/#/`);
   const decision = kabiri.demander('7', 'AskUserQuestion', { questions: [STACK] });

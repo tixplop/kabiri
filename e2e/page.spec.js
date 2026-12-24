@@ -5,8 +5,9 @@ import { lancerKabiri, verifierLogo, verifierPied } from './aides.js';
 const ONGLETS = ['Atelier', 'Kanban', 'Revues', 'Statistiques', 'Versions', 'Commande en cours'];
 
 let kabiri;
-test.beforeEach(async () => {
+test.beforeEach(async ({ context }) => {
   kabiri = await lancerKabiri();
+  await kabiri.connecter(context);
 });
 test.afterEach(() => kabiri?.arreter());
 

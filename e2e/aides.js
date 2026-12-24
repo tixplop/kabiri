@@ -166,7 +166,14 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
     }
   }
   await demarrer(motDePasse);
-  const adresse = sortie.match(/Kabiri tourne : (https:\/\/localhost:\d+)/)[1];
+  // L'adresse du terminal, avec son jeton sans mot de passe ; `adresse` reste sans, pour y ajouter
+  // `/#/…`.
+  const adresseComplete = sortie.match(/Kabiri tourne : (\S+)/)[1];
+  const adresse = new URL(adresseComplete).origin;
+  // Ouvre l'adresse du terminal : les pages de ce contexte sont ensuite retenues.
+  const connecter = async (context) => {
+    expect((await context.request.get(adresseComplete)).ok()).toBe(true);
+  };
   // Arrêt brutal : la mémoire reste telle quelle, comme la page l'a lue.
   const couper = async () => {
     const fin = once(processus, 'exit');
@@ -176,7 +183,7 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
   // Sur le même port, retenu par le projet.
   const relancer = async () => {
     await demarrer();
-    expect(sortie).toContain(`Kabiri tourne : ${adresse}`);
+    expect(sortie).toContain(`Kabiri tourne : ${adresseComplete}\n`);
   };
   // Écrit un fichier de la mémoire du projet, comme les scripts de la factory.
   const ecrire = (chemin, contenu) => {
@@ -216,6 +223,8 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
   };
   return {
     adresse,
+    adresseComplete,
+    connecter,
     dossier,
     ecrire,
     kanban,

@@ -1,4 +1,5 @@
-//! La connexion des appareils : page de saisie, envoi du mot de passe et contrôle des requêtes.
+//! La connexion des appareils : page de saisie, envoi du mot de passe, échange du jeton de
+//! l'adresse contre le cookie et contrôle des requêtes.
 
 use std::net::IpAddr;
 use std::process::Command;
@@ -8,7 +9,7 @@ use std::time::Instant;
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, COOKIE, HOST, ORIGIN, SET_COOKIE,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE,
 };
 use axum::http::uri::Authority;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
@@ -17,7 +18,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::post;
 
 use super::page::{CSS, Fichier, JS, statiques};
-use crate::acces::{Acces, Essais};
+use crate::acces::{self, Acces, Essais};
 use crate::memoire::Memoire;
 
 const PAGE: &str = include_str!("../../page/connexion.html");
@@ -139,6 +140,30 @@ impl Connexion {
         }
     }
 
+    /// L'en-tête `Set-Cookie` qui retient un appareil.
+    fn retenir(&self, jeton: &str) -> String {
+        format!(
+            "{}={jeton}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age={RETENU}",
+            self.cookie
+        )
+    }
+
+    /// Sans mot de passe, échange le jeton de l'adresse contre le cookie, puis renvoie vers `/` ;
+    /// `None` si la requête ne porte pas le bon jeton.
+    fn echanger(&self, requete: &str) -> Option<Response> {
+        let jeton = requete
+            .split('&')
+            .find_map(|paire| paire.strip_prefix("jeton="))?;
+        if acces::ouvert(&self.memoire) || !acces::jeton_reconnu(&self.memoire, jeton) {
+            return None;
+        }
+        let entetes = [
+            (SET_COOKIE, self.retenir(jeton)),
+            (LOCATION, "/".to_string()),
+        ];
+        Some((StatusCode::SEE_OTHER, entetes).into_response())
+    }
+
     /// 204 et le cookie si le mot de passe est juste ; 401 et les essais restants s'il est faux ;
     /// 429 et les secondes à attendre après trop d'essais.
     fn essayer(&self, mot_de_passe: &str) -> Response {
@@ -160,11 +185,7 @@ impl Connexion {
         match acces.verifier(mot_de_passe) {
             Some(jeton) => {
                 essais.reussite();
-                let cookie = format!(
-                    "{}={jeton}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age={RETENU}",
-                    self.cookie
-                );
-                (StatusCode::NO_CONTENT, [(SET_COOKIE, cookie)]).into_response()
+                (StatusCode::NO_CONTENT, [(SET_COOKIE, self.retenir(jeton))]).into_response()
             }
             None => match essais.echec(Instant::now()) {
                 Ok(restants) => (StatusCode::UNAUTHORIZED, restants.to_string()).into_response(),
@@ -213,8 +234,14 @@ async fn controler(
     let lecture = [Method::GET, Method::HEAD].contains(requete.method());
     let libre = (lecture && FICHIERS.iter().any(|(fichier, ..)| *fichier == chemin))
         || (requete.method() == Method::POST && chemin == ENVOI);
+    let echange = (admise && lecture && chemin == "/")
+        .then(|| requete.uri().query())
+        .flatten()
+        .and_then(|parametres| connexion.echanger(parametres));
     let mut reponse = if !admise {
         (StatusCode::FORBIDDEN, "Requête refusée.").into_response()
+    } else if let Some(echange) = echange {
+        echange
     } else if libre || connexion.connecte(requete.headers()) {
         suite.run(requete).await
     } else if lecture && chemin == "/" {

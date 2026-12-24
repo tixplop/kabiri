@@ -14,9 +14,9 @@ fn texte(octets: &[u8]) -> String {
     String::from_utf8_lossy(octets).into_owned()
 }
 
-fn annonce(port: u16) -> [String; 2] {
+fn annonce(projet: &Projet, port: u16) -> [String; 2] {
     [
-        format!("Kabiri tourne : https://localhost:{port}"),
+        format!("Kabiri tourne : {}", projet.adresse_a_jeton(port)),
         "Ctrl+C pour l'arrêter.".to_string(),
     ]
 }
@@ -38,7 +38,7 @@ fn REQ001_AC1_dossier_vide_cree_la_memoire_et_sert_la_page_en_https() {
     let kabiri = projet.lancer(&[]);
 
     assert!(projet.memoire("").is_dir());
-    assert_eq!(kabiri.lignes, annonce(projet.base));
+    assert_eq!(kabiri.lignes, annonce(&projet, projet.base));
     assert!(projet.page(projet.base).contains("<title>Kabiri</title>"));
     let en_clair = Command::new("curl")
         .args(["--silent", "--fail", "--max-time", "5"])
@@ -46,6 +46,9 @@ fn REQ001_AC1_dossier_vide_cree_la_memoire_et_sert_la_page_en_https() {
         .status()
         .expect("lancement de curl");
     assert!(!en_clair.success(), "la page ne doit pas répondre en http");
+    let jeton = projet.jeton();
+    assert_eq!(jeton.len(), 64, "{jeton}");
+    assert!(jeton.bytes().all(|o| o.is_ascii_hexdigit()), "{jeton}");
 }
 
 #[test]
@@ -132,7 +135,7 @@ fn REQ001_AC5_second_lancement_donne_l_adresse_sans_second_serveur() {
 
     assert_deja_lance(
         &second,
-        &format!("Kabiri tourne déjà : https://localhost:{servi}\n"),
+        &format!("Kabiri tourne déjà : {}\n", projet.adresse_a_jeton(servi)),
     );
     assert!(est_libre(projet.base + 2), "un second serveur écoute");
     assert_eq!(projet.port_retenu(), projet.base);
@@ -152,7 +155,11 @@ fn REQ001_AC5_deux_lancements_simultanes_donnent_un_seul_serveur() {
         lignes.recv_timeout(Duration::from_secs(10))
     });
 
-    let deja = format!("Kabiri tourne déjà : https://localhost:{}", projet.base);
+    // Le jeton n'est connu qu'une fois le projet lancé.
+    let deja = format!(
+        "Kabiri tourne déjà : {}",
+        projet.adresse_a_jeton(projet.base)
+    );
     let second = usize::from(premieres[1].as_ref() == Ok(&deja));
     let fin_du_second = enfants[second].wait().expect("fin du second");
     let premier_tourne = enfants[1 - second].try_wait().expect("état du premier");
@@ -162,7 +169,10 @@ fn REQ001_AC5_deux_lancements_simultanes_donnent_un_seul_serveur() {
     }
 
     assert_eq!(premieres[second], Ok(deja));
-    assert_eq!(premieres[1 - second], Ok(annonce(projet.base)[0].clone()));
+    assert_eq!(
+        premieres[1 - second],
+        Ok(annonce(&projet, projet.base)[0].clone())
+    );
     assert_eq!(fin_du_second.code(), Some(0));
     assert_eq!(premier_tourne, None, "le premier s'est arrêté");
 }
@@ -172,9 +182,10 @@ fn REQ001_AC6_le_terminal_affiche_les_messages_de_lancement() {
     let projet = Projet::nouveau();
 
     let premier = projet.lancer(&[]);
-    assert_eq!(premier.lignes, annonce(projet.base));
+    assert_eq!(premier.lignes, annonce(&projet, projet.base));
 
-    let deja = format!("Kabiri tourne déjà : https://localhost:{}\n", projet.base);
+    let adresse = projet.adresse_a_jeton(projet.base);
+    let deja = format!("Kabiri tourne déjà : {adresse}\n");
     assert_deja_lance(&projet.executer(&[]), &deja);
 
     let autre_port = (projet.base + 2).to_string();
@@ -183,6 +194,14 @@ fn REQ001_AC6_le_terminal_affiche_les_messages_de_lancement() {
         &format!("{deja}Pour changer de port ou de mode, arrête-le d'abord (Ctrl+C).\n"),
     );
     assert_eq!(projet.port_retenu(), projet.base);
+
+    // Une version d'avant le jeton tourne : adresse sans jeton, et le second n'en tire pas.
+    std::fs::remove_file(projet.memoire("jeton")).expect("jeton");
+    assert_deja_lance(
+        &projet.executer(&[]),
+        &format!("Kabiri tourne déjà : https://localhost:{}\n", projet.base),
+    );
+    assert!(!projet.memoire("jeton").exists());
 }
 
 #[test]
@@ -194,13 +213,13 @@ fn REQ002_AC1_sans_port_retenu_prend_le_premier_libre_et_le_retient() {
     let projet = Projet::nouveau();
     let autre = occuper(projet.base);
     let kabiri = projet.lancer(&[]);
-    assert_eq!(kabiri.lignes, annonce(projet.base + 1));
+    assert_eq!(kabiri.lignes, annonce(&projet, projet.base + 1));
     assert_eq!(projet.port_retenu(), projet.base + 1);
     drop((kabiri, autre));
 
     // Le port retenu sert aux lancements suivants, même si un plus bas s'est libéré.
     let kabiri = projet.lancer(&[]);
-    assert_eq!(kabiri.lignes, annonce(projet.base + 1));
+    assert_eq!(kabiri.lignes, annonce(&projet, projet.base + 1));
 }
 
 // « serie_ » : ce test tourne seul (.config/nextest.toml).
@@ -213,7 +232,7 @@ fn serie_REQ002_AC1_le_premier_port_essaye_est_8443() {
 
     let kabiri = projet.lancer_sans_reglage();
 
-    assert_eq!(kabiri.lignes, annonce(attendu));
+    assert_eq!(kabiri.lignes, annonce(&projet, attendu));
     assert_eq!(projet.port_retenu(), attendu);
 }
 
@@ -228,7 +247,7 @@ fn REQ002_AC2_port_retenu_occupe_prend_le_suivant_pour_cette_fois() {
         let autre = TcpListener::bind((adresse, retenu)).expect("port à occuper");
         let kabiri = projet.lancer(&[]);
         let mut attendu = vec![pris(retenu, suivant)];
-        attendu.extend(annonce(suivant));
+        attendu.extend(annonce(&projet, suivant));
         assert_eq!(kabiri.lignes, attendu, "{adresse}");
         projet.page(suivant);
         assert_eq!(projet.port_retenu(), retenu);
@@ -236,7 +255,7 @@ fn REQ002_AC2_port_retenu_occupe_prend_le_suivant_pour_cette_fois() {
     }
 
     let kabiri = projet.lancer(&[]);
-    assert_eq!(kabiri.lignes, annonce(retenu));
+    assert_eq!(kabiri.lignes, annonce(&projet, retenu));
 }
 
 #[test]
@@ -246,13 +265,13 @@ fn REQ002_AC3_port_demande_sert_et_remplace_le_port_retenu() {
     let demande = ports_libres();
 
     let kabiri = projet.lancer(&["--port", &demande.to_string()]);
-    assert_eq!(kabiri.lignes, annonce(demande));
+    assert_eq!(kabiri.lignes, annonce(&projet, demande));
     projet.page(demande);
     assert_eq!(projet.port_retenu(), demande);
     drop(kabiri);
 
     let kabiri = projet.lancer(&[]);
-    assert_eq!(kabiri.lignes, annonce(demande));
+    assert_eq!(kabiri.lignes, annonce(&projet, demande));
 }
 
 #[test]
@@ -264,14 +283,14 @@ fn REQ002_AC4_port_demande_occupe_sert_au_dessus_et_le_dit() {
     let kabiri = projet.lancer(&["--port", &demande.to_string()]);
 
     let mut attendu = vec![pris(demande, demande + 1)];
-    attendu.extend(annonce(demande + 1));
+    attendu.extend(annonce(&projet, demande + 1));
     assert_eq!(kabiri.lignes, attendu);
     projet.page(demande + 1);
     assert_eq!(projet.port_retenu(), demande);
     drop((kabiri, autre));
 
     let kabiri = projet.lancer(&[]);
-    assert_eq!(kabiri.lignes, annonce(demande));
+    assert_eq!(kabiri.lignes, annonce(&projet, demande));
 }
 
 #[test]

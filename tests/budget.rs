@@ -63,7 +63,7 @@ fn REQ026_AC3_AC4_AC5_lecture_periodique_sans_modele_sans_rien_retarder_arretee_
 
     // Lu dès le lancement ; la lecture en cours ne retarde ni la page ni les sessions.
     let appel = Appel::attendre(dossier.clone());
-    assert_eq!(projet.requete("localhost", "/", &[]).statut, 200);
+    assert_eq!(projet.requete_retenue("/", &[]).statut, 200);
     assert_eq!(budget(&projet), json!({"etat": "lecture", "limites": []}));
     demande(&projet, "trier la liste");
     let _session = Appel::attendre(projet.memoire("sessions/1"));
