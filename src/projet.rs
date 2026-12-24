@@ -1,16 +1,61 @@
-//! Ce que Kabiri retient d'un projet : son port, et l'instance qui tourne.
+//! Le dossier du projet, et ce que Kabiri en retient : son port, et l'instance qui tourne.
 
 use std::fs::File;
 use std::io::{self, Write};
+use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use crate::cli;
-use crate::memoire::Memoire;
+use crate::memoire::{DOSSIER, Memoire};
 
 const PORT: &str = "port";
 /// Verrou de l'instance qui tourne ; il contient le port qu'elle sert.
 const INSTANCE: &str = "instance";
+
+/// Refuse un dossier avec du code que Kabiri ne sait pas reprendre, avant d'y créer quoi que ce soit.
+pub fn verifier_dossier(dossier: &Path) -> Result<(), String> {
+    let nouveau = sans_code(dossier).map_err(|e| format!("Impossible de lire ce dossier : {e}"))?;
+    // Mémoire de Kabiri, ou mémoire simple-factory à côté du code.
+    let memoire = [DOSSIER, "../project/factory"]
+        .iter()
+        .any(|chemin| dossier.join(chemin).is_dir());
+    if nouveau || memoire {
+        Ok(())
+    } else {
+        Err(
+            "Ce dossier contient du code que Kabiri ne sait pas reprendre. Rien n'a été créé."
+                .to_string(),
+        )
+    }
+}
+
+/// Vrai si le dossier ne contient rien, hors README, licence, `.gitignore`, `.git/` et `.kabiri/`.
+fn sans_code(dossier: &Path) -> io::Result<bool> {
+    for entree in dossier.read_dir()? {
+        let entree = entree?;
+        let nom = entree.file_name();
+        let nom = nom.to_string_lossy();
+        // Un autre Kabiri peut créer `.kabiri/` pendant la lecture.
+        let admis = nom == ".git"
+            || nom == DOSSIER
+            || (entree.path().is_file() && (nom == ".gitignore" || est_notice(&nom)));
+        if !admis {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Un README ou une licence, d'après son nom.
+fn est_notice(nom: &str) -> bool {
+    let nom = nom.to_ascii_lowercase();
+    let (base, extension) = nom.split_once('.').unwrap_or((&nom, ""));
+    // Une licence a souvent un suffixe : `LICENSE-MIT`.
+    let famille = base.split('-').next().unwrap_or(base);
+    ["", "md", "txt", "rst"].contains(&extension)
+        && (base == "readme" || base == "copying" || ["license", "licence"].contains(&famille))
+}
 
 pub fn port_retenu(memoire: &Memoire) -> Result<Option<u16>, String> {
     let texte = memoire
@@ -64,4 +109,80 @@ pub fn prendre_instance(memoire: &Memoire) -> Result<Instance, String> {
 /// Écrit dans le verrou le port servi, pour les lancements suivants.
 pub fn annoncer_port(verrou: &mut File, port: u16) -> Result<(), String> {
     writeln!(verrou, "{port}").map_err(|e| format!("Impossible d'écrire .kabiri/instance : {e}"))
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    /// Un dossier `code/` vide, seul dans son parent sous `.test-data/`.
+    fn dossier(cas: &str) -> PathBuf {
+        let racine = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(".test-data")
+            .join(format!("type-{}-{cas}", std::process::id()));
+        let _ = fs::remove_dir_all(&racine);
+        let code = racine.join("code");
+        fs::create_dir_all(&code).expect("dossier du cas");
+        code
+    }
+
+    #[test]
+    fn REQ004_AC1_vide_ou_seulement_notices_et_git_est_un_nouveau_projet() {
+        let projet = dossier("nouveau");
+        assert_eq!(verifier_dossier(&projet), Ok(()), "vide");
+        fs::create_dir(projet.join(".git")).expect(".git");
+        for nom in [
+            "README",
+            "README.md",
+            "readme.txt",
+            "LICENSE",
+            "LICENCE.md",
+            "LICENSE-MIT",
+            "COPYING",
+            ".gitignore",
+        ] {
+            fs::write(projet.join(nom), "x").expect("fichier");
+            assert_eq!(verifier_dossier(&projet), Ok(()), "{nom}");
+        }
+        assert!(sans_code(&projet).expect("lecture"));
+    }
+
+    #[test]
+    fn REQ004_AC1_tout_autre_fichier_ou_dossier_compte_comme_du_code() {
+        for (cas, nom) in [
+            "main.rs",
+            "Cargo.toml",
+            ".env",
+            "readme.py",
+            "license.js",
+            "src/",
+            "README/",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let projet = dossier(&format!("code-{cas}"));
+            match nom.strip_suffix('/') {
+                Some(sous_dossier) => fs::create_dir(projet.join(sous_dossier)),
+                None => fs::write(projet.join(nom), "x"),
+            }
+            .expect("entrée");
+            assert!(verifier_dossier(&projet).is_err(), "{nom}");
+        }
+    }
+
+    #[test]
+    fn code_avec_une_memoire_est_repris() {
+        for (cas, memoire) in [".kabiri", "../project/factory"].iter().enumerate() {
+            let projet = dossier(&format!("memoire-{cas}"));
+            fs::write(projet.join("main.rs"), "x").expect("code");
+            assert!(verifier_dossier(&projet).is_err());
+            fs::create_dir_all(projet.join(memoire)).expect("mémoire");
+            assert_eq!(verifier_dossier(&projet), Ok(()), "{memoire}");
+        }
+    }
 }

@@ -2,25 +2,50 @@
 
 use std::ffi::OsString;
 
-const USAGE: &str = "Usage : kabiri [--port <port> | --version]";
+const USAGE: &str = "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --version";
+/// Modes d'autorisation des sessions Claude Code.
+const MODES: [&str; 3] = ["auto", "acceptEdits", "manual"];
 
 #[derive(Debug, PartialEq)]
 pub enum Demande {
     Version,
-    Lancer { port: Option<u16> },
+    Lancer {
+        port: Option<u16>,
+        mode: Option<&'static str>,
+    },
 }
 
 /// Lit les arguments, sans le nom du programme ; l'erreur est le message à afficher.
 pub fn lire(arguments: impl Iterator<Item = OsString>) -> Result<Demande, String> {
     let arguments: Vec<OsString> = arguments.collect();
-    match arguments.as_slice() {
-        [] => Ok(Demande::Lancer { port: None }),
-        [option] if option == "--version" => Ok(Demande::Version),
-        [option, valeur] if option == "--port" => Ok(Demande::Lancer {
-            port: Some(port(&valeur.to_string_lossy())?),
-        }),
-        _ => Err(USAGE.to_string()),
+    if arguments.as_slice() == ["--version"] {
+        return Ok(Demande::Version);
     }
+    let (mut port_demande, mut mode_demande) = (None, None);
+    for paire in arguments.chunks(2) {
+        match paire {
+            [option, valeur] if option == "--port" && port_demande.is_none() => {
+                port_demande = Some(port(&valeur.to_string_lossy())?);
+            }
+            [option, valeur] if option == "--mode" && mode_demande.is_none() => {
+                mode_demande = Some(mode(&valeur.to_string_lossy())?);
+            }
+            _ => return Err(USAGE.to_string()),
+        }
+    }
+    Ok(Demande::Lancer {
+        port: port_demande,
+        mode: mode_demande,
+    })
+}
+
+fn mode(valeur: &str) -> Result<&'static str, String> {
+    MODES.into_iter().find(|&m| m == valeur).ok_or_else(|| {
+        format!(
+            "Mode inconnu : « {valeur} ». Modes possibles : {}.",
+            MODES.join(", ")
+        )
+    })
 }
 
 /// Un numéro de port, de 1 à 65535.
@@ -30,4 +55,35 @@ pub fn port(valeur: &str) -> Result<u16, String> {
         .ok()
         .filter(|&port| port > 0)
         .ok_or_else(|| format!("Port invalide : « {valeur} ». Choisis un nombre entre 1 et 65535."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lire_mots(mots: &[&str]) -> Result<Demande, String> {
+        lire(mots.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn port_et_mode_se_lisent_dans_les_deux_ordres() {
+        let attendu = Ok(Demande::Lancer {
+            port: Some(9000),
+            mode: Some("manual"),
+        });
+        assert_eq!(lire_mots(&["--port", "9000", "--mode", "manual"]), attendu);
+        assert_eq!(lire_mots(&["--mode", "manual", "--port", "9000"]), attendu);
+    }
+
+    #[test]
+    fn option_repetee_sans_valeur_ou_melee_a_version_est_refusee() {
+        for mots in [
+            &["--mode"][..],
+            &["--mode", "auto", "--mode", "manual"],
+            &["--port", "1", "--port", "2"],
+            &["--version", "--mode", "auto"],
+        ] {
+            assert_eq!(lire_mots(mots), Err(USAGE.to_string()), "{mots:?}");
+        }
+    }
 }

@@ -1,6 +1,8 @@
 //! Kabiri.
 
+pub mod claude;
 pub mod cli;
+pub mod factory;
 pub mod memoire;
 pub mod projet;
 pub mod serveur;

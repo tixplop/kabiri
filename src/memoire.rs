@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-const DOSSIER: &str = ".kabiri";
+pub(crate) const DOSSIER: &str = ".kabiri";
 
 pub struct Memoire {
     dossier: PathBuf,

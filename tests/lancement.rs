@@ -95,7 +95,7 @@ fn REQ001_AC3_git_ne_voit_rien_de_la_memoire() {
     let fichiers = [
         ("README.md", "# Projet\n"),
         (".gitignore", "cible/\n"),
-        ("main.txt", "bonjour\n"),
+        ("LICENSE", "libre\n"),
     ];
     for (nom, contenu) in fichiers {
         std::fs::write(projet.dossier.join(nom), contenu).expect("fichier du projet");
@@ -290,7 +290,7 @@ fn REQ002_valeur_de_port_invalide_refusee_sans_rien_creer() {
     assert_eq!(sans_valeur.status.code(), Some(2));
     assert_eq!(
         texte(&sans_valeur.stderr),
-        "Usage : kabiri [--port <port> | --version]\n"
+        "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --version\n"
     );
     assert!(!projet.memoire("").exists());
 }

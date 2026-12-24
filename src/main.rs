@@ -4,6 +4,7 @@ use kabiri::cli::{self, Demande};
 use kabiri::memoire::Memoire;
 use kabiri::projet::{self, Instance};
 use kabiri::serveur::{self, tls};
+use kabiri::{claude, factory};
 
 /// Premier port essayé quand le projet n'en retient pas.
 const PREMIER_PORT: u16 = 8443;
@@ -19,11 +20,11 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let Demande::Lancer { port } = demande else {
+    let Demande::Lancer { port, mode } = demande else {
         println!("{}", kabiri::VERSION);
         return ExitCode::SUCCESS;
     };
-    match lancer(port).await {
+    match lancer(port, mode).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
@@ -33,15 +34,22 @@ async fn main() -> ExitCode {
 }
 
 /// Sert la page du projet du dossier courant, sauf si une instance le fait déjà.
-async fn lancer(port_demande: Option<u16>) -> Result<(), String> {
-    let memoire = std::env::current_dir()
-        .and_then(|dossier| Memoire::ouvrir(&dossier))
-        .map_err(|e| format!("Impossible de préparer .kabiri/ : {e}"))?;
+async fn lancer(port_demande: Option<u16>, mode_demande: Option<&str>) -> Result<(), String> {
+    claude::verifier()?;
+    let dossier =
+        std::env::current_dir().map_err(|e| format!("Impossible de lire ce dossier : {e}"))?;
+    projet::verifier_dossier(&dossier)?;
+    factory::installer(&factory::cache(
+        std::env::var_os("XDG_CACHE_HOME"),
+        std::env::var_os("HOME"),
+    )?)?;
+    let memoire =
+        Memoire::ouvrir(&dossier).map_err(|e| format!("Impossible de préparer .kabiri/ : {e}"))?;
     let mut verrou = match projet::prendre_instance(&memoire)? {
         Instance::Seule(verrou) => verrou,
         Instance::DejaLancee(port) => {
             println!("Kabiri tourne déjà : https://localhost:{port}");
-            if port_demande.is_some() {
+            if port_demande.is_some() || mode_demande.is_some() {
                 println!("Pour changer de port ou de mode, arrête-le d'abord (Ctrl+C).");
             }
             return Ok(());

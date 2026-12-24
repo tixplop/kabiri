@@ -1,5 +1,8 @@
 //! Lancement de Kabiri dans un projet temporaire, sous `.test-data/`.
+// Chaque binaire de test n'utilise qu'une partie de ce module.
+#![allow(dead_code)]
 
+use std::env::{join_paths, split_paths};
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -10,29 +13,40 @@ use std::time::Duration;
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
 const PREMIER_PORT: &str = "KABIRI_PREMIER_PORT";
+/// Dossier du faux `claude` des tests.
+const FAUX_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/faux-claude");
 
 /// Dossier de projet vide, avec sa propre plage de ports ; effacé à la fin.
 pub struct Projet {
     pub dossier: PathBuf,
     pub base: u16,
+    /// Cache de l'utilisateur, à côté du projet qui doit rester vide.
+    pub cache: PathBuf,
 }
 
 impl Projet {
     pub fn nouveau() -> Self {
         static SUIVANT: AtomicU16 = AtomicU16::new(0);
         let numero = SUIVANT.fetch_add(1, Ordering::Relaxed);
-        let dossier = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(".test-data")
-            .join(format!("projet-{}-{numero}", std::process::id()));
+        let donnees = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".test-data");
+        let dossier = donnees.join(format!("projet-{}-{numero}", std::process::id()));
+        let cache = donnees.join(format!("cache-{}-{numero}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dossier);
+        let _ = std::fs::remove_dir_all(&cache);
         std::fs::create_dir_all(&dossier).expect("dossier du projet");
         Self {
             dossier,
             base: ports_libres(),
+            cache,
         }
     }
 
     fn preparer(&self, mut commande: Command) -> Command {
+        let chemins = std::env::var_os("PATH").unwrap_or_default();
+        let chemins = std::iter::once(PathBuf::from(FAUX_CLAUDE)).chain(split_paths(&chemins));
+        commande
+            .env("PATH", join_paths(chemins).expect("PATH des tests"))
+            .env("XDG_CACHE_HOME", &self.cache);
         commande
             .current_dir(&self.dossier)
             .env(PREMIER_PORT, self.base.to_string())
@@ -63,8 +77,20 @@ impl Projet {
 
     /// Lance Kabiri et attend qu'il se termine seul, en 10 s au plus.
     pub fn executer(&self, args: &[&str]) -> Output {
+        self.executer_avec(&[], args)
+    }
+
+    /// Comme `executer`, avec ces variables d'environnement en plus pour Kabiri.
+    pub fn executer_avec(&self, reglages: &[(&str, &str)], args: &[&str]) -> Output {
+        // `env` les pose après `timeout` : un PATH sans lui ne le cache pas.
         let mut commande = self.preparer(Command::new("timeout"));
-        commande.arg("10").arg(KABIRI).args(args);
+        commande.args(["10", "env"]);
+        commande.args(
+            reglages
+                .iter()
+                .map(|(nom, valeur)| format!("{nom}={valeur}")),
+        );
+        commande.arg(KABIRI).args(args);
         commande.output().expect("lancement de kabiri")
     }
 
@@ -98,6 +124,7 @@ impl Projet {
 impl Drop for Projet {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dossier);
+        let _ = std::fs::remove_dir_all(&self.cache);
     }
 }
 

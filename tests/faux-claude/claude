@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Faux Claude Code des tests : aucun token dépensé.
+# FAUX_CLAUDE_DECONNECTE : répond comme un Claude Code non connecté.
+if [[ "$*" == "auth status" ]]; then
+  if [[ -n "${FAUX_CLAUDE_DECONNECTE:-}" ]]; then
+    echo '{"loggedIn": false}'
+    exit 1
+  fi
+  echo '{"loggedIn": true}'
+  exit 0
+fi
+echo "faux claude : commande non prévue : $*" >&2
+exit 2
