@@ -7,6 +7,7 @@ pub mod tls;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use axum::Router;
@@ -23,6 +24,7 @@ use crate::acces;
 use crate::claude::Claude;
 use crate::memoire::Memoire;
 use crate::questions;
+use crate::traitement::Traitement;
 
 const PAGE: &str = "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\">\
 <title>Kabiri</title><h1>Kabiri</h1></html>";
@@ -109,7 +111,8 @@ async fn filtrer_le_reseau(
 }
 
 /// Sert la page sur les ports ouverts jusqu'à la demande d'arrêt, ouvre ou ferme le réseau
-/// quand le mot de passe est fixé ou retiré, et arrête les sessions Claude Code à la fin.
+/// quand le mot de passe est fixé ou retiré, traite « Prêt », et arrête les sessions Claude
+/// Code à la fin, même en erreur.
 pub async fn servir(
     memoire: Arc<Memoire>,
     claude: Arc<Claude>,
@@ -121,60 +124,66 @@ pub async fn servir(
 ) -> io::Result<()> {
     let titres = claude.clone();
     tokio::spawn(async move { titres.titrer_les_tickets().await });
+    let pause = Arc::new(AtomicBool::new(false));
+    let traitement = Traitement::new(memoire.clone(), claude.clone(), pause.clone());
+    tokio::spawn(traitement.traiter());
     tokio::pin!(arret);
     let routes = Router::new()
         .route("/", get(|| async { Html(PAGE) }))
-        .merge(api::routes(memoire.clone()));
+        .merge(api::routes(memoire.clone(), pause));
     let routes = connexion::proteger(routes, memoire.clone()).layer(
         middleware::from_fn_with_state(memoire.clone(), filtrer_le_reseau),
     );
-    let mut relecture = tokio::time::interval(RELECTURE);
-    // Dernier réglage traité ; aucun au départ, pour rattraper un changement fait entre-temps.
-    let mut traite = None;
-    loop {
-        let mut serveurs = JoinSet::new();
-        for ecoute in ecoutes {
-            let serveur = from_tcp_rustls(ecoute, tls.clone())?;
-            let service = routes
-                .clone()
-                .into_make_service_with_connect_info::<SocketAddr>();
-            serveurs.spawn(serveur.serve(service));
-        }
-        let voulu = loop {
-            tokio::select! {
-                () = &mut arret => {
-                    claude.arreter().await;
-                    oublier_les_questions(&memoire);
-                    return Ok(());
-                }
-                Some(fin) = serveurs.join_next() => fin.map_err(io::Error::other)??,
-                _ = relecture.tick() => {
-                    let reglage = acces::reglage(&memoire);
-                    let voulu = reglage.is_some();
-                    if traite.as_ref() != Some(&reglage) {
-                        traite = Some(reglage);
-                        if voulu != reseau {
-                            break voulu;
+    // Une erreur sort de ce bloc, pas de la fonction : les sessions sont arrêtées dans tous les cas.
+    let fin = async {
+        let mut relecture = tokio::time::interval(RELECTURE);
+        // Dernier réglage traité ; aucun au départ, pour rattraper un changement fait entre-temps.
+        let mut traite = None;
+        loop {
+            let mut serveurs = JoinSet::new();
+            for ecoute in ecoutes {
+                let serveur = from_tcp_rustls(ecoute, tls.clone())?;
+                let service = routes
+                    .clone()
+                    .into_make_service_with_connect_info::<SocketAddr>();
+                serveurs.spawn(serveur.serve(service));
+            }
+            let voulu = loop {
+                tokio::select! {
+                    () = &mut arret => return Ok::<(), io::Error>(()),
+                    Some(fin) = serveurs.join_next() => fin.map_err(io::Error::other)??,
+                    _ = relecture.tick() => {
+                        let reglage = acces::reglage(&memoire);
+                        let voulu = reglage.is_some();
+                        if traite.as_ref() != Some(&reglage) {
+                            traite = Some(reglage);
+                            if voulu != reseau {
+                                break voulu;
+                            }
                         }
                     }
                 }
-            }
-        };
-        // Ferme les écoutes ; les connexions déjà ouvertes continuent.
-        serveurs.shutdown().await;
-        // `reseau` suit les écoutes réelles : après un échec, le prochain réglage réessaie.
-        ecoutes = match ouvrir_port(port, voulu) {
-            Ok(nouvelles) => {
-                reseau = voulu;
-                nouvelles
-            }
-            Err(e) => {
-                let anciennes = ouvrir_port(port, reseau)?;
-                eprintln!("Impossible de changer l'accès au réseau : {e}");
-                anciennes
-            }
-        };
+            };
+            // Ferme les écoutes ; les connexions déjà ouvertes continuent.
+            serveurs.shutdown().await;
+            // `reseau` suit les écoutes réelles : après un échec, le prochain réglage réessaie.
+            ecoutes = match ouvrir_port(port, voulu) {
+                Ok(nouvelles) => {
+                    reseau = voulu;
+                    nouvelles
+                }
+                Err(e) => {
+                    let anciennes = ouvrir_port(port, reseau)?;
+                    eprintln!("Impossible de changer l'accès au réseau : {e}");
+                    anciennes
+                }
+            };
+        }
     }
+    .await;
+    claude.arreter().await;
+    oublier_les_questions(&memoire);
+    fin
 }
 
 /// Retire les questions qui n'ont plus personne au bout : au lancement, avant l'annonce, et à

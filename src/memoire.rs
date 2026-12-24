@@ -14,6 +14,19 @@ pub(crate) fn alea() -> Result<String, getrandom::Error> {
     Ok(octets.iter().map(|octet| format!("{octet:02x}")).collect())
 }
 
+/// Un UUID de version 4, comme Claude Code en attend pour une session.
+pub(crate) fn uuid() -> Result<String, getrandom::Error> {
+    let a = alea()?;
+    Ok(format!(
+        "{}-{}-4{}-8{}-{}",
+        &a[..8],
+        &a[8..12],
+        &a[13..16],
+        &a[17..20],
+        &a[20..32]
+    ))
+}
+
 pub struct Memoire {
     dossier: PathBuf,
 }
@@ -83,6 +96,15 @@ impl Memoire {
         match fichier.try_lock() {
             Ok(()) => Ok(Some(fichier)),
             Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(e),
+        }
+    }
+
+    /// Un autre tient le verrou `nom`. Le coup d'œil est partagé : il ne gêne pas les autres.
+    pub fn occupe(&self, nom: &str) -> io::Result<bool> {
+        match self.fichier_verrou(nom)?.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(e)) => Err(e),
         }
     }

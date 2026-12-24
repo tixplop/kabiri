@@ -33,6 +33,6 @@ Quand un agent a fini : `bash <scripts>/securite.sh verifier <composants|code>`.
 ## 3. Rapport
 `bash <scripts>/securite.sh rapport <version> <slug> "<périmètre>"` écrit `.kabiri/reviews/<YYYY-MM-DD>-<slug>-securite.md`. Les sections sont toujours les mêmes : synthèse, éléments analysés, problèmes identifiés, solutions proposées, limites, annexe. Aucun des deux fichiers de constats : arrête-toi et dis à l'humain ce qui a bloqué.
 
-Puis `bash <scripts>/kanban.sh rapport <chemin du rapport>` : il apparaît dans l'onglet « Revues » de la page du projet. `À CORRIGER:` et `LIVRAISON REPORTÉE:` (verdict « à corriger avant livraison ») : des tickets attendent dans « À trier », dis-le à l'humain. `NODE ABSENT:` : continue sans.
+Puis `bash <scripts>/kanban.sh rapport <chemin du rapport>` : il apparaît dans l'onglet « Revues » de la page du projet. `À CORRIGER:` et `LIVRAISON REPORTÉE:` (verdict « à corriger avant livraison ») : des tickets attendent dans « À trier », dis-le à l'humain.
 
 À l'humain (8 lignes max), d'après la sortie du script : chemin du rapport, périmètre et version, verdict, nombre de constats par sévérité, constats critiques en une ligne chacun, limites (une revue incomplète ne prouve pas l'absence de failles). S'il y a des constats critiques ou majeurs : un ticket « demande » par proposition, prêtes dans la section « Propositions » du rapport.

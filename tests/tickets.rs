@@ -4,9 +4,8 @@
 mod commun;
 
 use std::fs;
-use std::process::Command;
 
-use commun::{FICHIER_KANBAN, Projet, kanban, page, refusee, reussie, texte, ticket};
+use commun::{FICHIER_KANBAN, Projet, git, kanban, page, refusee, reussie, texte, ticket};
 use serde_json::{Value, json};
 
 /// Un projet qui a une mémoire, un plan et un dépôt avec la version v0.1.0.
@@ -22,16 +21,6 @@ fn projet() -> Projet {
     );
     git(&projet, &["tag", "v0.1.0"]);
     projet
-}
-
-fn git(projet: &Projet, args: &[&str]) {
-    let statut = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-        .args(args)
-        .current_dir(&projet.dossier)
-        .status()
-        .expect("git");
-    assert!(statut.success(), "git {args:?}");
 }
 
 /// La commande que le suivi a démarrée, avec ses arguments et son début.

@@ -12,6 +12,7 @@ pub mod rapports;
 pub mod relais;
 pub mod serveur;
 pub mod tickets;
+mod traitement;
 
 /// Ligne affichée par `kabiri --version`, tirée du manifeste.
 pub const VERSION: &str = concat!("kabiri ", env!("CARGO_PKG_VERSION"));

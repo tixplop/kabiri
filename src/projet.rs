@@ -85,17 +85,20 @@ pub enum Instance {
 
 pub fn prendre_instance(memoire: &Memoire) -> Result<Instance, String> {
     let erreur = |e: io::Error| format!("Impossible de verrouiller .kabiri/instance : {e}");
-    if let Some(verrou) = memoire.verrouiller(INSTANCE).map_err(erreur)? {
-        // Le port d'un lancement précédent ne doit pas passer pour le nôtre.
-        verrou.set_len(0).map_err(erreur)?;
-        return Ok(Instance::Seule(verrou));
-    }
     // L'autre instance n'écrit son port qu'une fois ouvert : lui en laisser le temps.
     let limite = Instant::now() + Duration::from_secs(5);
     loop {
-        let texte = memoire.lire(INSTANCE).map_err(erreur)?.unwrap_or_default();
-        if let Some(Ok(port)) = texte.strip_suffix('\n').map(cli::port) {
-            return Ok(Instance::DejaLancee(port));
+        if let Some(verrou) = memoire.verrouiller(INSTANCE).map_err(erreur)? {
+            // Le port d'un lancement précédent ne doit pas passer pour le nôtre.
+            verrou.set_len(0).map_err(erreur)?;
+            return Ok(Instance::Seule(verrou));
+        }
+        // Le verrou peut n'être pris que le temps d'un coup d'œil de `tourne`.
+        if tourne(memoire).map_err(erreur)? {
+            let texte = memoire.lire(INSTANCE).map_err(erreur)?.unwrap_or_default();
+            if let Some(Ok(port)) = texte.strip_suffix('\n').map(cli::port) {
+                return Ok(Instance::DejaLancee(port));
+            }
         }
         if Instant::now() > limite {
             return Err(
@@ -104,6 +107,11 @@ pub fn prendre_instance(memoire: &Memoire) -> Result<Instance, String> {
         }
         sleep(Duration::from_millis(20));
     }
+}
+
+/// Une instance de Kabiri sert ce projet.
+pub(crate) fn tourne(memoire: &Memoire) -> io::Result<bool> {
+    memoire.occupe(INSTANCE)
 }
 
 /// Écrit dans le verrou le port servi, pour les lancements suivants.
@@ -173,6 +181,21 @@ mod tests {
             .expect("entrée");
             assert!(verifier_dossier(&projet).is_err(), "{nom}");
         }
+    }
+
+    #[test]
+    fn un_coup_d_oeil_sur_l_instance_ne_passe_pas_pour_une_instance() {
+        let memoire = Memoire::ouvrir(&dossier("coup-d-oeil")).expect("mémoire");
+        // Le port qu'a laissé un lancement précédent.
+        memoire.ecrire(INSTANCE, "8443\n", 0o644).expect("port");
+        let regard = fs::File::open(memoire.chemin(INSTANCE)).expect("verrou");
+        regard.lock_shared().expect("verrou partagé");
+        let lacher = std::thread::spawn(move || {
+            sleep(Duration::from_millis(50));
+            drop(regard);
+        });
+        assert!(matches!(prendre_instance(&memoire), Ok(Instance::Seule(_))));
+        lacher.join().expect("fil");
     }
 
     #[test]

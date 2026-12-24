@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::{Command, Output};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -285,7 +286,7 @@ impl Kanban {
         Ok(&self.tickets[self.position(id)?])
     }
 
-    fn trouver_mut(&mut self, id: u64) -> Result<&mut Ticket, Erreur> {
+    pub(crate) fn trouver_mut(&mut self, id: u64) -> Result<&mut Ticket, Erreur> {
         let position = self.position(id)?;
         Ok(&mut self.tickets[position])
     }
@@ -541,6 +542,18 @@ impl Kanban {
         Ok(())
     }
 
+    /// Remet un ticket non réalisé en tête de « À trier », avec la cause.
+    pub(crate) fn renvoyer(&mut self, id: u64, cause: &str) -> Result<(), Erreur> {
+        let tete = self.premier(Statut::ATrier).map(|t| t.id);
+        self.placer(id, Statut::ATrier.nom(), tete)?;
+        let ticket = self.trouver_mut(id)?;
+        ticket.cause = Some(cause.trim().to_string());
+        ticket.bloque = Some(maintenant());
+        ticket.pris = None;
+        ticket.commande = None;
+        Ok(())
+    }
+
     /// Les demandes à faire qui attendent un titre : numéro et texte.
     pub(crate) fn sans_titre(&self) -> impl Iterator<Item = (u64, &str)> {
         self.tickets
@@ -728,18 +741,21 @@ fn version_existe(projet: &Path, version: &str) -> Result<bool, Erreur> {
 
 /// La date en temps universel, à la seconde ; `SUIVI_MAINTENANT` la remplace dans les tests.
 pub(crate) fn maintenant() -> String {
-    std::env::var("SUIVI_MAINTENANT").unwrap_or_else(|_| {
-        let t = OffsetDateTime::now_utc();
-        format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-            t.year(),
-            u8::from(t.month()),
-            t.day(),
-            t.hour(),
-            t.minute(),
-            t.second()
-        )
-    })
+    std::env::var("SUIVI_MAINTENANT").unwrap_or_else(|_| il_y_a(0))
+}
+
+/// La date d'il y a ce nombre de secondes, comparable comme texte à celles des tickets.
+pub(crate) fn il_y_a(secondes: u64) -> String {
+    let t = OffsetDateTime::now_utc() - Duration::from_secs(secondes);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        t.year(),
+        u8::from(t.month()),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
 }
 
 /// Les arguments d'une livraison : sa version, et « local ».
@@ -779,6 +795,17 @@ fn arguments(ticket: &Ticket, scripts: &Path, projet: &Path) -> Result<Vec<Strin
             vec![trouve.ok_or_else(refus)?.to_string()]
         }
     })
+}
+
+/// Ce qui est demandé à la session qui traite ce ticket.
+pub(crate) fn demande_de_session(
+    ticket: &Ticket,
+    scripts: &Path,
+    projet: &Path,
+) -> Result<String, Erreur> {
+    let commande = format!("/factory:{}", ticket.genre.commande());
+    let mots = [vec![commande], arguments(ticket, scripts, projet)?].concat();
+    Ok(mots.join(" "))
 }
 
 /// Le suivi de la commande en cours.
@@ -892,14 +919,7 @@ pub fn faire(memoire: &Memoire, scripts: &Path, id: u64) -> Result<(), Erreur> {
 pub fn bloquer(memoire: &Memoire, scripts: &Path, id: u64, cause: &str) -> Result<(), Erreur> {
     modifier(memoire, |kanban| {
         fermer(memoire, scripts, kanban.en_cours(id)?, "échec")?;
-        let tete = kanban.premier(Statut::ATrier).map(|t| t.id);
-        kanban.placer(id, Statut::ATrier.nom(), tete)?;
-        let ticket = kanban.trouver_mut(id)?;
-        ticket.cause = Some(cause.trim().to_string());
-        ticket.bloque = Some(maintenant());
-        ticket.pris = None;
-        ticket.commande = None;
-        Ok(())
+        kanban.renvoyer(id, cause)
     })
 }
 

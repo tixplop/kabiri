@@ -513,6 +513,91 @@ impl Drop for Connexion {
     }
 }
 
+/// Ce qu'a noté le faux claude, une fois la session en cours.
+pub struct Appel(pub PathBuf);
+
+impl Appel {
+    pub fn attendre(dossier: PathBuf) -> Self {
+        attendre_que("claude en cours", || dossier.join("pid").exists());
+        Self(dossier)
+    }
+
+    pub fn lire(&self, nom: &str) -> String {
+        fs::read_to_string(self.0.join(nom)).expect("noté par le faux claude")
+    }
+
+    pub fn arguments(&self) -> Vec<String> {
+        let texte = self.lire("arguments");
+        texte.split_terminator('\0').map(String::from).collect()
+    }
+
+    /// La valeur qui suit cette option.
+    pub fn option(&self, nom: &str) -> String {
+        let arguments = self.arguments();
+        let position = arguments.iter().position(|a| a == nom);
+        arguments[position.unwrap_or_else(|| panic!("{nom} absent")) + 1].clone()
+    }
+
+    pub fn variable(&self, nom: &str) -> Option<String> {
+        self.lire("environnement")
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{nom}=")).map(String::from))
+    }
+
+    /// Laisse la session finir avec cette sortie.
+    pub fn finir(&self, sortie: &str) {
+        fs::write(self.0.join("fin.tmp"), sortie).expect("fin");
+        fs::rename(self.0.join("fin.tmp"), self.0.join("fin")).expect("fin");
+    }
+
+    /// Le faux claude et son processus enfant.
+    pub fn processus(&self) -> [String; 2] {
+        ["pid", "enfant"].map(|nom| self.lire(nom).trim().to_string())
+    }
+}
+
+/// Un rapport de revue, avec ses constats critiques puis majeurs, et un mineur.
+pub fn revue(projet: &Projet, fichier: &str, verdict: &str, critiques: &[&str], majeurs: &[&str]) {
+    let table = |ids: &[&str]| {
+        let lignes: String = ids
+            .iter()
+            .map(|id| {
+                format!(
+                    "| {id} | Sécurité | **Défaut {id}.** Avec `a \\| b` et <b>$HOME</b>. | \
+                     `x.js:1` | Corriger {id}. | S |\n"
+                )
+            })
+            .collect();
+        format!(
+            "| ID | Aspect | Constat | Preuve | Évolution recommandée | Effort (S/M/L) |\n\
+             |---|---|---|---|---|---|\n{lignes}"
+        )
+    };
+    let md = format!(
+        "# Revue — Essai (v0.1.0)\nDate: 2026-01-02 · Produit: demo · Commit: abc · \
+         Périmètre: dépôt entier\nVerdict: {verdict}\n\n## Synthèse\nBref.\n\n\
+         | Aspect | Critique |\n|---|---|\n\n## Constats\n### Critique\n{}### Majeure\n{}\
+         ### Mineure\n{}### Info\nAucun constat.\n\n## Points solides\nTout.\n",
+        table(critiques),
+        table(majeurs),
+        table(&["M-01"])
+    );
+    let dossier = projet.memoire("reviews");
+    fs::create_dir_all(&dossier).expect("reviews");
+    fs::write(dossier.join(fichier), md).expect("rapport");
+}
+
+/// `git` à la racine du projet, qui doit réussir.
+pub fn git(projet: &Projet, args: &[&str]) {
+    let statut = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .current_dir(&projet.dossier)
+        .status()
+        .expect("git");
+    assert!(statut.success(), "git {args:?}");
+}
+
 pub const FICHIER_KANBAN: &str = "factory/suivis/kanban.json";
 
 /// Une action de la page : statut et réponse.

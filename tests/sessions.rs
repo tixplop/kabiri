@@ -20,7 +20,7 @@ use kabiri::tickets::Genre;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
-use commun::{Projet, attendre_que, kanban, lire_lignes, page, reussie, ticket};
+use commun::{Appel, Projet, attendre_que, kanban, lire_lignes, page, reussie, ticket};
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
 const FAUX_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/faux-claude/claude");
@@ -62,51 +62,9 @@ fn demarrer(claude: &Arc<Claude>, travail: Travail, reprise: bool) -> JoinHandle
     })
 }
 
-/// Ce qu'a noté le faux claude, une fois la session en cours.
-struct Appel(PathBuf);
-
-impl Appel {
-    fn attendre(dossier: PathBuf) -> Self {
-        attendre_que("claude en cours", || dossier.join("pid").exists());
-        Self(dossier)
-    }
-
-    fn session(projet: &Projet) -> Self {
-        Self::attendre(projet.memoire("faux"))
-    }
-
-    fn lire(&self, nom: &str) -> String {
-        fs::read_to_string(self.0.join(nom)).expect("noté par le faux claude")
-    }
-
-    fn arguments(&self) -> Vec<String> {
-        let texte = self.lire("arguments");
-        texte.split_terminator('\0').map(String::from).collect()
-    }
-
-    /// La valeur qui suit cette option.
-    fn option(&self, nom: &str) -> String {
-        let arguments = self.arguments();
-        let position = arguments.iter().position(|a| a == nom);
-        arguments[position.unwrap_or_else(|| panic!("{nom} absent")) + 1].clone()
-    }
-
-    fn variable(&self, nom: &str) -> Option<String> {
-        self.lire("environnement")
-            .lines()
-            .find_map(|l| l.strip_prefix(&format!("{nom}=")).map(String::from))
-    }
-
-    /// Laisse la session finir avec cette sortie.
-    fn finir(&self, sortie: &str) {
-        fs::write(self.0.join("fin.tmp"), sortie).expect("fin");
-        fs::rename(self.0.join("fin.tmp"), self.0.join("fin")).expect("fin");
-    }
-
-    /// Le faux claude et son processus enfant.
-    fn processus(&self) -> [String; 2] {
-        ["pid", "enfant"].map(|nom| self.lire(nom).trim().to_string())
-    }
+/// La session en cours dans `.kabiri/faux/`.
+fn appel_de_session(projet: &Projet) -> Appel {
+    Appel::attendre(projet.memoire("faux"))
 }
 
 fn vit(pid: &str) -> bool {
@@ -216,7 +174,7 @@ async fn REQ001_AC4_l_arret_tue_la_session_en_cours_et_ses_processus() {
     let projet = Projet::nouveau();
     let claude = lanceur(&projet, &[]);
     let session = demarrer(&claude, TICKET_7, false);
-    let appel = Appel::session(&projet);
+    let appel = appel_de_session(&projet);
     let processus = appel.processus();
     assert!(processus.iter().all(|p| vit(p)), "{processus:?}");
 
@@ -256,7 +214,7 @@ async fn REQ005_AC1_la_session_est_lancee_dans_le_mode_demande() {
     ] {
         let projet = Projet::nouveau();
         let session = demarrer(&lanceur(&projet, arguments), TICKET_7, false);
-        let appel = Appel::session(&projet);
+        let appel = appel_de_session(&projet);
         assert_eq!(appel.option("--permission-mode"), mode);
         appel.finir(REUSSIE);
         session.await.expect("session");
@@ -268,7 +226,7 @@ async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
     let projet = Projet::nouveau();
     let claude = lanceur(&projet, &[]);
     let session = demarrer(&claude, TICKET_7, false);
-    let appel = Appel::session(&projet);
+    let appel = appel_de_session(&projet);
 
     let factory = PathBuf::from(appel.option("--plugin-dir"));
     assert!(factory.starts_with(&projet.cache), "{factory:?}");
@@ -291,7 +249,7 @@ async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
 
     // Une session sans terminal ne montre à l'humain que ses questions.
     let consigne = appel.option("--append-system-prompt");
-    let kanban = format!("bash {}/scripts/kanban.sh", factory.display());
+    let kanban = format!("bash \"{}/scripts/kanban.sh\"", factory.display());
     for attendu in [
         "ticket #7",
         "seulement tes questions (AskUserQuestion)",
@@ -313,7 +271,7 @@ async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
     fs::remove_dir_all(projet.memoire("faux")).expect("faux");
     fs::create_dir(projet.memoire("faux")).expect("faux");
     let session = demarrer(&claude, Travail::Atelier, true);
-    let appel = Appel::session(&projet);
+    let appel = appel_de_session(&projet);
     assert_eq!(appel.option("--resume"), SESSION);
     assert!(appel.option("--plugin-dir") == factory.to_str().unwrap());
     assert_eq!(appel.variable("KANBAN_TICKET"), None);
@@ -332,7 +290,7 @@ async fn REQ007_AC1_AC5_la_question_s_affiche_attend_et_sa_reponse_arrive_a_la_s
     let claude = lanceur(&projet, &[]);
     let _kabiri = projet.lancer(&[]);
     let session = demarrer(&claude, TICKET_7, false);
-    let appel = Appel::session(&projet);
+    let appel = appel_de_session(&projet);
     // Aucune limite de temps ne coupe l'attente d'une réponse.
     for (variable, valeur) in [
         ("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", "0"),
@@ -485,7 +443,7 @@ async fn REQ007_AC5_les_questions_d_une_session_terminee_disparaissent() {
     autre.appeler(1, "Bash", json!({"command": "ls"}));
     attendre_questions(&projet, 1);
     let session = demarrer(&claude, TICKET_7, false);
-    let appel = Appel::session(&projet);
+    let appel = appel_de_session(&projet);
     let mut relais = Relais::de_la_session(&projet, &appel);
     relais.appeler(1, "Bash", json!({"command": "ls"}));
     attendre_questions(&projet, 2);

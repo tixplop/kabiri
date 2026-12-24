@@ -5,6 +5,7 @@
 # reste en cours si `attendre` y est, et échoue sinon.
 # .kabiri/faux/ dans le dossier courant : une session, en cours jusqu'à ce que le test y pose
 # `fin`, sa sortie JSON.
+# .kabiri/sessions/ : de même, chaque session notée dans son dossier 1, 2, 3…
 if [[ "$*" == "auth status" ]]; then
   if [[ -n "${FAUX_CLAUDE_DECONNECTE:-}" ]]; then
     echo '{"loggedIn": false}'
@@ -42,11 +43,17 @@ if [[ "$1" == -p && " $* " == *" --model haiku "* && -n "${FAUX_CLAUDE_TITRE:-}"
   cat "$FAUX_CLAUDE_TITRE/titre" 2>/dev/null
   exit
 fi
-if [[ "$1" == -p && -d .kabiri/faux ]]; then
-  noter .kabiri/faux "$@"
-  patienter .kabiri/faux
-  cat .kabiri/faux/fin
-  grep -q '"is_error": *true' .kabiri/faux/fin && exit 1
+dossier=.kabiri/faux
+if [[ -d .kabiri/sessions ]]; then
+  n=1
+  until mkdir ".kabiri/sessions/$n" 2>/dev/null; do n=$((n + 1)); done
+  dossier=.kabiri/sessions/$n
+fi
+if [[ "$1" == -p && -d "$dossier" ]]; then
+  noter "$dossier" "$@"
+  patienter "$dossier"
+  cat "$dossier/fin"
+  grep -q '"is_error": *true' "$dossier/fin" && exit 1
   exit 0
 fi
 echo "faux claude : commande non prévue : $*" >&2

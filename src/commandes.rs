@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use crate::claude::SESSION_DE_TICKET;
 use crate::factory;
 use crate::memoire::{self, Memoire};
+use crate::projet;
 use crate::rapports;
 use crate::tickets::{
     self, Erreur, Genre, Kanban, Saisie, Statut, Ticket, arguments_de_livraison, composer,
@@ -88,7 +89,7 @@ fn perimetre_en_clair(ticket: &Ticket) -> String {
 }
 
 /// Le nom d'un ticket sur une ligne, coupé à `longueur` caractères.
-fn nom(ticket: &Ticket, longueur: usize) -> String {
+pub(crate) fn nom(ticket: &Ticket, longueur: usize) -> String {
     let nom = match ticket.genre {
         Genre::Livraison => {
             let mots = ["Livraison".to_string()];
@@ -301,7 +302,12 @@ fn soumettre(memoire: &Memoire, arguments: &[String]) -> Result<(), Erreur> {
         "À trier"
     };
     println!("PLACE: {place} dans « {colonne} »");
-    // Kabiri ne traite pas encore « Prêt » de lui-même.
-    println!("TRAITEMENT: arrêté");
+    // Kabiri traite « Prêt » tant qu'il tient le verrou du projet.
+    let traitement = if projet::tourne(memoire)? {
+        "en cours"
+    } else {
+        "arrêté"
+    };
+    println!("TRAITEMENT: {traitement}");
     Ok(())
 }

@@ -5,42 +5,13 @@ mod commun;
 
 use std::fs;
 
-use commun::{Projet, kanban, page, refusee, reussie, texte, ticket};
+use commun::{Projet, kanban, page, refusee, reussie, revue, texte, ticket};
 use serde_json::{Value, json};
 
 fn projet() -> Projet {
     let projet = Projet::nouveau();
     fs::create_dir_all(projet.memoire("reviews")).expect("mémoire");
     projet
-}
-
-/// Un rapport de revue, avec ses constats critiques puis majeurs, et un mineur.
-fn revue(projet: &Projet, fichier: &str, verdict: &str, critiques: &[&str], majeurs: &[&str]) {
-    let table = |ids: &[&str]| {
-        let lignes: String = ids
-            .iter()
-            .map(|id| {
-                format!(
-                    "| {id} | Sécurité | **Défaut {id}.** Avec `a \\| b` et <b>$HOME</b>. | \
-                     `x.js:1` | Corriger {id}. | S |\n"
-                )
-            })
-            .collect();
-        format!(
-            "| ID | Aspect | Constat | Preuve | Évolution recommandée | Effort (S/M/L) |\n\
-             |---|---|---|---|---|---|\n{lignes}"
-        )
-    };
-    let md = format!(
-        "# Revue — Essai (v0.1.0)\nDate: 2026-01-02 · Produit: demo · Commit: abc · \
-         Périmètre: dépôt entier\nVerdict: {verdict}\n\n## Synthèse\nBref.\n\n\
-         | Aspect | Critique |\n|---|---|\n\n## Constats\n### Critique\n{}### Majeure\n{}\
-         ### Mineure\n{}### Info\nAucun constat.\n\n## Points solides\nTout.\n",
-        table(critiques),
-        table(majeurs),
-        table(&["M-01"])
-    );
-    fs::write(projet.memoire(&format!("reviews/{fichier}")), md).expect("rapport");
 }
 
 /// Les tickets d'une colonne, dans l'ordre : leur numéro, et leur constat ou leur genre.

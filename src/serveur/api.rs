@@ -1,7 +1,8 @@
 //! Les actions de la page sur les tickets, dont ceux des constats d'un rapport, et ses
-//! réponses aux questions des sessions.
+//! réponses aux questions des sessions, et la levée d'une pause.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
@@ -32,17 +33,21 @@ struct Action {
     saisie: Saisie,
 }
 
-pub(super) fn routes(memoire: Arc<Memoire>) -> Router {
+/// `pause` : levée par l'action « continuer ».
+pub(super) fn routes(memoire: Arc<Memoire>, pause: Arc<AtomicBool>) -> Router {
     Router::new()
         .route("/api/kanban", post(kanban))
         .layer(DefaultBodyLimit::max(CORPS_MAX))
-        .with_state(memoire)
+        .with_state((memoire, pause))
 }
 
 /// Le ticket touché et le kanban à jour ; sinon `erreur`, avec 400 pour un refus.
-async fn kanban(State(memoire): State<Arc<Memoire>>, corps: String) -> Response {
+async fn kanban(
+    State((memoire, pause)): State<(Arc<Memoire>, Arc<AtomicBool>)>,
+    corps: String,
+) -> Response {
     // Attendre le verrou des tickets bloque : hors des fils qui servent les requêtes.
-    let fait = tokio::task::spawn_blocking(move || agir(&memoire, &corps))
+    let fait = tokio::task::spawn_blocking(move || agir(&memoire, &pause, &corps))
         .await
         .unwrap_or_else(|e| Err(Erreur::Panne(e.to_string())));
     match fait {
@@ -57,9 +62,15 @@ async fn kanban(State(memoire): State<Arc<Memoire>>, corps: String) -> Response 
     }
 }
 
-fn agir(memoire: &Memoire, corps: &str) -> Result<serde_json::Value, Erreur> {
+fn agir(memoire: &Memoire, pause: &AtomicBool, corps: &str) -> Result<serde_json::Value, Erreur> {
     let demande: Action =
         serde_json::from_str(corps).map_err(|_| Erreur::refus("requête illisible"))?;
+    if demande.action == "continuer" {
+        if !pause.swap(false, Ordering::SeqCst) {
+            return Err(Erreur::refus("le kanban n'est pas en pause"));
+        }
+        return Ok(json!({"ticket": null, "kanban": tickets::lire(memoire)?}));
+    }
     tickets::modifier(memoire, |kanban| {
         if demande.action == "repondre" {
             let ticket = questions::repondre(memoire, kanban, &demande.reponse)?;
