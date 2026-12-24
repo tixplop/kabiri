@@ -95,10 +95,28 @@ test('REQ007_AC4_AC6_AC7_AC8_AC9 REQ011_AC3 : questions et autorisations sur ord
   const fermer = panneau.getByRole('button', { name: 'Fermer' });
   const dedans = () =>
     page.evaluate(() => Boolean(document.activeElement.closest('dialog[open]')));
+  // L'image absente est retenue : ses liens ont le focus quand son échec les retire.
+  let manquer;
+  const manquante = new Promise((resoudre) => {
+    manquer = resoudre;
+  });
+  await page.route('**/absente.png', async (route) => {
+    await manquante;
+    await route.continue();
+  });
   await repondre.press('Enter');
   await expect(panneau).toContainText(`Ticket #7 · ${TITRE}`);
   await expect(panneau.getByRole('radio')).toHaveCount(2);
   await expect(panneau.getByRole('radio', { checked: true })).toHaveCount(0);
+  const lienAbsent = panneau.locator('a[href$="absente.png"]').last();
+  await lienAbsent.focus();
+  await expect(lienAbsent).toBeFocused();
+  manquer();
+  await expect(panneau.getByText('Image introuvable : absente.png')).toBeFocused();
+  // La tabulation reprend à la place du lien retiré.
+  await page.keyboard.press('Tab');
+  await expect(panneau.getByRole('radio').first()).toBeFocused();
+  await fermer.focus();
   for (const touche of ['Tab', 'Shift+Tab']) {
     // Plus de pas qu'il n'y a d'éléments à atteindre.
     for (let i = 0; i < 9; i++) {

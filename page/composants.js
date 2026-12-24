@@ -209,9 +209,17 @@ export const maquettes = (images) =>
         lien(image),
         h('figcaption', { class: 'petit' }, lien('Ouvrir en grand')),
       );
-      image.addEventListener('error', () =>
-        figure.replaceChildren(h('p', { class: 'doux petit' }, `Image introuvable : ${nom}`)),
-      );
+      image.addEventListener('error', () => {
+        // Un lien retiré qui avait le focus le passe au message : la tabulation reprend là.
+        const focus = figure.contains(document.activeElement);
+        const message = h(
+          'p',
+          { class: 'doux petit', tabindex: focus ? '-1' : null },
+          `Image introuvable : ${nom}`,
+        );
+        figure.replaceChildren(message);
+        if (focus) message.focus();
+      });
       return figure;
     }),
   );
