@@ -7,7 +7,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/main.rs — commande `kabiri` : contrôles, accord si le projet est inconnu, puis lancement pour le dossier courant, mise à jour par le script d'installation inclus, messages du terminal — main(), lancer(), mettre_a_jour()
 - src/lib.rs — bibliothèque de Kabiri — VERSION
 - src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`), numéros de port et modes d'autorisation — lire(), port()
-- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, sessions et leur consigne, titres des tickets, lecture du budget (`/usage`), arrêt des processus — verifier(), Claude::session(), Claude::arreter()
+- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, sessions, leur consigne et leurs règles de refus, titres des tickets, lecture du budget (`/usage`), arrêt des processus — verifier(), Claude::session(), Claude::arreter()
 - src/budget.rs — REQ-026 : budget restant de Claude Code, lu au lancement puis toutes les 5 minutes, limites tirées du texte (sans celle de Fable), état en mémoire pour la page — Budget::suivre(), vue()
 - src/traitement.rs — traitement automatique de « Prêt » : délai, attentes, confirmation d'une livraison, session, relance, pause, reprise, « Terminer » — Traitement::traiter(), Etat::vue()
 - src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution) ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) — Activites::reserver(), commencer(), vue()
