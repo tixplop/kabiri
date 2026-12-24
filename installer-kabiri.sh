@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installe Kabiri, construit par GitHub au dernier envoi sur master, sous Linux ou WSL :
+# Installe la dernière version publiée de Kabiri, construite par GitHub, sous Linux ou WSL :
 #   curl -fsSL https://github.com/tixplop/kabiri/releases/latest/download/installer-kabiri.sh | sh
 # Inclus dans le programme : `kabiri --update` le lance, avec le dossier du programme.
 # Réglages : KABIRI_VERSION (une version fixe : v0.2.0, par exemple), KABIRI_DOSSIER (~/.local/bin par défaut).

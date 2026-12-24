@@ -16,8 +16,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) — executer()
 - src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri — installer(), cache()
 - build.rs — inclut `factory/plugin/` dans le programme
-- installer-kabiri.sh — installe le dernier programme publié sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
-- .github/workflows/livraison.yml — à chaque envoi, tests et programme (musl, sans dépendance) ; publié sous « dernier » depuis master, ou en version fixe par un tag `v…` — tester, construire, publier
+- installer-kabiri.sh — installe la dernière version publiée sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
+- .github/workflows/livraison.yml — à chaque envoi, tests et programme (musl, sans dépendance) ; seul un tag `v…` publie une release, marquée « Latest » (REQ-027) — tester, construire, publier
 - src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits — proposition(), possible(), importer()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, verrou — Memoire
 - src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, enregistrement, retrait, vérification et compte des essais — appliquer(), Acces, Essais
@@ -99,3 +99,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-024 version de Kabiri en pied de page → page/index.html, src/serveur/page.rs, page/styles/composants.css, tests/version.rs, e2e/aides.js, e2e/page.spec.js, e2e/import.spec.js, e2e/kanban.spec.js, e2e/connexion.spec.js
 - REQ-025 mise à jour par `kabiri --update` → src/cli.rs, src/main.rs, installer-kabiri.sh, README.md, tests/installation.rs, tests/version.rs
 - REQ-026 budget restant de Claude Code → src/budget.rs, src/claude.rs, src/serveur/api.rs, src/serveur/mod.rs, page/composants.js, page/styles/composants.css, page/donnees.js, page/app.js, tests/budget.rs, tests/connexion.rs, e2e/budget.spec.js, e2e/connexion.spec.js, e2e/import.spec.js
+- REQ-027 une release GitHub par version → .github/workflows/livraison.yml, README.md, installer-kabiri.sh, tests/installation.rs

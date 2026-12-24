@@ -21,9 +21,10 @@ Dans un terminal WSL ou Linux (processeur x86_64) :
 curl -fsSL https://github.com/tixplop/kabiri/releases/latest/download/installer-kabiri.sh | sh
 ```
 
-Le script télécharge le programme construit par GitHub au dernier envoi sur `master`, vérifie son
-empreinte et installe la commande `kabiri` dans `~/.local/bin`, qui doit être dans ton `PATH`. Elle
-contient sa page et sa factory.
+Le script télécharge la dernière version publiée, construite par GitHub, vérifie son empreinte et
+installe la commande `kabiri` dans `~/.local/bin`, qui doit être dans ton `PATH`. Elle contient sa
+page et sa factory. La liste des versions est sur
+<https://github.com/tixplop/kabiri/releases>.
 
 Pour mettre à jour, dans n'importe quel dossier :
 

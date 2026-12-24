@@ -1,6 +1,5 @@
-# Teste et construit Kabiri pour WSL et Linux x86_64, puis le publie :
-# - un envoi sur master remplace la version « dernier », celle que la commande d'installation prend ;
-# - un tag « v… » publie une version fixe.
+# Teste et construit Kabiri pour WSL et Linux x86_64 à chaque envoi. Seul un tag « v… » publie :
+# une release à son nom, la « Latest » de GitHub, celle que la commande d'installation prend.
 name: Livraison
 
 on:
@@ -13,7 +12,7 @@ on:
 permissions:
   contents: read
 
-# Un envoi à la fois par branche ou tag : le plus récent est publié en dernier.
+# Un envoi à la fois par branche ou tag.
 concurrency:
   group: livraison-${{ github.ref }}
 
@@ -98,7 +97,7 @@ jobs:
           if-no-files-found: error
 
   publier:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [tester, construire]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -114,17 +113,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            # « dernier » reste la version prise par défaut à l'installation.
-            gh release create "$GITHUB_REF_NAME" livraison/* --verify-tag --generate-notes --latest=false
-            exit
-          fi
-          notes="Construit depuis le commit $GITHUB_SHA de master ; remplacé à chaque envoi."
-          if gh release view dernier >/dev/null 2>&1; then
-            gh api --silent -X PATCH "repos/$GH_REPO/git/refs/tags/dernier" -f sha="$GITHUB_SHA" -F force=true
-            gh release upload dernier livraison/* --clobber
-            gh release edit dernier --notes "$notes" --latest
-          else
-            gh release create dernier livraison/* --target "$GITHUB_SHA" --title "Dernière construction" --notes "$notes" --latest
-          fi
+        run: gh release create "$GITHUB_REF_NAME" livraison/* --verify-tag --generate-notes --latest

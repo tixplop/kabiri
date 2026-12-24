@@ -282,3 +282,92 @@ fn REQ022_AC2_le_readme_explique_de_l_installation_au_telephone() {
         }
     }
 }
+
+/// Le texte d'un job du workflow, de son nom au job suivant.
+fn job<'a>(workflow: &'a str, nom: &str) -> &'a str {
+    let debut = workflow
+        .split_once(&format!("\n  {nom}:\n"))
+        .unwrap_or_else(|| panic!("job absent : {nom}"))
+        .1;
+    let fin = debut
+        .match_indices("\n  ")
+        .find(|(i, _)| !debut[i + 3..].starts_with(' '))
+        .map_or(debut.len(), |(i, _)| i);
+    &debut[..fin]
+}
+
+#[test]
+fn REQ027_AC1_AC2_AC3_AC4_seul_un_tag_publie_une_release() {
+    let workflow =
+        std::fs::read_to_string(Path::new(DEPOT).join(".github/workflows/livraison.yml"))
+            .expect("livraison.yml");
+    let publier = job(&workflow, "publier");
+    let construire = job(&workflow, "construire");
+
+    // AC-027-1 : un tag `v…`, après les tests et la construction, publie les trois fichiers.
+    assert!(workflow.contains("\n    tags: [\"v*\"]\n"));
+    assert!(publier.contains("    if: github.event_name == 'push' && github.ref_type == 'tag'\n"));
+    assert!(publier.contains("    needs: [tester, construire]\n"));
+    for fichier in [
+        "tar -czf livraison/kabiri-linux-x86_64.tar.gz ",
+        "cp installer-kabiri.sh livraison/\n",
+        "sha256sum kabiri-linux-x86_64.tar.gz > kabiri-linux-x86_64.tar.gz.sha256\n",
+        "          path: livraison/\n",
+    ] {
+        assert!(construire.contains(fichier), "{fichier:?}");
+    }
+    assert!(publier.contains("          path: livraison\n"));
+    // AC-027-1 et AC-027-2 : la release porte le nom du tag et devient la « Latest ».
+    assert!(publier.contains(
+        "gh release create \"$GITHUB_REF_NAME\" livraison/* --verify-tag --generate-notes --latest\n"
+    ));
+
+    // AC-027-3 : `master` et les pull requests testent et construisent ; rien d'autre que
+    // cette commande, réservée aux tags, ne peut toucher à une release.
+    assert!(workflow.contains("\n    branches: [master]\n"));
+    assert!(workflow.contains("\n  pull_request:\n"));
+    for nom in ["tester", "construire"] {
+        assert!(!job(&workflow, nom).contains("\n    if:"), "{nom}");
+    }
+    assert_eq!(workflow.matches("gh release").count(), 1);
+    assert!(!workflow.contains("gh api"));
+    assert_eq!(workflow.matches(": write").count(), 1);
+    assert!(publier.contains("      contents: write\n"));
+    assert!(!workflow.contains("dernier"));
+
+    // AC-027-4 : le contrôle de `construire`, lancé tel quel, arrête tout sur un autre tag.
+    let controle = construire
+        .split_once("        if: github.ref_type == 'tag'\n        run: |\n")
+        .expect("contrôle du tag")
+        .1
+        .split("\n\n")
+        .next()
+        .expect("script du contrôle");
+    let accepte = |tag: &str| {
+        Command::new("bash")
+            .args(["-ec", controle])
+            .env("GITHUB_REF_NAME", tag)
+            .current_dir(DEPOT)
+            .output()
+            .expect("lancement de bash")
+            .status
+            .success()
+    };
+    assert!(accepte(concat!("v", env!("CARGO_PKG_VERSION"))));
+    assert!(!accepte("v0.0.0"));
+    assert!(!accepte(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn REQ027_AC5_le_readme_dit_quelle_version_est_prise_et_ou_est_leur_liste() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    let installation = section(&readme, "Installation");
+    for attendu in [
+        "Le script télécharge la dernière version publiée",
+        "La commande télécharge la dernière version publiée",
+        "<https://github.com/tixplop/kabiri/releases>",
+    ] {
+        assert!(installation.contains(attendu), "{attendu:?}");
+    }
+    assert!(!readme.contains("dernier envoi"));
+}
