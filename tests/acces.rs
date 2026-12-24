@@ -6,15 +6,13 @@ mod commun;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
 
 use argon2::{Argon2, PasswordVerifier};
-use commun::{Connexion, Projet, attendre_que};
+use commun::{Connexion, DEMARRE, Projet, adresses_du_poste, attendre_que, fixer};
 
 const TROP_COURT: &str = "Mot de passe trop court : 8 caractères au moins. Rien n'a changé.";
 const ENREGISTRE: &str = "Mot de passe enregistré. Les appareils connectés devront le saisir.";
 const RETIRE: &str = "Mot de passe retiré. La page ne s'ouvre plus que sur ce poste.";
-const DEMARRE: &str = "Ctrl+C pour l'arrêter.";
 /// Une adresse du poste que seul un serveur ouvert à toutes les adresses prend.
 const AUTRE: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
 
@@ -55,16 +53,6 @@ fn ouvert_au_reseau(port: u16) -> bool {
     ecoutes(port).iter().any(IpAddr::is_unspecified) && TcpStream::connect((AUTRE, port)).is_ok()
 }
 
-/// Les adresses du poste sur ses réseaux, d'après le système.
-fn adresses_du_poste() -> Vec<String> {
-    let sortie = Command::new("hostname")
-        .arg("-I")
-        .output()
-        .expect("hostname");
-    let texte = String::from_utf8(sortie.stdout).expect("adresses");
-    texte.split_whitespace().map(String::from).collect()
-}
-
 /// La ligne du démarrage qui donne l'adresse du poste, vérifiée auprès du système.
 fn adresse_annoncee(texte: &str, port: u16) -> String {
     let adresse = texte
@@ -91,13 +79,6 @@ fn convient(mot_de_passe: &str, empreinte: &str) -> bool {
     Argon2::default()
         .verify_password(mot_de_passe.as_bytes(), empreinte)
         .is_ok()
-}
-
-/// `kabiri --mot-de-passe` jusqu'à sa fin : code de sortie et texte du terminal.
-fn fixer(projet: &Projet, mot_de_passe: &str) -> (Option<i32>, String) {
-    let mut terminal = projet.terminal();
-    terminal.saisir(mot_de_passe);
-    terminal.fin()
 }
 
 fn contient(dossier: &Path, secret: &[u8]) -> Option<String> {
@@ -152,11 +133,7 @@ fn REQ020_AC2_AC6_AC7_saisie_cachee_puis_demarrage_ouvert_au_reseau() {
     let adresse = adresse_annoncee(&texte, projet.base);
     assert!(ouvert_au_reseau(projet.base));
     let mut distante = Connexion::ouvrir(&projet, &adresse, projet.base);
-    assert!(
-        distante
-            .demander("</html>")
-            .contains("<title>Kabiri</title>")
-    );
+    assert!(distante.demander("</html>").contains("<title>Connexion · "));
 
     // AC6 : ni argument, ni fichier ; une valeur en argument est refusée.
     assert_eq!(terminal.arguments()[1..], ["--mot-de-passe"]);
@@ -252,7 +229,7 @@ fn REQ020_AC4_adresse_reseau_prise_la_page_reste_servie_et_l_echec_est_dit() {
     assert_eq!(fixer(&projet, "12345678").0, Some(0));
 
     premier.attendre("Impossible de changer l'accès au réseau : ");
-    assert!(projet.page(port).contains("<title>Kabiri</title>"));
+    assert!(projet.page(port).contains("<title>Connexion · "));
 
     // L'adresse libérée, un nouveau mot de passe ouvre le réseau.
     drop(autre);

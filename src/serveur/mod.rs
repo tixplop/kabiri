@@ -1,5 +1,6 @@
 //! Serveur https de la page : pour ce poste, et pour le réseau quand un mot de passe est fixé.
 
+mod connexion;
 pub mod tls;
 
 use std::io;
@@ -98,12 +99,10 @@ pub async fn servir(
     tls: RustlsConfig,
 ) -> io::Result<()> {
     let memoire = Arc::new(memoire);
-    let routes = Router::new()
-        .route("/", get(|| async { Html(PAGE) }))
-        .layer(middleware::from_fn_with_state(
-            memoire.clone(),
-            filtrer_le_reseau,
-        ));
+    let routes = Router::new().route("/", get(|| async { Html(PAGE) }));
+    let routes = connexion::proteger(routes, memoire.clone()).layer(
+        middleware::from_fn_with_state(memoire.clone(), filtrer_le_reseau),
+    );
     let mut relecture = tokio::time::interval(RELECTURE);
     // Dernier réglage traité ; aucun au départ, pour rattraper un changement fait entre-temps.
     let mut traite = None;

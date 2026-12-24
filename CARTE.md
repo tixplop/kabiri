@@ -11,15 +11,17 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri — installer(), cache()
 - build.rs — inclut `factory/plugin/` dans le programme
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, verrou — Memoire
-- src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, enregistrement, retrait — saisir(), appliquer(), ouvert()
+- src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, enregistrement, retrait, vérification et compte des essais — appliquer(), Acces, Essais
 - src/projet.rs — type de dossier, port retenu (`.kabiri/port`) et instance unique (`.kabiri/instance`) — verifier_dossier(), prendre_instance(), port_retenu()
 - src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, page d'attente — ouvrir(), servir(), adresse_du_poste()
+- src/serveur/connexion.rs — page de saisie, envoi du mot de passe, cookie ; contrôle de toute requête (hôte, origine, connexion) — proteger()
 - src/serveur/tls.rs — certificat du projet (`certificat.pem`, `cle.pem`) — configuration()
 
 ## Page
 - page/ — page web (HTML, CSS, JS sans étape de construction) ; ses tests `*.test.mjs` sont à côté
 - page/styles/tokens.css — tokens du design system : thème sombre sur `:root`, clair sur `data-theme=jour` — tokens.test.mjs vérifie les contrastes
 - page/styles/composants.css — styles des composants C-001 à C-017 et des vues de simple-factory, repris des maquettes
+- page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; inclus dans le programme
 - page/composants.js — composants du design system, en nœuds DOM sans HTML interprété — h(), bouton(), champ()
 
 ## Factory jointe
@@ -28,10 +30,11 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - factory/schemas/ — schémas JSON des fichiers de suivi
 
 ## Tests et outils
-- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs
+- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests
-- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet, Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte)
+- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet, Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer()
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
+- e2e/aides.js — lancement de Kabiri avec mot de passe pour Playwright — lancerKabiri()
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017 ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
@@ -42,6 +45,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-001 démarrer dans un projet → src/main.rs, src/memoire.rs, src/projet.rs, src/serveur/, tests/lancement.rs
 - REQ-002 choisir et retenir le port → src/main.rs, src/cli.rs, src/projet.rs, src/serveur/mod.rs, tests/lancement.rs
 - REQ-020 accès réseau selon le mot de passe → src/acces.rs, src/cli.rs, src/main.rs, src/serveur/mod.rs, tests/acces.rs
+- REQ-021 connexion d'un appareil → src/acces.rs, src/serveur/connexion.rs, page/connexion.js, tests/connexion.rs, e2e/connexion.spec.js
 - REQ-006 factory adaptée à `.kabiri/` → factory/plugin/scripts/, factory/tests/
 - REQ-003 vérifier Claude Code au lancement → src/claude.rs, src/main.rs, tests/controles.rs
 - REQ-004 reconnaître le type de dossier → src/projet.rs, src/main.rs, tests/controles.rs

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connexion · {{projet}}</title>
+<link rel="stylesheet" href="/styles/tokens.css">
+<link rel="stylesheet" href="/styles/composants.css">
+<script type="module" src="/connexion.js"></script>
+</head>
+<body>
+<main>
+<div class="connexion">
+<section class="carte dense" data-attente="{{attente}}">
+<h1>{{projet}}</h1>
+<p class="doux">Saisis le mot de passe fixé sur ton poste. Cet appareil sera retenu.</p>
+</section>
+<p class="note">Oublié ? Lance <code>kabiri --mot-de-passe</code> sur ton poste.</p>
+</div>
+</main>
+</body>
+</html>

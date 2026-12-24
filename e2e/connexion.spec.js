@@ -1,0 +1,90 @@
+// V-001 — connexion d'un appareil (parcours P-003, étape 1).
+import { expect, test } from '@playwright/test';
+import { lancerKabiri } from './aides.js';
+
+const MOT_DE_PASSE = 'courgette farcie';
+const faux = (essais) => `Mot de passe faux. Encore ${essais} avant 1 minute d'attente.`;
+
+let kabiri;
+test.beforeAll(async () => {
+  kabiri = await lancerKabiri({ motDePasse: MOT_DE_PASSE });
+});
+test.afterAll(() => kabiri?.arreter());
+
+test('REQ021_AC6_AC7 : mot de passe faux, puis juste, puis attente après 5 essais faux', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  await page.goto(kabiri.adresse);
+  const champ = page.getByLabel('Mot de passe');
+  const bouton = page.getByRole('button', { name: 'Ouvrir la page' });
+  const alerte = page.getByRole('alert');
+
+  await expect(page.getByRole('heading', { name: 'recettes' })).toBeVisible();
+  await expect(
+    page.getByText('Saisis le mot de passe fixé sur ton poste. Cet appareil sera retenu.'),
+  ).toBeVisible();
+  await expect(page.getByText('Oublié ? Lance kabiri --mot-de-passe sur ton poste.')).toBeVisible();
+  await expect(champ).toBeFocused();
+  await expect(champ).toHaveAttribute('type', 'password');
+  await expect(champ).toHaveAttribute('autocomplete', 'current-password');
+
+  await champ.press('Enter');
+  await expect(alerte).toHaveText('Écris le mot de passe.');
+
+  // Envoi par Entrée : message, champ vidé, focus dans le champ.
+  await champ.fill('mauvais mot');
+  await champ.press('Enter');
+  await expect(alerte).toHaveText(faux('4 essais'));
+  await expect(champ).toHaveValue('');
+  await expect(champ).toBeFocused();
+  await expect(champ).toHaveAttribute('aria-invalid', 'true');
+
+  await page.route('**/connexion', (route) => route.abort());
+  await champ.fill(MOT_DE_PASSE);
+  await bouton.click();
+  await expect(alerte).toHaveText('Kabiri ne répond pas. Vérifie qu\'il tourne sur ton poste.');
+  await expect(bouton).toBeEnabled();
+  await page.unroute('**/connexion');
+
+  await champ.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Kabiri' })).toBeVisible();
+
+  await page.context().clearCookies();
+  await page.reload();
+  for (const essais of ['4 essais', '3 essais', '2 essais', '1 essai']) {
+    await champ.fill('mauvais mot');
+    await champ.press('Enter');
+    await expect(alerte).toHaveText(faux(essais));
+  }
+  await page.evaluate(() => {
+    window.sansRechargement = true;
+  });
+  await page.clock.pauseAt(Date.now() + 10_000);
+  await champ.fill('mauvais mot');
+  await champ.press('Enter');
+  await expect(alerte).toHaveText("Trop d'essais. Réessaie dans 60 s.");
+  await expect(champ).toBeDisabled();
+  await expect(champ).toHaveValue('');
+  await expect(bouton).toBeDisabled();
+  await page.clock.runFor(1000);
+  await expect(alerte).toHaveText("Trop d'essais. Réessaie dans 59 s.");
+  // Le lecteur d'écran n'annonce pas chaque seconde du décompte.
+  await expect(alerte).toHaveAttribute('aria-live', 'off');
+  await page.clock.runFor(58_000);
+  await expect(alerte).toHaveText("Trop d'essais. Réessaie dans 1 s.");
+  await expect(bouton).toBeDisabled();
+  await page.clock.runFor(1000);
+  await expect(champ).toBeEnabled();
+  await expect(bouton).toBeEnabled();
+  await expect(champ).toBeFocused();
+  await expect(alerte).toBeHidden();
+  expect(await page.evaluate(() => window.sansRechargement)).toBe(true);
+
+  // Page rouverte pendant l'attente du serveur : elle le dit tout de suite.
+  await page.reload();
+  await expect(alerte).toHaveText(/^Trop d'essais\. Réessaie dans \d+ s\.$/);
+  await expect(champ).toBeDisabled();
+  await expect(bouton).toBeDisabled();
+});

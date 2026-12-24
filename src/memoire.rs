@@ -24,6 +24,11 @@ impl Memoire {
         Ok(memoire)
     }
 
+    /// Le dossier du projet.
+    pub fn projet(&self) -> &Path {
+        self.dossier.parent().unwrap_or(&self.dossier)
+    }
+
     pub fn chemin(&self, nom: &str) -> PathBuf {
         self.dossier.join(nom)
     }

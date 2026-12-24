@@ -182,6 +182,7 @@ fieldset.q legend{float:left;width:100%;font-weight:600;font-size:var(--t-m);col
 .phases-a{list-style:none;margin:0;padding:0} .phases-a li{display:flex;gap:var(--e-12);align-items:center;padding:var(--e-8) 0;border-top:1px solid var(--trait);font-size:var(--t-m);color:var(--doux)} .phases-a li:first-child{border-top:0}
 .phases-a i{width:20px;height:20px;border-radius:50%;background:var(--piste);display:grid;place-items:center;font-size:var(--t-xs);font-style:normal;font-weight:700;color:var(--sur-plein);flex:none} .phases-a li:not(.f):not(.c) i{color:var(--doux)} .phases-a .f i{background:var(--ok)} .phases-a .c i{background:var(--accent)} .phases-a .c{color:var(--texte);font-weight:600}
 .etroit{max-width:640px;margin:var(--e-48) auto 0} .connexion{max-width:400px;margin:var(--e-48) auto 0}
+.connexion h1{margin-bottom:var(--e-8)} .connexion .doux{margin:0 0 var(--e-16)} .connexion .actions .bouton{width:100%}
 .etape:not(.fait):not(.en-cours):not(.bloquée):not(.échec) .icone{color:var(--doux)}
 ul.simple{margin:var(--e-8) 0 0;padding-left:var(--e-20)} ul.simple li{margin:var(--e-4) 0}
 @media(max-width:800px){.atelier{grid-template-columns:minmax(0,1fr)} .outils .petit{flex:1 1 100%}}

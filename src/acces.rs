@@ -1,12 +1,18 @@
 //! Le mot de passe du projet (`.kabiri/acces`) : fixé, il ouvre l'accès au réseau.
 
-use argon2::{Argon2, PasswordHasher};
+use std::io;
+use std::time::{Duration, Instant};
+
+use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 
 use crate::memoire::Memoire;
 
 /// Deux lignes : l'empreinte du mot de passe, puis le jeton des appareils connectés.
 const ACCES: &str = "acces";
 const LONGUEUR_MIN: usize = 8;
+/// Saisies fausses avant l'attente.
+const ESSAIS: u32 = 5;
+const ATTENTE: Duration = Duration::from_secs(60);
 
 /// Vrai si un mot de passe est fixé : Kabiri écoute alors le réseau.
 pub fn ouvert(memoire: &Memoire) -> bool {
@@ -47,4 +53,98 @@ pub fn appliquer(memoire: &Memoire, mot_de_passe: &str) -> Result<&'static str, 
         .ecrire(ACCES, &format!("{empreinte}\n{jeton}\n"), 0o600)
         .map_err(|e| erreur(&e))?;
     Ok("Mot de passe enregistré. Les appareils connectés devront le saisir.")
+}
+
+/// Le réglage enregistré, pour reconnaître le mot de passe et les appareils connectés.
+pub struct Acces {
+    empreinte: String,
+    jeton: String,
+}
+
+impl Acces {
+    /// `None` si aucun mot de passe n'est fixé. Un fichier abîmé ne reconnaît rien.
+    pub fn lire(memoire: &Memoire) -> io::Result<Option<Self>> {
+        Ok(memoire.lire(ACCES)?.map(|texte| {
+            let mut lignes = texte.lines().map(String::from);
+            Self {
+                empreinte: lignes.next().unwrap_or_default(),
+                jeton: lignes.next().unwrap_or_default(),
+            }
+        }))
+    }
+
+    /// Vrai si c'est le jeton des appareils connectés ; comparé sans s'arrêter au premier écart.
+    pub fn reconnait(&self, jeton: &str) -> bool {
+        !self.jeton.is_empty()
+            && jeton.len() == self.jeton.len()
+            && jeton
+                .bytes()
+                .zip(self.jeton.bytes())
+                .fold(0, |ecart, (a, b)| ecart | (a ^ b))
+                == 0
+    }
+
+    /// Le jeton à donner à l'appareil, si le mot de passe est juste.
+    pub fn verifier(&self, mot_de_passe: &str) -> Option<&str> {
+        Argon2::default()
+            .verify_password(mot_de_passe.as_bytes(), self.empreinte.as_str())
+            .ok()
+            .map(|()| self.jeton.as_str())
+    }
+}
+
+/// Les saisies fausses, comptées pour tous les appareils ensemble.
+#[derive(Default)]
+pub struct Essais {
+    faux: u32,
+    bloque: Option<Instant>,
+}
+
+impl Essais {
+    /// Les secondes à attendre avant une nouvelle saisie, s'il le faut.
+    pub fn attente(&mut self, maintenant: Instant) -> Option<u64> {
+        let reste = self.bloque?.saturating_duration_since(maintenant);
+        if reste.is_zero() {
+            *self = Self::default();
+            return None;
+        }
+        Some(reste.as_secs() + u64::from(reste.subsec_nanos() > 0))
+    }
+
+    /// Compte une saisie fausse : les essais qui restent, ou les secondes à attendre.
+    pub fn echec(&mut self, maintenant: Instant) -> Result<u32, u64> {
+        self.faux += 1;
+        if self.faux < ESSAIS {
+            return Ok(ESSAIS - self.faux);
+        }
+        self.bloque = Some(maintenant + ATTENTE);
+        Err(ATTENTE.as_secs())
+    }
+
+    pub fn reussite(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn REQ021_AC3_apres_cinq_saisies_fausses_une_minute_puis_cinq_essais() {
+        let debut = Instant::now();
+        let mut essais = Essais::default();
+        for restants in [4, 3, 2, 1] {
+            assert_eq!(essais.echec(debut), Ok(restants));
+            assert_eq!(essais.attente(debut), None);
+        }
+        assert_eq!(essais.echec(debut), Err(60));
+        assert_eq!(essais.attente(debut), Some(60));
+        let presque = debut + Duration::from_millis(59_001);
+        assert_eq!(essais.attente(presque), Some(1));
+        let apres = debut + Duration::from_secs(60);
+        assert_eq!(essais.attente(apres), None);
+        assert_eq!(essais.echec(apres), Ok(4));
+    }
 }

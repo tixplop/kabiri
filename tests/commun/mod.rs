@@ -137,13 +137,24 @@ impl Projet {
         texte.trim().parse().expect("port retenu lisible")
     }
 
-    /// La page, demandée en https en ne faisant confiance qu'au certificat du projet.
-    pub fn page(&self, port: u16) -> String {
-        let sortie = Command::new("curl")
-            .args(["--silent", "--show-error", "--fail", "--max-time", "5"])
+    /// Une requête https à `hote`, en ne faisant confiance qu'au certificat du projet.
+    pub fn requete(&self, hote: &str, chemin: &str, args: &[&str]) -> Reponse {
+        self.curl(self.base, hote, chemin, args)
+    }
+
+    fn curl(&self, port: u16, hote: &str, chemin: &str, args: &[&str]) -> Reponse {
+        let mut commande = Command::new("curl");
+        commande
+            .args(["--silent", "--show-error", "--include", "--max-time", "5"])
             .arg("--cacert")
-            .arg(self.memoire("certificat.pem"))
-            .arg(format!("https://localhost:{port}/"))
+            .arg(self.memoire("certificat.pem"));
+        // Le certificat ne nomme que le poste : une autre adresse se fait passer pour lui.
+        if hote != "localhost" {
+            commande.args(["--connect-to", &format!("localhost:{port}:{hote}:{port}")]);
+        }
+        let sortie = commande
+            .args(args)
+            .arg(format!("https://localhost:{port}{chemin}"))
             .output()
             .expect("lancement de curl");
         assert!(
@@ -151,7 +162,36 @@ impl Projet {
             "curl : {}",
             String::from_utf8_lossy(&sortie.stderr)
         );
-        String::from_utf8(sortie.stdout).expect("page en UTF-8")
+        let texte = String::from_utf8(sortie.stdout).expect("réponse en UTF-8");
+        let (tete, corps) = texte.split_once("\r\n\r\n").expect("en-têtes");
+        let statut = tete.split_whitespace().nth(1).expect("statut");
+        Reponse {
+            statut: statut.parse().expect("statut"),
+            entetes: tete.lines().skip(1).map(String::from).collect(),
+            corps: corps.to_string(),
+        }
+    }
+
+    /// La page servie sur ce port à un navigateur non connecté.
+    pub fn page(&self, port: u16) -> String {
+        let reponse = self.curl(port, "localhost", "/", &[]);
+        assert_eq!(reponse.statut, 200);
+        reponse.corps
+    }
+}
+
+pub struct Reponse {
+    pub statut: u16,
+    entetes: Vec<String>,
+    pub corps: String,
+}
+
+impl Reponse {
+    pub fn entete(&self, nom: &str) -> Option<&str> {
+        self.entetes.iter().find_map(|ligne| {
+            let (cle, valeur) = ligne.split_once(": ")?;
+            cle.eq_ignore_ascii_case(nom).then_some(valeur)
+        })
     }
 }
 
@@ -244,6 +284,25 @@ pub fn ports_libres() -> u16 {
 /// Un autre programme qui écoute sur ce port, jusqu'à l'abandon de la valeur.
 pub fn occuper(port: u16) -> TcpListener {
     TcpListener::bind(("127.0.0.1", port)).expect("port à occuper")
+}
+
+pub const DEMARRE: &str = "Ctrl+C pour l'arrêter.";
+
+/// Les adresses du poste sur ses réseaux, d'après le système.
+pub fn adresses_du_poste() -> Vec<String> {
+    let sortie = Command::new("hostname")
+        .arg("-I")
+        .output()
+        .expect("hostname");
+    let texte = String::from_utf8(sortie.stdout).expect("adresses");
+    texte.split_whitespace().map(String::from).collect()
+}
+
+/// `kabiri --mot-de-passe` jusqu'à sa fin : code de sortie et texte du terminal.
+pub fn fixer(projet: &Projet, mot_de_passe: &str) -> (Option<i32>, String) {
+    let mut terminal = projet.terminal();
+    terminal.saisir(mot_de_passe);
+    terminal.fin()
 }
 
 /// Attend qu'une condition devienne vraie, en 10 s au plus.

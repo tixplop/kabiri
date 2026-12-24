@@ -1,0 +1,245 @@
+//! La connexion des appareils : page de saisie, envoi du mot de passe et contrôle des requêtes.
+
+use std::net::IpAddr;
+use std::process::Command;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+
+use axum::Router;
+use axum::extract::{Request, State};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST, ORIGIN, SET_COOKIE,
+};
+use axum::http::uri::Authority;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+
+use crate::acces::{Acces, Essais};
+use crate::memoire::Memoire;
+
+const PAGE: &str = include_str!("../../page/connexion.html");
+const ENVOI: &str = "/connexion";
+const JS: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+/// Ce qu'il faut à la page de saisie : servi sans connexion.
+const FICHIERS: [(&str, &str, &str); 4] = [
+    ("/connexion.js", JS, include_str!("../../page/connexion.js")),
+    (
+        "/composants.js",
+        JS,
+        include_str!("../../page/composants.js"),
+    ),
+    (
+        "/styles/tokens.css",
+        CSS,
+        include_str!("../../page/styles/tokens.css"),
+    ),
+    (
+        "/styles/composants.css",
+        CSS,
+        include_str!("../../page/styles/composants.css"),
+    ),
+];
+/// Durée pendant laquelle un appareil est retenu : 400 jours, le plus qu'un navigateur accepte.
+const RETENU: u32 = 400 * 24 * 3600;
+
+struct Connexion {
+    memoire: Arc<Memoire>,
+    /// Nom du cookie, propre au projet : `localhost` partage ses cookies entre tous ses ports.
+    cookie: String,
+    /// Nom du poste, admis comme hôte.
+    poste: Option<String>,
+    essais: Mutex<Essais>,
+}
+
+/// Ajoute la connexion à ces routes : toutes l'exigent, sauf la page de saisie, ses fichiers
+/// et l'envoi du mot de passe.
+pub(super) fn proteger(routes: Router, memoire: Arc<Memoire>) -> Router {
+    let connexion = Arc::new(Connexion {
+        cookie: nom_du_cookie(memoire.projet().as_os_str().as_encoded_bytes()),
+        poste: nom_du_poste(),
+        essais: Mutex::default(),
+        memoire,
+    });
+    let mut saisie = Router::new().route(ENVOI, post(envoyer));
+    for (chemin, genre, contenu) in FICHIERS {
+        saisie = saisie.route(
+            chemin,
+            get(move || async move { ([(CONTENT_TYPE, genre)], contenu) }),
+        );
+    }
+    routes
+        .merge(saisie.with_state(connexion.clone()))
+        .layer(middleware::from_fn_with_state(connexion, controler))
+}
+
+/// `kabiri-` suivi d'une empreinte FNV-1a du chemin du projet, stable d'une version à l'autre.
+fn nom_du_cookie(projet: &[u8]) -> String {
+    let empreinte = projet.iter().fold(0xcbf2_9ce4_8422_2325_u64, |e, &octet| {
+        (e ^ u64::from(octet)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("kabiri-{empreinte:016x}")
+}
+
+fn nom_du_poste() -> Option<String> {
+    let sortie = Command::new("hostname").output().ok()?;
+    let nom = String::from_utf8(sortie.stdout).ok()?.trim().to_string();
+    (sortie.status.success() && !nom.is_empty()).then_some(nom)
+}
+
+/// L'hôte demandé : dans l'adresse en HTTP/2, dans `Host` en HTTP/1.1.
+fn hote(requete: &Request) -> Option<String> {
+    match requete.uri().authority() {
+        Some(autorite) => Some(autorite.to_string()),
+        None => Some(requete.headers().get(HOST)?.to_str().ok()?.to_string()),
+    }
+}
+
+/// Une écriture doit venir de la page elle-même ; une lecture qui dit son origine aussi.
+fn origine_admise(requete: &Request, hote: &str) -> bool {
+    match requete.headers().get(ORIGIN) {
+        Some(origine) => origine.as_bytes() == format!("https://{hote}").as_bytes(),
+        None => [Method::GET, Method::HEAD].contains(requete.method()),
+    }
+}
+
+impl Connexion {
+    /// `localhost`, une adresse IP ou le nom du poste : un autre nom peut être celui d'un site
+    /// qui se fait passer pour Kabiri.
+    fn hote_admis(&self, hote: &str) -> bool {
+        let Ok(autorite) = hote.parse::<Authority>() else {
+            return false;
+        };
+        let nom = autorite.host();
+        let adresse = nom.trim_start_matches('[').trim_end_matches(']');
+        nom.eq_ignore_ascii_case("localhost")
+            || adresse.parse::<IpAddr>().is_ok()
+            || self
+                .poste
+                .as_ref()
+                .is_some_and(|poste| nom.eq_ignore_ascii_case(poste))
+    }
+
+    /// Vrai sans mot de passe, ou avec le jeton des appareils connectés.
+    fn connecte(&self, entetes: &HeaderMap) -> bool {
+        match Acces::lire(&self.memoire) {
+            Ok(None) => true,
+            Ok(Some(acces)) => entetes
+                .get_all(COOKIE)
+                .iter()
+                .filter_map(|valeur| valeur.to_str().ok())
+                .flat_map(|valeur| valeur.split(';'))
+                .filter_map(|paire| paire.trim().split_once('='))
+                .any(|(nom, jeton)| nom == self.cookie && acces.reconnait(jeton)),
+            // Réglage illisible : fermé.
+            Err(_) => false,
+        }
+    }
+
+    /// 204 et le cookie si le mot de passe est juste ; 401 et les essais restants s'il est faux ;
+    /// 429 et les secondes à attendre après trop d'essais.
+    fn essayer(&self, mot_de_passe: &str) -> Response {
+        // Tenu pendant la vérification : des envois simultanés ne dépassent pas le compte.
+        let mut essais = self.essais.lock().unwrap_or_else(PoisonError::into_inner);
+        let attendre = |s: u64| (StatusCode::TOO_MANY_REQUESTS, s.to_string()).into_response();
+        if let Some(secondes) = essais.attente(Instant::now()) {
+            return attendre(secondes);
+        }
+        let acces = match Acces::lire(&self.memoire) {
+            Ok(Some(acces)) => acces,
+            // Mot de passe retiré entre-temps : plus rien à vérifier.
+            Ok(None) => return StatusCode::NO_CONTENT.into_response(),
+            Err(e) => {
+                eprintln!("Impossible de lire .kabiri/acces : {e}");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
+        match acces.verifier(mot_de_passe) {
+            Some(jeton) => {
+                essais.reussite();
+                let cookie = format!(
+                    "{}={jeton}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age={RETENU}",
+                    self.cookie
+                );
+                (StatusCode::NO_CONTENT, [(SET_COOKIE, cookie)]).into_response()
+            }
+            None => match essais.echec(Instant::now()) {
+                Ok(restants) => (StatusCode::UNAUTHORIZED, restants.to_string()).into_response(),
+                Err(secondes) => attendre(secondes),
+            },
+        }
+    }
+
+    fn page_de_saisie(&self) -> Response {
+        let attente = self
+            .essais
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .attente(Instant::now());
+        let nom = self.memoire.projet().file_name().unwrap_or_default();
+        Html(remplir(&nom.to_string_lossy(), attente.unwrap_or(0))).into_response()
+    }
+}
+
+/// La page de saisie de ce projet ; son nom reste du texte, jamais du HTML.
+fn remplir(projet: &str, attente: u64) -> String {
+    let projet = projet
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;");
+    PAGE.replace("{{attente}}", &attente.to_string())
+        .replace("{{projet}}", &projet)
+}
+
+async fn envoyer(State(connexion): State<Arc<Connexion>>, mot_de_passe: String) -> Response {
+    // La vérification prend du temps : hors des fils qui servent les requêtes.
+    tokio::task::spawn_blocking(move || connexion.essayer(&mot_de_passe))
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn controler(
+    State(connexion): State<Arc<Connexion>>,
+    requete: Request,
+    suite: Next,
+) -> Response {
+    let admise = hote(&requete)
+        .is_some_and(|hote| connexion.hote_admis(&hote) && origine_admise(&requete, &hote));
+    let chemin = requete.uri().path();
+    let lecture = [Method::GET, Method::HEAD].contains(requete.method());
+    let libre = (lecture && FICHIERS.iter().any(|(fichier, ..)| *fichier == chemin))
+        || (requete.method() == Method::POST && chemin == ENVOI);
+    let mut reponse = if !admise {
+        (StatusCode::FORBIDDEN, "Requête refusée.").into_response()
+    } else if libre || connexion.connecte(requete.headers()) {
+        suite.run(requete).await
+    } else if lecture && chemin == "/" {
+        connexion.page_de_saisie()
+    } else {
+        (StatusCode::UNAUTHORIZED, "Connexion requise.").into_response()
+    };
+    let entetes = reponse.headers_mut();
+    // Aucun site ne l'affiche dans un cadre, et rien ne reste en cache après une déconnexion.
+    entetes.insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'"),
+    );
+    entetes.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    reponse
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn REQ021_AC1_le_nom_du_projet_reste_du_texte() {
+        let page = remplir("<b>\"A&B\" {{attente}}", 7);
+        assert!(page.contains("<h1>&lt;b&gt;&quot;A&amp;B&quot; {{attente}}</h1>"));
+        assert!(page.contains("data-attente=\"7\""));
+    }
+}
