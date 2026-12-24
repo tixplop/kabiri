@@ -446,22 +446,39 @@ impl Activites {
         Ok(self.memoire.ecrire(ETAT, &texte, 0o644)?)
     }
 
+    /// La spec que cet atelier a validée, si elle l'est toujours et qu'aucune n'est en cours.
+    fn spec_validee(&self, atelier: Option<&Atelier>) -> io::Result<Option<(PathBuf, String)>> {
+        let Some(chemin) = atelier.and_then(|a| a.validee.as_ref()) else {
+            return Ok(None);
+        };
+        if phase_inachevee(&self.memoire)?.is_some() {
+            return Ok(None);
+        }
+        Ok(specs(&self.memoire)?
+            .into_iter()
+            .find(|(c, texte)| c == chemin && est_validee(texte)))
+    }
+
+    /// Le nom et le texte de la spec d'évolution validée, dont la page crée le ticket.
+    pub fn evolution_validee(&self) -> Result<(String, String), Erreur> {
+        self.spec_validee(self.lu()?.as_ref())?
+            .filter(|(chemin, _)| est_une_evolution(chemin))
+            .map(|(chemin, texte)| (nom_de(&chemin), texte))
+            .ok_or_else(|| Erreur::refus("aucune évolution validée"))
+    }
+
     /// L'atelier tel que la page le montre ; `raison` : pourquoi il ne peut ni commencer ni
     /// reprendre ; `specs` : les spécifications à construire sans atelier ; `raison_construire` :
-    /// pourquoi la construction ne peut pas démarrer. Livré, le produit n'a plus de spec à
-    /// construire.
+    /// pourquoi la construction ne peut pas démarrer ; `raison_commencer` : pourquoi un autre
+    /// atelier ne peut pas commencer. Livré, le produit n'a plus de spec à construire.
     pub fn vue(&self) -> Result<Value, Erreur> {
         let occupee = self.occupee();
         let lu = self.lu()?;
         let phase = phase_inachevee(&self.memoire)?;
         let livre = livre(&self.memoire)?;
-        let validee = match lu.as_ref().and_then(|a| a.validee.as_ref()) {
-            Some(chemin) if phase.is_none() => specs(&self.memoire)?
-                .into_iter()
-                .find(|(c, texte)| c == chemin && est_validee(texte))
-                .filter(|(c, _)| !livre || est_une_evolution(c)),
-            _ => None,
-        };
+        let validee = self
+            .spec_validee(lu.as_ref())?
+            .filter(|(c, _)| !livre || est_une_evolution(c));
         let (etat, verbe) = if occupee == Some(ATELIER) || self.suivi_d_atelier_ouvert()? {
             ("en-cours", None)
         } else if lu.as_ref().is_some_and(|a| a.validee.is_none()) || phase.is_some() {
@@ -474,6 +491,11 @@ impl Activites {
         let raison = match verbe {
             Some(verbe) => raison(&self.memoire, occupee, verbe)?,
             None => None,
+        };
+        // Sans atelier en cours, le formulaire en commence un, même sous une spec validée.
+        let raison_commencer = match etat {
+            "aucun" => self::raison(&self.memoire, occupee, "commencer")?,
+            _ => None,
         };
         let a_construire = if etat == "aucun" && validee.is_none() && !livre {
             specs_a_construire(&self.memoire)?
@@ -506,6 +528,7 @@ impl Activites {
             "cout": cout,
             "cause": lu.map(|a| a.cause).unwrap_or_default(),
             "raison": raison,
+            "raison_commencer": raison_commencer,
             "specs": a_construire,
             "raison_construire": raison_de_construire(&self.memoire, occupee)?,
         }))

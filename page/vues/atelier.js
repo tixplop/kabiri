@@ -14,7 +14,7 @@ import {
 import { agir } from '../donnees.js';
 import { montant, pluriel } from '../format.js';
 import { contenuDe, DEMANDER, IMAGES, quandEnvoyable } from './question.js';
-import { envoyerDepuis, montrer } from './ticket.js';
+import { envoyerDepuis, montrer, ouvrirTicket, ticketsDe } from './ticket.js';
 
 const IDEE_VIDE = 'Écris ton idée en une phrase avant de commencer.';
 
@@ -49,92 +49,98 @@ function siChange(element, signature, contenu) {
   }
 }
 
-// Sans atelier : le formulaire garde ses nœuds, la saisie avec.
+// Sans atelier, ou sous une évolution validée : le formulaire garde ses nœuds, la saisie avec.
 let debut = null;
-function leDebut(etat) {
-  if (!debut) {
-    const titre = h('h2', null);
-    const idee = champ({ libelle: 'Ton idée', variante: 'zone' });
-    idee.saisie.dataset.cle = 'idee';
-    const erreur = zoneErreur();
-    const actions = h('div', { class: 'actions' });
-    const carte = h(
-      'section',
-      { class: 'carte dense' },
-      titre,
-      h(
-        'p',
-        { class: 'doux' },
-        'Une phrase suffit. Kabiri te posera ensuite des questions, et tu trancheras chaque choix.',
-      ),
-      idee.element,
-      erreur,
-      actions,
-    );
-    const envoyer = envoyeur(
-      carte,
-      erreur,
-    )(async () => {
-      await agir({ action: 'commencer-atelier', idee: idee.saisie.value });
-      idee.saisie.value = '';
-    });
-    const commencer = bouton("Commencer l'atelier", {
-      principal: true,
-      action: (e) => {
-        const vide = !idee.saisie.value.trim();
-        idee.signaler(vide ? IDEE_VIDE : '');
-        if (!vide) envoyer(e);
-      },
-    });
-    commencer.dataset.cle = 'commencer';
-    const erreurSpecs = zoneErreur();
-    const liste = h('ul', { class: 'simple' });
-    const actionsSpecs = h('div', { class: 'actions' });
-    const trouvees = h(
-      'section',
-      { class: 'carte dense' },
-      h('h2', null, 'Spécifications trouvées'),
-      liste,
-      erreurSpecs,
-      actionsSpecs,
-    );
-    const rappel = h(
-      'p',
-      { class: 'note' },
-      'Tu as déjà des spécifications ? Dépose-les dans ',
-      h('code', null, '.kabiri/specs/'),
-      ', puis recharge la page.',
-    );
-    const element = h(
-      'div',
-      { class: 'etroit' },
-      h('div', { class: 'pile' }, trouvees, carte),
-      rappel,
-    );
-    const specs = {
-      trouvees,
-      liste,
-      actions: actionsSpecs,
-      erreur: erreurSpecs,
-    };
-    debut = { element, titre, actions, commencer, rappel, specs };
-  }
-  const { element, titre, actions, commencer, rappel, specs } = debut;
-  const trouvees = etat.atelier.specs;
-  const changer = etat.projet.produit && !trouvees.length;
+function leFormulaire() {
+  if (debut) return debut;
+  const titre = h('h2', null);
+  const aide = h('p', { class: 'doux' });
+  const idee = champ({ libelle: 'Ton idée', variante: 'zone' });
+  idee.saisie.dataset.cle = 'idee';
+  const erreur = zoneErreur();
+  const actions = h('div', { class: 'actions' });
+  const carte = h('section', { class: 'carte dense' }, titre, aide, idee.element, erreur, actions);
+  const envoyer = envoyeur(
+    carte,
+    erreur,
+  )(async () => {
+    await agir({ action: 'commencer-atelier', idee: idee.saisie.value });
+    idee.saisie.value = '';
+  });
+  const commencer = bouton("Commencer l'atelier", {
+    principal: true,
+    action: (e) => {
+      const vide = !idee.saisie.value.trim();
+      idee.signaler(vide ? IDEE_VIDE : '');
+      if (!vide) envoyer(e);
+    },
+  });
+  commencer.dataset.cle = 'commencer';
+  const erreurSpecs = zoneErreur();
+  const liste = h('ul', { class: 'simple' });
+  const actionsSpecs = h('div', { class: 'actions' });
+  const trouvees = h(
+    'section',
+    { class: 'carte dense' },
+    h('h2', null, 'Spécifications trouvées'),
+    liste,
+    erreurSpecs,
+    actionsSpecs,
+  );
+  const rappel = h(
+    'p',
+    { class: 'note' },
+    'Tu as déjà des spécifications ? Dépose-les dans ',
+    h('code', null, '.kabiri/specs/'),
+    ', puis recharge la page.',
+  );
+  const pile = h('div', { class: 'pile' }, trouvees);
+  const element = h('div', { class: 'etroit' }, pile, rappel);
+  const specs = {
+    trouvees,
+    liste,
+    actions: actionsSpecs,
+    erreur: erreurSpecs,
+  };
+  debut = { element, pile, carte, titre, aide, actions, commencer, rappel, specs };
+  return debut;
+}
+
+// Ce que le formulaire demande et son bouton, seule action principale de sa carte si `principal`.
+function remplirLeFormulaire(etat, { changer, texteAide, principal }) {
+  const { titre, aide, actions, commencer } = leFormulaire();
   titre.textContent = changer ? 'Que veux-tu changer ?' : 'Que veux-tu construire ?';
-  rappel.hidden = etat.projet.produit || trouvees.length > 0;
-  lesSpecs(etat, specs, trouvees);
-  // Une seule action principale : « Construire », quand des spécifications attendent.
-  commencer.classList.toggle('fort', !trouvees.length);
+  aide.textContent = texteAide;
+  commencer.classList.toggle('fort', principal);
   if (!commencer.hasAttribute('aria-busy')) {
-    const { raison } = etat.atelier;
+    const raison = etat.atelier.raison_commencer;
     siChange(actions, raison, () => {
       commencer.removeAttribute('aria-describedby');
       return raison ? indisponible(commencer, raison) : commencer;
     });
     commencer.disabled = etat.arrete || Boolean(raison);
   }
+}
+
+// Déplace la carte du formulaire sans la toucher si elle est déjà là : le focus y reste.
+function placerLeFormulaire(pile) {
+  const { carte } = leFormulaire();
+  if (carte.parentNode !== pile) pile.append(carte);
+}
+
+function leDebut(etat) {
+  const { element, pile, rappel, specs } = leFormulaire();
+  const trouvees = etat.atelier.specs;
+  rappel.hidden = etat.projet.produit || trouvees.length > 0;
+  lesSpecs(etat, specs, trouvees);
+  placerLeFormulaire(pile);
+  remplirLeFormulaire(etat, {
+    changer: etat.projet.produit && !trouvees.length,
+    texteAide:
+      'Une phrase suffit. Kabiri te posera ensuite des questions, et tu trancheras chaque choix.',
+    // Une seule action principale : « Construire », quand des spécifications attendent.
+    principal: !trouvees.length,
+  });
   return element;
 }
 
@@ -185,7 +191,7 @@ function resumer(texte) {
   const approuves = parcours || maquettes ? ' approuvés' : '';
   const comptee = liste ? `${liste}${approuves}.` : '';
   const phrase = [nom, comptee].filter(Boolean).join('\u00a0: ');
-  return { nom, phrase, fonctionnalites };
+  return { nom, comptee, phrase, fonctionnalites };
 }
 
 function lireLaSpec({ texte }) {
@@ -255,33 +261,77 @@ function arrete(etat, droite) {
   ];
 }
 
+// Une évolution n'a pas de construction : son ticket viendra la traiter.
+const estUneEvolution = (spec) => spec.fichier.startsWith('evolution-');
+const ticketDeSpec = (etat, spec) => ticketsDe(etat).find((t) => t.spec === spec.fichier);
+
+function listeDes(fonctionnalites) {
+  return h(
+    'ul',
+    { class: 'simple' },
+    fonctionnalites.map((f) => h('li', null, f)),
+  );
+}
+
+function evolutionValidee(etat, droite) {
+  const { spec } = etat.atelier;
+  const { nom, comptee, fonctionnalites } = resumer(spec.texte);
+  const ticket = ticketDeSpec(etat, spec);
+  const erreur = zoneErreur();
+  const envoyer = envoyeur(droite, erreur);
+  const actions = () => {
+    if (!ticket) {
+      return [
+        agirSurLAtelier(etat, 'Créer le ticket', 'creer-le-ticket', envoyer, { principal: true }),
+        lireLaSpec(spec),
+        reprendre(etat, envoyer),
+      ];
+    }
+    const voir = bouton('Voir le ticket', {
+      principal: true,
+      action: () => ouvrirTicket(etat, ticket.id),
+    });
+    voir.dataset.cle = 'voir-ticket';
+    return [voir, lireLaSpec(spec)];
+  };
+  return [
+    entete(
+      nom || 'Spec validée',
+      pastille(ticket ? `Ticket #${ticket.id} créé` : 'Spec validée', { variante: 'fait' }),
+    ),
+    comptee ? h('p', null, comptee) : null,
+    listeDes(fonctionnalites),
+    ticket
+      ? null
+      : h(
+          'p',
+          { class: 'doux' },
+          'Le ticket sera ajouté à la fin de « Prêt » et traité comme les autres.',
+        ),
+    erreur,
+    h('div', { class: 'actions' }, actions()),
+  ];
+}
+
 function validee(etat, droite) {
   const { spec } = etat.atelier;
   const { phrase, fonctionnalites } = resumer(spec.texte);
-  // Une évolution n'a pas de construction : son ticket viendra la traiter.
-  const produit = !spec.fichier.startsWith('evolution-');
   const erreur = zoneErreur();
   const envoyer = envoyeur(droite, erreur);
   return [
-    entete('Spec validée', produit ? pastille('Prête à construire', { variante: 'fait' }) : null),
+    entete('Spec validée', pastille('Prête à construire', { variante: 'fait' })),
     h('p', null, phrase),
+    listeDes(fonctionnalites),
     h(
-      'ul',
-      { class: 'simple' },
-      fonctionnalites.map((f) => h('li', null, f)),
+      'p',
+      { class: 'doux' },
+      'La construction avance seule. Kabiri te demandera de choisir les technologies, puis livrera la première version.',
     ),
-    produit
-      ? h(
-          'p',
-          { class: 'doux' },
-          'La construction avance seule. Kabiri te demandera de choisir les technologies, puis livrera la version v0.1.0.',
-        )
-      : null,
     erreur,
     h(
       'div',
       { class: 'actions' },
-      produit ? construire(etat, envoyer) : null,
+      construire(etat, envoyer),
       lireLaSpec(spec),
       reprendre(etat, envoyer),
     ),
@@ -338,20 +388,24 @@ function leDeroule(etat) {
   if (!deroule) {
     const phases = h('aside', { class: 'carte', 'aria-label': 'Phases' });
     const droite = h('section', { class: 'carte dense' });
+    const pile = h('div', { class: 'pile' }, droite);
     deroule = {
-      element: h('div', { class: 'atelier' }, phases, droite),
+      element: h('div', { class: 'atelier' }, phases, pile),
       phases,
+      pile,
       droite,
     };
   }
-  const { element, phases, droite } = deroule;
+  const { element, phases, pile, droite } = deroule;
   const { atelier } = etat;
   siChange(phases, [atelier.phase, atelier.validee, atelier.cout], () => lesPhases(atelier));
 
   const questions = (etat.kanban?.questions ?? []).filter((q) => q.activite === 'atelier');
   for (const id of posees.keys()) if (!questions.some((q) => q.id === id)) posees.delete(id);
+  const evolution = atelier.validee && estUneEvolution(atelier.spec);
   let vue = enCours;
-  if (atelier.validee) vue = validee;
+  if (evolution) vue = evolutionValidee;
+  else if (atelier.validee) vue = validee;
   else if (atelier.etat === 'arrete') vue = arrete;
   const { phase, idee, cause, raison, raison_construire, spec } = atelier;
   siChange(
@@ -365,11 +419,23 @@ function leDeroule(etat) {
       raison,
       raison_construire,
       spec,
+      evolution && ticketDeSpec(etat, spec)?.id,
       // Sans saisie à garder, la vue est refaite à l'arrêt de Kabiri.
       vue !== enCours && etat.arrete,
     ],
     () => vue(etat, droite, questions),
   );
+  // Sous une évolution validée, l'atelier suivant peut déjà commencer.
+  if (evolution) {
+    placerLeFormulaire(pile);
+    remplirLeFormulaire(etat, {
+      changer: true,
+      texteAide: "Une phrase suffit. L'atelier prépare une évolution dans sa propre spec.",
+      principal: false,
+    });
+  } else {
+    debut?.carte.remove();
+  }
   // Pendant un envoi, les boutons restent tels quels.
   if (vue === enCours && !droite.querySelector('[aria-busy]')) {
     for (const b of droite.querySelectorAll('[data-envoi]')) b.disabled = etat.arrete;

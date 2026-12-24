@@ -10,16 +10,12 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, Kabiri, Projet, REUSSIE, attendre_que, attente, aucune_session, demande, depenser,
-    donnees, ecrire, git, lancer, page, pas_de_session, projet, reussie, session, suivi, suivi_sh,
-    ticket,
+    Appel, Kabiri, PLAN_FAIT, Projet, REUSSIE, atelier, attendre_que, attente, aucune_session,
+    demande, depenser, ecrire, git, lancer, livrer, page, pas_de_session, projet, reussie, session,
+    suivi, suivi_sh, ticket, version,
 };
 
 const SPEC: &str = "# Recettes\n\n## But\n";
-
-fn atelier(projet: &Projet) -> Value {
-    donnees(projet, "atelier")
-}
 
 fn construire(projet: &Projet) -> (u16, Value) {
     page(projet, r#"{"action":"construire"}"#)
@@ -45,19 +41,6 @@ fn interrompue(cause: &str) -> Value {
 
 fn attendre_l_interruption(projet: &Projet, cause: &str) {
     attendre_que(cause, || attente(projet) == interrompue(cause));
-}
-
-const PLAN_FAIT: &str = "Produit: demo\n\n### T-001 — socle\nStatut: fait\n";
-
-fn version(projet: &Projet, tag: &str) {
-    git(projet, &["commit", "--quiet", "--allow-empty", "-m", tag]);
-    git(projet, &["tag", tag]);
-}
-
-/// La livraison, comme la session la fait : le plan, un commit et son tag.
-fn livrer(projet: &Projet) {
-    ecrire(projet, ".kabiri/factory/plan.md", PLAN_FAIT);
-    version(projet, "v0.1.0");
 }
 
 /// La phase que la factory donne à une session qui reprend la construction.

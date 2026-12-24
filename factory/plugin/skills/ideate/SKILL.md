@@ -16,7 +16,7 @@ Tu animes l'atelier. Ici, **c'est l'humain qui décide** : tu prépares des opti
 
 ## 0. Ouverture
 - **Mode** : `évolution` si `.kabiri/factory/spec.md` existe (un produit est déjà construit), sinon `nouveau produit`.
-- **Fichier** : `.kabiri/specs/produit.md` en nouveau produit, `.kabiri/specs/evolution-<mot-clé>.md` en évolution.
+- **Fichier** : `.kabiri/specs/produit.md` en nouveau produit, `.kabiri/specs/evolution-<mot-clé>.md` en évolution. En évolution, avec une nouvelle idée, choisis un mot-clé dont le fichier n'existe pas encore : ne réécris jamais la spec d'une autre évolution.
 - Fichier existant avec `Atelier: en cours` et pas d'idée dans `$ARGUMENTS` : **reprends** à la `Phase` indiquée, après un résumé en 3 lignes.
 - Pas d'idée : demande-la en une phrase et arrête-toi.
 - Sinon, crée le fichier avec ce squelette (en évolution, lis d'abord `.kabiri/factory/spec.md` par Grep `^### REQ` pour savoir ce qui existe) :

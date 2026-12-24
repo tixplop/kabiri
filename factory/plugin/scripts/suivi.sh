@@ -47,7 +47,7 @@ CC=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 etapes_de() {
   case "$1" in
     build) printf '%s\n' 'specifier|15|Spécifier et proposer la stack' 'stack|5|Validation de la stack' 'design|10|Design UX/UI' \
-      'plan|10|Plan des tâches' 'boucle|45|Réalisation des tâches' 'suite|10|Suite complète' 'livraison|5|Livraison v0.1.0' ;;
+      'plan|10|Plan des tâches' 'boucle|45|Réalisation des tâches' 'suite|10|Suite complète' 'livraison|5|Livraison' ;;
     improve) printf '%s\n' 'verifications|5|Pré-vérifications' 'specifier|15|Spécifier et planifier' 'design|10|Approbation du design' \
       'boucle|55|Réalisation des tâches' 'validation|15|Version et suite complète' ;;
     release) printf '%s\n' 'controles|20|Contrôles avant livraison' 'suite|40|Suite complète' 'livraison|40|Tag et push' ;;

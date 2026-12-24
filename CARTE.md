@@ -19,7 +19,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, verrou — Memoire
 - src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, enregistrement, retrait, vérification et compte des essais — appliquer(), Acces, Essais
 - src/projet.rs — type de dossier, emplacement de la mémoire simple-factory, port retenu (`.kabiri/port`) et instance unique (`.kabiri/instance`) — verifier_dossier(), prendre_instance(), port_retenu()
-- src/tickets.rs — tickets (`kanban.json` et `kanban.js`) : contrôles, colonnes, verrou, prise, fait, bloqué — modifier(), Kanban, prendre()
+- src/tickets.rs — tickets (`kanban.json` et `kanban.js`) : contrôles, colonnes, verrou, prise, fait, bloqué, demande d'une évolution validée — modifier(), Kanban, prendre()
 - src/rapports.rs — rapports de `.kabiri/reviews/` : lecture, constats bloquants, demande d'un constat, `revues.json` et `revues.js` — rapport(), publier()
 - src/commandes.rs — commande interne `kabiri kanban` des scripts et des sessions, lancée à la racine du projet — executer()
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause, « Terminer », « importer » ou « plus-tard »
@@ -43,7 +43,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, modifier, déplacer, supprimer, en cours), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
 - page/vues/import.js — V-002 : import d'un projet simple-factory, ses chiffres, la copie, « Pas maintenant » — vueImport()
 - page/vues/question.js — V-005 : panneau d'une question (maquettes citées comprises) ou d'une autorisation, et sa réponse ; celles de l'atelier vont dans son onglet — ouvrirQuestion(), contenuDe(), suivreQuestion()
-- page/vues/atelier.js — V-003 : spécifications trouvées, « Construire », idée, phases et coût, questions et écrans, atelier arrêté, spec validée et sa lecture — vueAtelier()
+- page/vues/atelier.js — V-003 : spécifications trouvées, « Construire », idée, phases et coût, questions et écrans, atelier arrêté, spec validée et sa lecture, évolution validée et son ticket — vueAtelier()
 - page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, durée des tests (cases à alléger), coûts — vueEnCours()
 - page/vues/revues.js — V-007 : liste et lecture des rapports, constats et leurs tickets — vueRevues(), compte()
 - page/vues/statistiques.js — V-008 : filtres, chiffres, graphiques, demandes, détail d'une demande ou d'une tâche (`#/d/…`) — vueStatistiques(), vueDetail()
@@ -57,9 +57,9 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - factory/schemas/ — schémas JSON des fichiers de suivi
 
 ## Tests et outils
-- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs
+- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session et un titre
-- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet, Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer(), aides des tickets : page(), kanban(), ticket(), reussie(), refusee() ; Appel : ce qu'a noté le faux claude
+- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet, Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer(), aides des tickets : page(), kanban(), ticket(), reussie(), refusee() ; atelier(), refus() ; produit livré : livrer(), version() ; Appel : ce qu'a noté le faux claude
   - aides de la page et des sessions : donnees(), attente(), ecrire(), suivi_sh(), suivi(), depenser(), vit() ; Relais : `kabiri mcp` interrogé comme par Claude Code
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
 - e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, arrêt et relance, écriture dans `.kabiri/`, bouton par son nom — lancerKabiri(), bouton()
@@ -86,6 +86,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-007 questions et autorisations des sessions → src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, tests/sessions.rs
 - REQ-007 sur la page → page/vues/question.js, page/avis.js, src/serveur/page.rs, tests/maquettes.rs, e2e/question.spec.js
 - REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, src/serveur/page.rs, src/rapports.rs, e2e/page.spec.js, e2e/kanban.spec.js, e2e/vues.spec.js
+- REQ-018 atelier d'évolution et son ticket → src/activites.rs, src/tickets.rs, src/serveur/api.rs, page/vues/atelier.js, tests/evolution.rs, e2e/evolution.spec.js
 - REQ-019 construire depuis la page, reprendre → src/activites.rs, src/tickets.rs, src/traitement.rs, src/serveur/api.rs, page/vues/atelier.js, page/avis.js, tests/construction.rs, e2e/construction.spec.js
 - REQ-010 notifications du navigateur → page/notifications.js, page/app.js, page/avis.js, page/notifications.test.mjs, e2e/notifications.spec.js
 - REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, page/vues/question.js, e2e/page.spec.js, e2e/question.spec.js

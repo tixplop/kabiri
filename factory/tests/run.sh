@@ -629,6 +629,7 @@ if t suivi; then projet sj
   lancer "$X/suivi.sh" étape specifier en-cours; verifier "pas de suivi : code 2" '[ $code = 2 ]'
   lancer "$X/suivi.sh" début build 'specs "a" \ b'
   verifier "début : dans suivis/, schéma référencé par son URL, pas copié, étapes de build, valide" '[ $code = 0 ] && [ -z "$(find .kabiri -name "*.schema.json")" ] && grep -q "^  \"\$schema\": \"$(sed -n "s/^  \"\$id\": \"\(.*\)\",$/\1/p" "$R/schemas/suivi.schema.json")\"," .kabiri/factory/suivis/suivi.json && [ "$(champ commande)" = build ] && [ "$(champ produit)" = demo ] && [ "$(grep -c "^    {\"id\": \"[a-z]" .kabiri/factory/suivis/suivi.json)" = 7 ] && valide'
+  verifier "build : la dernière étape ne porte pas de numéro de version (DEC-010)" 'etape livraison | grep -q "\"titre\": \"Livraison\""'
   verifier "début : ni page à la racine ni serveur, suivi.js = suivi.json" '! echo "$sortie" | grep -q "^PAGE:" && [ ! -e projet.html ] && [ ! -e .kabiri/factory/suivis/.serveur ] && [ "$(sed "1s/^suiviRecu(//;\$s/);\$//" .kabiri/factory/suivis/suivi.js)" = "$(cat .kabiri/factory/suivis/suivi.json)" ]'
   "$X/suivi.sh" étape specifier en-cours 'architect · "x"	y' >/dev/null
   verifier "chaque écriture met suivi.js à jour" 'grep -q "architect · " .kabiri/factory/suivis/suivi.js'

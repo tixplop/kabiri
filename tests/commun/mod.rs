@@ -766,6 +766,30 @@ pub fn fichiers(racine: &Path) -> BTreeMap<String, (Vec<u8>, bool)> {
     trouves
 }
 
+/// Ce que la page lit de l'atelier.
+pub fn atelier(projet: &Projet) -> Value {
+    donnees(projet, "atelier")
+}
+
+/// Une action de la page refusée avec ce message.
+pub fn refus((statut, corps): (u16, Value), message: &str) {
+    assert_eq!((statut, &corps["erreur"]), (400, &json!(message)));
+}
+
+pub const PLAN_FAIT: &str = "Produit: demo\n\n### T-001 — socle\nStatut: fait\n";
+
+/// Une version taguée.
+pub fn version(projet: &Projet, tag: &str) {
+    git(projet, &["commit", "--quiet", "--allow-empty", "-m", tag]);
+    git(projet, &["tag", tag]);
+}
+
+/// La livraison, comme la session la fait : le plan, un commit et son tag.
+pub fn livrer(projet: &Projet) {
+    ecrire(projet, ".kabiri/factory/plan.md", PLAN_FAIT);
+    version(projet, "v0.1.0");
+}
+
 pub const FICHIER_KANBAN: &str = "factory/suivis/kanban.json";
 
 /// Une action de la page : statut et réponse.

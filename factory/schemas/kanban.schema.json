@@ -57,6 +57,7 @@
               "bloquant": { "type": "boolean", "description": "À corriger avant de livrer : une livraison qui partirait sans lui demande confirmation." }
             }
           },
+          "spec": { "type": "string", "description": "Demande née d'une évolution validée : sa spec, par son nom dans .kabiri/specs/." },
           "cree": { "$ref": "#/$defs/date" },
           "pret": { "$ref": "#/$defs/dateOuNull", "description": "Entrée dans « Prêt »." },
           "pris": { "$ref": "#/$defs/dateOuNull", "description": "Pris par la factory." },

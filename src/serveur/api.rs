@@ -1,7 +1,7 @@
-//! Les actions de la page sur les tickets, dont ceux des constats d'un rapport, ses réponses aux
-//! questions des sessions, la levée d'une pause et « Terminer » ; l'import d'un projet
-//! simple-factory ; commencer, arrêter et reprendre l'atelier ; construire ; l'état du traitement et
-//! de l'atelier qu'elle lit.
+//! Les actions de la page sur les tickets, dont ceux des constats d'un rapport et d'une
+//! évolution, ses réponses aux questions des sessions, la levée d'une pause et « Terminer » ;
+//! l'import d'un projet simple-factory ; commencer, arrêter et reprendre l'atelier ; construire ;
+//! l'état du traitement et de l'atelier qu'elle lit.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -151,6 +151,10 @@ fn agir(
         let id = demande.id.unwrap_or_default();
         let id = match demande.action.as_str() {
             "creer" => kanban.creer(&demande.saisie, projet)?,
+            "creer-le-ticket" => {
+                let (spec, texte) = activites.evolution_validee()?;
+                kanban.creer_pour_la_spec(&spec, &texte, projet)?
+            }
             "constats" => kanban.creer_les_graves(&demande.rapport, projet)?,
             "modifier" => kanban.modifier(id, &demande.saisie, projet)?,
             "deplacer" => kanban.deplacer(id, &demande.saisie)?,

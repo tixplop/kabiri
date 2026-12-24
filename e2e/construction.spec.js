@@ -70,7 +70,7 @@ test('REQ019_AC1_AC3 : « Construire », puis la question sur la stack (P-001)',
     'Plan des tâches',
     'Réalisation des tâches',
     'Suite complète',
-    'Livraison v0.1.0',
+    'Livraison',
   ]);
   const progression = page.getByRole('progressbar', {
     name: 'Progression de la commande',

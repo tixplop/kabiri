@@ -202,6 +202,7 @@ test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)'
   const titre = page.getByRole('heading', { name: 'Spec validée' });
   await paraitre(page, titre);
   await expect(page.getByText('Prête à construire')).toBeVisible();
+  await expect(page.getByText('puis livrera la première version.')).toBeVisible();
   await expect(
     page.getByText(
       'Carnet de recettes : 2 fonctionnalités, 3 exemples, 1 parcours et 1 maquette approuvés.',

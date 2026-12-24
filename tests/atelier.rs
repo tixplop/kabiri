@@ -8,19 +8,14 @@ use std::fs;
 use serde_json::{Value, json};
 
 use commun::{
-    FICHIER_KANBAN, Projet, REUSSIE, Relais, attendre_que, attente, aucune_session, demande,
-    depenser, donnees, ecrire, kanban, lancer, page, projet, reussie, session, suivi, suivi_sh,
-    ticket, vit,
+    FICHIER_KANBAN, Projet, REUSSIE, Relais, atelier, attendre_que, attente, aucune_session,
+    demande, depenser, ecrire, kanban, lancer, page, projet, refus, reussie, session, suivi,
+    suivi_sh, ticket, vit,
 };
 
 const IDEE: &str = "un carnet de recettes pour retrouver vite ce que je cuisine";
 const EN_COURS: &str =
     "Un atelier est en cours. Finis-le ou arrête-le avant d'en commencer un autre.";
-
-/// Ce que la page lit de l'atelier.
-fn atelier(projet: &Projet) -> Value {
-    donnees(projet, "atelier")
-}
 
 fn action(projet: &Projet, action: Value) -> (u16, Value) {
     page(projet, &action.to_string())
@@ -41,10 +36,6 @@ fn arreter(projet: &Projet) -> (u16, Value) {
 fn fait(reponse: (u16, Value)) -> Value {
     assert_eq!(reponse.0, 200, "{}", reponse.1);
     reponse.1
-}
-
-fn refus(reponse: (u16, Value), message: &str) {
-    assert_eq!((reponse.0, &reponse.1["erreur"]), (400, &json!(message)));
 }
 
 fn attendre_etat(projet: &Projet, etat: &str) {

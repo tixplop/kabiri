@@ -167,6 +167,9 @@ pub struct Ticket {
     pub rapport: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub constat: Option<Constat>,
+    /// La spec d'évolution dont la demande est née, par son nom dans `.kabiri/specs/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<String>,
 }
 
 /// Ce que la page ou une session donne d'un ticket.
@@ -342,6 +345,7 @@ impl Kanban {
             perimetre: None,
             rapport: None,
             constat: None,
+            spec: None,
         };
         if let Some(source) = saisie
             .constat
@@ -355,6 +359,37 @@ impl Kanban {
         self.tete.suivant += 1;
         let statut = saisie.statut.as_deref().unwrap_or(Statut::ATrier.nom());
         self.placer(id, statut, saisie.avant)?;
+        Ok(id)
+    }
+
+    /// La demande d'une spec d'évolution validée, à la fin de « Prêt » : une seule par spec.
+    pub fn creer_pour_la_spec(
+        &mut self,
+        nom: &str,
+        texte: &str,
+        projet: &Path,
+    ) -> Result<u64, Erreur> {
+        if let Some(deja) = self.tickets.iter().find(|t| t.spec.as_deref() == Some(nom)) {
+            return Err(Erreur::refus(format!(
+                "cette spec a déjà le ticket #{}",
+                deja.id
+            )));
+        }
+        // Le titre de la spec, s'il tient ; sinon il sera trouvé comme pour toute demande.
+        let titre = texte
+            .lines()
+            .find_map(|l| l.strip_prefix("# "))
+            .filter(|titre| longueur(&en_une_ligne(titre)) <= TITRE_MAX);
+        let saisie = Saisie {
+            titre: titre.map(String::from),
+            texte: Some(format!(
+                "Réalise l'évolution décrite dans la spec `.kabiri/specs/{nom}`."
+            )),
+            statut: Some(Statut::Pret.nom().to_string()),
+            ..Saisie::default()
+        };
+        let id = self.creer(&saisie, projet)?;
+        self.trouver_mut(id)?.spec = Some(nom.to_string());
         Ok(id)
     }
 
