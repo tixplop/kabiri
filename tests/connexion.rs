@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use commun::{
     AUTRE, DEMARRE, FICHIER_KANBAN, Projet, Reponse, Terminal, adresses_du_poste, attendre_que,
-    fixer,
+    ecrire, fixer,
 };
 
 const MOT_DE_PASSE: &str = "courgette farcie";
@@ -473,6 +473,39 @@ fn REQ021_AC5_un_autre_site_ne_lit_rien_et_n_agit_pas() {
             Some("frame-ancestors 'none'")
         );
         assert_eq!(reponse.entete("access-control-allow-origin"), None);
+    }
+}
+
+#[test]
+fn REQ021_AC8_toute_reponse_est_refusee_aux_pages_d_une_autre_origine() {
+    let projet = Projet::nouveau();
+    let _kabiri = kabiri_protege(&projet);
+    let cookie = format!("Cookie: {}", connecter(&projet, MOT_DE_PASSE));
+    for suivi in ["historique.js", "tests.js"] {
+        ecrire(
+            &projet,
+            &format!(".kabiri/factory/suivis/{suivi}"),
+            "const x = 1;",
+        );
+    }
+    // Sans `Origin`, comme la balise script d'une page d'un autre port ; puis les autres sortes.
+    for (chemin, args, statut) in [
+        ("/donnees/historique.js", &["-H", cookie.as_str()][..], 200),
+        ("/donnees/tests.js", &["-H", &cookie], 200),
+        ("/", &["-H", &cookie], 200),
+        ("/logo.svg", &[], 200),
+        ("/donnees/historique.js", &[], 401),
+        ("/", &["-H", "Origin: https://site.example"], 403),
+        ("/inconnu", &["-H", &cookie], 404),
+    ] {
+        let reponse = projet.requete("localhost", chemin, args);
+        assert_eq!(reponse.statut, statut, "{chemin} {args:?}");
+        for (nom, valeur) in [
+            ("cross-origin-resource-policy", "same-origin"),
+            ("x-content-type-options", "nosniff"),
+        ] {
+            assert_eq!(reponse.toutes(nom), [valeur], "{chemin} {statut} : {nom}");
+        }
     }
 }
 

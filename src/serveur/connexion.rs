@@ -10,9 +10,10 @@ use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE,
+    X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::uri::Authority;
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::post;
@@ -283,6 +284,13 @@ async fn controler(
         HeaderValue::from_static("frame-ancestors 'none'"),
     );
     entetes.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // Une balise script n'envoie pas d'`Origin` : c'est le navigateur qui refuse à une page d'une
+    // autre origine, même d'un autre port du poste, de charger la réponse.
+    entetes.insert(
+        HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+    entetes.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     reponse
 }
 

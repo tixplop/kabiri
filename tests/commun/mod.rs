@@ -343,10 +343,18 @@ pub struct Reponse {
 
 impl Reponse {
     pub fn entete(&self, nom: &str) -> Option<&str> {
-        self.entetes.iter().find_map(|ligne| {
-            let (cle, valeur) = ligne.split_once(": ")?;
-            cle.eq_ignore_ascii_case(nom).then_some(valeur)
-        })
+        self.toutes(nom).first().copied()
+    }
+
+    /// Les valeurs de chaque en-tête de ce nom.
+    pub fn toutes(&self, nom: &str) -> Vec<&str> {
+        self.entetes
+            .iter()
+            .filter_map(|ligne| {
+                let (cle, valeur) = ligne.split_once(": ")?;
+                cle.eq_ignore_ascii_case(nom).then_some(valeur)
+            })
+            .collect()
     }
 }
 

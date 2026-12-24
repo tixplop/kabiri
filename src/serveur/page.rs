@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::extract::Path;
 use axum::http::StatusCode;
-use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
+use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -167,11 +167,7 @@ pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
             match maquette(projet.projet(), &chemin) {
                 // Ouverte seule, elle ne peut rien faire sur Kabiri.
                 Some((genre, image)) => (
-                    [
-                        (CONTENT_TYPE, genre),
-                        (X_CONTENT_TYPE_OPTIONS, "nosniff"),
-                        (CONTENT_SECURITY_POLICY, "sandbox"),
-                    ],
+                    [(CONTENT_TYPE, genre), (CONTENT_SECURITY_POLICY, "sandbox")],
                     image,
                 )
                     .into_response(),
