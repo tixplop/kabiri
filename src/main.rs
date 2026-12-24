@@ -4,7 +4,7 @@ use kabiri::cli::{self, Demande};
 use kabiri::memoire::Memoire;
 use kabiri::projet::{self, Instance};
 use kabiri::serveur::{self, tls};
-use kabiri::{acces, claude, factory};
+use kabiri::{acces, claude, commandes, factory};
 
 /// Premier port essayé quand le projet n'en retient pas.
 const PREMIER_PORT: u16 = 8443;
@@ -24,6 +24,15 @@ async fn main() -> ExitCode {
         Demande::Version => {
             println!("{}", kabiri::VERSION);
             return ExitCode::SUCCESS;
+        }
+        Demande::Kanban(arguments) => {
+            return match commandes::executer(&arguments) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(erreur) => {
+                    eprintln!("ERREUR: {erreur}");
+                    ExitCode::from(2)
+                }
+            };
         }
         Demande::MotDePasse => (None, None, true),
         Demande::Lancer { port, mode } => (port, mode, false),
@@ -48,10 +57,7 @@ async fn lancer(
     let dossier =
         std::env::current_dir().map_err(|e| format!("Impossible de lire ce dossier : {e}"))?;
     projet::verifier_dossier(&dossier)?;
-    factory::installer(&factory::cache(
-        std::env::var_os("XDG_CACHE_HOME"),
-        std::env::var_os("HOME"),
-    )?)?;
+    factory::preparer()?;
     // Demandé avant de toucher au projet : un refus n'y change rien.
     let mot_de_passe = saisie.then(acces::saisir).transpose()?;
     let memoire =

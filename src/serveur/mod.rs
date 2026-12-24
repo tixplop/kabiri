@@ -1,5 +1,6 @@
 //! Serveur https de la page : pour ce poste, et pour le réseau quand un mot de passe est fixé.
 
+mod api;
 mod connexion;
 pub mod tls;
 
@@ -99,7 +100,9 @@ pub async fn servir(
     tls: RustlsConfig,
 ) -> io::Result<()> {
     let memoire = Arc::new(memoire);
-    let routes = Router::new().route("/", get(|| async { Html(PAGE) }));
+    let routes = Router::new()
+        .route("/", get(|| async { Html(PAGE) }))
+        .merge(api::routes(memoire.clone()));
     let routes = connexion::proteger(routes, memoire.clone()).layer(
         middleware::from_fn_with_state(memoire.clone(), filtrer_le_reseau),
     );

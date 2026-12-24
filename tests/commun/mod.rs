@@ -128,6 +128,34 @@ impl Projet {
         }
     }
 
+    /// `kabiri kanban …` comme depuis une session, l'entrée standard fournie.
+    pub fn kanban(&self, args: &[&str], entree: &str) -> Output {
+        self.kanban_avec(&[], args, entree)
+    }
+
+    /// Comme `kanban`, avec ces variables d'environnement en plus.
+    pub fn kanban_avec(&self, reglages: &[(&str, &str)], args: &[&str], entree: &str) -> Output {
+        let mut commande = self.preparer(Command::new("timeout"));
+        commande
+            .args(["10", KABIRI, "kanban"])
+            .args(args)
+            // Ni la session, ni les transcriptions de ce poste, ni le dépôt de Kabiri.
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("KANBAN_TICKET")
+            .env("CLAUDE_CONFIG_DIR", self.cache.join("claude"))
+            .env("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR"))
+            .envs(reglages.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut processus = commande.spawn().expect("lancement de kabiri");
+        let mut tube = processus.stdin.take().expect("entrée de kabiri");
+        // Une commande refusée peut finir sans lire son entrée.
+        let _ = tube.write_all(entree.as_bytes());
+        drop(tube);
+        processus.wait_with_output().expect("fin de kabiri")
+    }
+
     pub fn memoire(&self, nom: &str) -> PathBuf {
         self.dossier.join(".kabiri").join(nom)
     }

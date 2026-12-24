@@ -20,6 +20,12 @@ pub fn cache(xdg: Option<OsString>, maison: Option<OsString>) -> Result<PathBuf,
         .ok_or_else(|| "Aucun dossier de cache : définis la variable HOME.".to_string())
 }
 
+/// Met à jour la copie dans le cache de cet utilisateur, et rend son dossier.
+pub fn preparer() -> Result<PathBuf, String> {
+    let (xdg, maison) = (std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME"));
+    installer(&cache(xdg, maison)?)
+}
+
 /// Met la copie de cette version à jour sous `cache`, et rend son dossier.
 pub fn installer(cache: &Path) -> Result<PathBuf, String> {
     let version = env!("CARGO_PKG_VERSION");

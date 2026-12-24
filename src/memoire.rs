@@ -72,15 +72,26 @@ impl Memoire {
     /// Prend le verrou `nom`, tenu tant que le fichier rendu reste ouvert ;
     /// `None` si un autre processus le tient.
     pub fn verrouiller(&self, nom: &str) -> io::Result<Option<File>> {
-        let fichier = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.chemin(nom))?;
+        let fichier = self.fichier_verrou(nom)?;
         match fichier.try_lock() {
             Ok(()) => Ok(Some(fichier)),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(e)) => Err(e),
         }
+    }
+
+    /// Comme `verrouiller`, mais attend que le verrou se libère.
+    pub fn attendre_verrou(&self, nom: &str) -> io::Result<File> {
+        let fichier = self.fichier_verrou(nom)?;
+        fichier.lock()?;
+        Ok(fichier)
+    }
+
+    fn fichier_verrou(&self, nom: &str) -> io::Result<File> {
+        OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.chemin(nom))
     }
 }

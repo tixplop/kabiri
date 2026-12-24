@@ -1,0 +1,775 @@
+//! Les tickets du projet, dans `.kabiri/factory/suivis/kanban.json` et son double `kanban.js`.
+//! L'ordre des tickets dans le fichier est leur ordre dans chaque colonne.
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::process::{Command, Output};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use time::OffsetDateTime;
+
+use crate::memoire::Memoire;
+
+const DOSSIER: &str = "factory/suivis";
+const FICHIER: &str = "factory/suivis/kanban.json";
+const DOUBLE: &str = "factory/suivis/kanban.js";
+const VERROU: &str = "factory/suivis/.kanban.lock";
+const SUIVI: &str = "factory/suivis/suivi.json";
+const SCHEMA: &str =
+    "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/kanban.schema.json";
+const TITRE_MAX: usize = 80;
+/// Une demande aussi courte est son propre titre.
+const TITRE_COURT: usize = 50;
+const TEXTE_MAX: usize = 4000;
+const PERIMETRES: &str = "périmètre attendu : tout, non-livré, ou une version vX.Y.Z";
+
+#[derive(Debug)]
+pub enum Erreur {
+    /// La demande est refusée : rien n'a été écrit.
+    Refus(String),
+    /// Le poste n'a pas permis de la traiter.
+    Panne(String),
+}
+
+impl Erreur {
+    pub fn refus(message: impl Into<String>) -> Self {
+        Self::Refus(message.into())
+    }
+}
+
+impl fmt::Display for Erreur {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refus(message) | Self::Panne(message) => f.write_str(message),
+        }
+    }
+}
+
+impl From<io::Error> for Erreur {
+    fn from(e: io::Error) -> Self {
+        Self::Panne(format!("Impossible de traiter les tickets : {e}"))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Genre {
+    /// Traitée par `improve`.
+    Demande,
+    /// Traitée par `release`.
+    Livraison,
+    /// Traitée par `review`.
+    Revue,
+    /// Traité par `security`.
+    Audit,
+}
+
+impl Genre {
+    /// Le nom du fichier ; un genre inconnu donne une demande.
+    fn lire(nom: Option<&str>) -> Self {
+        match nom {
+            Some("livraison") => Self::Livraison,
+            Some("revue") => Self::Revue,
+            Some("audit") => Self::Audit,
+            _ => Self::Demande,
+        }
+    }
+
+    pub fn nom(self) -> &'static str {
+        match self {
+            Self::Demande => "demande",
+            Self::Livraison => "livraison",
+            Self::Revue => "revue",
+            Self::Audit => "audit",
+        }
+    }
+
+    /// La commande de la factory qui traite un ticket de ce genre.
+    fn commande(self) -> &'static str {
+        match self {
+            Self::Demande => "improve",
+            Self::Livraison => "release",
+            Self::Revue => "review",
+            Self::Audit => "security",
+        }
+    }
+
+    /// Le code n'est pas modifié : le résultat est un rapport.
+    pub fn rend_un_rapport(self) -> bool {
+        matches!(self, Self::Revue | Self::Audit)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Statut {
+    #[serde(rename = "à-trier")]
+    ATrier,
+    #[serde(rename = "prêt")]
+    Pret,
+    #[serde(rename = "en-cours")]
+    EnCours,
+    #[serde(rename = "fait")]
+    Fait,
+}
+
+impl Statut {
+    pub fn nom(self) -> &'static str {
+        match self {
+            Self::ATrier => "à-trier",
+            Self::Pret => "prêt",
+            Self::EnCours => "en-cours",
+            Self::Fait => "fait",
+        }
+    }
+}
+
+/// Le constat d'un rapport dont une demande est née.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Constat {
+    pub rapport: String,
+    pub id: String,
+    pub severite: String,
+    pub bloquant: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Ticket {
+    pub id: u64,
+    #[serde(rename = "type")]
+    pub genre: Genre,
+    #[serde(default)]
+    pub titre: Option<String>,
+    /// Trouvé d'après la demande : retrouvé si elle change.
+    #[serde(default)]
+    pub titre_auto: bool,
+    pub texte: String,
+    pub statut: Statut,
+    pub version: Option<String>,
+    pub local: bool,
+    pub cree: String,
+    pub pret: Option<String>,
+    pub pris: Option<String>,
+    pub fini: Option<String>,
+    pub commande: Option<String>,
+    pub session: Option<String>,
+    pub cause: Option<String>,
+    pub bloque: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub perimetre: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rapport: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub constat: Option<Constat>,
+}
+
+/// Ce que la page ou une session donne d'un ticket.
+#[derive(Debug, Default, Deserialize)]
+pub struct Saisie {
+    #[serde(rename = "type")]
+    pub genre: Option<String>,
+    pub titre: Option<String>,
+    pub texte: Option<String>,
+    pub version: Option<String>,
+    pub local: Option<bool>,
+    pub perimetre: Option<String>,
+    pub statut: Option<String>,
+    /// Le ticket avant lequel le ranger ; sinon à la fin de la colonne.
+    pub avant: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Tete {
+    #[serde(rename = "$schema")]
+    schema: String,
+    format: u32,
+    suivant: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    questions: Option<Vec<Value>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Kanban {
+    #[serde(flatten)]
+    tete: Tete,
+    pub tickets: Vec<Ticket>,
+}
+
+impl Default for Kanban {
+    fn default() -> Self {
+        Self {
+            tete: Tete {
+                schema: SCHEMA.to_string(),
+                format: 1,
+                suivant: 1,
+                questions: None,
+            },
+            tickets: Vec::new(),
+        }
+    }
+}
+
+/// Le kanban tel qu'il est écrit ; vide s'il n'existe pas.
+pub fn lire(memoire: &Memoire) -> Result<Kanban, Erreur> {
+    let illisible = || {
+        Erreur::refus(format!(
+            ".kabiri/{FICHIER} est illisible : corrige-le ou restaure-le, rien n'a été écrit"
+        ))
+    };
+    match memoire.lire(FICHIER) {
+        Ok(None) => Ok(Kanban::default()),
+        Ok(Some(texte)) => serde_json::from_str(&texte).map_err(|_| illisible()),
+        Err(_) => Err(illisible()),
+    }
+}
+
+/// Lit, modifie et réécrit le kanban sous verrou ; une erreur de `action` n'écrit rien.
+pub fn modifier<T>(
+    memoire: &Memoire,
+    action: impl FnOnce(&mut Kanban) -> Result<T, Erreur>,
+) -> Result<T, Erreur> {
+    fs::create_dir_all(memoire.chemin(DOSSIER))?;
+    let _verrou = memoire.attendre_verrou(VERROU)?;
+    let mut kanban = lire(memoire)?;
+    let resultat = action(&mut kanban)?;
+    let texte = kanban.ecrit()?;
+    memoire.ecrire(FICHIER, &texte, 0o644)?;
+    let double = format!("kanbanRecu({});\n", texte.trim_end());
+    memoire.ecrire(DOUBLE, &double, 0o644)?;
+    Ok(resultat)
+}
+
+impl Kanban {
+    /// Un en-tête indenté, puis une ligne par ticket.
+    fn ecrit(&self) -> Result<String, Erreur> {
+        let json = |e: serde_json::Error| Erreur::Panne(e.to_string());
+        let tete = serde_json::to_string_pretty(&self.tete).map_err(json)?;
+        let lignes = self
+            .tickets
+            .iter()
+            .map(|t| serde_json::to_string(t).map(|ligne| format!("\n    {ligne}")))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(json)?;
+        Ok(format!(
+            "{},\n  \"tickets\": [{}\n  ]\n}}\n",
+            tete.trim_end_matches("\n}"),
+            lignes.join(",")
+        ))
+    }
+
+    fn position(&self, id: u64) -> Result<usize, Erreur> {
+        self.tickets
+            .iter()
+            .position(|t| t.id == id)
+            .ok_or_else(|| Erreur::refus(format!("ticket #{id} introuvable")))
+    }
+
+    pub fn trouver(&self, id: u64) -> Result<&Ticket, Erreur> {
+        Ok(&self.tickets[self.position(id)?])
+    }
+
+    fn trouver_mut(&mut self, id: u64) -> Result<&mut Ticket, Erreur> {
+        let position = self.position(id)?;
+        Ok(&mut self.tickets[position])
+    }
+
+    /// La position d'un ticket qui se modifie encore : ni en cours, ni fait.
+    fn libre(&self, id: u64) -> Result<usize, Erreur> {
+        let position = self.position(id)?;
+        let etat = match self.tickets[position].statut {
+            Statut::ATrier | Statut::Pret => return Ok(position),
+            Statut::EnCours => "en cours",
+            Statut::Fait => "fait",
+        };
+        Err(Erreur::refus(format!(
+            "le ticket #{id} est {etat} : il ne se modifie plus"
+        )))
+    }
+
+    fn en_cours(&self, id: u64) -> Result<&Ticket, Erreur> {
+        let ticket = self.trouver(id)?;
+        if ticket.statut == Statut::EnCours {
+            Ok(ticket)
+        } else {
+            Err(Erreur::refus(format!("le ticket #{id} n'est pas en cours")))
+        }
+    }
+
+    /// Le premier ticket de la colonne.
+    pub fn premier(&self, statut: Statut) -> Option<&Ticket> {
+        self.tickets.iter().find(|t| t.statut == statut)
+    }
+
+    /// Crée un ticket et rend son numéro.
+    pub fn creer(&mut self, saisie: &Saisie, projet: &Path) -> Result<u64, Erreur> {
+        let id = self.tete.suivant;
+        let mut ticket = Ticket {
+            id,
+            genre: Genre::lire(saisie.genre.as_deref()),
+            titre: None,
+            titre_auto: false,
+            texte: String::new(),
+            statut: Statut::ATrier,
+            version: None,
+            local: false,
+            cree: maintenant(),
+            pret: None,
+            pris: None,
+            fini: None,
+            commande: None,
+            session: None,
+            cause: None,
+            bloque: None,
+            perimetre: None,
+            rapport: None,
+            constat: None,
+        };
+        remplir(&mut ticket, saisie, projet)?;
+        self.tickets.push(ticket);
+        self.tete.suivant += 1;
+        let statut = saisie.statut.as_deref().unwrap_or(Statut::ATrier.nom());
+        self.placer(id, statut, saisie.avant)?;
+        Ok(id)
+    }
+
+    pub fn modifier(&mut self, id: u64, saisie: &Saisie, projet: &Path) -> Result<u64, Erreur> {
+        let position = self.libre(id)?;
+        remplir(&mut self.tickets[position], saisie, projet)?;
+        Ok(id)
+    }
+
+    pub fn deplacer(&mut self, id: u64, saisie: &Saisie) -> Result<u64, Erreur> {
+        self.libre(id)?;
+        let statut = saisie.statut.as_deref().unwrap_or_default();
+        self.placer(id, statut, saisie.avant)?;
+        Ok(id)
+    }
+
+    pub fn supprimer(&mut self, id: u64) -> Result<u64, Erreur> {
+        let position = self.libre(id)?;
+        self.tickets.remove(position);
+        Ok(id)
+    }
+
+    /// Range un ticket dans « À trier » ou « Prêt » : avant le ticket donné, sinon à la fin.
+    fn placer(&mut self, id: u64, statut: &str, avant: Option<u64>) -> Result<(), Erreur> {
+        let statut = [Statut::ATrier, Statut::Pret]
+            .into_iter()
+            .find(|s| s.nom() == statut)
+            .ok_or_else(|| Erreur::refus("un ticket se range dans « À trier » ou dans « Prêt »"))?;
+        if avant == Some(id) {
+            return Ok(());
+        }
+        let mut ticket = self.tickets.remove(self.position(id)?);
+        let place = self
+            .tickets
+            .iter()
+            .position(|t| Some(t.id) == avant && t.statut == statut)
+            .unwrap_or(self.tickets.len());
+        if ticket.statut != statut {
+            ticket.statut = statut;
+            ticket.pret = (statut == Statut::Pret).then(maintenant);
+        }
+        if statut == Statut::Pret {
+            ticket.cause = None;
+            ticket.bloque = None;
+        }
+        self.tickets.insert(place, ticket);
+        Ok(())
+    }
+
+    /// Ceux qui manqueraient à cette livraison : bloqués depuis sa mise en file, ou constats
+    /// à corriger avant de livrer.
+    pub fn manquants(&self, livraison: &Ticket) -> Vec<&Ticket> {
+        self.tickets
+            .iter()
+            .filter(|t| {
+                let depuis = matches!((&t.bloque, &livraison.pret), (Some(b), Some(p)) if b >= p);
+                let constat = t.constat.as_ref().is_some_and(|c| c.bloquant);
+                depuis || (constat && t.statut != Statut::Fait)
+            })
+            .collect()
+    }
+}
+
+/// Contrôle la saisie selon le genre du ticket, et l'y reporte.
+fn remplir(ticket: &mut Ticket, saisie: &Saisie, projet: &Path) -> Result<(), Erreur> {
+    let propre_de = |valeur: &Option<String>| valeur.as_deref().unwrap_or("").trim().to_string();
+    match ticket.genre {
+        Genre::Livraison => {
+            let version = propre_de(&saisie.version);
+            let admise =
+                ["patch", "minor", "major"].contains(&version.as_str()) || est_un_numero(&version);
+            if !version.is_empty() && !admise {
+                return Err(Erreur::refus("version attendue : vX.Y.Z"));
+            }
+            ticket.version = (!version.is_empty()).then_some(version);
+            ticket.local = saisie.local == Some(true);
+        }
+        Genre::Revue | Genre::Audit => {
+            let mut perimetre = composer(&propre_de(&saisie.perimetre));
+            if perimetre.is_empty() {
+                let defaut = if ticket.genre == Genre::Audit {
+                    "tout"
+                } else {
+                    "non-livré"
+                };
+                perimetre = defaut.to_string();
+            }
+            let numero = est_un_numero(&perimetre);
+            if !numero && perimetre != "tout" && perimetre != "non-livré" {
+                return Err(Erreur::refus(PERIMETRES));
+            }
+            if numero && !version_existe(projet, &perimetre)? {
+                return Err(Erreur::refus(format!(
+                    "la version {perimetre} n'existe pas"
+                )));
+            }
+            ticket.perimetre = Some(perimetre);
+        }
+        Genre::Demande => remplir_demande(ticket, saisie)?,
+    }
+    Ok(())
+}
+
+fn remplir_demande(ticket: &mut Ticket, saisie: &Saisie) -> Result<(), Erreur> {
+    // Comptées comme le champ de la page les compte.
+    let longueur = |texte: &str| texte.encode_utf16().count();
+    let texte = saisie.texte.as_deref().unwrap_or("").trim();
+    if texte.is_empty() {
+        return Err(Erreur::refus("écris ta demande avant de créer le ticket"));
+    }
+    if longueur(texte) > TEXTE_MAX {
+        return Err(Erreur::refus(
+            "demande trop longue : 4 000 caractères au plus",
+        ));
+    }
+    let donne = saisie.titre.as_deref().or(ticket.titre.as_deref());
+    let mut titre = en_une_ligne(donne.unwrap_or(""));
+    if longueur(&titre) > TITRE_MAX {
+        return Err(Erreur::refus(format!(
+            "titre trop long : {TITRE_MAX} caractères au plus"
+        )));
+    }
+    let inchange = ticket.titre.as_deref() == Some(titre.as_str());
+    // Un titre trouvé ne vaut plus pour une demande qui change.
+    if ticket.titre_auto && inchange && texte != ticket.texte {
+        titre.clear();
+    }
+    if titre.is_empty() || ticket.titre.as_deref() != Some(titre.as_str()) {
+        ticket.titre_auto = titre.is_empty();
+    }
+    if titre.is_empty() && longueur(texte) <= TITRE_COURT && !texte.contains('\n') {
+        titre = titre_de(texte);
+    }
+    ticket.titre = (!titre.is_empty()).then_some(titre);
+    ticket.texte = texte.to_string();
+    Ok(())
+}
+
+/// Sans espaces répétés ni retours à la ligne.
+pub fn en_une_ligne(texte: &str) -> String {
+    texte.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Une demande courte mise en titre : sans point final ni guillemets autour, avec une majuscule.
+fn titre_de(texte: &str) -> String {
+    let ligne = en_une_ligne(texte);
+    let ligne = ligne.trim_end_matches(['.', ' ']);
+    let guillemets = ['"', '«', '»', '“', '”'];
+    let cite = ligne
+        .strip_prefix(['"', '«', '“'])
+        .and_then(|reste| reste.strip_suffix(['"', '»', '”']))
+        .filter(|dedans| !dedans.contains(guillemets));
+    let ligne = cite.map_or(ligne, str::trim);
+    let mut lettres = ligne.chars();
+    match lettres.next() {
+        Some(premiere) => premiere.to_uppercase().chain(lettres).collect(),
+        None => String::new(),
+    }
+}
+
+/// Recompose les accents des mots-clés (« prêt », « bloqué »), qu'un terminal peut décomposer.
+pub fn composer(texte: &str) -> String {
+    texte
+        .replace("e\u{301}", "é")
+        .replace("e\u{302}", "ê")
+        .replace("a\u{300}", "à")
+}
+
+/// `vX.Y.Z`.
+fn est_un_numero(version: &str) -> bool {
+    version.strip_prefix('v').is_some_and(|numero| {
+        let parties: Vec<&str> = numero.split('.').collect();
+        parties.len() == 3
+            && parties
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|o| o.is_ascii_digit()))
+    })
+}
+
+fn git(projet: &Path, args: &[&str]) -> Result<Output, Erreur> {
+    Ok(Command::new("git")
+        .arg("-C")
+        .arg(projet)
+        .args(args)
+        .output()?)
+}
+
+/// Sans dépôt à la racine, rien à vérifier.
+fn version_existe(projet: &Path, version: &str) -> Result<bool, Erreur> {
+    if !projet.join(".git").exists() {
+        return Ok(true);
+    }
+    let tag = format!("refs/tags/{version}");
+    let sortie = git(projet, &["rev-parse", "-q", "--verify", &tag])?;
+    Ok(sortie.status.success())
+}
+
+/// La date en temps universel, à la seconde ; `SUIVI_MAINTENANT` la remplace dans les tests.
+fn maintenant() -> String {
+    std::env::var("SUIVI_MAINTENANT").unwrap_or_else(|_| {
+        let t = OffsetDateTime::now_utc();
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+            t.year(),
+            u8::from(t.month()),
+            t.day(),
+            t.hour(),
+            t.minute(),
+            t.second()
+        )
+    })
+}
+
+/// Les arguments d'une livraison : sa version, et « local ».
+pub fn arguments_de_livraison(ticket: &Ticket) -> Vec<String> {
+    let local = ticket.local.then(|| "local".to_string());
+    ticket.version.clone().into_iter().chain(local).collect()
+}
+
+/// Un script de la factory, lancé depuis la racine du projet.
+fn script(scripts: &Path, projet: &Path, nom: &str) -> Command {
+    let mut commande = Command::new("bash");
+    commande.arg(scripts.join(nom)).current_dir(projet);
+    commande
+}
+
+/// Les arguments de la commande qui traite ce ticket ; « non-livré » se résout au lancement.
+fn arguments(ticket: &Ticket, scripts: &Path, projet: &Path) -> Result<Vec<String>, Erreur> {
+    let perimetre = ticket.perimetre.as_deref().unwrap_or_default();
+    Ok(match ticket.genre {
+        Genre::Demande => vec![ticket.texte.clone()],
+        Genre::Livraison => arguments_de_livraison(ticket),
+        _ if perimetre == "tout" => vec!["dépôt entier".to_string()],
+        _ if perimetre != "non-livré" => vec![perimetre.to_string()],
+        _ => {
+            let sortie = script(scripts, projet, "perimetre-review.sh").output()?;
+            let texte = String::from_utf8_lossy(&sortie.stdout);
+            let trouve = texte.lines().find_map(|l| l.strip_prefix("PÉRIMÈTRE: "));
+            let refus = || {
+                let erreurs = String::from_utf8_lossy(&sortie.stderr);
+                let message = format!("{texte}{erreurs}").trim().to_string();
+                Erreur::refus(if message.is_empty() {
+                    "périmètre introuvable".to_string()
+                } else {
+                    message
+                })
+            };
+            vec![trouve.ok_or_else(refus)?.to_string()]
+        }
+    })
+}
+
+/// Le suivi de la commande en cours.
+fn suivi(memoire: &Memoire) -> Value {
+    let texte = memoire.lire(SUIVI).ok().flatten().unwrap_or_default();
+    // Un suivi absent ou coupé ne dit rien.
+    serde_json::from_str(&texte).unwrap_or_default()
+}
+
+/// Passe un ticket « En cours » et démarre le suivi de sa commande, au compte de `session`.
+/// Rend le kanban à jour et ce que le suivi a écrit.
+pub fn prendre(
+    memoire: &Memoire,
+    scripts: &Path,
+    id: u64,
+    session: Option<&str>,
+) -> Result<(Kanban, String), Erreur> {
+    let projet = memoire.projet();
+    let arguments = arguments(lire(memoire)?.trouver(id)?, scripts, projet)?;
+    let genre = modifier(memoire, |kanban| {
+        kanban.trouver(id)?;
+        if let Some(autre) = kanban.premier(Statut::EnCours).filter(|t| t.id != id) {
+            return Err(Erreur::refus(format!(
+                "le ticket #{} est déjà en cours",
+                autre.id
+            )));
+        }
+        let ticket = kanban.trouver_mut(id)?;
+        match ticket.statut {
+            Statut::Pret => {
+                ticket.statut = Statut::EnCours;
+                ticket.pris = Some(maintenant());
+            }
+            Statut::EnCours => {}
+            _ => {
+                return Err(Erreur::refus(format!(
+                    "le ticket #{id} n'est pas dans « Prêt »"
+                )));
+            }
+        }
+        ticket.cause = None;
+        ticket.session = session.map(String::from);
+        if ticket.genre.rend_un_rapport() {
+            ticket.rapport = None;
+        }
+        Ok(ticket.genre)
+    })?;
+    // Chaque argument passe tel quel, sans interpréteur : guillemets, `$` et `;` restent du texte.
+    let mut debut = script(scripts, projet, "suivi.sh");
+    debut.args(["début", genre.commande()]).args(arguments);
+    if let Some(session) = session {
+        debut.env("CLAUDE_CODE_SESSION_ID", session);
+    }
+    let sortie = debut.output()?;
+    if !sortie.status.success() {
+        let erreurs =
+            String::from_utf8_lossy(&[sortie.stderr, sortie.stdout].concat()).into_owned();
+        return Err(Erreur::refus(format!(
+            "le suivi n'a pas démarré : {}",
+            erreurs.trim()
+        )));
+    }
+    let debut = suivi(memoire)["debut"].as_str().map(String::from);
+    modifier(memoire, |kanban| {
+        kanban.trouver_mut(id)?.commande = debut;
+        Ok(())
+    })?;
+    let texte = String::from_utf8_lossy(&sortie.stdout).into_owned();
+    Ok((lire(memoire)?, texte))
+}
+
+/// Ferme le suivi resté ouvert après un verdict : il passerait pour une commande en cours.
+fn fermer(memoire: &Memoire, scripts: &Path, ticket: &Ticket, fin: &str) -> Result<(), Erreur> {
+    let suivi = suivi(memoire);
+    let ouvert = ["en-cours", "en-attente"]
+        .map(Some)
+        .contains(&suivi["statut"].as_str());
+    if ouvert && suivi["debut"].as_str() == ticket.commande.as_deref() {
+        // Le verdict du ticket vaut même si le suivi ne se ferme pas.
+        script(scripts, memoire.projet(), "suivi.sh")
+            .args(["fin", fin])
+            .output()?;
+    }
+    Ok(())
+}
+
+/// Passe le ticket en cours dans « Fait ».
+pub fn faire(memoire: &Memoire, scripts: &Path, id: u64) -> Result<(), Erreur> {
+    let projet = memoire.projet();
+    if projet.join(".git").exists() && !git(projet, &["status", "--porcelain"])?.stdout.is_empty() {
+        return Err(Erreur::refus(format!(
+            "le code a des modifications non commitées : le ticket #{id} n'est pas fait"
+        )));
+    }
+    modifier(memoire, |kanban| {
+        let ticket = kanban.en_cours(id)?;
+        if ticket.genre.rend_un_rapport() && ticket.rapport.is_none() {
+            return Err(Erreur::refus(format!(
+                "le ticket #{id} n'a pas de rapport : « kanban.sh rapport <chemin> » d'abord"
+            )));
+        }
+        fermer(memoire, scripts, ticket, "terminé")?;
+        let ticket = kanban.trouver_mut(id)?;
+        ticket.statut = Statut::Fait;
+        ticket.fini = Some(maintenant());
+        Ok(())
+    })
+}
+
+/// Remet le ticket en cours en tête de « À trier », avec la cause.
+pub fn bloquer(memoire: &Memoire, scripts: &Path, id: u64, cause: &str) -> Result<(), Erreur> {
+    modifier(memoire, |kanban| {
+        fermer(memoire, scripts, kanban.en_cours(id)?, "échec")?;
+        let tete = kanban.premier(Statut::ATrier).map(|t| t.id);
+        kanban.placer(id, Statut::ATrier.nom(), tete)?;
+        let ticket = kanban.trouver_mut(id)?;
+        ticket.cause = Some(cause.trim().to_string());
+        ticket.bloque = Some(maintenant());
+        ticket.pris = None;
+        ticket.commande = None;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn REQ012_AC2_un_ticket_en_cours_ou_fait_ne_bouge_plus() {
+        let projet = Path::new(".");
+        let saisie = |texte: &str| Saisie {
+            texte: Some(texte.to_string()),
+            statut: Some("à-trier".to_string()),
+            ..Saisie::default()
+        };
+        for (statut, etat) in [(Statut::EnCours, "en cours"), (Statut::Fait, "fait")] {
+            let mut kanban = Kanban::default();
+            kanban.creer(&saisie("avant"), projet).expect("ticket");
+            kanban.tickets[0].statut = statut;
+            let avant = kanban.ecrit().expect("texte");
+            let message = format!("le ticket #1 est {etat} : il ne se modifie plus");
+            for resultat in [
+                kanban.modifier(1, &saisie("après"), projet),
+                kanban.deplacer(1, &saisie("")),
+                kanban.supprimer(1),
+            ] {
+                assert!(
+                    matches!(&resultat, Err(Erreur::Refus(m)) if *m == message),
+                    "{resultat:?}"
+                );
+            }
+            assert_eq!(kanban.ecrit().expect("texte"), avant);
+        }
+    }
+
+    #[test]
+    fn REQ012_AC1_un_titre_donne_reste_un_titre_trouve_suit_la_demande() {
+        let mut ticket = {
+            let mut kanban = Kanban::default();
+            let saisie = Saisie {
+                texte: Some("« trier ».".to_string()),
+                ..Saisie::default()
+            };
+            kanban.creer(&saisie, Path::new(".")).expect("ticket");
+            kanban.tickets.remove(0)
+        };
+        assert_eq!(
+            (ticket.titre.as_deref(), ticket.titre_auto),
+            (Some("Trier"), true)
+        );
+        let longue = "une demande bien trop longue pour servir elle-même de titre";
+        let mut modifier = |titre: Option<&str>, texte: &str| {
+            let saisie = Saisie {
+                titre: titre.map(String::from),
+                texte: Some(texte.to_string()),
+                ..Saisie::default()
+            };
+            remplir_demande(&mut ticket, &saisie).expect("saisie");
+            (ticket.titre.clone(), ticket.titre_auto)
+        };
+        assert_eq!(modifier(Some("Trier"), longue), (None, true));
+        let donne = (Some("Mon titre".to_string()), false);
+        assert_eq!(modifier(Some(" Mon  titre "), longue), donne);
+        assert_eq!(modifier(None, "autre chose"), donne);
+        assert_eq!(
+            modifier(Some(""), "autre chose"),
+            (Some("Autre chose".to_string()), true)
+        );
+    }
+}

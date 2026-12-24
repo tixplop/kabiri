@@ -1,0 +1,536 @@
+//! Les tickets : par la page (`/api/kanban`) et par les sessions (`kabiri kanban`).
+#![allow(non_snake_case)]
+
+mod commun;
+
+use std::fs;
+use std::process::{Command, Output};
+
+use commun::Projet;
+use serde_json::{Value, json};
+
+const FICHIER: &str = "factory/suivis/kanban.json";
+
+/// Un projet qui a une mémoire, un plan et un dépôt avec la version v0.1.0.
+fn projet() -> Projet {
+    let projet = Projet::nouveau();
+    fs::create_dir_all(projet.memoire("factory")).expect("mémoire");
+    fs::write(projet.memoire("factory/plan.md"), "Produit: demo\n").expect("plan");
+    fs::write(projet.memoire(".gitignore"), "*\n").expect("gitignore");
+    git(&projet, &["init", "--quiet"]);
+    git(
+        &projet,
+        &["commit", "--quiet", "--allow-empty", "-m", "socle"],
+    );
+    git(&projet, &["tag", "v0.1.0"]);
+    projet
+}
+
+fn git(projet: &Projet, args: &[&str]) {
+    let statut = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .current_dir(&projet.dossier)
+        .status()
+        .expect("git");
+    assert!(statut.success(), "git {args:?}");
+}
+
+/// Une action de la page : statut et réponse.
+fn page(projet: &Projet, corps: &str) -> (u16, Value) {
+    let origine = format!("Origin: https://localhost:{}", projet.base);
+    let reponse = projet.requete(
+        "localhost",
+        "/api/kanban",
+        &["-H", &origine, "--data-raw", corps],
+    );
+    let valeur = serde_json::from_str(&reponse.corps).unwrap_or(Value::Null);
+    (reponse.statut, valeur)
+}
+
+fn texte(projet: &Projet) -> String {
+    fs::read_to_string(projet.memoire(FICHIER)).expect("kanban.json")
+}
+
+fn kanban(projet: &Projet) -> Value {
+    serde_json::from_str(&texte(projet)).expect("kanban.json lisible")
+}
+
+fn ticket(projet: &Projet, id: u64) -> Value {
+    let kanban = kanban(projet);
+    let tickets = kanban["tickets"].as_array().expect("tickets");
+    let trouve = tickets.iter().find(|t| t["id"] == id);
+    trouve.expect("ticket").clone()
+}
+
+/// La sortie d'une commande réussie.
+fn reussie(sortie: Output) -> String {
+    let erreurs = String::from_utf8_lossy(&sortie.stderr);
+    assert!(sortie.status.success(), "{erreurs}");
+    String::from_utf8(sortie.stdout).expect("sortie en UTF-8")
+}
+
+/// Le message d'une commande refusée.
+fn refusee(sortie: Output) -> String {
+    assert_eq!(sortie.status.code(), Some(2), "{sortie:?}");
+    String::from_utf8(sortie.stderr).expect("erreur en UTF-8")
+}
+
+/// La commande que le suivi a démarrée, avec ses arguments et son début.
+fn suivi(projet: &Projet) -> Value {
+    let texte = fs::read_to_string(projet.memoire("factory/suivis/suivi.json")).expect("suivi");
+    serde_json::from_str(&texte).expect("suivi lisible")
+}
+
+fn lance(projet: &Projet) -> (Value, Value) {
+    let suivi = suivi(projet);
+    (suivi["commande"].clone(), suivi["arguments"].clone())
+}
+
+/// Les clés d'une ligne de ticket, dans l'ordre du fichier.
+fn cles(projet: &Projet, id: u64) -> Vec<String> {
+    let debut = format!("    {{\"id\":{id},");
+    let fichier = texte(projet);
+    let ligne = fichier
+        .lines()
+        .find(|l| l.starts_with(&debut))
+        .expect("ligne");
+    let mut positions: Vec<(usize, String)> = ticket(projet, id)
+        .as_object()
+        .expect("objet")
+        .keys()
+        .map(|cle| {
+            (
+                ligne.find(&format!("\"{cle}\":")).expect("clé"),
+                cle.clone(),
+            )
+        })
+        .collect();
+    positions.sort();
+    positions.into_iter().map(|(_, cle)| cle).collect()
+}
+
+#[test]
+fn REQ012_AC1_les_quatre_types_champs_controles_et_messages() {
+    let projet = projet();
+    let _kabiri = projet.lancer(&[]);
+
+    let (statut, reponse) = page(
+        &projet,
+        r#"{"action":"creer","texte":"  trier la liste. "}"#,
+    );
+    assert_eq!((statut, &reponse["ticket"]), (200, &json!(1)));
+    assert_eq!(reponse["kanban"], kanban(&projet));
+    for corps in [
+        r#"{"action":"creer","type":"livraison","version":"v1.2.0","local":true,"statut":"prêt"}"#,
+        r#"{"action":"creer","type":"revue"}"#,
+        r#"{"action":"creer","type":"audit","statut":"prêt","avant":2}"#,
+    ] {
+        assert_eq!(page(&projet, corps).0, 200, "{corps}");
+    }
+
+    let communs = [
+        "id",
+        "type",
+        "titre",
+        "titre_auto",
+        "texte",
+        "statut",
+        "version",
+        "local",
+        "cree",
+        "pret",
+        "pris",
+        "fini",
+        "commande",
+        "session",
+        "cause",
+        "bloque",
+    ];
+    assert_eq!(cles(&projet, 1), communs);
+    assert_eq!(cles(&projet, 2), communs);
+    let avec_perimetre: Vec<&str> = communs.iter().copied().chain(["perimetre"]).collect();
+    assert_eq!(cles(&projet, 3), avec_perimetre);
+    assert_eq!(cles(&projet, 4), avec_perimetre);
+
+    let cree = ticket(&projet, 1)["cree"]
+        .as_str()
+        .expect("date")
+        .to_string();
+    assert_eq!(cree.len(), "2026-01-01T09:00:00Z".len(), "{cree}");
+    assert_eq!(
+        ticket(&projet, 1),
+        json!({"id": 1, "type": "demande", "titre": "Trier la liste", "titre_auto": true,
+            "texte": "trier la liste.", "statut": "à-trier", "version": null, "local": false,
+            "cree": cree, "pret": null, "pris": null, "fini": null, "commande": null,
+            "session": null, "cause": null, "bloque": null})
+    );
+    let livraison = ticket(&projet, 2);
+    assert_eq!(
+        (
+            &livraison["type"],
+            &livraison["version"],
+            &livraison["local"]
+        ),
+        (&json!("livraison"), &json!("v1.2.0"), &json!(true))
+    );
+    assert!(livraison["pret"].is_string());
+    assert_eq!(ticket(&projet, 3)["perimetre"], "non-livré");
+    assert_eq!(ticket(&projet, 4)["perimetre"], "tout");
+
+    // Un en-tête indenté, une ligne par ticket dans l'ordre des colonnes, et son double.
+    let fichier = texte(&projet);
+    assert!(fichier.starts_with(
+        "{\n  \"$schema\": \"https://raw.githubusercontent.com/tixplop/simple-factory/master/\
+         schemas/kanban.schema.json\",\n  \"format\": 1,\n  \"suivant\": 5,\n  \"tickets\": [\n    {\"id\":1,"
+    ));
+    assert!(fichier.ends_with("}\n  ]\n}\n"));
+    let place = |id: u64| fichier.find(&format!("{{\"id\":{id},")).expect("ticket");
+    assert!(place(4) < place(2), "le 4 est avant le 2");
+    let double = fs::read_to_string(projet.memoire("factory/suivis/kanban.js")).expect("double");
+    assert_eq!(double, format!("kanbanRecu({});\n", fichier.trim_end()));
+
+    let longue = "x".repeat(4001);
+    let titre = "t".repeat(81);
+    let refus = [
+        (
+            json!({"texte": "  "}),
+            "écris ta demande avant de créer le ticket",
+        ),
+        (json!({}), "écris ta demande avant de créer le ticket"),
+        (
+            json!({"texte": longue}),
+            "demande trop longue : 4 000 caractères au plus",
+        ),
+        (
+            json!({"texte": "x", "titre": titre}),
+            "titre trop long : 80 caractères au plus",
+        ),
+        (
+            json!({"type": "livraison", "version": "v1; rm"}),
+            "version attendue : vX.Y.Z",
+        ),
+        (
+            json!({"type": "revue", "perimetre": "partout"}),
+            "périmètre attendu : tout, non-livré, ou une version vX.Y.Z",
+        ),
+        (
+            json!({"type": "audit", "perimetre": "v9.9.9"}),
+            "la version v9.9.9 n'existe pas",
+        ),
+        (
+            json!({"texte": "x", "statut": "fait"}),
+            "un ticket se range dans « À trier » ou dans « Prêt »",
+        ),
+    ];
+    for (mut corps, message) in refus {
+        corps["action"] = json!("creer");
+        let (statut, reponse) = page(&projet, &corps.to_string());
+        assert_eq!((statut, reponse), (400, json!({"erreur": message})));
+    }
+    for (corps, message) in [
+        ("{", "requête illisible"),
+        (r#"{"action":"vider"}"#, "action inconnue"),
+    ] {
+        assert_eq!(page(&projet, corps), (400, json!({"erreur": message})));
+    }
+    assert_eq!(texte(&projet), fichier, "un refus n'écrit rien");
+
+    // Les bornes sont admises, comme une version qui existe.
+    let bornes = json!({"action": "creer", "texte": "x".repeat(4000), "titre": "t".repeat(80)});
+    assert_eq!(page(&projet, &bornes.to_string()).0, 200);
+    let version = r#"{"action":"creer","type":"revue","perimetre":"v0.1.0"}"#;
+    assert_eq!(page(&projet, version).0, 200);
+
+    // La page modifie, range et supprime un ticket qui attend.
+    for corps in [
+        r#"{"action":"modifier","id":1,"titre":"Autre titre","texte":"autre demande"}"#,
+        r#"{"action":"deplacer","id":1,"statut":"prêt","avant":4}"#,
+        r#"{"action":"supprimer","id":2}"#,
+    ] {
+        assert_eq!(page(&projet, corps).0, 200, "{corps}");
+    }
+    let modifie = ticket(&projet, 1);
+    assert_eq!(
+        (&modifie["titre"], &modifie["texte"], &modifie["statut"]),
+        (
+            &json!("Autre titre"),
+            &json!("autre demande"),
+            &json!("prêt")
+        )
+    );
+    let fichier = texte(&projet);
+    let place = |id: u64| fichier.find(&format!("{{\"id\":{id},"));
+    assert!(place(1) < place(4), "le 1 est avant le 4");
+    assert_eq!(place(2), None);
+
+    let avant = texte(&projet);
+    let origine = "Origin: https://exemple.com";
+    let autre = projet.requete(
+        "localhost",
+        "/api/kanban",
+        &[
+            "-H",
+            origine,
+            "--data-raw",
+            r#"{"action":"supprimer","id":1}"#,
+        ],
+    );
+    assert_eq!((autre.statut, texte(&projet)), (403, avant));
+}
+
+#[test]
+fn REQ012_AC1_les_commandes_des_sessions() {
+    let projet = projet();
+
+    let prochain = reussie(projet.kanban(&["prochain"], ""));
+    assert_eq!(prochain, "TICKET: aucun\nRESTE: 0 dans « Prêt »\n");
+    assert!(!projet.memoire(FICHIER).exists(), "lire n'écrit rien");
+
+    let demande = "l'export \"csv\" ; $HOME `id`";
+    let soumis = reussie(projet.kanban(&["soumettre", "à-trier"], demande));
+    assert_eq!(
+        soumis,
+        "TICKET: #1 · demande · à-trier\nTITRE: L'export \"csv\" ; $HOME `id`\n\
+         PLACE: 1 dans « À trier »\nTRAITEMENT: arrêté\n"
+    );
+    assert_eq!(ticket(&projet, 1)["texte"], demande);
+    assert_eq!(
+        reussie(projet.kanban(&["ajouter", "tri"], "")),
+        "TICKET: #2 · demande · à-trier\n"
+    );
+    let avec_titre = format!("Mon titre\n{demande}");
+    let titre = reussie(projet.kanban(&["soumettre", "prêt", "titre"], &avec_titre));
+    assert!(
+        titre.starts_with("TICKET: #3 · demande · prêt\nTITRE: Mon titre\n"),
+        "{titre}"
+    );
+    let livraison = reussie(projet.kanban(&["soumettre", "livraison", "minor", "local"], ""));
+    assert_eq!(
+        livraison,
+        "TICKET: #4 · livraison · prêt\nARGUMENTS: minor local\n\
+         PLACE: 2 dans « Prêt »\nTRAITEMENT: arrêté\n"
+    );
+    let revue = reussie(projet.kanban(&["soumettre", "revue"], ""));
+    assert!(
+        revue.contains("PÉRIMÈTRE: ce qui n'est pas livré\n"),
+        "{revue}"
+    );
+
+    // Refus : rien n'est écrit.
+    let fichier = texte(&projet);
+    for (args, entree, message) in [
+        (
+            &["soumettre", "prêt"][..],
+            "",
+            "écris ta demande avant de créer le ticket",
+        ),
+        (
+            &["soumettre", "prêt", "titre"],
+            "sans demande",
+            "titre attendu sur la première ligne, la demande ensuite",
+        ),
+        (
+            &["soumettre", "livraison", "v1", "v2"],
+            "",
+            "arguments attendus : [patch | minor | major | vX.Y.Z] [local]",
+        ),
+        (
+            &["soumettre", "revue", "tout", "v0.1.0"],
+            "",
+            "périmètre attendu : tout, non-livré, ou une version vX.Y.Z",
+        ),
+        (
+            &["soumettre", "ailleurs"],
+            "x",
+            "usage : kanban.sh soumettre",
+        ),
+        (
+            &["ajouter", "  "],
+            "",
+            "écris ta demande avant de créer le ticket",
+        ),
+        (
+            &["prendre", "1"],
+            "",
+            "le ticket #1 n'est pas dans « Prêt »",
+        ),
+        (&["prendre", "99"], "", "ticket #99 introuvable"),
+        (&["fait", "3"], "", "le ticket #3 n'est pas en cours"),
+        (
+            &["bloqué", "3"],
+            "",
+            "usage : kanban.sh bloqué <n> \"<cause>\"",
+        ),
+        (&["traiter"], "", "usage : kanban.sh"),
+    ] {
+        let erreur = refusee(projet.kanban(args, entree));
+        assert!(
+            erreur.starts_with(&format!("ERREUR: {message}")),
+            "{args:?} : {erreur}"
+        );
+    }
+    let session = projet.kanban_avec(&[("KANBAN_TICKET", "3")], &["soumettre", "prêt"], "x");
+    assert_eq!(
+        refusee(session),
+        "ERREUR: réservé à l'humain : une session de ticket ne peut pas le faire\n"
+    );
+    assert_eq!(texte(&projet), fichier);
+
+    let pris = reussie(projet.kanban(&["prendre", "3", "une-session"], ""));
+    let attendu =
+        format!("TICKET: #3 · demande · en cours\nTITRE: Mon titre\nDEMANDE: {demande}\n");
+    assert!(pris.starts_with(&attendu), "{pris}");
+    assert_eq!(lance(&projet), (json!("improve"), json!(demande)));
+    let en_cours = ticket(&projet, 3);
+    assert_eq!(
+        (
+            &en_cours["statut"],
+            &en_cours["session"],
+            &en_cours["commande"]
+        ),
+        (
+            &json!("en-cours"),
+            &json!("une-session"),
+            &suivi(&projet)["debut"]
+        )
+    );
+    assert!(en_cours["pris"].is_string());
+    assert_eq!(
+        refusee(projet.kanban(&["prendre", "4"], "")),
+        "ERREUR: le ticket #3 est déjà en cours\n"
+    );
+    let repris = reussie(projet.kanban(&["prochain"], ""));
+    assert!(
+        repris.starts_with("TICKET: #3 · demande · en cours, à reprendre\n"),
+        "{repris}"
+    );
+
+    let liste = reussie(projet.kanban(&["liste"], ""));
+    assert_eq!(
+        liste,
+        "EN COURS: #3 Mon titre\nPRÊT: #4 Livraison minor local\n\
+         PRÊT: #5 Revue : ce qui n'est pas livré\n\
+         À TRIER: #1 L'export \"csv\" ; $HOME `id`\nÀ TRIER: #2 Tri\nFAITS: 0\n"
+    );
+
+    // Un travail non commité : le ticket n'est pas fait.
+    fs::write(projet.dossier.join("sale"), "z").expect("fichier");
+    assert_eq!(
+        refusee(projet.kanban(&["fait", "3"], "")),
+        "ERREUR: le code a des modifications non commitées : le ticket #3 n'est pas fait\n"
+    );
+    fs::remove_file(projet.dossier.join("sale")).expect("fichier");
+    assert_eq!(
+        reussie(projet.kanban(&["fait", "3"], "")),
+        "TICKET: #3 · fait\n"
+    );
+    let fait = ticket(&projet, 3);
+    assert_eq!(fait["statut"], "fait");
+    assert!(fait["fini"].is_string());
+    assert_eq!(suivi(&projet)["statut"], "terminé");
+
+    reussie(projet.kanban(&["soumettre", "audit"], ""));
+    reussie(projet.kanban(&["prendre", "6"], ""));
+    assert_eq!(lance(&projet), (json!("security"), json!("dépôt entier")));
+    assert_eq!(
+        reussie(projet.kanban(&["bloqué", "6", "test rouge"], "")),
+        "TICKET: #6 · à-trier · bloqué : test rouge\n"
+    );
+    let bloque = ticket(&projet, 6);
+    assert_eq!(
+        (
+            &bloque["statut"],
+            &bloque["cause"],
+            &bloque["pris"],
+            &bloque["commande"]
+        ),
+        (
+            &json!("à-trier"),
+            &json!("test rouge"),
+            &Value::Null,
+            &Value::Null
+        )
+    );
+    assert!(bloque["bloque"].is_string());
+    let liste = reussie(projet.kanban(&["liste"], ""));
+    assert!(
+        liste.contains(
+            "À TRIER: #6 Audit de sécurité : tout le projet · bloqué : test rouge\nÀ TRIER: #1 "
+        ),
+        "en tête : {liste}"
+    );
+    assert!(liste.ends_with("FAITS: 1\n"), "{liste}");
+
+    let livraison = reussie(projet.kanban(&["prochain"], ""));
+    assert_eq!(
+        livraison,
+        "TICKET: #4 · livraison · prêt\nARGUMENTS: minor local\n\
+         À CONFIRMER: #6 est bloqué (test rouge) et ne partira pas : Audit de sécurité : tout le projet\n\
+         RESTE: 1 dans « Prêt »\n"
+    );
+    let pris = reussie(projet.kanban(&["prendre", "4"], ""));
+    assert!(
+        pris.starts_with("TICKET: #4 · livraison · en cours\n"),
+        "{pris}"
+    );
+    assert_eq!(lance(&projet), (json!("release"), json!("minor local")));
+    reussie(projet.kanban(&["fait", "4"], ""));
+    // Du travail depuis v0.1.0 : « non-livré » se résout au lancement de la revue.
+    git(
+        &projet,
+        &["commit", "--quiet", "--allow-empty", "-m", "suite"],
+    );
+    reussie(projet.kanban(&["prendre", "5"], ""));
+    assert_eq!(lance(&projet), (json!("review"), json!("v0.1.0..HEAD")));
+    assert_eq!(
+        refusee(projet.kanban(&["fait", "5"], "")),
+        "ERREUR: le ticket #5 n'a pas de rapport : « kanban.sh rapport <chemin> » d'abord\n"
+    );
+
+    fs::write(projet.memoire(FICHIER), "{").expect("fichier abîmé");
+    assert_eq!(
+        refusee(projet.kanban(&["ajouter", "x"], "")),
+        "ERREUR: .kabiri/factory/suivis/kanban.json est illisible : corrige-le ou restaure-le, \
+         rien n'a été écrit\n"
+    );
+    assert_eq!(texte(&projet), "{");
+
+    let ailleurs = Projet::nouveau();
+    assert_eq!(
+        refusee(ailleurs.kanban(&["soumettre", "prêt"], "x")),
+        "ERREUR: pas de .kabiri/ ici : lance depuis la racine du projet\n"
+    );
+    assert!(!ailleurs.memoire("").exists(), "rien de créé");
+}
+
+#[test]
+fn REQ012_AC4_page_et_sessions_ensemble_aucun_ticket_perdu() {
+    let projet = projet();
+    let _kabiri = projet.lancer(&[]);
+
+    std::thread::scope(|fils| {
+        for i in 0..6 {
+            let projet = &projet;
+            fils.spawn(move || reussie(projet.kanban(&["ajouter", &format!("session {i}")], "")));
+            fils.spawn(move || {
+                let corps = json!({"action": "creer", "texte": format!("page {i}")});
+                assert_eq!(page(projet, &corps.to_string()).0, 200);
+            });
+        }
+    });
+
+    let kanban = kanban(&projet);
+    let tickets = kanban["tickets"].as_array().expect("tickets");
+    let mut textes: Vec<&str> = tickets.iter().filter_map(|t| t["texte"].as_str()).collect();
+    textes.sort_unstable();
+    let attendus: Vec<String> = ["page", "session"]
+        .iter()
+        .flat_map(|qui| (0..6).map(move |i| format!("{qui} {i}")))
+        .collect();
+    assert_eq!(textes, attendus);
+    let mut numeros: Vec<u64> = tickets.iter().filter_map(|t| t["id"].as_u64()).collect();
+    numeros.sort_unstable();
+    assert_eq!(numeros, (1..=12).collect::<Vec<u64>>());
+    assert_eq!(kanban["suivant"], 13);
+}

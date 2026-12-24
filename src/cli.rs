@@ -16,6 +16,8 @@ pub enum Demande {
         port: Option<u16>,
         mode: Option<&'static str>,
     },
+    /// Commande interne sur les tickets, appelée par les scripts et les sessions.
+    Kanban(Vec<String>),
 }
 
 /// Lit les arguments, sans le nom du programme ; l'erreur est le message à afficher.
@@ -26,6 +28,12 @@ pub fn lire(arguments: impl Iterator<Item = OsString>) -> Result<Demande, String
     }
     if arguments.as_slice() == ["--mot-de-passe"] {
         return Ok(Demande::MotDePasse);
+    }
+    if let [premier, suite @ ..] = arguments.as_slice()
+        && premier == "kanban"
+    {
+        let suite = suite.iter().map(|a| a.to_string_lossy().into_owned());
+        return Ok(Demande::Kanban(suite.collect()));
     }
     let (mut port_demande, mut mode_demande) = (None, None);
     for paire in arguments.chunks(2) {
