@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Suivi de la commande en cours dans project/factory/suivis/suivi.json. Schéma public, unique, hors plugin :
+# Suivi de la commande en cours dans .kabiri/factory/suivis/suivi.json. Schéma public, unique, hors plugin :
 # schemas/suivi.schema.json du dépôt du plugin, référencé par son URL ($schema).
-# À chaque écriture : suivis/suivi.js (le même JSON, pour la page ouverte depuis le disque, où fetch est interdit)
-# et la page du projet, projet.html à sa racine (copie de projet.html du plugin), qui le relit en direct.
+# À chaque écriture : suivis/suivi.js (le même JSON). Rien n'est posé à la racine du projet, où est le code.
 # Seul ce script l'écrit, sous verrou, à chaque étape ou changement d'état ; les autres scripts y consignent
 # eux-mêmes leurs messages (fonction suivi de lib.sh), seulement si un suivi existe déjà.
 # Usage : suivi.sh début <build|improve|release|review|security|ideate> [arguments…]   nouveau suivi, ou reprise d'un suivi en cours
@@ -29,14 +28,12 @@
 # calcule. Phases de la commande en cours : suivis/.phases.tsv.
 # Temps de travail (actif) : pauses de plus de 15 min entre deux appels exclues.
 # Projet sans historique : importer-historique.sh reprend d'abord les commandes passées des transcriptions de ce poste.
-# Au début d'une commande, démarre le serveur local de la page (kanban.sh servir ; $KANBAN_SANS_SERVEUR : non, pour les tests).
 # Heure : $SUIVI_MAINTENANT (tests), sinon maintenant. Source des messages : $SUIVI_SOURCE, sinon orchestrateur. Codes : 0 ok · 2 erreur d'usage.
 D=$(cd "$(dirname "$0")" && pwd)
 export SUIVI_INTERNE=1 # pas de boucle : erreur() de lib.sh n'appelle pas suivi.sh depuis suivi.sh
 . "$D/lib.sh"
 G=$F/suivis
 J=$G/suivi.json
-PAGE=projet.html
 HISTO=$G/historique.js
 PH=$G/.phases.tsv        # date, tâche, phase
 SCHEMA_HISTO=https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json
@@ -64,7 +61,7 @@ etapes_de() {
 
 champ() { sed -n "s/^  \"$1\": \"\(.*\)\",\$/\1/p" "$J" 2>/dev/null | head -1; }
 
-# Verrou : flock sur project/factory/suivis/.lock (libéré à la sortie, même sur erreur) ; sans flock (macOS),
+# Verrou : flock sur .kabiri/factory/suivis/.lock (libéré à la sortie, même sur erreur) ; sans flock (macOS),
 # un dossier verrou, repris s'il est abandonné depuis 5 s.
 verrou() {
   if command -v flock >/dev/null; then exec 9>"$G/.lock"; flock -w 10 9; return 0; fi
@@ -389,15 +386,10 @@ appliquer() {
   [ "$OP" = init ] && { awk -F'\t' -v h="$NOW" '$1 >= h' "$U" >"$U.tmp"; mv "$U.tmp" "$U"; }
   mv "$J.tmp" "$J"
   { printf 'suiviRecu('; cat "$J"; printf ');\n'; } >"$G/suivi.js.tmp" && mv "$G/suivi.js.tmp" "$G/suivi.js"
-  [ "$OP" = fin ] && archiver
-  cmp -s "$D/$PAGE" "$PAGE" || cp "$D/$PAGE" "$PAGE"
-  # Pages posées par les versions précédentes (statut.html jusqu'à 0.32.1, suivi.html en 0.33.0) : remplacées par projet.html.
-  for a in statut.html suivi.html; do
-    if head -5 "$a" 2>/dev/null | grep -q 'copiée à la racine du projet par suivi.sh'; then rm -f "$a"; fi
-  done
+  if [ "$OP" = fin ]; then archiver; fi
 }
 
-entete_historique() { printf 'projet({"$schema": "%s", "format": 1, "produit": "%s"});\n' "$SCHEMA_HISTO" "$S"; }
+entete_historique() { printf 'projet({"$schema": "%s", "format": 1, "produit": "%s"});\n' "$SCHEMA_HISTO" "$(produit)"; }
 # Ligne d'historique d'un suivi : suivi, usage trié, phases, « commit tâche » par ligne, version livrée.
 ligne_archive() {
   LC_NUMERIC=C OP=archive UF=$2 H0='' PRIX="${TARIFS:=$(cat "$D/prix.tsv" 2>/dev/null)}" LIVREE=$5 PHASES="$(cat "$3")" COMMITS=$4 awk "$AWK" "$2" "$1"
@@ -405,12 +397,12 @@ ligne_archive() {
 # Range la commande du suivi dans l'historique ; une commande reprise après sa fin remplace sa ligne.
 archiver() {
   h_debut=$(champ debut); [ -n "$h_debut" ] || return 0
-  S=$(produit); touch "$U" "$PH"
+  touch "$U" "$PH"
   # Version livrée : celle du dernier tag, si aucune commande plus ancienne ne l'a déjà livrée.
   livree=; case "$(champ commande) $(champ statut)" in "build terminé" | "release terminé") livree=$(dernier_tag) ;; esac
   [ -n "$livree" ] && grep -v "^demande({\"debut\": \"$h_debut\"" "$HISTO" 2>/dev/null | grep -qF "\"version\": \"$livree\"," && livree=
   LC_ALL=C sort "$U" >"$U.tmp"
-  ligne=$(ligne_archive "$J" "$U.tmp" "$PH" "$([ -n "$S" ] && git -C "$S" log --since="$h_debut" --format='%h %s' 2>/dev/null | sed -n 's/^\([0-9a-f]*\) [a-z]*(\(T-[0-9]*\)).*/\1 \2/p')" "$livree")
+  ligne=$(ligne_archive "$J" "$U.tmp" "$PH" "$(git -C "$S" log --since="$h_debut" --format='%h %s' 2>/dev/null | sed -n 's/^\([0-9a-f]*\) [a-z]*(\(T-[0-9]*\)).*/\1 \2/p')" "$livree")
   rm -f "$U.tmp"; [ -n "$ligne" ] || return 0
   { entete_historique
     [ -f "$HISTO" ] && grep '^demande(' "$HISTO" | grep -vF "demande({\"debut\": \"$h_debut\","
@@ -510,10 +502,4 @@ case "${1:-}" in
 esac
 r=$?
 [ $r = 0 ] && [ -f "$J" ] && echo "SUIVI: $(champ statut) · $(sed -n 's/^  "progression": \([0-9]*\),$/\1/p' "$J") %"
-# La page, servie par le serveur du kanban (modifiable), sinon ouverte depuis le disque (lecture seule).
-# 9>&- : le serveur survit à ce script et garderait son verrou.
-if [ $r = 0 ] && [ -n "${c:-}" ]; then
-  u=; [ -n "${KANBAN_SANS_SERVEUR:-}" ] || u=$(bash "$D/kanban.sh" servir 2>/dev/null 9>&- | sed -n 's/^PAGE: //p')
-  echo "PAGE: ${u:-$PWD/$PAGE}"
-fi
 exit $r

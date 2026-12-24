@@ -8,7 +8,7 @@ exiger_produit
 T=${1:-}; [ -n "$T" ] || erreur "usage : commit-tache.sh T-nnn [type] | - <type> \"<sujet>\""
 L=$F/last-test.log
 e=$(empreinte)
-[ -n "$(git -C "$S" diff --cached "$(base)" --name-only)" ] || erreur "rien à commiter dans $S"
+[ -n "$(git -C "$S" diff --cached "$(base)" --name-only)" ] || erreur "rien à commiter"
 h=$(head -1 "$L" 2>/dev/null)
 if [ "$(echo "$h" | cut -d' ' -f2)" != "$e" ] || ! echo "$h" | grep -q ' exit: 0 '; then
   suivi message alerte "commit ${T} refusé : test de tâche pas vert sur ce diff"

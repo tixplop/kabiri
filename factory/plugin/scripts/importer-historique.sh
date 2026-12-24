@@ -140,9 +140,9 @@ END {
 importer_historique() {
   local i n=0 dos doss=() d s racine
   dos=$(mktemp -d) || return 0
-  S=$(produit); racine=$CC/projects
+  racine=$CC/projects
   # Claude Code range les sessions d'un dossier sous son chemin, tout caractère hors lettres et chiffres remplacé par « - ».
-  for d in "$PWD" "$(pwd -P)" "$PWD/${S:-.}"; do
+  for d in "$PWD" "$(pwd -P)"; do
     s=$racine/$(printf '%s' "$d" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')
     [ -d "$s" ] || continue
     case " ${doss[*]:-} " in *" $s "*) ;; *) doss+=("$s") ;; esac
@@ -157,7 +157,7 @@ importer_historique() {
     # Un message est écrit plusieurs fois : son dernier état compte.
     awk -F'\t' '{ k = $2 != "" ? $2 : "l" NR; if (!(k in V)) O[++n] = k; V[k] = $0 } END { for (i = 1; i <= n; i++) print V[O[i]] }' "$dos/us.brut" | LC_ALL=C sort >"$dos/us"
     LC_ALL=C sort -t'	' -k1,1 -k2,2n "$dos/ev" >"$dos/ev.tri"
-    { if [ -n "$S" ] && [ -d "$S" ]; then
+    { if [ -e .git ]; then
         TZ=UTC git -C "$S" for-each-ref --format='tag%09%(creatordate:format-local:%Y-%m-%dT%H:%M:%SZ)%09%(refname:short)' refs/tags
         TZ=UTC git -C "$S" log --date=format-local:%Y-%m-%dT%H:%M:%SZ --format='commit%x09%h%x09%ad%x09%s'
       fi

@@ -3,7 +3,7 @@
 # Usage : compteur.sh T-nnn corrections|relances        → affiche la valeur
 #         compteur.sh T-nnn corrections|relances +1     → l'incrémente et affiche la nouvelle valeur
 #         compteur.sh T-nnn corrections +1 "<motifs>"   → de même, et garde les motifs du retour, « tests 2 · conformité 1 »
-#                                                         (un mot et un nombre chacun), dans project/factory/relectures.tsv
+#                                                         (un mot et un nombre chacun), dans .kabiri/factory/relectures.tsv
 #         compteur.sh --bilan [n]                       → sur les n dernières tâches faites (20 par défaut, archive comprise) :
 #                                                         part revenue en correction, et total des motifs
 # Limites (code 1 quand elles sont dépassées après incrément) : 2 corrections, 1 relance.

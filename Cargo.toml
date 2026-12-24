@@ -5,3 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+
+# Tests des scripts bash de la factory jointe.
+[[test]]
+name = "scripts_factory"
+path = "factory/tests/scripts.rs"

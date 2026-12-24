@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Revue de sécurité (factory:security) : inventaire, bases de vulnérabilités, rapport à forme fixe.
 # Usage : securite.sh interroger                         lit les fichiers de verrouillage commités (HEAD) du produit,
-#                                                        interroge les bases, écrit project/factory/securite/composants.json
+#                                                        interroge les bases, écrit .kabiri/factory/securite/composants.json
 #         securite.sh verifier <composants|code>         contrôle le fichier de constats d'un agent
-#         securite.sh rapport <version> <slug> <périmètre>  contrôle les deux, écrit project/reviews/<date>-<slug>-securite.md
+#         securite.sh rapport <version> <slug> <périmètre>  contrôle les deux, écrit .kabiri/reviews/<date>-<slug>-securite.md
 # Bases : OSV (GitHub Advisory, PyPA, RustSec, Go…), CISA KEV (failles exploitées), EPSS (probabilité
 # d'exploitation), endoflife.date (fin de support). Aucune clé. Seuls partent des noms et versions de paquets
 # publics, des identifiants CVE et des noms de technologies : un paquet local ou d'un registre privé reconnu n'est
@@ -227,7 +227,7 @@ ranger() { # range $T/lu dans l'inventaire, avec les dépendances directes connu
 }
 
 inventorier() {
-  git -C "$S" rev-parse -q --verify HEAD >/dev/null || erreur "$S absent ou sans commit"
+  git -C "$S" rev-parse -q --verify HEAD >/dev/null || erreur "dépôt absent ou sans commit"
   git -C "$S" -c core.quotepath=off ls-tree -r --name-only HEAD | grep -vE '(^|/)(node_modules|vendor|\.venv)/' >"$T/fichiers"
   for f in comp.tsv verrous non_couvert techs prives; do : >"$T/$f"; done
   while IFS= read -r f; do
@@ -408,7 +408,7 @@ interroger() {
   source_ "EPSS (probabilité d'exploitation)" https://www.first.org/epss/ base_epss
   source_ "endoflife.date (fin de support)" https://endoflife.date base_eol
   mkdir -p $W; rm -f $W/constats-composants.json $W/constats-code.json # ceux d'une revue précédente
-  jq -n --arg date "$(date +%F)" --arg s "$S" --arg c "$(git -C "$S" rev-parse --short HEAD)" --slurpfile sources "$T/sources" \
+  jq -n --arg date "$(date +%F)" --arg s "$(produit)" --arg c "$(git -C "$S" rev-parse --short HEAD)" --slurpfile sources "$T/sources" \
     --slurpfile t "$T/techs.json" --slurpfile v "$T/vulns.json" --slurpfile i "$T/inv.json" --rawfile l "$T/verrous" --rawfile n "$T/non_couvert" '
     def lignes: split("\n") | map(select(. != ""));
     {date: $date, produit: $s, commit: $c, sources: $sources, technologies: $t[0], fichiers: ($l | lignes), non_couvert: ($n | lignes),
@@ -534,8 +534,8 @@ def eol: if has("fin_de_support") | not then "non répertorié" else (if .perime
   (if $tous == [] then "Aucun." else $tous | group_by(.ecosysteme)[] | "- \(.[0].ecosysteme) (\(length)) : \(map("\(.nom) \(.version)") | sort | join(", "))" end)
   ] | join("\n"))}
 JQ
-  mkdir -p project/reviews
-  b=project/reviews/$(jq -r .date $INV)-$2-securite p=$b.md n=1
+  mkdir -p .kabiri/reviews
+  b=.kabiri/reviews/$(jq -r .date $INV)-$2-securite p=$b.md n=1
   while [ -e "$p" ]; do n=$((n + 1)); p=$b-$n.md; done
   jq -r .md "$T/rapport.json" >"$p"
   echo "RAPPORT: $p"

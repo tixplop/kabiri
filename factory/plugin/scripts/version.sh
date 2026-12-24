@@ -7,7 +7,7 @@
 # pubspec.yaml : le numéro de build (+N) augmente de 1 à chaque écriture. Code 1 : rien d'écrit (déjà aligné).
 D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
 exiger_produit
-git -C "$S" rev-parse -q --verify HEAD >/dev/null || erreur "le dépôt $S n'a aucun commit"
+git -C "$S" rev-parse -q --verify HEAD >/dev/null || erreur "le dépôt n'a aucun commit"
 
 remplacer() { # fichier, programme awk qui lit la version dans v : réécrit le fichier en place
   awk -v v="$2" "$3" "$S/$1" >"$S/$1.tmp" && mv "$S/$1.tmp" "$S/$1"

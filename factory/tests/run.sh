@@ -24,18 +24,26 @@ if [ $# = 0 ]; then
 fi
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-export KANBAN_SANS_SERVEUR=1 # suivi.sh ne démarre pas de serveur ; le bloc kanban démarre le sien
-export KANBAN_SANS_TITRE=1  # pas d'appel à claude pour les titres ; le bloc titres en simule un
 
 verifier() { # description, condition (évaluée)
   if eval "$2"; then ok=$((ok + 1)); else ko=$((ko + 1)); echo "ÉCHEC: $1"; echo "  condition : $2"; [ -n "${sortie:-}" ] && printf '%s\n' "$sortie" | sed 's/^/  | /' | head -25; fi
 }
 lancer() { sortie=$("$@" 2>&1); code=$?; }
+# Surveillance arrêtée dès son résultat, sans attendre la fin de « timeout » (simple garde-fou).
+# premiere <journal> [VAR=…] : sa première ligne, relevés écrits sur la sortie.
+premiere() { env SURVEILLANCE_PAS=0.01 SURVEILLANCE_RELEVES=sortie "${@:2}" timeout 3 "$X/surveillance.sh" "$1" | head -1; }
+# releve <journal> <texte> : lancée jusqu'à son relevé contenant <texte> dans suivi.json ; sa sortie dans $sortie.
+releve() {
+  env SURVEILLANCE_PAS=0.01 timeout 3 "$X/surveillance.sh" "$1" >"$TMP/releve" 2>&1 & p=$!
+  while kill -0 $p 2>/dev/null && ! grep -q "\"activite\": {.*$2" .kabiri/factory/suivis/suivi.json; do sleep 0.01; done
+  kill $p 2>/dev/null; wait $p 2>/dev/null; sortie=$(cat "$TMP/releve")
+}
 
-# Faux projet : produit "demo", deux zones (serveur, web), tests en shell.
+# Faux projet : produit "demo", code à la racine à côté de .kabiri/, deux zones (serveur, web), tests en shell.
 projet() {
-  P=$TMP/$1; rm -rf "$P"; mkdir -p "$P/project/factory" "$P/project/specs" "$P/demo"; cd "$P" || exit 1
-  cat >project/factory/plan.md <<'P'
+  P=$TMP/$1; rm -rf "$P"; mkdir -p "$P/.kabiri/factory" "$P/.kabiri/specs"; cd "$P" || exit 1
+  echo '*' >.kabiri/.gitignore # comme Kabiri : la mémoire reste hors du dépôt
+  cat >.kabiri/factory/plan.md <<'P'
 Produit: demo
 
 ## Commandes
@@ -64,7 +72,7 @@ Tests: AC-001-1 unitaire · AC-001-2 e2e
 Statut: à-faire
 REQ: REQ-002
 P
-  cat >project/factory/spec.md <<'P'
+  cat >.kabiri/factory/spec.md <<'P'
 Interface: web
 
 ### REQ-001 — recherche
@@ -77,17 +85,20 @@ Statut: active
 Statut: active
 - AC-002-1: trie
 P
-  echo "# idée" >project/specs/produit.md
-  cd demo && git init -q && git config user.email t@t && git config user.name t
+  echo "# idée" >.kabiri/specs/produit.md
+  git init -q && git config user.email t@t && git config user.name t
   # t.sh : échoue si le fichier ECHEC contient le nom de la commande ; écrit la commande lancée dans .trace
   printf '%s\n' 'echo "$*" >> .trace; echo "lancé : $*"; ! grep -qx "$1" ECHEC 2>/dev/null' >t.sh
   printf '%s\n' '# Carte du code' '- srv/ — serveur' '- t.sh — tests' '## Fonctionnalités' >CARTE.md
   printf '%s\n' .test-data .trace ECHEC >.gitignore
   mkdir srv web commun && echo a >srv/a.rs && echo b >web/b.ts && git add -A && git commit -qm init && git tag v0.1.0
-  cd "$P"
 }
 t() { case "$FILTRE" in "=$1") ;; =*) return 1 ;; *) case "$1" in *"$FILTRE"*) ;; *) return 1 ;; esac ;; esac; echo "· $1"; }
 FILTRE=$1
+# Blocs Node (kanban, sessions, revues, veille, titres) : hors de la suite, gardés le temps de les reprendre en Rust
+# (T-009 à T-012) ; ils supposent encore l'ancienne disposition.
+hors_suite() { false; }
+
 
 if t commande; then projet c
   lancer "$X/commande.sh" test
@@ -101,36 +112,36 @@ if t commande; then projet c
 fi
 
 if t test-tache; then projet tt
-  echo x >>demo/srv/a.rs
+  echo x >>srv/a.rs
   lancer "$X/test-tache.sh"
-  verifier "zone serveur seule" '[ $code = 0 ] && grep -q "zones: serveur()" project/factory/last-test.log && [ "$(cat demo/.trace)" = "serveur" ]'
+  verifier "zone serveur seule" '[ $code = 0 ] && grep -q "zones: serveur()" .kabiri/factory/last-test.log && [ "$(cat .trace)" = "serveur" ]'
   lancer "$X/test-tache.sh"
-  verifier "diff inchangé et vert : rien relancé" '[ $code = 0 ] && echo "$sortie" | grep -q "DÉJÀ VERT" && [ "$(wc -l < demo/.trace)" = 1 ]'
-  echo serveur >demo/ECHEC; echo y >>demo/srv/a.rs
+  verifier "diff inchangé et vert : rien relancé" '[ $code = 0 ] && echo "$sortie" | grep -q "DÉJÀ VERT" && [ "$(wc -l < .trace)" = 1 ]'
+  echo serveur >ECHEC; echo y >>srv/a.rs
   lancer "$X/test-tache.sh"
-  verifier "rouge tracé" '[ $code = 1 ] && grep -q " exit: 1 " project/factory/last-test.log'
+  verifier "rouge tracé" '[ $code = 1 ] && grep -q " exit: 1 " .kabiri/factory/last-test.log'
   lancer "$X/test-tache.sh"
   verifier "relance sans modification refusée" '[ $code = 3 ] && echo "$sortie" | grep -q "RELANCE REFUSÉE"'
-  rm demo/ECHEC; echo z >>demo/web/b.ts; mkdir -p demo/srv/tests && echo t >demo/srv/tests/integ_tri.rs
+  rm ECHEC; echo z >>web/b.ts; mkdir -p srv/tests && echo t >srv/tests/integ_tri.rs
   lancer "$X/test-tache.sh" --integ srv/tests/integ_tri.rs --e2e e2e/recherche.spec.ts
-  verifier "deux zones, fichiers d'intégration, e2e" '[ $code = 0 ] && grep -q "zones: serveur(integ_tri) web e2e" project/factory/last-test.log && tail -3 demo/.trace | paste -sd"|" | grep -qx "serveur srv/tests/integ_tri.rs|web|e2e e2e/recherche.spec.ts"'
-  echo c >demo/config.cfg
+  verifier "deux zones, fichiers d'intégration, e2e" '[ $code = 0 ] && grep -q "zones: serveur(integ_tri) web e2e" .kabiri/factory/last-test.log && tail -3 .trace | paste -sd"|" | grep -qx "serveur srv/tests/integ_tri.rs|web|e2e e2e/recherche.spec.ts"'
+  echo c >config.cfg
   lancer "$X/test-tache.sh"
-  verifier "fichier hors zone : test rapide" 'grep -q "zones: rapide" project/factory/last-test.log && [ "$(tail -1 demo/.trace)" = rapide ]'
+  verifier "fichier hors zone : test rapide" 'grep -q "zones: rapide" .kabiri/factory/last-test.log && [ "$(tail -1 .trace)" = rapide ]'
   lancer "$X/test-tache.sh" --integ autre/x.rs
   verifier "intégration hors zone : erreur" '[ $code = 2 ]'
-  # Chemins donnés depuis la racine du projet, tâche en premier : ramenés au dépôt produit
-  git -C demo add -A; git -C demo commit -qm base; echo q >>demo/srv/a.rs
-  lancer "$X/test-tache.sh" T-002 --integ demo/srv/tests/integ_tri.rs --e2e "$P/demo/web/b.ts"
-  verifier "chemins préfixés par le dépôt ou absolus, T-nnn ignoré" '[ $code = 0 ] && tail -2 demo/.trace | paste -sd"|" | grep -qx "serveur srv/tests/integ_tri.rs|e2e web/b.ts"'
+  # Chemins en « ./ » ou absolus, tâche en premier : ramenés à des chemins du dépôt
+  git add -A; git commit -qm base; echo q >>srv/a.rs
+  lancer "$X/test-tache.sh" T-002 --integ ./srv/tests/integ_tri.rs --e2e "$P/web/b.ts"
+  verifier "chemins en ./ ou absolus, T-nnn ignoré" '[ $code = 0 ] && tail -2 .trace | paste -sd"|" | grep -qx "serveur srv/tests/integ_tri.rs|e2e web/b.ts"'
 fi
 
 if t verifier-tache; then projet vt
-  mkdir -p demo/srv && printf '%s\n' "fn REQ001_AC1() {}" >demo/srv/recherche.rs
+  mkdir -p srv && printf '%s\n' "fn REQ001_AC1() {}" >srv/recherche.rs
   "$X/test-tache.sh" >/dev/null
   lancer "$X/verifier-tache.sh" T-002
   verifier "AC-001-2 sans test, carte sans REQ-001 (srv/ couvre le fichier)" '[ $code = 1 ] && echo "$sortie" | grep -q "AC-001-2 sans test" && ! echo "$sortie" | grep -q "AC-001-3" && echo "$sortie" | grep -q "pas de ligne pour REQ-001" && ! echo "$sortie" | grep -q "recherche.rs"'
-  printf '%s\n' "fn req001_ac1_ac2() {}" >demo/srv/recherche.rs; echo "- REQ-001 recherche → srv/recherche.rs" >>demo/CARTE.md
+  printf '%s\n' "fn req001_ac1_ac2() {}" >srv/recherche.rs; echo "- REQ-001 recherche → srv/recherche.rs" >>CARTE.md
   lancer "$X/verifier-tache.sh" T-002 --auto
   verifier "auto-contrôle : sans le test tracé (périmé ici)" '[ $code = 0 ] && echo "$sortie" | grep -q "VERDICT: OK"'
   lancer "$X/verifier-tache.sh" T-002
@@ -138,38 +149,38 @@ if t verifier-tache; then projet vt
   "$X/test-tache.sh" >/dev/null
   lancer "$X/verifier-tache.sh" T-002
   verifier "tout bon" '[ $code = 0 ] && echo "$sortie" | grep -q "VERDICT: OK"'
-  echo w >demo/web/nouveau.ts; echo "fn REQ002_AC1(){}" >demo/web/tri_test.ts; "$X/test-tache.sh" >/dev/null
+  echo w >web/nouveau.ts; echo "fn REQ002_AC1(){}" >web/tri_test.ts; "$X/test-tache.sh" >/dev/null
   lancer "$X/verifier-tache.sh" T-003
   verifier "fichier ajouté hors carte, test ignoré, AC via spec" '[ $code = 1 ] && echo "$sortie" | grep -q "ni web/nouveau.ts" && ! echo "$sortie" | grep -q tri_test && ! echo "$sortie" | grep -q "AC-002-1"'
   # Carte : ligne trop longue refusée si elle est dans le diff, tolérée si elle est ancienne
-  long=$(printf 'é%.0s' $(seq 390)); echo "- srv/long.rs — $long" >>demo/CARTE.md
+  long=$(printf 'é%.0s' $(seq 390)); echo "- srv/long.rs — $long" >>CARTE.md
   lancer "$X/verifier-tache.sh" T-002 --auto
   verifier "ligne de carte ajoutée de plus de 400 caractères" 'echo "$sortie" | grep -q "CARTE.md : ligne de 406 caractères (400 au plus)"'
-  git -C demo add -A; git -C demo commit -qm carte; echo "- REQ-009 $(printf 'é%.0s' $(seq 389))" >>demo/CARTE.md
+  git add -A; git commit -qm carte; echo "- REQ-009 $(printf 'é%.0s' $(seq 389))" >>CARTE.md
   lancer "$X/verifier-tache.sh" T-002 --auto
   verifier "400 caractères pile et ancienne ligne longue : acceptées" '[ $code = 0 ]'
 fi
 
 if t contexte; then projet cx
   # Mémoire de la factory : une vue longue, un composant, des tokens, une DEC, des maquettes, une carte.
-  awk '{print} /^### T-002 /{print "Statut: à-faire"; print "REQ: REQ-001"; print "Fichiers: srv/recherche.rs, web/b.ts"; print "Design: V-001, C-001"; getline; getline}' project/factory/plan.md >p.tmp && mv p.tmp project/factory/plan.md
-  sed -i 's/^- AC-001-1: trouve$/- AC-001-1: trouve (DEC-001)/' project/factory/spec.md
-  { echo "### DEC-001 — Stack : recherche"; echo "Recommandé: grep"; echo "### DEC-002 — autre"; echo "Recommandé: rien"; } >project/factory/decisions.md
+  awk '{print} /^### T-002 /{print "Statut: à-faire"; print "REQ: REQ-001"; print "Fichiers: srv/recherche.rs, web/b.ts"; print "Design: V-001, C-001"; getline; getline}' .kabiri/factory/plan.md >p.tmp && mv p.tmp .kabiri/factory/plan.md
+  sed -i 's/^- AC-001-1: trouve$/- AC-001-1: trouve (DEC-001)/' .kabiri/factory/spec.md
+  { echo "### DEC-001 — Stack : recherche"; echo "Recommandé: grep"; echo "### DEC-002 — autre"; echo "Recommandé: rien"; } >.kabiri/factory/decisions.md
   { echo "Interface: web"; echo "## Vues"; echo "### V-001 — Liste"; echo "But: lister · REQ: REQ-001, REQ-002"; echo "Contenu"; echo ""
     for i in $(seq 1 90); do echo "- remplissage $i (REQ-099)"; done
     echo "États :"; echo "- Recherche vide (REQ-001) : « Aucun résultat », \`--ink-muted\`, maquette \`maquettes/V-001-v2-vide.png\`"
     echo "- suite du passage, maquette ancienne \`maquettes/V-001-vide.png\`"; echo "- Tri (REQ-002)"
-    echo "### V-002 — Autre"; echo "But: autre · REQ: REQ-002"; echo "### V-003 — Plage"; echo "But: plage · REQ: REQ-005 à REQ-009"; echo "## Textes"; } >project/factory/design.md
+    echo "### V-002 — Autre"; echo "But: autre · REQ: REQ-002"; echo "### V-003 — Plage"; echo "But: plage · REQ: REQ-005 à REQ-009"; echo "## Textes"; } >.kabiri/factory/design.md
   { echo "# Design system"; echo "## Règles d'usage"; echo "- tokens seulement"; echo "## Tokens"; echo "| Token | Clair | Usage |"; echo "|---|---|---|"
     echo "| \`--ink-muted\` | #555 | texte atténué |"; echo "| \`--accent\` | #00f | accent |"; echo "### Contrastes"; echo "| \`--ink-muted\` | 4,6 |"
-    echo "## Composants"; echo "### C-001 — Liste"; echo "Rôle : liste · page \`maquettes/design-system-REQ-001.png\` et \`maquettes/design-system-REQ-050.png\`"; echo "### C-002 — Autre"; } >project/factory/design-system.md
-  mkdir -p project/factory/maquettes; for m in V-001-v2-vide V-001-vide design-system-REQ-001 design-system-REQ-050; do : >project/factory/maquettes/$m.png; done
-  printf '%s\n' '# Carte du code' '- srv/ — serveur' '- web/b.ts — vue' '- t.sh — tests' '## Fonctionnalités' '- REQ-001 recherche → srv/' '- REQ-0011 autre → x' >demo/CARTE.md
+    echo "## Composants"; echo "### C-001 — Liste"; echo "Rôle : liste · page \`maquettes/design-system-REQ-001.png\` et \`maquettes/design-system-REQ-050.png\`"; echo "### C-002 — Autre"; } >.kabiri/factory/design-system.md
+  mkdir -p .kabiri/factory/maquettes; for m in V-001-v2-vide V-001-vide design-system-REQ-001 design-system-REQ-050; do : >.kabiri/factory/maquettes/$m.png; done
+  printf '%s\n' '# Carte du code' '- srv/ — serveur' '- web/b.ts — vue' '- t.sh — tests' '## Fonctionnalités' '- REQ-001 recherche → srv/' '- REQ-0011 autre → x' >CARTE.md
   lancer "$X/contexte.sh" T-002
-  verifier "tâche : bloc, commandes, REQ, DEC citée seule" '[ $code = 0 ] && echo "$sortie" | grep -q "^Fichiers: srv/recherche.rs" && echo "$sortie" | grep -q "^- test rapide: " && echo "$sortie" | grep -q "^=== project/factory/spec.md · REQ-001 · l. 3-8" && echo "$sortie" | grep -q "^Recommandé: grep" && ! echo "$sortie" | grep -q "DEC-002"'
-  verifier "vue longue réduite : début, passage cité avec sa suite et son introduction, coupures numérotées" 'echo "$sortie" | grep -q "^=== project/factory/design.md · V-001 · l. 3-100 (98 lignes : début et passages qui citent REQ-001" && echo "$sortie" | grep -q "^États :" && echo "$sortie" | grep -q "^- suite du passage" && ! echo "$sortie" | grep -q "remplissage 5" && ! echo "$sortie" | grep -q "^- Tri" && echo "$sortie" | grep -q "^… (l. 97)"'
+  verifier "tâche : bloc, commandes, REQ, DEC citée seule" '[ $code = 0 ] && echo "$sortie" | grep -q "^Fichiers: srv/recherche.rs" && echo "$sortie" | grep -q "^- test rapide: " && echo "$sortie" | grep -q "^=== .kabiri/factory/spec.md · REQ-001 · l. 3-8" && echo "$sortie" | grep -q "^Recommandé: grep" && ! echo "$sortie" | grep -q "DEC-002"'
+  verifier "vue longue réduite : début, passage cité avec sa suite et son introduction, coupures numérotées" 'echo "$sortie" | grep -q "^=== .kabiri/factory/design.md · V-001 · l. 3-100 (98 lignes : début et passages qui citent REQ-001" && echo "$sortie" | grep -q "^États :" && echo "$sortie" | grep -q "^- suite du passage" && ! echo "$sortie" | grep -q "remplissage 5" && ! echo "$sortie" | grep -q "^- Tri" && echo "$sortie" | grep -q "^… (l. 97)"'
   verifier "composant, règles d usage, tokens des seules tables de tokens" 'echo "$sortie" | grep -q "^### C-001 — Liste" && ! echo "$sortie" | grep -q "C-002" && echo "$sortie" | grep -q "^- tokens seulement" && echo "$sortie" | grep -q "^7: | \`--ink-muted\`" && ! echo "$sortie" | grep -q "accent |" && ! echo "$sortie" | grep -q "4,6"'
-  verifier "maquettes : dernière version de la vue, page du design system de la REQ seule" 'echo "$sortie" | grep -qx "project/factory/maquettes/V-001-v2-vide.png" && ! echo "$sortie" | grep -qx "project/factory/maquettes/V-001-vide.png" && echo "$sortie" | grep -qx "project/factory/maquettes/design-system-REQ-001.png" && ! echo "$sortie" | grep -qx "project/factory/maquettes/design-system-REQ-050.png"'
+  verifier "maquettes : dernière version de la vue, page du design system de la REQ seule" 'echo "$sortie" | grep -qx ".kabiri/factory/maquettes/V-001-v2-vide.png" && ! echo "$sortie" | grep -qx ".kabiri/factory/maquettes/V-001-vide.png" && echo "$sortie" | grep -qx ".kabiri/factory/maquettes/design-system-REQ-001.png" && ! echo "$sortie" | grep -qx ".kabiri/factory/maquettes/design-system-REQ-050.png"'
   verifier "carte : lignes de la REQ et des fichiers (dossier compris), pas REQ-0011" 'echo "$sortie" | grep -q "^2: - srv/ — serveur" && echo "$sortie" | grep -q "^3: - web/b.ts" && echo "$sortie" | grep -q "^6: - REQ-001 " && ! echo "$sortie" | grep -q "t.sh — tests" && ! echo "$sortie" | grep -q "REQ-0011"'
   lancer "$X/contexte.sh" REQ-002
   verifier "REQ : vues qui la citent dans leur ligne REQ:, sans tâche" '[ $code = 0 ] && echo "$sortie" | grep -q "^### REQ-002 — tri" && echo "$sortie" | grep -q "· V-001 · " && echo "$sortie" | grep -q "^### V-002 — Autre" && ! echo "$sortie" | grep -q "^=== plan.md"'
@@ -179,8 +190,8 @@ if t contexte; then projet cx
   verifier "tâche sans design : ni vue ni maquette, carte sans ligne signalée" '[ $code = 0 ] && ! echo "$sortie" | grep -q "design.md" && echo "$sortie" | grep -q "aucune ligne"'
   # Composants en mode REQ : en entier s'ils citent la REQ, sinon en résumé ; --bref ; budget.
   { echo "### C-003 — Cité"; echo "Rôle : cite REQ-002"; for i in 1 2 3 4 5; do echo "détail $i"; done
-    echo "### C-004 — Générique"; echo "Rôle : bouton"; echo "API : x"; echo "États : repos"; echo "détail caché"; } >>project/factory/design-system.md
-  sed -i 's/^But: autre · REQ: REQ-002$/But: autre · REQ: REQ-002\nComposants : C-003, C-004\nMaquette : `maquettes\/V-002.png`\nTexte de la vue/' project/factory/design.md
+    echo "### C-004 — Générique"; echo "Rôle : bouton"; echo "API : x"; echo "États : repos"; echo "détail caché"; } >>.kabiri/factory/design-system.md
+  sed -i 's/^But: autre · REQ: REQ-002$/But: autre · REQ: REQ-002\nComposants : C-003, C-004\nMaquette : `maquettes\/V-002.png`\nTexte de la vue/' .kabiri/factory/design.md
   lancer "$X/contexte.sh" REQ-002
   verifier "REQ : composant qui cite la REQ en entier, les autres en résumé (titre et 3 lignes, suite numérotée)" '[ $code = 0 ] && echo "$sortie" | grep -q "^détail 5" && echo "$sortie" | grep -q "C-004 · l. [0-9]*-[0-9]* (résumé : ne cite pas REQ-002" && echo "$sortie" | grep -q "^États : repos" && ! echo "$sortie" | grep -q "détail caché" && echo "$sortie" | grep -q "^… (suite : l. " && ! echo "$sortie" | grep -q "réduit au budget"'
   lancer "$X/contexte.sh" --bref REQ-002
@@ -196,62 +207,62 @@ if t contexte; then projet cx
 fi
 
 if t commit; then projet cm
-  echo x >>demo/srv/a.rs
+  echo x >>srv/a.rs
   lancer "$X/commit-tache.sh" T-002
   verifier "refus sans test tracé" '[ $code = 1 ] && echo "$sortie" | grep -q REFUSÉ'
   "$X/test-tache.sh" >/dev/null
   lancer "$X/commit-tache.sh" T-002
-  verifier "commit et statut" '[ $code = 0 ] && [ "$(git -C demo log -1 --format=%s)" = "feat(T-002): ajouter la recherche" ] && grep -A1 "T-002" project/factory/plan.md | grep -q "Statut: fait"'
-  echo y >>demo/srv/a.rs; "$X/test-tache.sh" >/dev/null
+  verifier "commit et statut" '[ $code = 0 ] && [ "$(git log -1 --format=%s)" = "feat(T-002): ajouter la recherche" ] && grep -A1 "T-002" .kabiri/factory/plan.md | grep -q "Statut: fait"'
+  echo y >>srv/a.rs; "$X/test-tache.sh" >/dev/null
   lancer "$X/commit-tache.sh" T-003
-  verifier "type fix déduit du titre" '[ "$(git -C demo log -1 --format=%s)" = "fix(T-003): corriger le tri" ]'
+  verifier "type fix déduit du titre" '[ "$(git log -1 --format=%s)" = "fix(T-003): corriger le tri" ]'
 fi
 
 if t bloquer; then projet bl
-  echo x >>demo/srv/a.rs; echo n >demo/srv/neuf.rs
+  echo x >>srv/a.rs; echo n >srv/neuf.rs
   lancer "$X/bloquer-tache.sh" T-002 "le parseur ne passe pas"
-  verifier "patch, arbre propre, statut, cause" '[ $code = 0 ] && [ -s project/factory/bloquees/T-002.patch ] && [ -z "$(git -C demo status --porcelain)" ] && grep -A3 "T-002" project/factory/plan.md | grep -q "Cause: le parseur" && grep -A1 "T-002" project/factory/plan.md | grep -q "Statut: bloquée" && git -C demo stash list | grep -q T-002'
-  verifier "le patch se réapplique" 'git -C demo apply --check "$P/project/factory/bloquees/T-002.patch"'
+  verifier "patch, arbre propre, statut, cause" '[ $code = 0 ] && [ -s .kabiri/factory/bloquees/T-002.patch ] && [ -z "$(git status --porcelain)" ] && grep -A3 "T-002" .kabiri/factory/plan.md | grep -q "Cause: le parseur" && grep -A1 "T-002" .kabiri/factory/plan.md | grep -q "Statut: bloquée" && git stash list | grep -q T-002'
+  verifier "le patch se réapplique" 'git apply --check "$P/.kabiri/factory/bloquees/T-002.patch"'
   "$X/suivi.sh" début improve x >/dev/null; lancer "$X/bloquer-tache.sh" T-003 "régression"
-  verifier "arbre déjà propre : aucun travail annoncé ni noté" '[ $code = 0 ] && grep -q "\"texte\": \"T-003 bloquée : régression\"" project/factory/suivis/suivi.json && [ "$(grep -c "^Travail: " project/factory/plan.md)" = 1 ]'
+  verifier "arbre déjà propre : aucun travail annoncé ni noté" '[ $code = 0 ] && grep -q "\"texte\": \"T-003 bloquée : régression\"" .kabiri/factory/suivis/suivi.json && [ "$(grep -c "^Travail: " .kabiri/factory/plan.md)" = 1 ]'
   "$X/bloquer-tache.sh" T-002 "encore" >/dev/null
-  verifier "ancien patch de la même tâche : pas annoncé comme neuf" 'grep -q "\"texte\": \"T-002 bloquée : encore\"" project/factory/suivis/suivi.json'
+  verifier "ancien patch de la même tâche : pas annoncé comme neuf" 'grep -q "\"texte\": \"T-002 bloquée : encore\"" .kabiri/factory/suivis/suivi.json'
 fi
 
 if t compteur; then projet co
   lancer "$X/compteur.sh" T-002 corrections; verifier "zéro par défaut" '[ "$sortie" = 0 ]'
   "$X/compteur.sh" T-002 corrections +1 >/dev/null; "$X/compteur.sh" T-002 corrections +1 >/dev/null
   lancer "$X/compteur.sh" T-002 corrections +1
-  verifier "limite dépassée à 3" '[ $code = 1 ] && grep -A2 "T-002" project/factory/plan.md | grep -q "Corrections: 3"'
-  verifier "une seule ligne Corrections" '[ "$(grep -c "^Corrections: " project/factory/plan.md)" = 1 ]'
-  awk '{print} /^### T-003 /{print "Statut: à-faire"; print "Relances: 1"; print "Relances: 1"; getline}' project/factory/plan.md >p.tmp && mv p.tmp project/factory/plan.md
+  verifier "limite dépassée à 3" '[ $code = 1 ] && grep -A2 "T-002" .kabiri/factory/plan.md | grep -q "Corrections: 3"'
+  verifier "une seule ligne Corrections" '[ "$(grep -c "^Corrections: " .kabiri/factory/plan.md)" = 1 ]'
+  awk '{print} /^### T-003 /{print "Statut: à-faire"; print "Relances: 1"; print "Relances: 1"; getline}' .kabiri/factory/plan.md >p.tmp && mv p.tmp .kabiri/factory/plan.md
   "$X/compteur.sh" T-003 relances +1 >/dev/null
-  verifier "doublons anciens retirés" '[ "$(bloc() { awk "/^### T-003 /{e=1} e" project/factory/plan.md; }; bloc | grep -c "^Relances: 2")" = 1 ] && ! grep -q "^Relances: 1" project/factory/plan.md'
+  verifier "doublons anciens retirés" '[ "$(bloc() { awk "/^### T-003 /{e=1} e" .kabiri/factory/plan.md; }; bloc | grep -c "^Relances: 2")" = 1 ] && ! grep -q "^Relances: 1" .kabiri/factory/plan.md'
   # T-001 et T-002 faites ; T-002 revenue
-  sed -i '/^### T-002/,/^### T-003/s/^Statut: .*/Statut: fait/; /^Corrections: /d' project/factory/plan.md
+  sed -i '/^### T-002/,/^### T-003/s/^Statut: .*/Statut: fait/; /^Corrections: /d' .kabiri/factory/plan.md
   lancer "$X/compteur.sh" --bilan
-  verifier "bilan sans relevé : rien d'écrit" '[ $code = 0 ] && echo "$sortie" | grep -q "^BILAN: 0 des 2 " && echo "$sortie" | grep -q "^MOTIFS: aucun" && [ ! -e project/factory/relectures.tsv ]'
+  verifier "bilan sans relevé : rien d'écrit" '[ $code = 0 ] && echo "$sortie" | grep -q "^BILAN: 0 des 2 " && echo "$sortie" | grep -q "^MOTIFS: aucun" && [ ! -e .kabiri/factory/relectures.tsv ]'
   "$X/compteur.sh" T-002 corrections +1 "MOTIFS: tests 2 · conformité 1 · carte 0" >/dev/null
   "$X/compteur.sh" T-002 corrections +1 "tests 1" >/dev/null
   lancer "$X/compteur.sh" --bilan
   verifier "bilan : taux et motifs cumulés" 'echo "$sortie" | grep -qF "BILAN: 1 des 2 dernières tâches faites revenues en correction (50 %), dont 1 plus d" && echo "$sortie" | grep -qx "MOTIFS: tests 3 · conformité 1 (sur 2 retours enregistrés)"'
   "$X/compteur.sh" T-003 corrections +1 >/dev/null; lancer "$X/compteur.sh" T-003 corrections +1 "n'importe quoi"
-  verifier "motifs illisibles : comptée quand même, rien d'enregistré" '[ $code = 0 ] && echo "$sortie" | grep -q "MOTIFS IGNORÉS" && echo "$sortie" | grep -qx 2 && [ "$(wc -l <project/factory/relectures.tsv)" = 2 ]'
+  verifier "motifs illisibles : comptée quand même, rien d'enregistré" '[ $code = 0 ] && echo "$sortie" | grep -q "MOTIFS IGNORÉS" && echo "$sortie" | grep -qx 2 && [ "$(wc -l <.kabiri/factory/relectures.tsv)" = 2 ]'
 fi
 
 if t suite; then projet su
   lancer "$X/suite.sh"
-  verifier "verte puis lint" '[ $code = 0 ] && echo "$sortie" | grep -q "SUITE: verte" && [ "$(cat demo/.trace | paste -sd" ")" = "tout lint" ]'
+  verifier "verte puis lint" '[ $code = 0 ] && echo "$sortie" | grep -q "SUITE: verte" && [ "$(cat .trace | paste -sd" ")" = "tout lint" ]'
   lancer "$X/suite.sh"
-  verifier "déjà verte sur HEAD" '[ $code = 0 ] && echo "$sortie" | grep -q "déjà verte" && [ "$(wc -l < demo/.trace)" = 2 ]'
-  echo tout >demo/ECHEC
+  verifier "déjà verte sur HEAD" '[ $code = 0 ] && echo "$sortie" | grep -q "déjà verte" && [ "$(wc -l < .trace)" = 2 ]'
+  echo tout >ECHEC
   lancer "$X/suite.sh" --forcer
-  verifier "rouge : pas de lint" '[ $code = 1 ] && echo "$sortie" | grep -q "SUITE: rouge" && [ "$(tail -1 demo/.trace)" = tout ]'
-  rm demo/ECHEC; "$X/suite.sh" --forcer >/dev/null
-  verifier "sans rapport JUnit : durée de la suite seule" 'lancer "$X/durees.sh"; echo "$sortie" | grep -q "DURÉES PAR TEST: non mesurées" && grep -q "\"tests\": 0" project/factory/suivis/tests.js'
+  verifier "rouge : pas de lint" '[ $code = 1 ] && echo "$sortie" | grep -q "SUITE: rouge" && [ "$(tail -1 .trace)" = tout ]'
+  rm ECHEC; "$X/suite.sh" --forcer >/dev/null
+  verifier "sans rapport JUnit : durée de la suite seule" 'lancer "$X/durees.sh"; echo "$sortie" | grep -q "DURÉES PAR TEST: non mesurées" && grep -q "\"tests\": 0" .kabiri/factory/suivis/tests.js'
   # Limite : trois fois la dernière suite verte si c'est plus que celle du plan.
-  sed -i 's/ timeout -k 10 60 sh t.sh tout .*/ timeout -k 10 2 sh t.sh tout/' project/factory/plan.md
-  printf '%s\n' 'echo "$*" >> .trace; [ "$1" != tout ] || sleep 3' >demo/t.sh; git -C demo commit -qam lent
+  sed -i 's/ timeout -k 10 60 sh t.sh tout .*/ timeout -k 10 2 sh t.sh tout/' .kabiri/factory/plan.md
+  printf '%s\n' 'echo "$*" >> .trace; [ "$1" != tout ] || sleep 3' >t.sh; git commit -qam lent
   lancer "$X/suite.sh" --limite 1
   verifier "coupée par la limite du plan" '[ $code = 124 ] && echo "$sortie" | grep -q "SUITE: rouge (limite de temps atteinte)"'
   lancer "$X/suite.sh" --limite 20
@@ -259,52 +270,52 @@ if t suite; then projet su
   lancer "$X/suite.sh" --forcer
   verifier "limite portée à trois fois la dernière suite verte" '[ $code = 0 ]'
   # Une seule commande de test à la fois : la seconde est refusée, la première finit, un verrou abandonné ne bloque pas
-  printf '%s\n' 'echo "$*" >> .trace; case $1 in rapide | tout) sleep 2 ;; web) sleep 5 >/dev/null 2>&1 & ;; esac' >demo/t.sh; git -C demo commit -qam lent2; : >demo/.trace
-  echo x >demo/neuf.cfg; "$X/test-tache.sh" >premier.log 2>&1 & p1=$!
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -s demo/.trace ] && break; sleep 0.1; done
+  printf '%s\n' 'echo "$*" >> .trace; case $1 in rapide | tout) sleep 2 ;; web) sleep 5 >/dev/null 2>&1 & ;; esac' >t.sh; git commit -qam lent2; : >.trace
+  echo x >neuf.cfg; "$X/test-tache.sh" >"$TMP/premier.log" 2>&1 & p1=$!
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -s .trace ] && break; sleep 0.1; done
   lancer "$X/suite.sh"
-  verifier "suite pendant un test de tâche : refusée, rien lancé" '[ $code = 75 ] && echo "$sortie" | grep -q "TESTS DÉJÀ EN COURS" && [ "$(cat demo/.trace)" = rapide ]'
+  verifier "suite pendant un test de tâche : refusée, rien lancé" '[ $code = 75 ] && echo "$sortie" | grep -q "TESTS DÉJÀ EN COURS" && [ "$(cat .trace)" = rapide ]'
   lancer "$X/test-tache.sh"
   verifier "deux tests de tâche : le second refusé" '[ $code = 75 ]'
   wait $p1; code=$?
-  verifier "le premier finit vert" '[ $code = 0 ] && grep -q " exit: 0 " project/factory/last-test.log'
-  rm demo/neuf.cfg; echo z >>demo/web/b.ts; "$X/test-tache.sh" >/dev/null 2>&1
-  if command -v flock >/dev/null; then lancer flock -n project/factory/.tests.lock true; else code=0; fi
+  verifier "le premier finit vert" '[ $code = 0 ] && grep -q " exit: 0 " .kabiri/factory/last-test.log'
+  rm neuf.cfg; echo z >>web/b.ts; "$X/test-tache.sh" >/dev/null 2>&1
+  if command -v flock >/dev/null; then lancer flock -n .kabiri/factory/.tests.lock true; else code=0; fi
   verifier "processus oublié par un test : le verrou est rendu" '[ $code = 0 ]'
   # Sans flock (macOS) : dossier verrou, repris si son processus n'existe plus
-  mkdir -p sansflock; for o in bash sh git awk sed grep cut head tail cat rm mkdir mktemp mv cp cmp ls dirname basename date du sha1sum sort tr wc timeout sleep touch paste env od; do b=$(type -P "$o") && ln -sf "$b" "sansflock/$o"; done
-  sleep 0.1 & mort=$!; wait $mort; mkdir project/factory/.tests.lock.d; echo $mort >project/factory/.tests.lock.d/pid
-  echo zz >>demo/web/b.ts; printf 'echo "$*" >> .trace\n' >demo/t.sh
-  lancer env PATH="$P/sansflock" "$X/test-tache.sh"
-  verifier "sans flock : verrou abandonné repris, puis rendu" '[ $code = 0 ] && [ ! -e project/factory/.tests.lock.d ]'
-  mkdir project/factory/.tests.lock.d; echo $$ >project/factory/.tests.lock.d/pid
-  lancer env PATH="$P/sansflock" "$X/test-tache.sh"
-  verifier "sans flock : verrou tenu, refus, verrou intact" '[ $code = 75 ] && [ -e project/factory/.tests.lock.d/pid ]'
+  mkdir -p "$TMP/sansflock"; for o in bash sh git awk sed grep cut head tail cat rm mkdir mktemp mv cp cmp ls dirname basename date du sha1sum sort tr wc timeout sleep touch paste env od; do b=$(type -P "$o") && ln -sf "$b" "$TMP/sansflock/$o"; done
+  sleep 0.1 & mort=$!; wait $mort; mkdir .kabiri/factory/.tests.lock.d; echo $mort >.kabiri/factory/.tests.lock.d/pid
+  echo zz >>web/b.ts; printf 'echo "$*" >> .trace\n' >t.sh
+  lancer env PATH="$TMP/sansflock" "$X/test-tache.sh"
+  verifier "sans flock : verrou abandonné repris, puis rendu" '[ $code = 0 ] && [ ! -e .kabiri/factory/.tests.lock.d ]'
+  mkdir .kabiri/factory/.tests.lock.d; echo $$ >.kabiri/factory/.tests.lock.d/pid
+  lancer env PATH="$TMP/sansflock" "$X/test-tache.sh"
+  verifier "sans flock : verrou tenu, refus, verrou intact" '[ $code = 75 ] && [ -e .kabiri/factory/.tests.lock.d/pid ]'
 fi
 
 if t durees; then projet du
   # rapport <durée du test REQ001_AC1> <facteur> : 6 tests de 1 s, 2 s… multipliés par le facteur, et un test suivi
-  rapport() { mkdir -p demo/.test-data/junit; { echo '<testsuites><testsuite name="s">'
+  rapport() { mkdir -p .test-data/junit; { echo '<testsuites><testsuite name="s">'
     for i in 1 2 3 4 5 6; do echo "<testcase classname=\"m\" name=\"stable$i\" time=\"$(awk -v i=$i -v f="$2" 'BEGIN {print i * f}')\"/>"; done
-    echo "<testcase name=\"suite &gt; REQ001_AC1 &quot;tri&quot;\" classname=\"web/tri.test.ts\" time=\"$1\">"; echo '</testcase></testsuite></testsuites>'; } >demo/.test-data/junit/a.xml; }
+    echo "<testcase name=\"suite &gt; REQ001_AC1 &quot;tri&quot;\" classname=\"web/tri.test.ts\" time=\"$1\">"; echo '</testcase></testsuite></testsuites>'; } >.test-data/junit/a.xml; }
   rapport 1 1; "$X/durees.sh" suite aaa 100 >/dev/null
   rapport 2 2; lancer "$X/durees.sh" suite bbb 200
   verifier "machine deux fois plus lente : aucune hausse, durée corrigée" '[ $code = 0 ] && echo "$sortie" | grep -q "machine 2.0 fois plus lente que d.habitude (100 s" && echo "$sortie" | grep -q "+0 % depuis" && ! echo "$sortie" | grep -q "EN HAUSSE"'
   rapport 4 2; lancer "$X/durees.sh" suite ccc 210
   verifier "test en hausse, à vitesse de machine égale" 'echo "$sortie" | grep -qF "EN HAUSSE: web/tri.test.ts › suite > REQ001_AC1 \"tri\" : 1.0 → 2.0 s (+100 %)" && [ "$(echo "$sortie" | grep -c "^EN HAUSSE")" = 1 ]'
-  verifier "page de suivi : tests.js valide" 'sed "s/^testsRecus(//; s/);\$//" project/factory/suivis/tests.js | { if command -v jq >/dev/null; then jq -e ".suites[2].duree == 210 and .hausses[0].pct == 100 and (.lents | length) == 7" >/dev/null; else grep -q "\"pct\": 100"; fi; }'
-  rm demo/.test-data/junit/a.xml; printf '<testcase name="stable1" classname="m" time="1"/>' >demo/.test-data/junit/b.xml; "$X/durees.sh" suite ddd 90 >/dev/null
-  verifier "test supprimé : retiré de l'historique" '[ "$(wc -l <project/factory/durees/tests.tsv)" = 1 ]'
+  verifier "page de suivi : tests.js valide" 'sed "s/^testsRecus(//; s/);\$//" .kabiri/factory/suivis/tests.js | { if command -v jq >/dev/null; then jq -e ".suites[2].duree == 210 and .hausses[0].pct == 100 and (.lents | length) == 7" >/dev/null; else grep -q "\"pct\": 100"; fi; }'
+  rm .test-data/junit/a.xml; printf '<testcase name="stable1" classname="m" time="1"/>' >.test-data/junit/b.xml; "$X/durees.sh" suite ddd 90 >/dev/null
+  verifier "test supprimé : retiré de l'historique" '[ "$(wc -l <.kabiri/factory/durees/tests.tsv)" = 1 ]'
   # Test de tâche : rapports gardés d'une commande à l'autre, seuils par niveau, tests du diff seulement.
-  rm -rf project/factory/durees
-  cat >demo/t.sh <<'S'
+  rm -rf .kabiri/factory/durees
+  cat >t.sh <<'S'
 mkdir -p .test-data/junit
 case $1 in web) echo '<testcase classname="w" name="REQ001_AC1 neuf" time="3.2"/><testcase classname="w" name="ancien" time="9"/>' ;;
   e2e) echo '<testcase classname="e" name="REQ001_AC2 page" time="7"/><testcase classname="e" name="REQ001_AC3 page" time="9.5"/>' ;; esac >.test-data/junit/r.xml
 S
-  sed -i 's/^- test e2e: /- test e2e: rm -rf .test-data \&\& mkdir .test-data \&\& /' project/factory/plan.md
-  printf '%s\n' "test('REQ001_AC1 neuf')" >demo/web/n.test.ts; mkdir demo/e2e; printf '%s\n' "test('REQ001_AC2 page')" "test('REQ001_AC3 page')" >demo/e2e/p.spec.ts
-  git -C demo add t.sh && git -C demo commit -qm t t.sh
+  sed -i 's/^- test e2e: /- test e2e: rm -rf .test-data \&\& mkdir .test-data \&\& /' .kabiri/factory/plan.md
+  printf '%s\n' "test('REQ001_AC1 neuf')" >web/n.test.ts; mkdir e2e; printf '%s\n' "test('REQ001_AC2 page')" "test('REQ001_AC3 page')" >e2e/p.spec.ts
+  git add t.sh && git commit -qm t t.sh
   lancer "$X/test-tache.sh" --e2e e2e/p.spec.ts
   verifier "tests lents du diff, sans échec" '[ $code = 0 ] && [ "$(echo "$sortie" | grep -c "^TEST LENT")" = 2 ] && echo "$sortie" | grep -q "TEST LENT: w › REQ001_AC1 neuf : 3.2 s (seuil 2 s)" && echo "$sortie" | grep -q "TEST LENT: e › REQ001_AC3 page : 9.5 s (seuil 8 s)"'
   lancer "$X/test-tache.sh" --e2e e2e/p.spec.ts
@@ -312,66 +323,86 @@ S
 fi
 
 if t racine; then projet ra
-  mkdir -p demo/web/src
-  lancer sh -c "cd demo/web/src && bash '$X/commande.sh' lint"
-  verifier "depuis le dépôt produit : racine retrouvée" '[ $code = 0 ] && echo "$sortie" | grep -q "t.sh lint"'
-  mkdir -p autre
-  lancer sh -c "cd autre && bash '$X/commande.sh' lint"
-  verifier "hors du dépôt produit : pas de remontée vers ce plan" '[ $code = 2 ] && echo "$sortie" | grep -q "pas de project/factory/plan.md"'
+  mkdir -p srv/a/b/c/d/e/f
+  lancer sh -c "cd srv/a/b/c/d/e/f && bash '$X/commande.sh' lint"
+  verifier "depuis un sous-dossier profond : racine retrouvée" '[ $code = 0 ] && echo "$sortie" | grep -q "t.sh lint"'
+  git init -q autre && mkdir -p autre/src
+  lancer sh -c "cd autre/src && bash '$X/commande.sh' lint"
+  verifier "autre dépôt imbriqué : pas de remontée vers ce plan" '[ $code = 2 ] && echo "$sortie" | grep -q "pas de .kabiri/factory/plan.md"'
+  mkdir -p voisin/.kabiri voisin/src
+  lancer sh -c "cd voisin/src && bash '$X/commande.sh' lint"
+  verifier "autre projet Kabiri imbriqué, sans plan : pas de remontée" '[ $code = 2 ] && echo "$sortie" | grep -q "pas de .kabiri/factory/plan.md"'
+  rm -rf autre voisin srv/a
+  # Le nom du produit n'est qu'un nom : aucun dossier de ce nom n'est attendu.
+  sed -i 's/^Produit: demo$/Produit: tout-autre-nom/' .kabiri/factory/plan.md
+  rm .kabiri/.gitignore
+  echo x >>srv/a.rs; : >.trace
+  lancer sh -c "cd srv && bash '$X/test-tache.sh' --e2e e2e/x.spec.ts"
+  verifier "test de tâche lancé d'un sous-dossier : commandes à la racine, trace dans .kabiri" '[ $code = 0 ] && [ "$(paste -sd"|" .trace)" = "serveur|e2e e2e/x.spec.ts" ] && grep -q " exit: 0 " .kabiri/factory/last-test.log'
+  lancer "$X/commit-tache.sh" T-002
+  verifier "commit du seul code, mémoire remise hors du dépôt" '[ $code = 0 ] && [ "$(git show --name-only --format= HEAD)" = srv/a.rs ] && [ "$(cat .kabiri/.gitignore)" = "*" ] && [ -z "$(git ls-files .kabiri)" ] && [ -z "$(git status --porcelain)" ]'
+  lancer "$X/etat.sh"
+  verifier "état : nom du produit et arbre propre" 'echo "$sortie" | grep -qx "PRODUIT: tout-autre-nom" && echo "$sortie" | grep -q "arbre propre"'
+  lancer "$X/contexte.sh" T-002
+  verifier "contexte : nom du produit, carte à la racine" 'echo "$sortie" | grep -qx "Produit: tout-autre-nom" && echo "$sortie" | grep -q "^=== CARTE.md · .*: CARTE.md)$"'
+  # Avant le premier commit, mettre une tâche de côté efface le code non suivi, jamais la mémoire.
+  rm -rf .git && git init -q && git config user.email t@t && git config user.name t
+  lancer "$X/bloquer-tache.sh" T-003 "rien ne passe"
+  verifier "bloquer sans commit : code mis de côté, mémoire intacte" '[ $code = 0 ] && [ ! -e srv/a.rs ] && grep -q "srv/a.rs" .kabiri/factory/bloquees/T-003.patch && [ -f .kabiri/factory/spec.md ] && grep -q "Statut: bloquée" .kabiri/factory/plan.md'
 fi
 
 if t etat; then projet et
   lancer "$X/etat.sh"
   verifier "phase livré, prochaine tâche" 'echo "$sortie" | grep -q "PHASE: livré" && echo "$sortie" | grep -q "PROCHAINE: T-002" && echo "$sortie" | grep -q "DERNIER TAG: v0.1.0 · sur HEAD : oui"'
-  git -C demo tag -d v0.1.0 >/dev/null
+  git tag -d v0.1.0 >/dev/null
   lancer "$X/etat.sh"; verifier "phase boucle" 'echo "$sortie" | grep -q "PHASE: boucle"'
-  rm project/factory/plan.md; printf '### DEC-001 — Stack\nValidation humaine: à faire\n' >project/factory/decisions.md
+  rm .kabiri/factory/plan.md; printf '### DEC-001 — Stack\nValidation humaine: à faire\n' >.kabiri/factory/decisions.md
   lancer "$X/etat.sh"; verifier "stack à valider" 'echo "$sortie" | grep -q "PHASE: stack-à-valider" && echo "$sortie" | grep -q "STACK À VALIDER: DEC-001"'
 fi
 
 if t verifier-plan; then projet vp
   lancer "$X/verifier-plan.sh"
   verifier "défauts attendus du faux plan" '[ $code = 1 ] && echo "$sortie" | grep -q "test e2e : n.écrit pas dans .test-data" && echo "$sortie" | grep -q "T-003 : ligne Tests: absente" && echo "$sortie" | grep -q "AC-001-3 : aucune ligne Tests:" && ! echo "$sortie" | grep -q "DÉFAUT: test rapide"'
-  sed -i 's/^- test e2e: timeout/- test e2e: TMPDIR=.test-data timeout/; s/^- test ciblé: timeout/- test ciblé: TMPDIR=.test-data timeout/; s/^Tests: AC-001-1 unitaire · AC-001-2 e2e/Tests: AC-001-1 unitaire · AC-001-2 e2e · AC-001-3 unitaire/' project/factory/plan.md
-  printf 'Tests: AC-002-1 unitaire\n' >>project/factory/plan.md
+  sed -i 's/^- test e2e: timeout/- test e2e: TMPDIR=.test-data timeout/; s/^- test ciblé: timeout/- test ciblé: TMPDIR=.test-data timeout/; s/^Tests: AC-001-1 unitaire · AC-001-2 e2e/Tests: AC-001-1 unitaire · AC-001-2 e2e · AC-001-3 unitaire/' .kabiri/factory/plan.md
+  printf 'Tests: AC-002-1 unitaire\n' >>.kabiri/factory/plan.md
   lancer "$X/verifier-plan.sh"
   verifier "plan conforme" '[ $code = 0 ]'
-  printf '\n### REQ-003 — export\nStatut: active\n- AC-004-1: mauvais numéro\n' >>project/factory/spec.md
+  printf '\n### REQ-003 — export\nStatut: active\n- AC-004-1: mauvais numéro\n' >>.kabiri/factory/spec.md
   lancer "$X/verifier-plan.sh"
   verifier "REQ non couverte, AC mal numéroté" '[ $code = 1 ] && echo "$sortie" | grep -q "REQ-003 active mais couverte par aucune" && echo "$sortie" | grep -q "AC-004-1 sous REQ-003"'
-  sed -i 's/^- AC-004-1: mauvais numéro/- AC-003-1: exporte/' project/factory/spec.md
-  printf '\n### T-004 — export\nStatut: bloquée (plus tard)\nREQ: REQ-003\nTests: AC-003-1 unitaire\n' >>project/factory/plan.md
+  sed -i 's/^- AC-004-1: mauvais numéro/- AC-003-1: exporte/' .kabiri/factory/spec.md
+  printf '\n### T-004 — export\nStatut: bloquée (plus tard)\nREQ: REQ-003\nTests: AC-003-1 unitaire\n' >>.kabiri/factory/plan.md
   lancer "$X/verifier-plan.sh"
   verifier "REQ dont toutes les tâches sont bloquées : signalée, pas les autres" 'echo "$sortie" | grep -q "^AVERTISSEMENT: REQ-003 active, mais toutes ses tâches sont bloquées" && [ "$(echo "$sortie" | grep -c "toutes ses tâches")" = 1 ]'
-  printf '\n### T-005 — export, autre voie\nStatut: à-faire\nREQ: REQ-003\nTests: AC-003-1 unitaire\n' >>project/factory/plan.md
+  printf '\n### T-005 — export, autre voie\nStatut: à-faire\nREQ: REQ-003\nTests: AC-003-1 unitaire\n' >>.kabiri/factory/plan.md
   lancer "$X/verifier-plan.sh"
   verifier "tâche de remplacement : plus d'avertissement" '! echo "$sortie" | grep -q "toutes ses tâches"'
 fi
 
 if t archiver; then projet ar
-  sed -i '1a Allègement de la suite: fait\nPalier de la suite: 391 s (2026-12-15)' project/factory/plan.md; sed -i 's/^- Limite données de test: 3 Go/&\n- Budget suite: 319 s/' project/factory/plan.md
+  sed -i '1a Allègement de la suite: fait\nPalier de la suite: 391 s (2026-12-15)' .kabiri/factory/plan.md; sed -i 's/^- Limite données de test: 3 Go/&\n- Budget suite: 319 s/' .kabiri/factory/plan.md
   lancer "$X/archiver-plan.sh"
-  verifier "T-001 archivée, à-faire gardées" '[ $code = 0 ] && echo "$sortie" | grep -q "ARCHIVÉES: 1" && ! grep -q "T-001" project/factory/plan.md && grep -q "### T-002" project/factory/plan.md && grep -q "### T-001 — socle" project/factory/plan-archive.md && ! grep -qE "^(Allègement|Palier|- Budget)" project/factory/plan.md && grep -q "^- lint:" project/factory/plan.md'
+  verifier "T-001 archivée, à-faire gardées" '[ $code = 0 ] && echo "$sortie" | grep -q "ARCHIVÉES: 1" && ! grep -q "T-001" .kabiri/factory/plan.md && grep -q "### T-002" .kabiri/factory/plan.md && grep -q "### T-001 — socle" .kabiri/factory/plan-archive.md && ! grep -qE "^(Allègement|Palier|- Budget)" .kabiri/factory/plan.md && grep -q "^- lint:" .kabiri/factory/plan.md'
   lancer "$X/numeros.sh" REQ-001
   verifier "numéros suivants, archive comprise" 'echo "$sortie" | grep -q "TÂCHE: T-004" && echo "$sortie" | grep -q "REQ: REQ-003" && echo "$sortie" | grep -q "REQ-001: prochain AC AC-001-4"'
-  printf '### REQ-001 — remplacé\n- AC-001-7: ancien\n' >project/factory/spec-archive.md
+  printf '### REQ-001 — remplacé\n- AC-001-7: ancien\n' >.kabiri/factory/spec-archive.md
   lancer "$X/numeros.sh" REQ-001
   verifier "AC archivé jamais réutilisé" 'echo "$sortie" | grep -q "AC-001-8"'
   lancer "$X/archiver-plan.sh"
-  verifier "rien à archiver une seconde fois" 'echo "$sortie" | grep -q "ARCHIVÉES: 0" && [ "$(grep -c "^## Archivé" project/factory/plan-archive.md)" = 1 ]'
+  verifier "rien à archiver une seconde fois" 'echo "$sortie" | grep -q "ARCHIVÉES: 0" && [ "$(grep -c "^## Archivé" .kabiri/factory/plan-archive.md)" = 1 ]'
 fi
 
 if t bump; then projet bu
   "$X/bump.sh" minor >/dev/null; lancer "$X/bump.sh" patch
-  verifier "le plus fort est gardé" 'echo "$sortie" | grep -q "BUMP À LIVRER: minor" && [ "$(grep -c "^Bump à livrer" project/factory/plan.md)" = 1 ] && sed -n 2p project/factory/plan.md | grep -q "Bump à livrer: minor"'
+  verifier "le plus fort est gardé" 'echo "$sortie" | grep -q "BUMP À LIVRER: minor" && [ "$(grep -c "^Bump à livrer" .kabiri/factory/plan.md)" = 1 ] && sed -n 2p .kabiri/factory/plan.md | grep -q "Bump à livrer: minor"'
   "$X/bump.sh" major >/dev/null
-  verifier "major l emporte" 'grep -q "^Bump à livrer: major" project/factory/plan.md'
+  verifier "major l emporte" 'grep -q "^Bump à livrer: major" .kabiri/factory/plan.md'
 fi
 
 if t release; then projet re
   lancer "$X/release.sh"
   verifier "rien à livrer, tag sur HEAD" '[ $code = 3 ] && echo "$sortie" | grep -q "RIEN À LIVRER"'
-  echo x >>demo/srv/a.rs; git -C demo commit -qam "feat(T-002): recherche"
+  echo x >>srv/a.rs; git commit -qam "feat(T-002): recherche"
   lancer "$X/release.sh" --simuler
   verifier "feat → minor" 'echo "$sortie" | grep -q "VERSION: v0.2.0"'
   lancer "$X/release.sh" local
@@ -379,22 +410,22 @@ if t release; then projet re
   "$X/suite.sh" >/dev/null; "$X/bump.sh" major >/dev/null
   lancer "$X/release.sh" v0.0.9
   verifier "version plus petite refusée" '[ $code = 2 ]'
-  git init -q --bare "$TMP/distant.git"; git -C demo remote add origin "$TMP/distant.git"
+  git init -q --bare "$TMP/distant.git"; git remote add origin "$TMP/distant.git"
   lancer "$X/release.sh"
-  verifier "bump consigné, tag, push, bump retiré" '[ $code = 0 ] && git -C demo rev-parse -q --verify refs/tags/v1.0.0 >/dev/null && git -C "$TMP/distant.git" rev-parse -q --verify refs/tags/v1.0.0 >/dev/null && ! grep -q "^Bump à livrer" project/factory/plan.md && echo "$sortie" | grep -q "NON LIVRÉES: tâches à-faire T-002 T-003"'
-  echo y >>demo/srv/a.rs; git -C demo commit -qam "fix: tri"; "$X/suite.sh" >/dev/null
+  verifier "bump consigné, tag, push, bump retiré" '[ $code = 0 ] && git rev-parse -q --verify refs/tags/v1.0.0 >/dev/null && git -C "$TMP/distant.git" rev-parse -q --verify refs/tags/v1.0.0 >/dev/null && ! grep -q "^Bump à livrer" .kabiri/factory/plan.md && echo "$sortie" | grep -q "NON LIVRÉES: tâches à-faire T-002 T-003"'
+  echo y >>srv/a.rs; git commit -qam "fix: tri"; "$X/suite.sh" >/dev/null
   lancer "$X/release.sh" local
   verifier "fix → patch, local" '[ $code = 0 ] && echo "$sortie" | grep -q "VERSION: v1.0.1" && echo "$sortie" | grep -q "RESTÉ LOCAL"'
   git clone -q "$TMP/distant.git" "$TMP/autre" && (cd "$TMP/autre" && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m autre && git push -q origin HEAD 2>/dev/null)
-  echo z >>demo/srv/a.rs; git -C demo commit -qam "fix: autre"; "$X/suite.sh" >/dev/null
+  echo z >>srv/a.rs; git commit -qam "fix: autre"; "$X/suite.sh" >/dev/null
   lancer "$X/release.sh"
-  verifier "push refusé : code 5, tag local gardé, jamais forcé" '[ $code = 5 ] && echo "$sortie" | grep -q "PUSH REFUSÉ" && git -C demo rev-parse -q --verify refs/tags/v1.0.2 >/dev/null && ! git -C "$TMP/distant.git" rev-parse -q --verify refs/tags/v1.0.2 >/dev/null'
+  verifier "push refusé : code 5, tag local gardé, jamais forcé" '[ $code = 5 ] && echo "$sortie" | grep -q "PUSH REFUSÉ" && git rev-parse -q --verify refs/tags/v1.0.2 >/dev/null && ! git -C "$TMP/distant.git" rev-parse -q --verify refs/tags/v1.0.2 >/dev/null'
 fi
 
 if t perimetre; then projet pr
   lancer "$X/perimetre-review.sh"
   verifier "tag sur HEAD : dépôt entier" 'echo "$sortie" | grep -q "PÉRIMÈTRE: dépôt entier" && echo "$sortie" | grep -q "SLUG: audit-complet" && echo "$sortie" | grep -q "VERSION: v0.1.0"'
-  echo x >>demo/srv/a.rs; git -C demo commit -qam "feat: x"
+  echo x >>srv/a.rs; git commit -qam "feat: x"
   lancer "$X/perimetre-review.sh"
   verifier "non livré : depuis le tag" 'echo "$sortie" | grep -q "PÉRIMÈTRE: v0.1.0..HEAD" && echo "$sortie" | grep -q "SLUG: depuis-v0-1-0" && echo "$sortie" | grep -q "VERSION: v0.1.0-1-g"'
   lancer "$X/perimetre-review.sh" dépôt entier "Sécurité Été"
@@ -434,17 +465,17 @@ P
   for _ in $(seq 100); do [ -s "$TMP/bases/port" ] && break; sleep 0.05; done
   B=http://127.0.0.1:$(cat "$TMP/bases/port")
   bases=(env SECURITE_OSV="$B/osv" SECURITE_KEV="$B/kev" SECURITE_EPSS="$B/epss" SECURITE_EOL="$B/eol")
-  sec=("$X/securite.sh") W=project/factory/securite
-  echo '{"dependencies":{"lodash":"^4","react":"^16"}}' >demo/package.json
-  cat >demo/package-lock.json <<'P'
+  sec=("$X/securite.sh") W=.kabiri/factory/securite
+  echo '{"dependencies":{"lodash":"^4","react":"^16"}}' >package.json
+  cat >package-lock.json <<'P'
 {"lockfileVersion":3,"packages":{"":{"name":"demo"},
 "node_modules/lodash":{"version":"4.17.15","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"},
 "node_modules/react":{"version":"16.0.0"},
 "node_modules/secret-maison":{"version":"1.0.0","resolved":"https://npm.interne/secret-maison.tgz"}}}
 P
-  echo '[project]' >demo/srv/pyproject.toml
-  git -C demo add -A; git -C demo commit -qm deps
-  "$X/suivi.sh" début security >/dev/null; "$X/suivi.sh" étape analyse en-cours >/dev/null; J=project/factory/suivis/suivi.json
+  echo '[project]' >srv/pyproject.toml
+  git add -A; git commit -qm deps
+  "$X/suivi.sh" début security >/dev/null; "$X/suivi.sh" étape analyse en-cours >/dev/null; J=.kabiri/factory/suivis/suivi.json
   lancer "${bases[@]}" "${sec[@]}" interroger
   verifier "interroger : alias réunis, faille exploitée, fin de support, manifeste sans verrou" '[ $code = 0 ] && echo "$sortie" | grep -q "VULNÉRABILITÉS: 2 dans 1 composant(s), 1 exploitée(s)" && echo "$sortie" | grep -q "React 16.0.0 (fin de support)" && echo "$sortie" | grep -q "NON COUVERT: srv/pyproject.toml"'
   verifier "paquet privé jamais envoyé" 'grep -q lodash "$TMP/bases/envois" && ! grep -q secret-maison "$TMP/bases/envois"'
@@ -452,7 +483,7 @@ P
   lancer "${sec[@]}" verifier composants
   verifier "faille oubliée : signalée" '[ $code = 1 ] && echo "$sortie" | grep -q "GHSA-b (lodash 4.17.15) : ni constat, ni écartée" && ! echo "$sortie" | grep -q "CVE-2021-1 ("'
   lancer "${sec[@]}" rapport v0.1.0 audit-complet "dépôt entier"
-  verifier "constats en défaut : pas de rapport" '[ $code = 1 ] && [ ! -e project/reviews ]'
+  verifier "constats en défaut : pas de rapport" '[ $code = 1 ] && [ ! -e .kabiri/reviews ]'
   sed -i 's/}]}$/}],"ecartees":[{"id":"GHSA-b","element":"lodash 4.17.15","raison":"jamais appelée"}]}/' $W/constats-composants.json
   echo '{"controles":[{"element":"Injections","methode":"lecture","resultat":"conforme"}],"constats":[{"severite":"critique","element":"Recherche","probleme":"SQL","preuve":"srv/a.rs:1","risque":"r","solution":"Paramétrer.","effort":"S"}]}' >$W/constats-code.json
   lancer "${sec[@]}" rapport v0.1.0 audit-complet "dépôt entier"
@@ -475,64 +506,64 @@ P
 fi
 
 if t premier-commit; then projet pc
-  rm -rf demo/.git && git -C demo init -q && git -C demo config user.email t@t && git -C demo config user.name t
-  printf '%s\n' "- web/ — interface" "- REQ-001 x" >>demo/CARTE.md; echo "fn REQ001_AC1(){} fn REQ001_AC2(){} fn REQ001_AC3(){}" >demo/srv/r.rs
+  rm -rf .git && git init -q && git config user.email t@t && git config user.name t
+  printf '%s\n' "- web/ — interface" "- REQ-001 x" >>CARTE.md; echo "fn REQ001_AC1(){} fn REQ001_AC2(){} fn REQ001_AC3(){}" >srv/r.rs
   lancer "$X/test-tache.sh"
-  verifier "test de tâche sans HEAD : empreinte du vrai diff" '[ $code = 0 ] && ! grep -q "empreinte: da39a3ee5e6b" project/factory/last-test.log'
-  sed -i 's/^Tests: AC-001-1 unitaire · AC-001-2 e2e/Tests: AC-001-1 unitaire/' project/factory/plan.md
+  verifier "test de tâche sans HEAD : empreinte du vrai diff" '[ $code = 0 ] && ! grep -q "empreinte: da39a3ee5e6b" .kabiri/factory/last-test.log'
+  sed -i 's/^Tests: AC-001-1 unitaire · AC-001-2 e2e/Tests: AC-001-1 unitaire/' .kabiri/factory/plan.md
   lancer "$X/verifier-tache.sh" T-002
   verifier "contrôles sans HEAD" '[ $code = 0 ]'
   lancer "$X/commit-tache.sh" T-002
-  verifier "premier commit" '[ $code = 0 ] && [ "$(git -C demo rev-list --count HEAD)" = 1 ]'
+  verifier "premier commit" '[ $code = 0 ] && [ "$(git rev-list --count HEAD)" = 1 ]'
 fi
 
 if t version; then projet ve
   # Premier build : le squelette a mis 1.0.0 (défaut de l'outil) ; la première version est v0.1.0.
-  git -C demo tag -d v0.1.0 >/dev/null
-  printf '[package]\nname = "demo"\nversion = "1.0.0"\n\n[dependencies]\nserde = { version = "1.0.0" }\n' >demo/Cargo.toml
-  printf '[[package]]\nname = "serde"\nversion = "1.0.0"\n\n[[package]]\nname = "demo"\nversion = "1.0.0"\n' >demo/Cargo.lock
-  printf '{\n  "name": "web",\n  "version": "0.0.1",\n  "dependencies": { "x": "1.0.0" }\n}\n' >demo/web/package.json
-  printf '{\n  "name": "web",\n  "version": "0.0.1",\n  "lockfileVersion": 3,\n  "packages": {\n    "": {\n      "name": "web",\n      "version": "0.0.1"\n    },\n    "node_modules/x": {\n      "name": "x",\n      "version": "1.0.0"\n    }\n  }\n}\n' >demo/web/package-lock.json
-  git -C demo add -A && git -C demo commit -qm "feat(T-001): socle"
+  git tag -d v0.1.0 >/dev/null
+  printf '[package]\nname = "demo"\nversion = "1.0.0"\n\n[dependencies]\nserde = { version = "1.0.0" }\n' >Cargo.toml
+  printf '[[package]]\nname = "serde"\nversion = "1.0.0"\n\n[[package]]\nname = "demo"\nversion = "1.0.0"\n' >Cargo.lock
+  printf '{\n  "name": "web",\n  "version": "0.0.1",\n  "dependencies": { "x": "1.0.0" }\n}\n' >web/package.json
+  printf '{\n  "name": "web",\n  "version": "0.0.1",\n  "lockfileVersion": 3,\n  "packages": {\n    "": {\n      "name": "web",\n      "version": "0.0.1"\n    },\n    "node_modules/x": {\n      "name": "x",\n      "version": "1.0.0"\n    }\n  }\n}\n' >web/package-lock.json
+  git add -A && git commit -qm "feat(T-001): socle"
   lancer "$X/version.sh" aligner
-  verifier "build : v0.1.0 écrit partout, verrous compris, dépendances intactes" '[ $code = 0 ] && grep -q "^version = \"0.1.0\"" demo/Cargo.toml && grep -q "serde = { version = \"1.0.0\" }" demo/Cargo.toml && [ "$(grep -c "version = \"0.1.0\"" demo/Cargo.lock)" = 1 ] && grep -A1 "name = \"serde\"" demo/Cargo.lock | grep -q 1.0.0 && [ "$(grep -c "\"version\": \"0.1.0\"" demo/web/package-lock.json)" = 2 ] && grep -q "\"version\": \"0.1.0\"" demo/web/package.json && [ "$(git -C demo log -1 --format=%s)" = "chore(version): v0.1.0" ] && [ -z "$(git -C demo status --porcelain)" ]'
+  verifier "build : v0.1.0 écrit partout, verrous compris, dépendances intactes" '[ $code = 0 ] && grep -q "^version = \"0.1.0\"" Cargo.toml && grep -q "serde = { version = \"1.0.0\" }" Cargo.toml && [ "$(grep -c "version = \"0.1.0\"" Cargo.lock)" = 1 ] && grep -A1 "name = \"serde\"" Cargo.lock | grep -q 1.0.0 && [ "$(grep -c "\"version\": \"0.1.0\"" web/package-lock.json)" = 2 ] && grep -q "\"version\": \"0.1.0\"" web/package.json && [ "$(git log -1 --format=%s)" = "chore(version): v0.1.0" ] && [ -z "$(git status --porcelain)" ]'
   lancer "$X/version.sh" aligner
   verifier "déjà aligné" 'echo "$sortie" | grep -q "DÉJÀ ALIGNÉ: v0.1.0"'
-  git -C demo tag v0.1.0
+  git tag v0.1.0
   # Évolution : le bump consigné fixe la version ; un second improve plus faible ne la change pas.
-  echo x >>demo/srv/a.rs; git -C demo commit -qam "feat(T-002): x"; "$X/bump.sh" minor >/dev/null
+  echo x >>srv/a.rs; git commit -qam "feat(T-002): x"; "$X/bump.sh" minor >/dev/null
   lancer "$X/version.sh" aligner
-  verifier "improve : minor → 0.2.0" 'grep -q "^version = \"0.2.0\"" demo/Cargo.toml'
-  echo y >>demo/srv/a.rs; git -C demo commit -qam "fix(T-003): y"; "$X/bump.sh" patch >/dev/null
+  verifier "improve : minor → 0.2.0" 'grep -q "^version = \"0.2.0\"" Cargo.toml'
+  echo y >>srv/a.rs; git commit -qam "fix(T-003): y"; "$X/bump.sh" patch >/dev/null
   lancer "$X/version.sh" aligner
   verifier "second improve plus faible : inchangé" 'echo "$sortie" | grep -q "DÉJÀ ALIGNÉ: v0.2.0"'
   "$X/bump.sh" major >/dev/null; "$X/version.sh" aligner >/dev/null
-  verifier "bump plus fort : réécrit" 'grep -q "^version = \"1.0.0\"" demo/Cargo.toml'
+  verifier "bump plus fort : réécrit" 'grep -q "^version = \"1.0.0\"" Cargo.toml'
   # Une tâche qui touche la version est refusée par le contrôle mécanique.
-  sed -i 's/^version = "1.0.0"/version = "9.9.9"/' demo/Cargo.toml; echo "- REQ-001 x" >>demo/CARTE.md; echo "fn REQ001_AC1(){} fn REQ001_AC2(){}" >demo/srv/t.rs
+  sed -i 's/^version = "1.0.0"/version = "9.9.9"/' Cargo.toml; echo "- REQ-001 x" >>CARTE.md; echo "fn REQ001_AC1(){} fn REQ001_AC2(){}" >srv/t.rs
   "$X/test-tache.sh" >/dev/null
   lancer "$X/verifier-tache.sh" T-002
   verifier "version changée par une tâche : défaut" '[ $code = 1 ] && echo "$sortie" | grep -q "Cargo.toml : la tâche change la version (1.0.0 → 9.9.9)"'
-  git -C demo checkout -q -- Cargo.toml; git -C demo add -A; git -C demo commit -qm "feat(T-002): t"
+  git checkout -q -- Cargo.toml; git add -A; git commit -qm "feat(T-002): t"
   # Un tag hors semver ne trompe pas le calcul ; la release tague la version alignée.
-  git -C demo tag atelier-brouillon
+  git tag atelier-brouillon
   "$X/version.sh" aligner >/dev/null; "$X/suite.sh" >/dev/null
   lancer "$X/release.sh" local
-  verifier "release : v1.0.0, cohérente avec les manifestes" '[ $code = 0 ] && echo "$sortie" | grep -q "VERSION: v1.0.0 (précédente : v0.1.0" && git -C demo rev-parse -q --verify refs/tags/v1.0.0 >/dev/null'
+  verifier "release : v1.0.0, cohérente avec les manifestes" '[ $code = 0 ] && echo "$sortie" | grep -q "VERSION: v1.0.0 (précédente : v0.1.0" && git rev-parse -q --verify refs/tags/v1.0.0 >/dev/null'
   # Manifeste désaligné à la release (alignement oublié) : la release l'aligne et demande la suite.
-  echo z >>demo/srv/a.rs; git -C demo commit -qam "feat: z"; "$X/suite.sh" >/dev/null
+  echo z >>srv/a.rs; git commit -qam "feat: z"; "$X/suite.sh" >/dev/null
   lancer "$X/release.sh" local
-  verifier "release : alignement puis suite à relancer" '[ $code = 4 ] && grep -q "^version = \"1.1.0\"" demo/Cargo.toml && ! git -C demo rev-parse -q --verify refs/tags/v1.1.0 >/dev/null'
+  verifier "release : alignement puis suite à relancer" '[ $code = 4 ] && grep -q "^version = \"1.1.0\"" Cargo.toml && ! git rev-parse -q --verify refs/tags/v1.1.0 >/dev/null'
   "$X/suite.sh" >/dev/null; lancer "$X/release.sh" local
-  verifier "puis tague v1.1.0" '[ $code = 0 ] && git -C demo rev-parse -q --verify refs/tags/v1.1.0 >/dev/null'
+  verifier "puis tague v1.1.0" '[ $code = 0 ] && git rev-parse -q --verify refs/tags/v1.1.0 >/dev/null'
 fi
 
 if t version-avance; then projet va
   # Produit ancien : pubspec en 1.14.0+20 alors que les tags sont en v0.15.0. Jamais de retour en arrière.
-  printf 'name: app\nversion: 1.14.0+20\n' >demo/pubspec.yaml; git -C demo add -A; git -C demo commit -qm "feat: v"; git -C demo tag v0.15.0
-  echo x >>demo/srv/a.rs; git -C demo commit -qam "fix(T-002): x"; "$X/bump.sh" patch >/dev/null
+  printf 'name: app\nversion: 1.14.0+20\n' >pubspec.yaml; git add -A; git commit -qm "feat: v"; git tag v0.15.0
+  echo x >>srv/a.rs; git commit -qam "fix(T-002): x"; "$X/bump.sh" patch >/dev/null
   lancer "$X/version.sh" aligner
-  verifier "base = manifeste au tag, build +1" 'grep -q "^version: 1.14.1+21" demo/pubspec.yaml && echo "$sortie" | grep -q "base 1.14.0"'
+  verifier "base = manifeste au tag, build +1" 'grep -q "^version: 1.14.1+21" pubspec.yaml && echo "$sortie" | grep -q "base 1.14.0"'
   "$X/suite.sh" >/dev/null; lancer "$X/release.sh" --simuler
   verifier "la release ne rebumpe pas une version déjà alignée" 'echo "$sortie" | grep -q "VERSION: v1.14.1" && ! echo "$sortie" | grep -q "À ALIGNER"'
 fi
@@ -540,23 +571,28 @@ fi
 if t surveillance; then projet sv
   J=$TMP/journal.jsonl
   for i in 1 2 3 4 5 6; do echo '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_'$i'","name":"Bash","input":{"command":"ls"},"caller":{"type":"direct"}}]}}'; done >"$J"
-  lancer env SURVEILLANCE_PAS=0.01 timeout 20 "$X/surveillance.sh" demo "$J"
+  lancer env SURVEILLANCE_PAS=0.01 timeout 20 "$X/surveillance.sh" "$J"
   verifier "tourne en rond" 'echo "$sortie" | grep -q "TOURNE EN ROND : 6 fois de suite : Bash"'
   echo '{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Read","input":{"file_path":"x"}}]}}' >>"$J"
-  lancer env SURVEILLANCE_PAS=0.01 timeout 3 "$X/surveillance.sh" demo "$J"
+  "$X/suivi.sh" début improve x >/dev/null # les relevés muets ne se lisent que dans suivi.json
+  releve "$J" "ACTIF : "
   verifier "relevé actif muet : l'orchestrateur n'est réveillé que par les alertes" '[ -z "$sortie" ]'
-  lancer env SURVEILLANCE_PAS=0.01 SURVEILLANCE_RELEVES=sortie timeout 3 "$X/surveillance.sh" demo "$J"
+  # Code et mémoire dans le même dossier : chaque fichier modifié compté une fois, le suivi jamais.
+  mkdir -p target .kabiri/factory/suivis; echo x >target/bin; echo x >.kabiri/factory/suivis/x.json
+  n=$(find . -type f -not -path './.git/*' -not -path './.kabiri/factory/suivis/*' | wc -l | tr -d ' ')
+  lancer premiere "$J"
   verifier "actif, sans dépendre du champ caller" 'echo "$sortie" | head -1 | grep -q "ACTIF : +7 appels d.outils (dernier : Read)"'
+  verifier "code, .kabiri et target comptés une fois, suivi exclu" 'echo "$sortie" | head -1 | grep -q " $n fichiers modifiés en 5 min"'
   echo '{"message":{"role":"assistant","content":[{"name":"Bash","type":"tool_use"}]}}' >"$TMP/autre.jsonl"
-  lancer env SURVEILLANCE_PAS=0.01 timeout 3 "$X/surveillance.sh" demo "$TMP/autre.jsonl"
+  releve "$TMP/autre.jsonl" "FORMAT DU JOURNAL INCONNU"
   verifier "format de journal inconnu signalé" 'echo "$sortie" | head -1 | grep -q "FORMAT DU JOURNAL INCONNU"'
   (cd "$TMP" && exec timeout -k 1 30 sleep 30) & a=$!
   sleep 0.3
-  lancer env SURVEILLANCE_PAS=0.01 SURVEILLANCE_SILENCE=0 timeout 10 "$X/surveillance.sh" demo "$TMP/absent.jsonl"
+  lancer env SURVEILLANCE_PAS=0.01 SURVEILLANCE_SILENCE=0 timeout 10 "$X/surveillance.sh" "$TMP/absent.jsonl"
   verifier "un timeout d'un autre dossier ne masque pas le silence" 'echo "$sortie" | grep -q "SANS ACTIVITÉ"'
-  (cd demo && exec timeout -k 1 30 sleep 30) & b=$!
+  (exec timeout -k 1 30 sleep 30) & b=$!
   sleep 0.3
-  lancer env SURVEILLANCE_PAS=0.01 SURVEILLANCE_SILENCE=0 SURVEILLANCE_RELEVES=sortie timeout 3 "$X/surveillance.sh" demo "$TMP/absent.jsonl"
+  lancer premiere "$TMP/absent.jsonl" SURVEILLANCE_SILENCE=0
   verifier "un timeout du projet compte comme commande en cours" 'echo "$sortie" | head -1 | grep -q "commande limitée en cours : oui"'
   kill $a $b 2>/dev/null; wait 2>/dev/null
 fi
@@ -565,35 +601,32 @@ fi
 # Valide suivi.json contre son schéma (jsonschema, sinon jq pour la seule syntaxe, sinon rien).
 valide() {
   if python3 -c 'import jsonschema' 2>/dev/null; then
-    python3 -c 'import json, jsonschema, sys; jsonschema.Draft202012Validator(json.load(open(sys.argv[2])), format_checker=jsonschema.FormatChecker()).validate(json.load(open(sys.argv[1])))' project/factory/suivis/suivi.json "$R/schemas/suivi.schema.json"
-  elif command -v jq >/dev/null; then jq -e . project/factory/suivis/suivi.json >/dev/null
+    python3 -c 'import json, jsonschema, sys; jsonschema.Draft202012Validator(json.load(open(sys.argv[2])), format_checker=jsonschema.FormatChecker()).validate(json.load(open(sys.argv[1])))' .kabiri/factory/suivis/suivi.json "$R/schemas/suivi.schema.json"
+  elif command -v jq >/dev/null; then jq -e . .kabiri/factory/suivis/suivi.json >/dev/null
   else true; fi
 }
 # Valide chaque ligne de historique.js (même règle).
 historique_valide() {
   if python3 -c 'import jsonschema' 2>/dev/null; then
-    sed -n 's/^demande(\(.*\));$/\1/p' project/factory/suivis/historique.js | python3 -c 'import json, jsonschema, sys
+    sed -n 's/^demande(\(.*\));$/\1/p' .kabiri/factory/suivis/historique.js | python3 -c 'import json, jsonschema, sys
 v = jsonschema.Draft202012Validator(json.load(open(sys.argv[1])))
 for l in sys.stdin: v.validate(json.loads(l))' "$R/schemas/historique.schema.json"
-  elif command -v jq >/dev/null; then sed -n 's/^demande(\(.*\));$/\1/p' project/factory/suivis/historique.js | jq -e . >/dev/null
+  elif command -v jq >/dev/null; then sed -n 's/^demande(\(.*\));$/\1/p' .kabiri/factory/suivis/historique.js | jq -e . >/dev/null
   fi
 }
-champ() { sed -n "s/^  \"$1\": \"*\([^\",]*\)\"*,\$/\1/p" project/factory/suivis/suivi.json; }
-etape() { grep "\"id\": \"$1\"" project/factory/suivis/suivi.json; }
+champ() { sed -n "s/^  \"$1\": \"*\([^\",]*\)\"*,\$/\1/p" .kabiri/factory/suivis/suivi.json; }
+etape() { grep "\"id\": \"$1\"" .kabiri/factory/suivis/suivi.json; }
 if t suivi; then projet sj
   lancer "$X/commit-tache.sh" T-002
-  verifier "sans suivi, les scripts n'en créent pas" '[ ! -f project/factory/suivis/suivi.json ]'
+  verifier "sans suivi, les scripts n'en créent pas" '[ ! -f .kabiri/factory/suivis/suivi.json ]'
   lancer "$X/suivi.sh" étape specifier en-cours; verifier "pas de suivi : code 2" '[ $code = 2 ]'
   lancer "$X/suivi.sh" début build 'specs "a" \ b'
-  verifier "début : dans suivis/, schéma référencé par son URL, pas copié, étapes de build, valide" '[ $code = 0 ] && [ -z "$(find project -name "*.schema.json")" ] && grep -q "^  \"\$schema\": \"$(sed -n "s/^  \"\$id\": \"\(.*\)\",$/\1/p" "$R/schemas/suivi.schema.json")\"," project/factory/suivis/suivi.json && [ "$(champ commande)" = build ] && [ "$(champ produit)" = demo ] && [ "$(grep -c "^    {\"id\": \"[a-z]" project/factory/suivis/suivi.json)" = 7 ] && valide'
-  verifier "début : page de suivi à la racine du projet, suivi.js = suivi.json" 'echo "$sortie" | grep -qx "PAGE: $PWD/projet.html" && cmp -s projet.html "$X/projet.html" && [ "$(sed "1s/^suiviRecu(//;\$s/);\$//" project/factory/suivis/suivi.js)" = "$(cat project/factory/suivis/suivi.json)" ]'
+  verifier "début : dans suivis/, schéma référencé par son URL, pas copié, étapes de build, valide" '[ $code = 0 ] && [ -z "$(find .kabiri -name "*.schema.json")" ] && grep -q "^  \"\$schema\": \"$(sed -n "s/^  \"\$id\": \"\(.*\)\",$/\1/p" "$R/schemas/suivi.schema.json")\"," .kabiri/factory/suivis/suivi.json && [ "$(champ commande)" = build ] && [ "$(champ produit)" = demo ] && [ "$(grep -c "^    {\"id\": \"[a-z]" .kabiri/factory/suivis/suivi.json)" = 7 ] && valide'
+  verifier "début : ni page à la racine ni serveur, suivi.js = suivi.json" '! echo "$sortie" | grep -q "^PAGE:" && [ ! -e projet.html ] && [ ! -e .kabiri/factory/suivis/.serveur ] && [ "$(sed "1s/^suiviRecu(//;\$s/);\$//" .kabiri/factory/suivis/suivi.js)" = "$(cat .kabiri/factory/suivis/suivi.json)" ]'
   "$X/suivi.sh" étape specifier en-cours 'architect · "x"	y' >/dev/null
-  verifier "chaque écriture met suivi.js à jour" 'grep -q "architect · " project/factory/suivis/suivi.js'
-  echo vieux >projet.html; printf '<!doctype html>\n<!-- Page de statut de la factory, copiée à la racine du projet par suivi.sh (ne pas modifier) -->\n' | tee statut.html >suivi.html
-  "$X/suivi.sh" message info "page" >/dev/null
-  verifier "page du projet remplacée si elle diffère du plugin, anciennes pages retirées" 'cmp -s projet.html "$X/projet.html" && [ ! -e statut.html ] && [ ! -e suivi.html ]'
-  echo "à moi" >statut.html; "$X/suivi.sh" message info "page" >/dev/null
-  verifier "un statut.html qui n'est pas de la factory reste" 'grep -q "à moi" statut.html'; rm statut.html
+  verifier "chaque écriture met suivi.js à jour" 'grep -q "architect · " .kabiri/factory/suivis/suivi.js'
+  echo "à moi" >projet.html; echo "à moi aussi" >statut.html; "$X/suivi.sh" message info "page" >/dev/null
+  verifier "les pages du projet à la racine ne sont ni écrasées ni retirées" '[ "$(cat projet.html)" = "à moi" ] && [ "$(cat statut.html)" = "à moi aussi" ]'; rm projet.html statut.html
   "$X/suivi.sh" étape specifier fait >/dev/null
   verifier "étape faite, détail échappé" 'etape specifier | grep -q "\"statut\": \"fait\", \"progression\": 100" && etape specifier | grep -qF "architect · \\\"x\\\" y" && [ "$(champ progression)" = 15 ] && valide'
   "$X/suivi.sh" étape design ignorée >/dev/null
@@ -612,11 +645,11 @@ if t suivi; then projet sj
   "$X/verifier-tache.sh" T-002 >/dev/null 2>&1
   verifier "verifier-tache.sh passe la tâche en contrôles" 'etape T-002 | grep -q "\"phase\": \"contrôles\", \"progression\": 60"'
   lancer "$X/suivi.sh"; verifier "résumé : tâche en cours et décompte" 'echo "$sortie" | grep -q "^TÂCHE: T-002 contrôles 60 %" && echo "$sortie" | grep -q "^TÂCHES: 1 faites · 1 en cours · 0 bloquées · 1 à faire"'
-  echo x >>demo/srv/a.rs; "$X/test-tache.sh" >/dev/null 2>&1; "$X/commit-tache.sh" T-002 >/dev/null
+  echo x >>srv/a.rs; "$X/test-tache.sh" >/dev/null 2>&1; "$X/commit-tache.sh" T-002 >/dev/null
   "$X/compteur.sh" T-003 corrections +1 >/dev/null
   "$X/bloquer-tache.sh" T-003 "le tri ne passe pas" >/dev/null
   "$X/commande.sh" >/dev/null 2>&1; "$X/compteur.sh" T-999 relances >/dev/null 2>&1
-  verifier "commit, correction, blocage et erreur consignés par les scripts" 'grep -q "\"niveau\": \"info\", \"etape\": \"boucle\", \"source\": \"commit-tache\", \"texte\": \"commit .* feat(T-002)" project/factory/suivis/suivi.json && grep -q "\"source\": \"compteur\", \"texte\": \"T-003 : correction 1/2\"" project/factory/suivis/suivi.json && grep -q "\"niveau\": \"alerte\", .*\"source\": \"bloquer-tache\", \"texte\": \"T-003 bloquée : le tri ne passe pas" project/factory/suivis/suivi.json && grep -q "\"niveau\": \"erreur\", .*\"texte\": \"tâche T-999 absente" project/factory/suivis/suivi.json && valide'
+  verifier "commit, correction, blocage et erreur consignés par les scripts" 'grep -q "\"niveau\": \"info\", \"etape\": \"boucle\", \"source\": \"commit-tache\", \"texte\": \"commit .* feat(T-002)" .kabiri/factory/suivis/suivi.json && grep -q "\"source\": \"compteur\", \"texte\": \"T-003 : correction 1/2\"" .kabiri/factory/suivis/suivi.json && grep -q "\"niveau\": \"alerte\", .*\"source\": \"bloquer-tache\", \"texte\": \"T-003 bloquée : le tri ne passe pas" .kabiri/factory/suivis/suivi.json && grep -q "\"niveau\": \"erreur\", .*\"texte\": \"tâche T-999 absente" .kabiri/factory/suivis/suivi.json && valide'
   verifier "tâche commitée : faite, 100 %, sans phase, fin datée ; correction comptée puis blocage" 'etape T-002 | grep -q "\"statut\": \"fait\", \"phase\": null, \"progression\": 100, .*\"fin\": \"[0-9]" && etape T-003 | grep -q "\"statut\": \"bloquée\", \"phase\": \"correction\", \"progression\": 40, \"corrections\": 1, .*\"detail\": \"correction 1/2\", .*\"fin\": \"[0-9]" && valide'
   verifier "boucle à 100 % quand toutes les tâches sont faites ou bloquées" 'etape boucle | grep -q "\"progression\": 100, \"faits\": 3, \"total\": 3"'
   lancer "$X/suivi.sh" suivi
@@ -624,18 +657,18 @@ if t suivi; then projet sj
   verifier "résumé" 'echo "$sortie" | head -1 | grep -q "^SUIVI: build · en-cours" && echo "$sortie" | grep -q "^ALERTE: .*T-003 bloquée" && echo "$sortie" | grep -q "^ERREUR: "'
   lancer "$X/etat.sh"; verifier "etat.sh donne la ligne de suivi" 'echo "$sortie" | grep -q "^SUIVI: build"'
   for i in 1 2 3; do "$X/suivi.sh" message info "m$i" >/dev/null & done; wait
-  verifier "écritures simultanées : aucune perdue" '[ "$(grep -c "\"texte\": \"m[123]\"" project/factory/suivis/suivi.json)" = 3 ] && valide'
+  verifier "écritures simultanées : aucune perdue" '[ "$(grep -c "\"texte\": \"m[123]\"" .kabiri/factory/suivis/suivi.json)" = 3 ] && valide'
   "$X/suivi.sh" début build >/dev/null
-  verifier "début sur une construction en cours : reprise, rien d'effacé" '[ ! -f project/factory/suivis/suivi-precedent.json ] && grep -q "Reprise de build" project/factory/suivis/suivi.json && grep -q "T-003 bloquée" project/factory/suivis/suivi.json'
+  verifier "début sur une construction en cours : reprise, rien d'effacé" '[ ! -f .kabiri/factory/suivis/suivi-precedent.json ] && grep -q "Reprise de build" .kabiri/factory/suivis/suivi.json && grep -q "T-003 bloquée" .kabiri/factory/suivis/suivi.json'
   "$X/suivi.sh" fin terminé "v0.1.0" >/dev/null
-  verifier "fin : étapes restantes ignorées, 100 %" '[ "$(champ statut)" = terminé ] && [ "$(champ progression)" = 100 ] && etape stack | grep -q "\"statut\": \"ignorée\"" && ! grep -q "^  \"fin\": null," project/factory/suivis/suivi.json && valide'
+  verifier "fin : étapes restantes ignorées, 100 %" '[ "$(champ statut)" = terminé ] && [ "$(champ progression)" = 100 ] && etape stack | grep -q "\"statut\": \"ignorée\"" && ! grep -q "^  \"fin\": null," .kabiri/factory/suivis/suivi.json && valide'
   "$X/suivi.sh" début improve "ajouter un export" >/dev/null
-  verifier "nouvelle commande : ancien suivi gardé à part" '[ -f project/factory/suivis/suivi-precedent.json ] && [ "$(champ commande)" = improve ] && ! grep -q "T-003 bloquée" project/factory/suivis/suivi.json'
+  verifier "nouvelle commande : ancien suivi gardé à part" '[ -f .kabiri/factory/suivis/suivi-precedent.json ] && [ "$(champ commande)" = improve ] && ! grep -q "T-003 bloquée" .kabiri/factory/suivis/suivi.json'
   J=$TMP/journal.jsonl; echo '{}' >"$J"
-  lancer env SURVEILLANCE_PAS=0.01 timeout 3 "$X/surveillance.sh" demo "$J"
-  verifier "surveillance : relevé d'activité dans le suivi" 'grep -q "^  \"activite\": {\"date\": \"[^\"]*\", \"texte\": \"ACTIF : " project/factory/suivis/suivi.json && valide'
-  lancer env SURVEILLANCE_PAS=0.01 SURVEILLANCE_SILENCE=0 timeout 10 "$X/surveillance.sh" demo "$TMP/absent.jsonl"
-  verifier "surveillance : alerte consignée, le suivi ne compte pas comme activité" 'echo "$sortie" | grep -q "SANS ACTIVITÉ" && grep -q "\"niveau\": \"alerte\", .*\"source\": \"surveillance\", \"texte\": \"surveillance : SANS ACTIVITÉ" project/factory/suivis/suivi.json'
+  releve "$J" "ACTIF : "
+  verifier "surveillance : relevé d'activité dans le suivi" 'grep -q "^  \"activite\": {\"date\": \"[^\"]*\", \"texte\": \"ACTIF : " .kabiri/factory/suivis/suivi.json && valide'
+  lancer env SURVEILLANCE_PAS=0.01 SURVEILLANCE_SILENCE=0 timeout 10 "$X/surveillance.sh" "$TMP/absent.jsonl"
+  verifier "surveillance : alerte consignée, le suivi ne compte pas comme activité" 'echo "$sortie" | grep -q "SANS ACTIVITÉ" && grep -q "\"niveau\": \"alerte\", .*\"source\": \"surveillance\", \"texte\": \"surveillance : SANS ACTIVITÉ" .kabiri/factory/suivis/suivi.json'
 fi
 
 if t couts; then projet sc
@@ -646,10 +679,10 @@ if t couts; then projet sc
       "$3" "$2" "$5" $(($6 + $7)) "$8" "$9" "$7" "$6" "$4" "$1"
   }
   s() { h=$1; shift; env CLAUDE_CONFIG_DIR="$CCD" CLAUDE_CODE_SESSION_ID=s1 SUIVI_MAINTENANT="2026-01-01T$h:00Z" "$X/suivi.sh" "$@" >/dev/null; }
-  cout() { grep "^  \"cout\": " project/factory/suivis/suivi.json; }
+  cout() { grep "^  \"cout\": " .kabiri/factory/suivis/suivi.json; }
   ligne 2026-01-01T09:59:00.100Z m0 claude-opus-5-5 standard 1000000 0 0 0 0 >>"$T1"   # avant la commande : ignoré
   s 10:00 début build
-  verifier "début : coût nul, tarifs datés, valide" 'cout | grep -q "\"appels\": 0, .*\"usd\": 0.0000" && grep -q "^  \"tarifs\": \"20[0-9-]*\"," project/factory/suivis/suivi.json && valide'
+  verifier "début : coût nul, tarifs datés, valide" 'cout | grep -q "\"appels\": 0, .*\"usd\": 0.0000" && grep -q "^  \"tarifs\": \"20[0-9-]*\"," .kabiri/factory/suivis/suivi.json && valide'
   s 10:00 étape specifier en-cours
   ligne 2026-01-01T10:00:30.500Z m1 claude-opus-5-5 standard 1000000 0 0 0 0 >>"$T1"
   ligne 2026-01-01T10:00:31.000Z m1 claude-opus-5-5 standard 1000000 0 0 0 100000 >>"$T1"  # même message, dernier état : 4 + 2 $
@@ -667,12 +700,12 @@ if t couts; then projet sc
   s 10:02 étape boucle en-cours "developer · T-002"
   s 10:02 tâche T-002 développement developer
   s 10:03 message info "tâche finie"
-  verifier "ligne complétée lue une fois, comptée dans l'étape et la tâche en cours" 'etape boucle | grep -q "\"cout\": {\"appels\": 1, .*\"sortie\": 50000, \"usd\": 1.0000" && etape T-002 | grep -q "\"cout\": {\"appels\": 1, .*\"usd\": 1.0000" && etape T-003 | grep -q "\"cout\": {\"appels\": 0," && [ "$(grep -c "	m6	" project/factory/suivis/.usage.tsv)" = 1 ]'
+  verifier "ligne complétée lue une fois, comptée dans l'étape et la tâche en cours" 'etape boucle | grep -q "\"cout\": {\"appels\": 1, .*\"sortie\": 50000, \"usd\": 1.0000" && etape T-002 | grep -q "\"cout\": {\"appels\": 1, .*\"usd\": 1.0000" && etape T-003 | grep -q "\"cout\": {\"appels\": 0," && [ "$(grep -c "	m6	" .kabiri/factory/suivis/.usage.tsv)" = 1 ]'
   verifier "commande : total de toutes les étapes" 'cout | grep -q "\"appels\": 6, .*\"usd\": 53.7000, \"sans_tarif\": 1}" && valide'
   lancer env SUIVI_MAINTENANT=2026-01-01T10:04:00Z "$X/suivi.sh"
   verifier "résumé : coût estimé" 'echo "$sortie" | grep -q "^COÛT: 53.70 \$ estimés · 5350010 tokens · 6 appels · 1 sans tarif"'
   s 10:05 début improve "export"
-  verifier "nouvelle commande : coûts repartis de zéro, usage antérieur écarté" 'cout | grep -q "\"appels\": 0," && [ ! -s project/factory/suivis/.usage.tsv ]'
+  verifier "nouvelle commande : coûts repartis de zéro, usage antérieur écarté" 'cout | grep -q "\"appels\": 0," && [ ! -s .kabiri/factory/suivis/.usage.tsv ]'
   lancer env CLAUDE_CONFIG_DIR="$TMP/vide" CLAUDE_CODE_SESSION_ID= "$X/suivi.sh" message info "sans session"
   verifier "sans session ni transcription : suivi écrit, coût nul" '[ $code = 0 ] && cout | grep -q "\"appels\": 0," && valide'
   # improve : design s'ouvre pendant specifier, qui reprend après lui ; aucun appel compté deux fois
@@ -685,34 +718,34 @@ if t couts; then projet sc
   s 10:08 étape specifier fait
   verifier "étapes imbriquées : chaque appel dans une seule étape, somme = commande" 'etape specifier | grep -q "\"cout\": {\"appels\": 2, .*\"usd\": 5.0000" && etape design | grep -q "\"cout\": {\"appels\": 1, .*\"usd\": 2.0000" && cout | grep -q "\"appels\": 3, .*\"usd\": 7.0000"'
   # Modèles : tarifs 5.6, coût par modèle, alerte de fin pour un modèle sans tarif
-  verifier "modèles de la commande, par nom" 'grep "^  \"modeles\": " project/factory/suivis/suivi.json | grep -q "{\"modele\": \"claude-opus-5-5\", \"cout\": {\"appels\": 3, .*\"usd\": 7.0000"'
+  verifier "modèles de la commande, par nom" 'grep "^  \"modeles\": " .kabiri/factory/suivis/suivi.json | grep -q "{\"modele\": \"claude-opus-5-5\", \"cout\": {\"appels\": 3, .*\"usd\": 7.0000"'
   s 10:10 début improve "modèles"; s 10:10 début release
   ligne 2026-01-01T10:10:10.000Z n1 claude-opus-5-6 fast 1000000 1000000 1000000 1000000 1000000 >>"$T1"      # (4 + 5 + 8 + 0,2 + 20) × 2
   ligne 2026-01-01T10:10:11.000Z n2 claude-sonnet-5-6 standard 1000000 1000000 1000000 1000000 1000000 >>"$T2" # 2 + 2,5 + 4 + 0,1 + 10
   ligne 2026-01-01T10:10:12.000Z n3 "<synthetic>" standard 0 0 0 0 0 >>"$T1"
   s 10:11 message info x
-  verifier "tarifs d'Opus 5.6 et de Sonnet 5.6, message local ignoré" 'cout | grep -q "\"appels\": 2, .*\"usd\": 93.0000, \"sans_tarif\": 0" && grep "^  \"modeles\"" project/factory/suivis/suivi.json | grep -q "opus-5-6.*\"usd\": 74.4000.*sonnet-5-6.*\"usd\": 18.6000" && valide'
+  verifier "tarifs d'Opus 5.6 et de Sonnet 5.6, message local ignoré" 'cout | grep -q "\"appels\": 2, .*\"usd\": 93.0000, \"sans_tarif\": 0" && grep "^  \"modeles\"" .kabiri/factory/suivis/suivi.json | grep -q "opus-5-6.*\"usd\": 74.4000.*sonnet-5-6.*\"usd\": 18.6000" && valide'
   s 10:12 fin terminé ok
-  verifier "tout a un tarif : pas d'alerte" '! grep -q "Coût incomplet" project/factory/suivis/suivi.json'
+  verifier "tout a un tarif : pas d'alerte" '! grep -q "Coût incomplet" .kabiri/factory/suivis/suivi.json'
   s 10:13 début improve y; ligne 2026-01-01T10:13:10.000Z n4 claude-opus-9 standard 5 0 0 0 5 >>"$T1"; ligne 2026-01-01T10:13:11.000Z n5 claude-opus-9 standard 5 0 0 0 5 >>"$T1"
   s 10:14 fin terminé ok
-  verifier "modèle sans tarif : alerte à la fin" 'grep -q "\"niveau\": \"alerte\", .*Coût incomplet : modèle sans tarif dans prix.tsv : claude-opus-9 (2 appels)" project/factory/suivis/suivi.json && valide'
+  verifier "modèle sans tarif : alerte à la fin" 'grep -q "\"niveau\": \"alerte\", .*Coût incomplet : modèle sans tarif dans prix.tsv : claude-opus-9 (2 appels)" .kabiri/factory/suivis/suivi.json && valide'
   lancer env SUIVI_MAINTENANT=2026-01-01T10:15:00Z "$X/suivi.sh"; verifier "résumé : modèles" 'echo "$sortie" | grep -qx "MODÈLES: claude-opus-9 sans tarif (2 appels)"'
 fi
 
 if t historique; then projet hi
-  CCD=$TMP/claude-hi; mkdir -p "$CCD/projects/x/s1/subagents"; T1=$CCD/projects/x/s1.jsonl; T2=$CCD/projects/x/s1/subagents/agent-a.jsonl; HI=project/factory/suivis/historique.js
+  CCD=$TMP/claude-hi; mkdir -p "$CCD/projects/x/s1/subagents"; T1=$CCD/projects/x/s1.jsonl; T2=$CCD/projects/x/s1/subagents/agent-a.jsonl; HI=.kabiri/factory/suivis/historique.js
   echo '{"agentType":"factory:developer","model":"m"}' >"${T2%.jsonl}.meta.json"
   ligne() { printf '{"type":"assistant","message":{"model":"%s","id":"%s","usage":{"input_tokens":%s,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}},"timestamp":"%s"}\n' "$2" "$1" "$3" "$4"; }
   s() { h=$1; shift; env CLAUDE_CONFIG_DIR="$CCD" CLAUDE_CODE_SESSION_ID=s1 SUIVI_MAINTENANT="2026-01-01T$h:00Z" "$X/suivi.sh" "$@" >/dev/null; }
   s 10:00 début improve 'un "export"'
-  verifier "commande en cours : pas dans l'historique, version de la factory dans le suivi, page du projet posée" '! grep -q "^demande(" $HI && grep -q "^  \"factory\": \[\"$(sed -n "s/.*\"version\": \"\(.*\)\".*/\1/p" "$R/plugin/.claude-plugin/plugin.json")\"\],$" project/factory/suivis/suivi.json && cmp -s projet.html "$X/projet.html" && valide'
+  verifier "commande en cours : pas dans l'historique, version de la factory dans le suivi, aucune page posée" '! grep -q "^demande(" $HI && grep -q "^  \"factory\": \[\"$(sed -n "s/.*\"version\": \"\(.*\)\".*/\1/p" "$R/plugin/.claude-plugin/plugin.json")\"\],$" .kabiri/factory/suivis/suivi.json && [ ! -e projet.html ] && valide'
   s 10:00 étape boucle en-cours; s 10:00 tâche T-002 développement
   ligne h2 claude-sonnet-5-6 1000000 2026-01-01T10:04:00.000Z >"$T2"    # developer : 2 $
   s 10:05 tâche T-002 relecture
   ligne h1 claude-opus-5-6 1000000 2026-01-01T10:06:00.000Z >"$T1"      # orchestrateur : 4 $
   ligne h3 claude-opus-5-6 1000000 2026-01-01T10:36:00.000Z >>"$T1"     # après 30 min de pause
-  sed -i.bak '/^### T-002/,/^### T-003/s/^Statut: .*/Statut: fait/' project/factory/plan.md
+  sed -i.bak '/^### T-002/,/^### T-003/s/^Statut: .*/Statut: fait/' .kabiri/factory/plan.md
   s 10:40 fin terminé
   verifier "fin : une ligne valide, sans total" '[ "$(grep -c "^demande(" $HI)" = 1 ] && historique_valide && grep -q "^projet({.*\"produit\": \"demo\"});$" $HI && grep -q "\"arguments\": \"un ..export..\", \"statut\": \"terminé\"" $HI'
   verifier "temps de travail : pause de 30 min exclue (6 + 4 min)" 'grep -q "\"version\": null, \"actif\": 600," $HI'
@@ -728,7 +761,7 @@ if t historique; then projet hi
 fi
 
 if t reprise; then projet re
-  CCD=$TMP/claude-re; Q=$CCD/projects/$(printf '%s' "$PWD" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$Q/a1/subagents"; HI=project/factory/suivis/historique.js
+  CCD=$TMP/claude-re; Q=$CCD/projects/$(printf '%s' "$PWD" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$Q/a1/subagents"; HI=.kabiri/factory/suivis/historique.js
   B='S=/x/simple-factory/factory/0.30.0/scripts; bash $S/suivi.sh'
   tape() { printf '{"type":"user","message":{"role":"user","content":"<command-message>x</command-message>\\n<command-name>/factory:%s</command-name>\\n<command-args>%s</command-args>"},"timestamp":"2026-01-01T%s.000Z"}\n' "$2" "$3" "$1"; }
   outil() { printf '{"type":"assistant","message":{"model":"claude-opus-5-6","id":"%s","content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"%s"}}],"usage":{"input_tokens":%s,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}},"timestamp":"2026-01-01T%s.000Z"}\n' "$2" "$3" "$4" "$1"; }
@@ -741,7 +774,7 @@ if t reprise; then projet re
   echo '{"agentType":"factory:developer"}' >"$Q/a1/subagents/agent-z.meta.json"
   printf '{"message":{"model":"claude-sonnet-5-6","id":"d1","usage":{"input_tokens":1000000,"output_tokens":0}},"timestamp":"2026-01-01T09:06:00.000Z"}\n' >"$Q/a1/subagents/agent-z.jsonl"
   { tape 10:00:00 improve 'abandonnée'; outil 10:00:30 r6 "$B début improve y" 1000; tape 11:00:00 improve 'celle qui démarre'; outil 11:00:05 r7 "$B début improve z" 1000; } >"$Q/b2.jsonl"
-  (cd demo && echo x >re.txt && git add re.txt && GIT_AUTHOR_DATE=2026-01-01T09:10:00Z GIT_COMMITTER_DATE=2026-01-01T09:10:00Z git commit -qm 'feat(T-001): Le "titre"' && GIT_COMMITTER_DATE=2026-01-01T09:12:30Z git tag -a v0.7.0 -m v0.7.0)
+  (echo x >re.txt && git add re.txt && GIT_AUTHOR_DATE=2026-01-01T09:10:00Z GIT_COMMITTER_DATE=2026-01-01T09:10:00Z git commit -qm 'feat(T-001): Le "titre"' && GIT_COMMITTER_DATE=2026-01-01T09:12:30Z git tag -a v0.7.0 -m v0.7.0)
   lancer env CLAUDE_CONFIG_DIR="$CCD" CLAUDE_CODE_SESSION_ID=b2 "$X/suivi.sh" début improve z
   verifier "projet sans historique : commandes passées reprises, pas celle qui démarre" '[ $code = 0 ] && echo "$sortie" | grep -q "^HISTORIQUE: 3 commandes" && [ "$(grep -c "^demande(" $HI)" = 3 ] && ! grep -q "celle qui démarre" $HI && historique_valide'
   verifier "texte, version de la factory, fin" 'grep -q "\"fin\": \"2026-01-01T09:12:01Z\", \"commande\": \"improve\", \"arguments\": \"export ..csv.. en é\", \"statut\": \"terminé\", \"factory\": \[\"0.30.0\"\], \"version\": null" $HI'
@@ -750,11 +783,11 @@ if t reprise; then projet re
   verifier "tâche du commit, avec son agent et ses phases" 'grep -q "\"id\": \"T-001\", \"titre\": \"Le ..titre..\", .*\"debut\": \"2026-01-01T09:05:00Z\", \"fin\": \"2026-01-01T09:10:00Z\", .*\"agent\": \"developer\", \"modele\": \"claude-sonnet-5-6\", .*\"phase\": \"développement\", \"duree\": 180, \"usd\": 2.0000}, {\"phase\": \"relecture\", \"duree\": 120" $HI'
   cp $HI "$TMP/hi.js"; lancer env CLAUDE_CONFIG_DIR="$CCD" CLAUDE_CODE_SESSION_ID=b2 "$X/suivi.sh" début improve z
   verifier "une seule fois" '! echo "$sortie" | grep -q HISTORIQUE && cmp -s $HI "$TMP/hi.js"'
-  rm -r project/factory/suivis; lancer env CLAUDE_CONFIG_DIR="$TMP/rien" CLAUDE_CODE_SESSION_ID= "$X/suivi.sh" début improve z
+  rm -r .kabiri/factory/suivis; lancer env CLAUDE_CONFIG_DIR="$TMP/rien" CLAUDE_CODE_SESSION_ID= "$X/suivi.sh" début improve z
   verifier "sans transcription : historique vide, la commande démarre" '[ $code = 0 ] && grep -q "^projet(" $HI && ! grep -q "^demande(" $HI && [ "$(champ statut)" = en-cours ]'
 fi
 
-if t kanban; then
+if hors_suite kanban; then
   if ! command -v node >/dev/null; then echo "  (Node absent : kanban non testé)"; else projet kb
   KJ=project/factory/suivis/kanban.json; k() { h=$1; shift; lancer env SUIVI_MAINTENANT="2026-01-01T$h:00Z" CLAUDE_CODE_SESSION_ID= "$X/kanban.sh" "$@"; }
   kanban_valide() { if python3 -c 'import jsonschema' 2>/dev/null; then python3 -c 'import json, jsonschema, sys; jsonschema.Draft202012Validator(json.load(open(sys.argv[2]))).validate(json.load(open(sys.argv[1])))' $KJ "$R/schemas/kanban.schema.json"; else node -e 'JSON.parse(require("fs").readFileSync(process.argv[1]))' $KJ; fi; }
@@ -830,7 +863,7 @@ J
   jusqua() { for _ in $(seq 60); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 }
 
-if t sessions; then
+if hors_suite sessions; then
   if ! command -v node >/dev/null; then echo "  (Node absent : sessions du kanban non testées)"; else projet ks; sed -i.bak "s/^Statut: à-faire/Statut: fait/" project/factory/plan.md
   faux_claude
   pret "-tri"; pret "filtre"; poster '{"action":"creer","type":"livraison","statut":"prêt","local":true}'; k traiter une-fois
@@ -888,7 +921,7 @@ if t sessions; then
   kill "$PIDK"; fi
 fi
 
-if t revues; then
+if hors_suite revues; then
   if ! command -v node >/dev/null; then echo "  (Node absent : revues non testées)"; else projet kr; sed -i.bak "s/^Statut: à-faire/Statut: fait/" project/factory/plan.md
   faux_claude; mkdir -p project/reviews
   revue() { # fichier, verdict, constats critiques, constats majeurs
@@ -921,7 +954,7 @@ if t revues; then
   kill "$PIDK"; fi
 fi
 
-if t veille; then
+if hors_suite veille; then
   if ! command -v node >/dev/null; then echo "  (Node absent : surveillance du kanban non testée)"; else projet kv; sed -i.bak "s/^Statut: à-faire/Statut: fait/" project/factory/plan.md
   faux_claude
   # Surveillance continue : les tickets démarrent dès qu'ils sont dans « Prêt », sans relance.
@@ -947,7 +980,7 @@ $sortie"; }; sortie=$s
   kill "$PIDK"; fi
 fi
 
-if t titres; then
+if hors_suite titres; then
   if ! command -v node >/dev/null; then echo "  (Node absent : titres non testés)"; else projet kt; unset KANBAN_SANS_TITRE
   KJ=project/factory/suivis/kanban.json; mkdir -p "$TMP/bin"
   cat >"$TMP/bin/claude" <<'J'

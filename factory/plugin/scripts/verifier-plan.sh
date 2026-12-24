@@ -11,8 +11,8 @@ defaut() { echo "DÉFAUT: $*"; n=$((n + 1)); }
 avert() { echo "AVERTISSEMENT: $*"; }
 
 # En-tête
-S=$(produit)
-echo "$S" | grep -qE '^[a-z0-9]+(-[a-z0-9]+)*$' || defaut "Produit: « $S » n'est pas un slug (minuscules ASCII, chiffres, tirets)"
+nom=$(produit)
+echo "$nom" | grep -qE '^[a-z0-9]+(-[a-z0-9]+)*$' || defaut "Produit: « $nom » n'est pas un slug (minuscules ASCII, chiffres, tirets)"
 
 # Commandes
 for c in install test lint; do [ -n "$(commande "$c")" ] || defaut "commande $c absente"; done

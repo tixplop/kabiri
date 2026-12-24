@@ -8,7 +8,7 @@
 # Machine : sa vitesse varie d'un jour à l'autre, mais ralentit tous les tests à la fois. Le facteur machine est la
 # médiane des rapports durée / durée habituelle de tous les tests ; chaque durée est divisée par lui. Un test « en
 # hausse » a donc ralenti plus que les autres. Durée habituelle : médiane des 10 dernières suites vertes au plus.
-# Historique (project/factory/durees/) : suites.tsv (date, commit, durée s, durée corrigée s, tests, facteur) ;
+# Historique (.kabiri/factory/durees/) : suites.tsv (date, commit, durée s, durée corrigée s, tests, facteur) ;
 # tests.tsv (test, durées corrigées en ms). Page de suivi : suivis/tests.js.
 D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
 exiger_produit

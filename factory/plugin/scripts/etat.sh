@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 # État de la factory, en lignes courtes "CLÉ: valeur", pour décider où reprendre sans lire les fichiers.
-# Usage : etat.sh [chemin des specs, défaut project/specs]
+# Usage : etat.sh [chemin des specs, défaut .kabiri/specs]
 # PHASE (vue de factory:build) : specs-absentes | atelier-en-cours | spécifier | stack-à-valider |
 #   design-à-valider | planifier | boucle | suite | livré
 D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
-SP=${1:-project/specs}
+SP=${1:-.kabiri/specs}
 
 nspecs=0; [ -d "$SP" ] && nspecs=$(find "$SP" -maxdepth 1 -type f -name '*.md' -size +0 | wc -l | tr -d ' ')
 [ -f "$SP" ] && nspecs=1
 atelier=$(grep -l '^Atelier: en cours' "$SP"/*.md "$SP" 2>/dev/null | head -3 | tr '\n' ' ')
 stack=$(awk '/^### DEC-/ {d = $2} /^Validation humaine: à faire/ && d {print d}' $F/decisions.md 2>/dev/null | tr '\n' ' ')
 design=non; grep -q '^Validation humaine: à faire' $F/design-proposal.md 2>/dev/null && design=oui
-S=$(produit)
 
 echo "SPECS: $nspecs fichier(s) dans $SP${atelier:+ · atelier en cours : $atelier}"
 [ -f "$SPEC" ] && echo "SPEC: oui · $(head -1 "$SPEC") · $(grep -c '^### REQ-' "$SPEC") REQ dont $(grep -c '^Statut: active' "$SPEC") actives" || echo "SPEC: non"
@@ -19,8 +18,8 @@ echo "DESIGN: $([ -f $F/design.md ] && echo oui || echo non) · design system : 
 [ -n "$stack" ] && echo "STACK À VALIDER: $stack"
 
 tag="" ; surhead=non
-if [ -n "$S" ]; then
-  echo "PRODUIT: $S"
+if [ -f "$PLAN" ]; then
+  echo "PRODUIT: $(produit)"
   if git -C "$S" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     tag=$(dernier_tag)
     [ -n "$tag" ] && [ "$(git -C "$S" rev-list -n1 "$tag")" = "$(git -C "$S" rev-parse HEAD)" ] && surhead=oui
@@ -57,7 +56,7 @@ if [ "$nspecs" = 0 ] && [ ! -f "$SPEC" ]; then ph=specs-absentes
 elif [ -n "$atelier" ] && [ ! -f "$SPEC" ]; then ph=atelier-en-cours
 elif [ -f "$PLAN" ] && [ -n "$tag" ]; then ph=livré
 elif [ -f "$PLAN" ] && [ -n "$p" ]; then ph=boucle
-elif [ -f "$PLAN" ] && [ -n "$S" ]; then ph=suite
+elif [ -f "$PLAN" ]; then ph=suite
 elif [ -n "$stack" ]; then ph=stack-à-valider
 elif [ "$design" = oui ]; then ph=design-à-valider
 elif [ -f "$SPEC" ]; then ph=planifier

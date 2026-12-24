@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Suite complète puis lint, tracés dans project/factory/full-test.log. À lancer depuis la racine du projet,
+# Suite complète puis lint, tracés dans .kabiri/factory/full-test.log. À lancer depuis la racine du projet,
 # en arrière-plan (Bash run_in_background) : la suite peut durer plusieurs minutes.
 # Usage : suite.sh [--forcer] [--limite <s>]
 # Saute la suite si full-test.log est déjà vert sur HEAD avec un arbre propre (sauf --forcer).
@@ -22,7 +22,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-git -C "$S" rev-parse -q --verify HEAD >/dev/null || erreur "le dépôt $S n'a aucun commit"
+git -C "$S" rev-parse -q --verify HEAD >/dev/null || erreur "le dépôt n'a aucun commit"
 h=$(git -C "$S" rev-parse --short HEAD)
 arbre=propre; [ -z "$(git -C "$S" status --porcelain)" ] || arbre=modifié
 

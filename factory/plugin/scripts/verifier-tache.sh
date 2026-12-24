@@ -57,7 +57,7 @@ est_code() {
   case "${1##*/}" in .*) return 1 ;; esac
   return 0
 }
-if ! git -C "$S" cat-file -e :CARTE.md 2>/dev/null; then defaut "CARTE.md absente du dépôt produit"
+if ! git -C "$S" cat-file -e :CARTE.md 2>/dev/null; then defaut "CARTE.md absente de la racine du projet"
 else
   carte=$(git -C "$S" show :CARTE.md)
   nl=$(printf '%s\n' "$carte" | wc -l | tr -d ' ')

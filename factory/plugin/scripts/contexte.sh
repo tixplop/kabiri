@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Contexte d'une tâche ou de REQ, en une seule sortie : ce qu'un agent irait chercher à coups de Grep et de
-# lectures ciblées dans project/factory/ et CARTE.md, tiré des identifiants que la factory écrit elle-même
+# lectures ciblées dans .kabiri/factory/ et CARTE.md, tiré des identifiants que la factory écrit elle-même
 # (T-, REQ-, DEC-, V-, C-, tokens, maquettes). Exact, sans LLM, jamais périmé.
 # Usage : contexte.sh T-nnn          la tâche (bloc de plan.md), Produit: et commandes, ses REQ, les DEC citées,
 #                                    les vues et composants de sa ligne Design:, les règles d'usage du design
@@ -102,8 +102,8 @@ bloc() {
 
 # Lignes de CARTE.md qui citent les REQ visées, ou dont le chemin est l'un de $FICHIERS ou leur dossier.
 carte() {
-  C=$S/CARTE.md
-  [ -n "$S" ] && [ -f "$C" ] || { emettre "=== CARTE.md : absente"; return; }
+  C=CARTE.md
+  [ -f "$C" ] || { emettre "=== CARTE.md : absente"; return; }
   l=$(awk -v rq="$RQ" -v fs="$FICHIERS" -v coupe="${CARTE_COUPE:-0}" '
     BEGIN { nf = split(fs, P, " ") }
     function couvre(c,   i, d) {
@@ -178,7 +178,7 @@ contexte_req() {
 contexte_tache() {
   SORTIE=
   emettre "=== plan.md · $T"; emettre "$b"
-  emettre "=== plan.md · produit et commandes"; emettre "Produit: $S"
+  emettre "=== plan.md · produit et commandes"; emettre "Produit: $(produit)"
   emettre "$(awk '/^## /{e = ($0 ~ /^## Commandes/)} e' "$PLAN")"
   for r in $reqs; do bloc "$SPEC" "$r"; done
   decs
@@ -221,7 +221,7 @@ case "$1" in
     MAXT=${MAXT:-29000}
     passes contexte_tache -:-:0 -:-:400 cites:-:400 cites:resume-cites:400 ;;
   REQ-[0-9]*)
-    S=$(produit); reqs=$(printf '%s\n' "$@" | ids REQ); CIBLE=$(echo $reqs | sed 's/ /, /g')
+    reqs=$(printf '%s\n' "$@" | ids REQ); CIBLE=$(echo $reqs | sed 's/ /, /g')
     RQ=$(printf '%s\n' $reqs | paste -sd'|' -); FICHIERS=
     MAXT=${MAXT:-25000}
     # --bref : une seule passe

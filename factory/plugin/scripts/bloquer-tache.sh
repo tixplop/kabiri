@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Met de côté une tâche toujours en échec : son travail part dans project/factory/bloquees/T-nnn.patch
+# Met de côté une tâche toujours en échec : son travail part dans .kabiri/factory/bloquees/T-nnn.patch
 # (lisible par l'architecte en mode déblocage) et dans un stash nommé, l'arbre revient à HEAD,
 # et la tâche passe Statut: bloquée avec sa cause.
 # Usage : bloquer-tache.sh T-nnn "<cause en une ligne>"

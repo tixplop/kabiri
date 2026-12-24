@@ -16,8 +16,8 @@ for a in "$@"; do
     *) erreur "argument inconnu : $a" ;;
   esac
 done
-git -C "$S" rev-parse -q --verify HEAD >/dev/null || arret "ARRÊT: $S n'a aucun commit : la première version se livre avec /factory:build"
-tag=$(dernier_tag); [ -n "$tag" ] || arret "ARRÊT: aucun tag vX.Y.Z dans $S : la première version se livre avec /factory:build"
+git -C "$S" rev-parse -q --verify HEAD >/dev/null || arret "ARRÊT: le dépôt n'a aucun commit : la première version se livre avec /factory:build"
+tag=$(dernier_tag); [ -n "$tag" ] || arret "ARRÊT: aucun tag vX.Y.Z dans le dépôt : la première version se livre avec /factory:build"
 
 br=$(git -C "$S" rev-parse --abbrev-ref HEAD)
 distant=$(git -C "$S" config "branch.$br.remote" 2>/dev/null)
@@ -70,5 +70,5 @@ echo "COMMITS: $nc"; [ "$nc" -le 10 ] && git -C "$S" log --format='  - %s' "$tag
 echo "TESTS: $(head -1 $F/full-test.log)"
 [ -n "${af// /}" ] && echo "NON LIVRÉES: tâches à-faire $af"
 if [ $local = oui ]; then echo "RESTÉ LOCAL: demandé (local)"
-elif [ -z "$distant" ]; then echo "RESTÉ LOCAL: aucun distant ; pour en ajouter un : git -C $S remote add origin <url>"
+elif [ -z "$distant" ]; then echo "RESTÉ LOCAL: aucun distant ; pour en ajouter un : git remote add origin <url>"
 else pousser HEAD "$v" || exit 5; echo "POUSSÉ: $br et $v vers $distant"; suivi message info "$br et $v poussés vers $distant"; fi

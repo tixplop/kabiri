@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test de tâche du developer, tracé dans project/factory/last-test.log. À lancer depuis la racine du projet,
+# Test de tâche du developer, tracé dans .kabiri/factory/last-test.log. À lancer depuis la racine du projet,
 # en arrière-plan (Bash run_in_background).
 # Usage : test-tache.sh [--integ <fichiers de test d'intégration…>] [--e2e <fichiers de test e2e…>]
 #   --integ : pour une zone dont la commande finit par <fichiers> : les tests d'intégration que la tâche crée
@@ -8,18 +8,15 @@
 # Le script choisit lui-même les zones d'après les chemins du diff (lignes "test zone" de plan.md) :
 # sans zone, ou si un fichier n'est dans aucune zone, c'est "test rapide" (ou "test" s'il n'existe pas).
 # Vert : signale les tests ajoutés ou modifiés trop lents (TEST LENT: …, durees.sh), sans échouer.
-# Chemins : relatifs au dépôt produit, ou à la racine du projet. Une seule commande de test à la fois (code 75).
+# Chemins : relatifs à la racine du projet, ou absolus. Une seule commande de test à la fois (code 75).
 # Refuse (code 3) de relancer un test rouge sur un diff inchangé ; diff inchangé et déjà vert : rien n'est relancé.
 D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
 exiger_produit
 set -f # les chemins de zone peuvent être des motifs : pas d'expansion sur le disque
 L=$F/last-test.log
 
-# Chemin relatif au dépôt produit, même donné depuis la racine du projet (<slug>/tests/x) ou en absolu.
-dans_depot() {
-  x=${1#"$PWD"/}; y=${x#"$S"/}
-  if [ ! -e "$S/$x" ] && [ -e "$S/$y" ]; then printf '%s\n' "$y"; else printf '%s\n' "$x"; fi
-}
+# Chemin relatif à la racine du projet, même donné en « ./ » ou en absolu.
+dans_depot() { x=${1#"$PWD"/}; printf '%s\n' "${x#./}"; }
 integ=() e2e=() mode=
 for a in "$@"; do
   case "$a" in

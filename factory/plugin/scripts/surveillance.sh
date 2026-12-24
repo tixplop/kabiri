@@ -3,29 +3,28 @@
 # reçoit que les alertes, dès qu'il y a un problème, puis le script s'arrête. Le relevé ACTIF, toutes les 5 min,
 # ne va que dans suivis/suivi.json (page de suivi) : réveiller l'orchestrateur pour lui coûterait un tour
 # sur tout son contexte. SURVEILLANCE_RELEVES=sortie l'écrit aussi sur la sortie (tests).
-# Usage : surveillance.sh <slug-projet> [output_file de l'agent]
+# Usage, depuis la racine du projet : surveillance.sh [output_file de l'agent]
 # Sans journal lisible, seuls les fichiers modifiés servent de signal d'activité.
-S=$1
-J=${2:-}
+D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
+J=${1:-}
 SILENCE=${SURVEILLANCE_SILENCE:-15} # min : une commande Bash dure jusqu'à 10 min sans rien écrire au journal
 REPET=6                             # appels identiques de suite : 4 au plus sur 2268 journaux de construction réels
 PAS=${SURVEILLANCE_PAS:-30}         # s entre deux contrôles des données ; un relevé tous les 10 pas (tests : pas plus court)
 
-l=$(sed -n 's/.*Limite données de test: *\([0-9]*\) Go.*/\1/p' project/factory/plan.md 2>/dev/null)
-l=${l:-3}
+l=$(limite_go)
 debut=$(date +%s)
-RS=$(cd "$S" 2>/dev/null && pwd -P)
-RS=${RS:-$(pwd -P)}
+RS=$(pwd -P)
 
 # Fichiers modifiés depuis $1 min, hors .git et hors suivi (écrit par ce script même : ce n'est pas l'agent)
-modifies() { find "$S" project/factory -path '*/.git' -prune -o -path project/factory/suivis -prune -o -type f -mmin "-$1" -print 2>/dev/null; }
+# Un seul parcours de la racine : le code, .kabiri/ et les dossiers de construction y sont comptés une fois.
+modifies() { find . -path '*/.git' -prune -o -path "./$F/suivis" -prune -o -type f -mmin "-$1" -print 2>/dev/null; }
 
 # signaler <ligne> [alerte] : la ligne pour l'orchestrateur, puis dans suivis/suivi.json s'il existe (alerte, ou relevé d'activité).
 signaler() {
   [ -n "${2:-}" ] || [ "${SURVEILLANCE_RELEVES:-}" = sortie ] && echo "$1"
-  [ -f project/factory/suivis/suivi.json ] || return 0
+  [ -f $F/suivis/suivi.json ] || return 0
   if [ -n "${2:-}" ]; then a=(message alerte "surveillance : $1"); else a=(activité "$1"); fi
-  SUIVI_SOURCE=surveillance bash "$(dirname "$0")/suivi.sh" "${a[@]}" >/dev/null 2>&1
+  SUIVI_SOURCE=surveillance bash "$D/suivi.sh" "${a[@]}" >/dev/null 2>&1
   return 0
 }
 
@@ -52,8 +51,8 @@ inconnu=non
 while :; do
   sleep "$PAS"
 
-  m=$(du -sm "$S/.test-data" 2>/dev/null | cut -f1)
-  [ "${m:-0}" -lt $((l * 1024)) ] || { signaler "DONNÉES DE TEST: $m Mo (limite $l Go)" alerte; exit; }
+  m=$(donnees_mo)
+  [ "$m" -lt $((l * 1024)) ] || { signaler "DONNÉES DE TEST: $m Mo (limite $l Go)" alerte; exit; }
 
   tours=$((tours + 1))
   [ $((tours % 10)) -eq 0 ] || continue

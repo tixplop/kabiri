@@ -4,7 +4,7 @@
 # Sortie : PÉRIMÈTRE, VERSION, SLUG, et ARBRE si des modifications ne sont pas commitées.
 D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
 exiger_produit
-git -C "$S" rev-parse -q --verify HEAD >/dev/null || { echo "ARRÊT: $S absent ou sans commit"; exit 3; }
+git -C "$S" rev-parse -q --verify HEAD >/dev/null || { echo "ARRÊT: dépôt absent ou sans commit"; exit 3; }
 p="" slug=""
 if [ "${1:-}" = dépôt ] && [ "${2:-}" = entier ]; then p="dépôt entier"; shift 2
 elif [ "${1:-}" = "dépôt entier" ]; then p="dépôt entier"; shift
@@ -16,7 +16,7 @@ elif [ -n "${1:-}" ]; then
   if git -C "$S" rev-parse -q --verify "$a^{commit}" >/dev/null && git -C "$S" rev-parse -q --verify "${b:-HEAD}^{commit}" >/dev/null; then
     p="$a..${b:-HEAD}"; shift
   elif [ $# -ge 2 ] || echo "$1" | grep -qE '^v?[0-9]|\.\.'; then
-    echo "ARRÊT: « $1 » n'existe pas dans $S. Tags : $(git -C "$S" tag --sort=-v:refname | head -10 | tr '\n' ' ')"; exit 3
+    echo "ARRÊT: « $1 » n'existe pas dans le dépôt. Tags : $(git -C "$S" tag --sort=-v:refname | head -10 | tr '\n' ' ')"; exit 3
   fi
 fi
 slug=${1:-}

@@ -23,7 +23,7 @@
 #         kanban.sh repondre <id> autoriser | refuser   demande d'autorisation ; raison du refus sur l'entrée standard
 #         kanban.sh prochain                le ticket en cours, à reprendre, sinon le premier de « Prêt »
 #         kanban.sh prendre <n>             le ticket passe « En cours » et le suivi de sa commande démarre
-#         kanban.sh rapport <chemin>        rapport de project/reviews/ tout juste écrit : montré sur la page. Verdict « à corriger
+#         kanban.sh rapport <chemin>        rapport de .kabiri/reviews/ tout juste écrit : montré sur la page. Verdict « à corriger
 #                                           avant livraison » : un ticket par constat critique (sinon majeur) en tête de « À trier »,
 #                                           et les livraisons de « Prêt » y reviennent juste après (À CORRIGER:, LIVRAISON REPORTÉE:)
 #         kanban.sh fait <n>                le ticket passe dans « Fait »

@@ -1,30 +1,31 @@
 # shellcheck shell=bash
 # Fonctions communes aux scripts de la factory. À sourcer depuis la racine du projet
-# (le dossier qui contient project/factory/). Aucune dépendance hors bash, git, awk, coreutils.
+# (le dossier qui contient .kabiri/factory/, à côté du code). Aucune dépendance hors bash, git, awk, coreutils.
 
-F=project/factory
+F=.kabiri/factory
 PLAN=$F/plan.md
 SPEC=$F/spec.md
 ARBRE_VIDE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 # arbre git vide : base du diff avant le premier commit
 
-# Lancé depuis le dépôt produit (ou l'un de ses sous-dossiers) : remonte à la racine du projet, celle dont le
-# plan nomme ce dépôt (Produit:). Jamais vers un autre projet, et rien ne change si le plan est ici.
+S=. # dépôt produit : la racine du projet
+
+# Lancé depuis un sous-dossier : remonte à la racine du projet. Jamais vers un autre projet : un dossier qui a son
+# propre .git ou .kabiri/ sans plan arrête la remontée.
 if [ ! -f "$PLAN" ]; then
-  _ici=$(pwd -P); _d=$_ici
-  for _i in 1 2 3 4 5; do
-    _d=$(dirname "$_d"); [ "$_d" = / ] && break
-    if [ -f "$_d/$PLAN" ]; then
-      _p=$(sed -n 's/^Produit: *\([A-Za-z0-9._-]*\).*/\1/p' "$_d/$PLAN" | head -1)
-      case "$_ici/" in "$_d/$_p"/*) [ -n "$_p" ] && cd "$_d" ;; esac
-      break
-    fi
+  _d=$(pwd -P)
+  while [ "$_d" != / ]; do
+    if [ -f "$_d/$PLAN" ]; then cd "$_d"; break; fi
+    if [ -e "$_d/.git" ] || [ -e "$_d/.kabiri" ]; then break; fi
+    _d=$(dirname "$_d")
   done
-  unset _ici _d _i _p
+  unset _d
 fi
+# La mémoire vit dans le dossier du code : elle s'ignore elle-même, sinon « git add -A » la commiterait.
+if [ -d .kabiri ] && [ ! -f .kabiri/.gitignore ]; then echo '*' >.kabiri/.gitignore; fi
 
 erreur() { echo "ERREUR: $*" >&2; suivi message erreur "$*"; exit 2; }
 
-# suivi <action> … : consigne dans project/factory/suivis/suivi.json (suivi.sh), seulement si une commande y est
+# suivi <action> … : consigne dans .kabiri/factory/suivis/suivi.json (suivi.sh), seulement si une commande y est
 # suivie ; silencieux, ne fait jamais échouer le script appelant. Source : le nom du script appelant.
 suivi() {
   [ -z "${SUIVI_INTERNE:-}" ] && [ -f "$F/suivis/suivi.json" ] || return 0
@@ -32,14 +33,10 @@ suivi() {
   return 0
 }
 
-# Slug du dépôt produit (ligne Produit: de plan.md), vide sans plan.
+# Nom du produit (ligne Produit: de plan.md), vide sans plan.
 produit() { sed -n 's/^Produit: *\([A-Za-z0-9._-]*\).*/\1/p' "$PLAN" 2>/dev/null | head -1; }
 
-exiger_produit() {
-  [ -f "$PLAN" ] || erreur "pas de $PLAN (lance depuis la racine du projet)"
-  S=$(produit)
-  [ -n "$S" ] || erreur "pas de ligne Produit: dans $PLAN"
-}
+exiger_produit() { [ -f "$PLAN" ] || erreur "pas de $PLAN (lance depuis la racine du projet)"; }
 
 # Base du diff : HEAD, ou l'arbre vide si le dépôt n'a encore aucun commit.
 base() { git -C "$S" rev-parse -q --verify HEAD >/dev/null 2>&1 && echo HEAD || echo $ARBRE_VIDE; }
