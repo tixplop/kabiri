@@ -125,9 +125,9 @@ fn dossier(projet: &Path) -> PathBuf {
     projet.join(memoire::DOSSIER).join(DOSSIER)
 }
 
-/// Les fichiers `.md` du dossier des rapports.
-fn noms(projet: &Path) -> Vec<String> {
-    let entrees = fs::read_dir(dossier(projet)).into_iter().flatten();
+/// Les fichiers `.md` d'un dossier de rapports.
+pub(crate) fn noms(dossier: &Path) -> Vec<String> {
+    let entrees = fs::read_dir(dossier).into_iter().flatten();
     entrees
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok())
@@ -137,7 +137,7 @@ fn noms(projet: &Path) -> Vec<String> {
 
 /// Le rapport de ce nom ; `None` s'il n'est pas dans le dossier des rapports.
 pub fn rapport(projet: &Path, fichier: &str) -> Option<Rapport> {
-    if !noms(projet).iter().any(|nom| nom == fichier) {
+    if !noms(&dossier(projet)).iter().any(|nom| nom == fichier) {
         return None;
     }
     let octets = fs::read(dossier(projet).join(fichier)).ok()?;
@@ -150,7 +150,7 @@ fn rapports(projet: &Path) -> Vec<Rapport> {
         let infos = fs::metadata(dossier(projet).join(nom)).and_then(|m| m.modified());
         infos.unwrap_or(SystemTime::UNIX_EPOCH)
     };
-    let mut tous: Vec<(Rapport, SystemTime)> = noms(projet)
+    let mut tous: Vec<(Rapport, SystemTime)> = noms(&dossier(projet))
         .iter()
         .filter_map(|nom| Some((rapport(projet, nom)?, ecrit(nom))))
         .collect();

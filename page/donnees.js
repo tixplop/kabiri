@@ -15,7 +15,7 @@ const SOURCES = {
   traitement: 'traitement.json',
 };
 // Ce que rend aussi une action : une lecture partie avant elle ne le défait pas.
-const RENDUES = ['kanban', 'traitement'];
+const RENDUES = ['projet', 'kanban', 'traitement'];
 const ARRET = 'Kabiri ne répond pas. Relance kabiri, puis réessaie.';
 // L'envoi attend le verrou des tickets : plus longtemps qu'une lecture.
 const DELAI_ENVOI = 30_000;
@@ -77,8 +77,9 @@ export function suivre(surLecture) {
 }
 
 // Une action sur les tickets ou leur traitement ; la page montre aussitôt l'état rendu.
-// Un refus est une erreur.
-export async function agir(corps) {
+// Un refus est une erreur ; `sansReponse` la distingue quand Kabiri n'a rien répondu.
+// `delai` : `null` pour attendre la réponse aussi longtemps qu'il le faut.
+export async function agir(corps, { delai = DELAI_ENVOI } = {}) {
   let reponse;
   let recu;
   try {
@@ -86,12 +87,12 @@ export async function agir(corps) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(corps),
-      signal: AbortSignal.timeout(DELAI_ENVOI),
+      signal: delai === null ? undefined : AbortSignal.timeout(delai),
     });
     if (reponse.status === 401) location.reload();
     recu = await reponse.json();
   } catch {
-    throw new Error(ARRET);
+    throw Object.assign(new Error(ARRET), { sansReponse: true });
   }
   if (!reponse.ok) throw new Error(recu.erreur);
   actions += 1;

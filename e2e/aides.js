@@ -38,6 +38,27 @@ function saisieCachee(fichierPid) {
   }
 }
 
+// Une commande passée, et `historique.js` qui les garde.
+export const commande = (jour, nom, autres) => ({
+  debut: `2026-12-${jour}T10:00:00Z`,
+  fin: `2026-12-${jour}T11:00:00Z`,
+  commande: nom,
+  arguments: '',
+  statut: 'terminé',
+  factory: ['0.38.0'],
+  version: null,
+  actif: 2280,
+  etapes: [],
+  agents: [],
+  taches: [],
+  ...autres,
+});
+export const historique = (commandes) =>
+  [
+    'projet({"format":1,"produit":"recettes"});\n',
+    ...commandes.map((c) => `demande(${JSON.stringify(c)});\n`),
+  ].join('');
+
 // Sans `motDePasse`, Kabiri est lancé sans saisie. `delai` : les secondes qu'un ticket passe dans
 // « Prêt » ; par défaut, il n'est pas traité pendant un test de la page.
 export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {

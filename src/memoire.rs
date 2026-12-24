@@ -53,6 +53,11 @@ impl Memoire {
         self.dossier.join(nom)
     }
 
+    /// Le plan de la factory nomme le produit dès sa construction.
+    pub fn a_un_produit(&self) -> bool {
+        self.chemin("factory/plan.md").is_file()
+    }
+
     /// Le texte d'un fichier, ou `None` s'il n'existe pas.
     pub fn lire(&self, nom: &str) -> io::Result<Option<String>> {
         match fs::read_to_string(self.chemin(nom)) {

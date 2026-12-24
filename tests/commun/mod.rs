@@ -2,11 +2,13 @@
 // Chaque binaire de test n'utilise qu'une partie de ce module.
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::env::{join_paths, split_paths};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -26,22 +28,32 @@ pub struct Projet {
     pub base: u16,
     /// Cache de l'utilisateur, à côté du projet qui doit rester vide.
     pub cache: PathBuf,
+    /// Ce qui est effacé à la fin : le dossier du projet et ce qui l'entoure.
+    racine: PathBuf,
 }
 
 impl Projet {
     pub fn nouveau() -> Self {
+        Self::nouveau_dans("")
+    }
+
+    /// Comme `nouveau`, le dossier du projet nommé `code`, seul dans un dossier à lui : ce que le
+    /// test met à côté, comme `../project/`, n'est vu que de lui.
+    pub fn nouveau_dans(code: &str) -> Self {
         static SUIVANT: AtomicU16 = AtomicU16::new(0);
         let numero = SUIVANT.fetch_add(1, Ordering::Relaxed);
         let donnees = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".test-data");
-        let dossier = donnees.join(format!("projet-{}-{numero}", std::process::id()));
+        let racine = donnees.join(format!("projet-{}-{numero}", std::process::id()));
+        let dossier = racine.join(code);
         let cache = donnees.join(format!("cache-{}-{numero}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dossier);
+        let _ = std::fs::remove_dir_all(&racine);
         let _ = std::fs::remove_dir_all(&cache);
         std::fs::create_dir_all(&dossier).expect("dossier du projet");
         Self {
             dossier,
             base: ports_libres(),
             cache,
+            racine,
         }
     }
 
@@ -236,7 +248,7 @@ impl Reponse {
 
 impl Drop for Projet {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dossier);
+        let _ = std::fs::remove_dir_all(&self.racine);
         let _ = std::fs::remove_dir_all(&self.cache);
     }
 }
@@ -597,6 +609,31 @@ pub fn git(projet: &Projet, args: &[&str]) {
         .status()
         .expect("git");
     assert!(statut.success(), "git {args:?}");
+}
+
+/// Contenu et droit d'exécution de chaque fichier sous `racine`.
+pub fn fichiers(racine: &Path) -> BTreeMap<String, (Vec<u8>, bool)> {
+    let mut trouves = BTreeMap::new();
+    let mut a_lire = vec![racine.to_path_buf()];
+    while let Some(dossier) = a_lire.pop() {
+        for entree in std::fs::read_dir(&dossier).expect("dossier") {
+            let chemin = entree.expect("entrée").path();
+            if chemin.is_dir() {
+                a_lire.push(chemin);
+                continue;
+            }
+            let nom = chemin.strip_prefix(racine).expect("sous la racine");
+            let droits = std::fs::metadata(&chemin).expect("droits").permissions();
+            trouves.insert(
+                nom.to_string_lossy().into_owned(),
+                (
+                    std::fs::read(&chemin).expect("contenu"),
+                    droits.mode() & 0o100 != 0,
+                ),
+            );
+        }
+    }
+    trouves
 }
 
 pub const FICHIER_KANBAN: &str = "factory/suivis/kanban.json";

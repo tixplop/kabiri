@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::Path as Chemin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::extract::Path;
 use axum::http::StatusCode;
@@ -11,10 +12,10 @@ use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_O
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::memoire::{self, Memoire};
-use crate::rapports;
+use crate::{import, rapports};
 
 const HTML: &str = "text/html; charset=utf-8";
 pub(super) const JS: &str = "text/javascript; charset=utf-8";
@@ -24,7 +25,7 @@ const JSON: &str = "application/json";
 /// Chemin, type et contenu d'un fichier inclus dans le programme.
 pub(super) type Fichier = (&'static str, &'static str, &'static str);
 
-const PAGE: [Fichier; 14] = [
+const PAGE: [Fichier; 15] = [
     ("/", HTML, include_str!("../../page/index.html")),
     ("/app.js", JS, include_str!("../../page/app.js")),
     ("/avis.js", JS, include_str!("../../page/avis.js")),
@@ -40,6 +41,11 @@ const PAGE: [Fichier; 14] = [
         "/vues/en-cours.js",
         JS,
         include_str!("../../page/vues/en-cours.js"),
+    ),
+    (
+        "/vues/import.js",
+        JS,
+        include_str!("../../page/vues/import.js"),
     ),
     (
         "/vues/kanban.js",
@@ -119,19 +125,27 @@ pub(super) fn statiques(fichiers: &[Fichier]) -> Router {
         })
 }
 
-/// La page, le nom du projet et s'il a un produit, et les suivis : 204 pour un fichier absent.
-pub(super) fn routes(memoire: Arc<Memoire>) -> Router {
-    let projet = memoire.clone();
+/// Le nom du projet, s'il a un produit, et l'import proposé ; `remis` : après « Pas maintenant ».
+pub(super) fn projet(memoire: &Memoire, remis: bool) -> Value {
+    let nom = memoire.projet().file_name().unwrap_or_default();
+    let import = import::proposition(memoire).map(|proposition| {
+        let mut import = json!(proposition);
+        import["remis"] = json!(remis);
+        import
+    });
+    json!({
+        "nom": nom.to_string_lossy(),
+        "produit": memoire.a_un_produit(),
+        "import": import,
+    })
+}
+
+/// La page, le projet, et les suivis : 204 pour un fichier absent.
+pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
+    let lue = memoire.clone();
     let mut routes = statiques(&PAGE).route(
         "/donnees/projet.json",
-        get(move || async move {
-            let nom = projet.projet().file_name().unwrap_or_default();
-            Json(json!({
-                "nom": nom.to_string_lossy(),
-                // Le plan de la factory nomme le produit dès sa construction.
-                "produit": projet.chemin("factory/plan.md").is_file(),
-            }))
-        }),
+        get(move || async move { Json(projet(&lue, remis.load(Ordering::Relaxed))) }),
     );
     let projet = memoire.clone();
     routes = routes.route(
@@ -159,7 +173,8 @@ pub(super) fn routes(memoire: Arc<Memoire>) -> Router {
             get(move || async move {
                 // Un rapport écrit hors de Kabiri paraît à la lecture suivante.
                 let publie = match nom {
-                    "revues.json" => rapports::publier(&memoire),
+                    // Rien n'est écrit dans ce que l'import va remplacer.
+                    "revues.json" if !import::possible(&memoire) => rapports::publier(&memoire),
                     _ => Ok(()),
                 };
                 match publie.and_then(|()| memoire.lire(&format!("factory/suivis/{nom}"))) {

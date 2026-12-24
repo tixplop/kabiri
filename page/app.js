@@ -4,6 +4,7 @@ import { cacherBulle, entete, h } from './composants.js';
 import { suivre } from './donnees.js';
 import { demanderAccord, notifier } from './notifications.js';
 import { vueEnCours } from './vues/en-cours.js';
+import { vueImport } from './vues/import.js';
 import { enGlisse, outilsKanban, vueKanban } from './vues/kanban.js';
 import { suivreQuestion } from './vues/question.js';
 import { vueRevues } from './vues/revues.js';
@@ -64,18 +65,32 @@ function poser(blocs) {
   }
 }
 
+// L'en-tête, refait quand ses onglets apparaissent ; une proposition d'import n'en a pas.
+function entetePour(nom, actif, onglets) {
+  if (tete && Boolean(tete.querySelector('nav')) === onglets) return;
+  const neuve = entete(nom, actif, { surTheme: retenirTheme, onglets });
+  if (tete) tete.replaceWith(neuve);
+  else main.append(neuve, contenu);
+  tete = neuve;
+}
+
 function dessiner() {
   // Redessiner pendant un glisser-déposer retirerait la carte glissée.
   if (!etat || enGlisse()) return;
-  const { nom, produit } = etat.projet;
+  const { nom, produit, import: propose } = etat.projet;
+  if (propose) {
+    entetePour(nom, null, false);
+    main.classList.add('large');
+    contenu.id = '';
+    document.title = nom;
+    poser(vueImport(propose, dessiner));
+    return;
+  }
   // Adresse nue : l'atelier tant qu'il n'y a pas de produit.
   if (!location.hash) history.replaceState(null, '', adresse(produit ? 'kanban' : 'atelier'));
   const [vue, reste] = route();
   const actif = vue === 'd' ? 'statistiques' : vue;
-  if (!tete) {
-    tete = entete(nom, actif, { surTheme: retenirTheme });
-    main.append(tete, contenu);
-  }
+  entetePour(nom, actif, true);
   for (const lien of tete.querySelectorAll('nav a')) {
     if (lien.getAttribute('href') === adresse(actif)) lien.setAttribute('aria-current', 'page');
     else lien.removeAttribute('aria-current');

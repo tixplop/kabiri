@@ -14,6 +14,7 @@ use tokio::time::sleep;
 
 use crate::claude::{Claude, Session, Travail};
 use crate::commandes;
+use crate::import;
 use crate::memoire::{self, Memoire};
 use crate::questions::{self, DEMANDER, Sujet};
 use crate::tickets::{self, Erreur, Genre, Statut, Ticket};
@@ -218,6 +219,10 @@ impl Traitement {
     /// Finit l'évolution si « Terminer » l'a demandé. Sinon, hors pause, mène le ticket en cours,
     /// ou le premier de « Prêt » une fois son délai passé et si rien ne le retient.
     async fn avancer(&self) {
+        // Tant que l'import est proposé, aucun ticket n'est traité.
+        if import::possible(&self.memoire) {
+            return;
+        }
         if self.etat.interne().terminer {
             self.finir_l_evolution().await;
             self.etat.interne().terminer = false;

@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -17,9 +17,8 @@ const INSTANCE: &str = "instance";
 pub fn verifier_dossier(dossier: &Path) -> Result<(), String> {
     let nouveau = sans_code(dossier).map_err(|e| format!("Impossible de lire ce dossier : {e}"))?;
     // Mémoire de Kabiri, ou mémoire simple-factory à côté du code.
-    let memoire = [DOSSIER, "../project/factory"]
-        .iter()
-        .any(|chemin| dossier.join(chemin).is_dir());
+    let memoire =
+        dossier.join(DOSSIER).is_dir() || ancienne_memoire(dossier).join("factory").is_dir();
     if nouveau || memoire {
         Ok(())
     } else {
@@ -28,6 +27,11 @@ pub fn verifier_dossier(dossier: &Path) -> Result<(), String> {
                 .to_string(),
         )
     }
+}
+
+/// Là où simple-factory gardait la mémoire du projet, à côté du dossier du code.
+pub(crate) fn ancienne_memoire(dossier: &Path) -> PathBuf {
+    dossier.join("../project")
 }
 
 /// Vrai si le dossier ne contient rien, hors README, licence, `.gitignore`, `.git/` et `.kabiri/`.
@@ -123,7 +127,6 @@ pub fn annoncer_port(verrou: &mut File, port: u16) -> Result<(), String> {
 #[allow(non_snake_case)]
 mod tests {
     use std::fs;
-    use std::path::PathBuf;
 
     use super::*;
 

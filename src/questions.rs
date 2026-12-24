@@ -13,7 +13,7 @@ use crate::tickets::{self, Erreur, Kanban};
 
 /// L'outil par lequel une session pose une question ; les autres demandent une autorisation.
 pub const DEMANDER: &str = "AskUserQuestion";
-const PREFIXE_REPONSE: &str = ".reponse-";
+pub(crate) const PREFIXE_REPONSE: &str = ".reponse-";
 
 /// Le travail dont vient une question : un ticket, ou une activité.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

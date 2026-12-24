@@ -1,7 +1,9 @@
 //! Les actions de la page sur les tickets, dont ceux des constats d'un rapport, ses réponses aux
-//! questions des sessions, la levée d'une pause et « Terminer » ; l'état du traitement qu'elle lit.
+//! questions des sessions, la levée d'une pause et « Terminer » ; l'import d'un projet
+//! simple-factory ; l'état du traitement qu'elle lit.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
@@ -11,6 +13,8 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
+use super::{oublier_les_questions, page};
+use crate::import;
 use crate::memoire::Memoire;
 use crate::questions::{self, Reponse};
 use crate::tickets::{self, Erreur, Saisie};
@@ -33,26 +37,26 @@ struct Action {
     saisie: Saisie,
 }
 
-pub(super) fn routes(memoire: Arc<Memoire>, etat: Arc<Etat>) -> Router {
+/// La mémoire, l'état du traitement, et « Pas maintenant » répondu à l'import.
+type Contexte = (Arc<Memoire>, Arc<Etat>, Arc<AtomicBool>);
+
+pub(super) fn routes(memoire: Arc<Memoire>, etat: Arc<Etat>, remis: Arc<AtomicBool>) -> Router {
     Router::new()
         .route("/api/kanban", post(kanban))
         .route("/donnees/traitement.json", get(traitement))
         .layer(DefaultBodyLimit::max(CORPS_MAX))
-        .with_state((memoire, etat))
+        .with_state((memoire, etat, remis))
 }
 
 /// La pause et ce qui retient les tickets.
-async fn traitement(State((memoire, etat)): State<(Arc<Memoire>, Arc<Etat>)>) -> Response {
+async fn traitement(State((memoire, etat, _)): State<Contexte>) -> Response {
     repondre(hors_des_requetes(move || etat.vue(&memoire)).await)
 }
 
 /// Le ticket touché et le kanban à jour.
-async fn kanban(
-    State((memoire, etat)): State<(Arc<Memoire>, Arc<Etat>)>,
-    corps: String,
-) -> Response {
+async fn kanban(State((memoire, etat, remis)): State<Contexte>, corps: String) -> Response {
     // Attendre le verrou des tickets bloque.
-    repondre(hors_des_requetes(move || agir(&memoire, &etat, &corps)).await)
+    repondre(hors_des_requetes(move || agir(&memoire, &etat, &remis, &corps)).await)
 }
 
 /// Sinon `erreur`, avec 400 pour un refus.
@@ -69,9 +73,33 @@ fn repondre(fait: Result<serde_json::Value, Erreur>) -> Response {
     }
 }
 
-fn agir(memoire: &Memoire, etat: &Etat, corps: &str) -> Result<serde_json::Value, Erreur> {
+fn agir(
+    memoire: &Memoire,
+    etat: &Etat,
+    remis: &AtomicBool,
+    corps: &str,
+) -> Result<serde_json::Value, Erreur> {
     let demande: Action =
         serde_json::from_str(corps).map_err(|_| Erreur::refus("requête illisible"))?;
+    match demande.action.as_str() {
+        "importer" => {
+            import::importer(memoire)?;
+            // Celles de l'ancienne mémoire n'ont plus personne au bout.
+            oublier_les_questions(memoire);
+            let kanban = tickets::lire(memoire)?;
+            return Ok(json!({"projet": page::projet(memoire, false), "kanban": kanban}));
+        }
+        "plus-tard" => {
+            remis.store(true, Ordering::Relaxed);
+            return Ok(json!({"projet": page::projet(memoire, true)}));
+        }
+        _ if import::possible(memoire) => {
+            return Err(Erreur::refus(
+                "importe d'abord le projet : aucun ticket avant",
+            ));
+        }
+        _ => {}
+    }
     let traitement = match demande.action.as_str() {
         "continuer" => Some(etat.continuer()),
         "terminer" => Some(etat.terminer(memoire)),

@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { lancerKabiri } from './aides.js';
+import { commande, historique, lancerKabiri } from './aides.js';
 
 let kabiri;
 test.beforeEach(async () => {
@@ -107,20 +107,6 @@ const tache = (id, titre, corrections, usd) => ({
     { phase: 'correction', usd: usd / 4, duree: 300 },
   ],
 });
-const commande = (jour, nom, autres) => ({
-  debut: `2026-12-${jour}T10:00:00Z`,
-  fin: `2026-12-${jour}T11:00:00Z`,
-  commande: nom,
-  arguments: '',
-  statut: 'terminé',
-  factory: ['0.38.0'],
-  version: null,
-  actif: 2280,
-  etapes: [],
-  agents: [],
-  taches: [],
-  ...autres,
-});
 const COMMANDES = [
   commande('08', 'build', {
     actif: 12720,
@@ -146,12 +132,6 @@ const COMMANDES = [
     taches: [tache('T-004', 'Tri', 1, 1.2)],
   }),
 ];
-const historique = (commandes) =>
-  [
-    'projet({"format":1,"produit":"recettes"});\n',
-    ...commandes.map((c) => `demande(${JSON.stringify(c)});\n`),
-  ].join('');
-
 const ticket = (id, titre, statut, autres) => ({
   id,
   type: 'demande',

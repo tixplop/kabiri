@@ -8,6 +8,7 @@ pub mod tls;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use axum::extract::{ConnectInfo, Request, State};
@@ -124,7 +125,13 @@ pub async fn servir(
     let traitement = Traitement::new(memoire.clone(), claude.clone(), etat.clone());
     tokio::spawn(traitement.traiter());
     tokio::pin!(arret);
-    let routes = page::routes(memoire.clone()).merge(api::routes(memoire.clone(), etat));
+    // « Pas maintenant » vaut jusqu'à l'arrêt.
+    let remis = Arc::new(AtomicBool::new(false));
+    let routes = page::routes(memoire.clone(), remis.clone()).merge(api::routes(
+        memoire.clone(),
+        etat,
+        remis,
+    ));
     let routes = connexion::proteger(routes, memoire.clone()).layer(
         middleware::from_fn_with_state(memoire.clone(), filtrer_le_reseau),
     );

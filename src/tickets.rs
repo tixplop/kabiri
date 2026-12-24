@@ -911,10 +911,18 @@ pub(crate) fn derniere_demande(memoire: &Memoire) -> io::Result<Option<String>> 
         return Ok(Some(texte));
     }
     let historique = memoire.lire(HISTORIQUE)?.unwrap_or_default();
-    Ok(historique.lines().rev().find_map(|ligne| {
+    Ok(commandes_passees(&historique)
+        .rev()
+        .find_map(|commande| demande(&commande)))
+}
+
+/// Les commandes de `historique.js`, une ligne `demande({…});` chacune, de la première à la
+/// dernière ; une ligne coupée est passée.
+pub(crate) fn commandes_passees(historique: &str) -> impl DoubleEndedIterator<Item = Value> {
+    historique.lines().filter_map(|ligne| {
         let commande = ligne.strip_prefix("demande(")?.strip_suffix(");")?;
-        demande(&serde_json::from_str(commande).ok()?)
-    }))
+        serde_json::from_str(commande).ok()
+    })
 }
 
 /// Ferme le suivi resté ouvert d'une commande `commande` qu'aucun ticket ne porte.

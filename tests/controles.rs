@@ -3,12 +3,11 @@
 
 mod commun;
 
-use std::collections::BTreeMap;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::Output;
 
-use commun::Projet;
+use commun::{Projet, fichiers};
 
 fn assert_refus(sortie: &Output, code: i32, message: &str) {
     assert_eq!(sortie.status.code(), Some(code));
@@ -104,31 +103,6 @@ fn les_modes_possibles_sont_acceptes_et_ne_changent_pas_une_instance_lancee() {
             )
         );
     }
-}
-
-/// Contenu et droit d'exécution de chaque fichier sous `racine`.
-fn fichiers(racine: &Path) -> BTreeMap<String, (Vec<u8>, bool)> {
-    let mut trouves = BTreeMap::new();
-    let mut a_lire = vec![racine.to_path_buf()];
-    while let Some(dossier) = a_lire.pop() {
-        for entree in std::fs::read_dir(&dossier).expect("dossier") {
-            let chemin = entree.expect("entrée").path();
-            if chemin.is_dir() {
-                a_lire.push(chemin);
-                continue;
-            }
-            let nom = chemin.strip_prefix(racine).expect("sous la racine");
-            let droits = std::fs::metadata(&chemin).expect("droits").permissions();
-            trouves.insert(
-                nom.to_string_lossy().into_owned(),
-                (
-                    std::fs::read(&chemin).expect("contenu"),
-                    droits.mode() & 0o100 != 0,
-                ),
-            );
-        }
-    }
-    trouves
 }
 
 #[test]
