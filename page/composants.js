@@ -305,6 +305,20 @@ export function pastille(texte, { variante = 'neutre', pleine = false } = {}) {
 }
 export const jeton = (texte) => h('span', { class: 'jeton' }, texte);
 
+// C-018 : le logo, à gauche de ce titre, hors de lui.
+export const marque = (titre) =>
+  h(
+    'div',
+    { class: 'marque' },
+    svg(
+      'svg',
+      { class: 'logo', viewBox: '0 0 32 32', role: 'img', 'aria-label': 'Kabiri' },
+      svg('path', { d: 'M1 3h7v27H1z' }),
+      svg('path', { d: 'M7 21l10-10-4-4 5.5-5.5L31 14l-5.5 5.5-4-4L16 21l9 9h-8L7 20z' }),
+    ),
+    titre,
+  );
+
 // C-006
 const ONGLETS = [
   ['atelier', '#/atelier', 'Atelier'],
@@ -318,7 +332,7 @@ export const entete = (projet, actif, { surTheme, onglets = true } = {}) =>
   h(
     'div',
     { class: 'haut' },
-    h('h1', null, projet),
+    marque(h('h1', null, projet)),
     h(
       'div',
       { class: 'reglages' },

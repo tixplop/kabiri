@@ -241,3 +241,47 @@ fn REQ021_AC5_un_autre_site_ne_lit_rien_et_n_agit_pas() {
         assert_eq!(reponse.entete("access-control-allow-origin"), None);
     }
 }
+
+#[test]
+fn REQ023_AC2_AC3_icone_de_l_onglet_sans_connexion_et_logo_inclus_dans_le_programme() {
+    let projet = Projet::nouveau();
+    let _kabiri = kabiri_protege(&projet);
+    let lien = r#"<link rel="icon" href="/logo.svg" type="image/svg+xml">"#;
+
+    // Avant toute saisie : la page de saisie désigne l'icône, servie sans connexion.
+    let saisie = projet.requete("localhost", "/", &[]);
+    assert!(est_la_saisie(&saisie), "{}", saisie.corps);
+    let icone = projet.requete("localhost", "/logo.svg", &[]);
+    assert_eq!(icone.statut, 200);
+    assert_eq!(icone.entete("content-type"), Some("image/svg+xml"));
+    assert_eq!(
+        icone.corps.trim_end(),
+        include_str!("../page/logo.svg").trim_end()
+    );
+    let accueil = accueil(&projet, &connecter(&projet, MOT_DE_PASSE));
+    assert!(est_le_projet(&accueil), "{}", accueil.corps);
+
+    // Les pages ne désignent que des fichiers de Kabiri, et le dessin ne demande rien.
+    for page in [&saisie, &accueil] {
+        assert!(page.corps.contains(lien), "{}", page.corps);
+        for attribut in [" href=\"", " src=\""] {
+            for suite in page.corps.split(attribut).skip(1) {
+                assert!(
+                    suite.starts_with('/') && !suite.starts_with("//"),
+                    "{suite}"
+                );
+            }
+        }
+    }
+    for appel in ["href", "src=", "url(", "@import", "<script", "<image"] {
+        assert!(!icone.corps.contains(appel), "{appel} : {}", icone.corps);
+    }
+    // Le logo de la page est le même dessin, écrit dans un de ses fichiers.
+    let composants = projet.requete("localhost", "/composants.js", &[]);
+    let traces: Vec<&str> = icone.corps.split(" d=\"").skip(1).collect();
+    assert_eq!(traces.len(), 2);
+    for trace in traces {
+        let trace = trace.split('"').next().expect("tracé");
+        assert!(composants.corps.contains(trace), "{trace}");
+    }
+}

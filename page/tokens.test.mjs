@@ -70,8 +70,8 @@ for (const [i, [nom, tokens]] of Object.entries(themes).entries()) {
   };
 
   // Valeurs « au pire » : design-system.md les donne à quelques centièmes près.
-  const approcher = (libelle, valeur, annonce) => {
-    assert.ok(valeur >= 4.5, `${libelle} : ${valeur} < 4.5`);
+  const approcher = (libelle, valeur, annonce, minimum = 4.5) => {
+    assert.ok(valeur >= minimum, `${libelle} : ${valeur} < ${minimum}`);
     assert.ok(Math.abs(valeur - annonce) <= 0.06, `${libelle} : ${valeur}, annoncé ${annonce}`);
   };
 
@@ -80,6 +80,16 @@ for (const [i, [nom, tokens]] of Object.entries(themes).entries()) {
       const valeur = contraste(couleur(avant), couleur(fond));
       verifier(`${avant} sur ${fond}`, valeur, reste[i], reste[2]);
     }
+  });
+
+  test(`REQ023_AC4 thème ${nom} : le logo se distingue des fonds à 3:1 au moins`, () => {
+    for (const fond of ['fond', 'carte']) {
+      const valeur = contraste(couleur('accent'), couleur(fond));
+      assert.ok(valeur >= 3, `logo sur ${fond} : ${valeur} < 3`);
+    }
+    // Au pire : la couleur d'un halo, pleine.
+    const halos = ['halo-g', 'halo-d'].map((halo) => contraste(couleur('accent'), couleur(halo)));
+    approcher('logo sur les halos', Math.min(...halos), [4.67, 3.53][i], 3);
   });
 
   test(`thème ${nom} : texte secondaire sur les halos et les colonnes, au pire`, () => {
@@ -112,4 +122,16 @@ test('le thème clair redéfinit toutes les couleurs du thème sombre', () => {
       .filter((n) => t[n].startsWith('#') && n !== '--voile')
       .sort();
   assert.deepEqual(couleurs(variables(':root[data-theme=jour]')), couleurs(sombre));
+});
+
+test('REQ023_AC9 : l’icône de l’onglet a des couleurs fixes, les mêmes dans les deux thèmes', () => {
+  const icone = readFileSync(new URL('./logo.svg', import.meta.url), 'utf8');
+  // Le carré, puis le dessin : aucune autre couleur, rien qui dépende du thème ou du système.
+  assert.match(icone, /<rect width="32" height="32" rx="7" fill="#04182a"\/><g fill="#5cc8ff"/);
+  assert.deepEqual(
+    [...icone.matchAll(/(?:fill|stroke)="([^"]*)"/g)].map(([, c]) => c),
+    ['#04182a', '#5cc8ff'],
+  );
+  assert.doesNotMatch(icone, /var\(|currentColor|<style|style=|@media/);
+  assert.equal(contraste(rgb('#5cc8ff'), rgb('#04182a')).toFixed(2), '9.55');
 });

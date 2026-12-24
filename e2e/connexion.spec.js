@@ -1,6 +1,6 @@
 // V-001 — connexion d'un appareil (parcours P-003, étape 1).
 import { expect, test } from '@playwright/test';
-import { lancerKabiri } from './aides.js';
+import { lancerKabiri, verifierLogo } from './aides.js';
 
 const MOT_DE_PASSE = 'courgette farcie';
 const faux = (essais) => `Mot de passe faux. Encore ${essais} avant 1 minute d'attente.`;
@@ -11,7 +11,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => kabiri?.arreter());
 
-test('REQ021_AC6_AC7 : mot de passe faux, puis juste, puis attente après 5 essais faux', async ({
+test('REQ021_AC6_AC7 REQ023_AC1_AC4_AC5_AC7 : mot de passe faux, puis juste, puis attente après 5 essais faux', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -29,6 +29,15 @@ test('REQ021_AC6_AC7 : mot de passe faux, puis juste, puis attente après 5 essa
   await expect(champ).toBeFocused();
   await expect(champ).toHaveAttribute('type', 'password');
   await expect(champ).toHaveAttribute('autocomplete', 'current-password');
+
+  const { logo } = await verifierLogo(page, 'recettes');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  // Tab ne s'arrête pas au logo : avant le champ, rien ne prend le focus.
+  await page.keyboard.press('Shift+Tab');
+  await expect(logo).not.toBeFocused();
+  await expect(champ).not.toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(champ).toBeFocused();
 
   await champ.press('Enter');
   await expect(alerte).toHaveText('Écris le mot de passe.');

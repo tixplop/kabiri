@@ -1,5 +1,5 @@
 // V-001 — connexion : envoi du mot de passe, essais restants et attente.
-import { bouton, champ, chargement, h } from './composants.js';
+import { bouton, champ, chargement, h, marque } from './composants.js';
 
 const carte = document.querySelector('[data-attente]');
 const motDePasse = champ({ libelle: 'Mot de passe', variante: 'motdepasse' });
@@ -10,6 +10,7 @@ const envoyer = bouton('Ouvrir la page', { principal: true, action: ouvrir });
 saisie.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') ouvrir();
 });
+carte.prepend(marque(carte.querySelector('h1')));
 carte.append(motDePasse.element, h('div', { class: 'actions' }, envoyer));
 
 // Champ et bouton désactivés le temps du décompte.

@@ -23,7 +23,12 @@ use crate::memoire::Memoire;
 const PAGE: &str = include_str!("../../page/connexion.html");
 const ENVOI: &str = "/connexion";
 /// Ce qu'il faut à la page de saisie : servi sans connexion.
-const FICHIERS: [Fichier; 4] = [
+const FICHIERS: [Fichier; 5] = [
+    (
+        "/logo.svg",
+        "image/svg+xml",
+        include_str!("../../page/logo.svg"),
+    ),
     ("/connexion.js", JS, include_str!("../../page/connexion.js")),
     (
         "/composants.js",

@@ -1,6 +1,6 @@
 // La page : onglets, thème, arrêt de Kabiri et commande en cours (V-006).
 import { expect, test } from '@playwright/test';
-import { lancerKabiri } from './aides.js';
+import { lancerKabiri, verifierLogo } from './aides.js';
 
 const ONGLETS = ['Atelier', 'Kanban', 'Revues', 'Statistiques', 'Versions', 'Commande en cours'];
 
@@ -156,6 +156,51 @@ test('REQ009_AC1_AC5_AC7_AC10 : six onglets, ouverture selon le produit, thème 
   ecrire('factory/plan.md', 'Produit: recettes\n');
   await page.goto(kabiri.adresse);
   await ouvert(page, 'Kanban');
+});
+
+const NOM_LONG = 'gestion-des-recettes-de-famille-et-des-listes-de-courses-partagees';
+
+test('REQ023_AC1_AC4_AC5_AC6_AC7_AC8 : le logo de l’en-tête, à côté du nom du projet', async ({
+  page,
+}) => {
+  await page.goto(kabiri.adresse);
+  const { logo, titre } = await verifierLogo(page, 'recettes');
+
+  // Tab passe tout droit au premier onglet.
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Atelier' })).toBeFocused();
+
+  await page.evaluate(() => {
+    window.sansRechargement = true;
+  });
+  await page.getByRole('button', { name: 'Passer au thème clair' }).click();
+  await expect(logo).toHaveCSS('fill', 'rgb(10, 102, 204)');
+  await page.getByRole('button', { name: 'Passer au thème sombre' }).click();
+  await expect(logo).toHaveCSS('fill', 'rgb(92, 200, 255)');
+  expect(await page.evaluate(() => window.sansRechargement)).toBe(true);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/donnees/projet.json', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), nom: NOM_LONG } });
+  });
+  await page.reload();
+  await expect(titre).toHaveText(NOM_LONG);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const etroit = await logo.boundingBox();
+  expect([etroit.width, etroit.height]).toEqual([32, 32]);
+  // Les lignes du nom : plusieurs, à droite du logo, aucune sous le bouton de thème.
+  const lignes = await titre.evaluate((h1) => {
+    const texte = document.createRange();
+    texte.selectNodeContents(h1);
+    return [...texte.getClientRects()].map((r) => r.toJSON());
+  });
+  expect(lignes.length).toBeGreaterThan(1);
+  const theme = await page.getByRole('button', { name: 'Passer au thème clair' }).boundingBox();
+  for (const ligne of lignes) {
+    expect(ligne.left).toBeGreaterThanOrEqual(etroit.x + etroit.width);
+    expect(ligne.right <= theme.x || ligne.top >= theme.y + theme.height).toBe(true);
+  }
 });
 
 test('REQ009 : la commande en cours montre le suivi du projet, et rien d’autre de la mémoire', async ({

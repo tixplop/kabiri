@@ -41,6 +41,25 @@ function saisieCachee(fichierPid) {
 // Le bouton de ce nom exact.
 export const bouton = (page, nom) => page.getByRole('button', { name: nom, exact: true });
 
+// Le logo (C-018) à gauche du titre `nom`, hors de lui, ni lien ni bouton ; rend les deux.
+export async function verifierLogo(page, nom) {
+  const logo = page.getByRole('img', { name: 'Kabiri', exact: true });
+  const titre = page.getByRole('heading', { level: 1 });
+  await expect(titre).toHaveText(nom);
+  await expect(logo).toBeVisible();
+  await expect(titre.locator('svg')).toHaveCount(0);
+  expect(await logo.evaluate((e) => e.localName)).toBe('svg');
+  expect(await logo.evaluate((e) => e.closest('a, button, [tabindex]'))).toBeNull();
+  const dessin = await logo.boundingBox();
+  const texte = await titre.boundingBox();
+  expect([dessin.width, dessin.height]).toEqual([32, 32]);
+  expect(dessin.x + dessin.width).toBeLessThanOrEqual(texte.x);
+  // Centrés l'un sur l'autre en hauteur.
+  expect(Math.abs(dessin.y + 16 - (texte.y + texte.height / 2))).toBeLessThanOrEqual(1);
+  await expect(logo).toHaveCSS('fill', 'rgb(92, 200, 255)');
+  return { logo, titre };
+}
+
 // Une commande passée, et `historique.js` qui les garde.
 export const commande = (jour, nom, autres) => ({
   debut: `2026-12-${jour}T10:00:00Z`,
