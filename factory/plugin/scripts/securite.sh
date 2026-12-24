@@ -168,7 +168,7 @@ directs_de() {
         /^[ \t]*#/ { next }
         tab { chaines($0); if ($0 ~ /\][ \t]*(#.*)?$/) tab = 0; next }
         /^\[/ { s = $0; sub(/[ \t]*(#.*)?$/, "", s); gsub(/^\[|\]$/, "", s); dep = (s ~ /(^|\.)(dev-|build-)?dependencies$/)
-          if (match(s, /(^|\.)(dev-|build-)?dependencies\./) && s !~ /^project/) nom(substr(s, RSTART + RLENGTH))
+          if (match(s, /(^|\.)(dev-|build-)?dependencies\./) && index(s, "project") != 1) nom(substr(s, RSTART + RLENGTH))
           liste = (s == "project.optional-dependencies" || s == "dependency-groups"); next }
         (liste || (s == "project" && /^dependencies[ \t]*=/)) && /=[ \t]*\[/ { l = $0; sub(/^[^=]*=/, "", l); chaines(l); if (l !~ /\][ \t]*(#.*)?$/) tab = 1; next }
         dep && /^[^ \t=]+[ \t]*=/ { n = $0; sub(/[ \t]*=.*/, "", n); sub(/\..*/, "", n)
@@ -526,7 +526,7 @@ def eol: if has("fin_de_support") | not then "non répertorié" else (if .perime
     [$constats[] | select(.severite == $s) | [.n, .element, .probleme, (.identifiants // [] | join(", ")), .preuve, .risque]]; "Aucun problème.")),
   "### Failles connues écartées", tableau(["Faille", "Élément", "Raison"]; [$ecartees[] | [.id, .element, .raison]]; "Aucune."),
   "## 4. Solutions proposées", tableau(["ID", "Sévérité", "Solution", "Effort (S/M/L)"]; [$constats[] | [.n, .severite, .solution, .effort]]; "Rien à corriger."),
-  "### Propositions pour /factory:improve",
+  "### Propositions d'évolution",
   ([$constats[] | select(.severite == "critique" or .severite == "majeure") | "- corriger : \(.solution | plat | gsub(" ; "; ", ") | sub("\\.+$"; "")) (\(.element), \(.n))"]
    | if . == [] then "Aucune : ni critique, ni majeure." else .[] end),
   "", "## 5. Limites", (if $limites == [] then "Aucune." else $limites[] | "- \(.)" end),

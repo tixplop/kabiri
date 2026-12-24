@@ -16,8 +16,8 @@ for a in "$@"; do
     *) erreur "argument inconnu : $a" ;;
   esac
 done
-git -C "$S" rev-parse -q --verify HEAD >/dev/null || arret "ARRÊT: le dépôt n'a aucun commit : la première version se livre avec /factory:build"
-tag=$(dernier_tag); [ -n "$tag" ] || arret "ARRÊT: aucun tag vX.Y.Z dans le dépôt : la première version se livre avec /factory:build"
+git -C "$S" rev-parse -q --verify HEAD >/dev/null || arret "ARRÊT: le dépôt n'a aucun commit : la première version se livre avec « Construire », sur la page"
+tag=$(dernier_tag); [ -n "$tag" ] || arret "ARRÊT: aucun tag vX.Y.Z dans le dépôt : la première version se livre avec « Construire », sur la page"
 
 br=$(git -C "$S" rev-parse --abbrev-ref HEAD)
 distant=$(git -C "$S" config "branch.$br.remote" 2>/dev/null)
@@ -39,7 +39,7 @@ ecart=$(for f in $(manifestes); do x=$(version_de "$f"); [ -z "$x" ] || [ "${x%%
 if [ $simuler = oui ]; then echo "VERSION: $v ($RAISON)"; [ -n "${ecart// /}" ] && echo "MANIFESTES À ALIGNER: $ecart"; exit 0; fi
 
 if [ -n "$(git -C "$S" status --porcelain)" ]; then
-  echo "ARRÊT: des modifications ne sont pas commitées (une évolution semble en cours : /factory:improve sans argument la reprend) :"
+  echo "ARRÊT: des modifications ne sont pas commitées (une évolution semble en cours : « Terminer », sur la page, la reprend) :"
   git -C "$S" status --porcelain | head -20; exit 3
 fi
 

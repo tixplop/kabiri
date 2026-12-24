@@ -14,7 +14,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/composants.js — composants du design system, en nœuds DOM sans HTML interprété — h(), bouton(), champ()
 
 ## Factory jointe
-- factory/plugin/ — copie du plugin simple-factory 0.38.0 (agents, skills, scripts), hors du lint ; scripts bash : mémoire dans `.kabiri/`, code à la racine — scripts/lib.sh
+- factory/plugin/ — copie du plugin simple-factory 0.38.0, hors du lint : agents et skills adaptés à Kabiri (build, ideate, improve, release, review, security) ; scripts bash : mémoire dans `.kabiri/`, code à la racine — scripts/lib.sh
 - factory/tests/ — tests des scripts : blocs de run.sh, un test Rust par bloc dans scripts.rs (cible `scripts_factory`) ; les blocs Node sont hors de la suite
 - factory/schemas/ — schémas JSON des fichiers de suivi
 
