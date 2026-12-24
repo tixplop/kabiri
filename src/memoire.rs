@@ -7,6 +7,13 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const DOSSIER: &str = ".kabiri";
 
+/// 32 octets tirés au hasard, en hexadécimal.
+pub(crate) fn alea() -> Result<String, getrandom::Error> {
+    let mut octets = [0; 32];
+    getrandom::fill(&mut octets)?;
+    Ok(octets.iter().map(|octet| format!("{octet:02x}")).collect())
+}
+
 pub struct Memoire {
     dossier: PathBuf,
 }

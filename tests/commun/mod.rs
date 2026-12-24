@@ -71,6 +71,13 @@ impl Projet {
         Kabiri::attendre(commande)
     }
 
+    /// Comme `lancer`, avec ces variables d'environnement en plus.
+    pub fn lancer_avec(&self, reglages: &[(&str, &str)]) -> Kabiri {
+        let mut commande = self.preparer(Command::new(KABIRI));
+        commande.envs(reglages.iter().copied());
+        Kabiri::attendre(commande)
+    }
+
     /// Comme `lancer`, sans la variable d'environnement des tests.
     pub fn lancer_sans_reglage(&self) -> Kabiri {
         let mut commande = self.preparer(Command::new(KABIRI));
@@ -243,6 +250,21 @@ pub struct Kabiri {
 impl Kabiri {
     pub fn tourne(&mut self) -> bool {
         self.processus.try_wait().expect("état de kabiri").is_none()
+    }
+
+    /// Lui envoie ce signal et attend sa fin : son code de sortie.
+    pub fn arreter_par(&mut self, signal: &str) -> Option<i32> {
+        let envoi = Command::new("kill")
+            .args(["-s", signal, &self.processus.id().to_string()])
+            .status()
+            .expect("kill");
+        assert!(envoi.success(), "signal {signal}");
+        let mut fin = None;
+        attendre_que("fin de kabiri", || {
+            fin = self.processus.try_wait().expect("état de kabiri");
+            fin.is_some()
+        });
+        fin.and_then(|f| f.code())
     }
 
     fn attendre(commande: Command) -> Self {

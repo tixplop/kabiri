@@ -1,4 +1,5 @@
-//! Les actions de la page sur les tickets, dont ceux des constats d'un rapport.
+//! Les actions de la page sur les tickets, dont ceux des constats d'un rapport, et ses
+//! réponses aux questions des sessions.
 
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::memoire::Memoire;
+use crate::questions::{self, Reponse};
 use crate::tickets::{self, Erreur, Saisie};
 
 /// Au-delà, une requête de la page est refusée sans être lue.
@@ -24,6 +26,8 @@ struct Action {
     /// Le rapport dont prendre les constats.
     #[serde(default)]
     rapport: String,
+    #[serde(flatten)]
+    reponse: Reponse,
     #[serde(flatten)]
     saisie: Saisie,
 }
@@ -57,6 +61,10 @@ fn agir(memoire: &Memoire, corps: &str) -> Result<serde_json::Value, Erreur> {
     let demande: Action =
         serde_json::from_str(corps).map_err(|_| Erreur::refus("requête illisible"))?;
     tickets::modifier(memoire, |kanban| {
+        if demande.action == "repondre" {
+            let ticket = questions::repondre(memoire, kanban, &demande.reponse)?;
+            return Ok(json!({"ticket": ticket, "kanban": kanban}));
+        }
         let projet = memoire.projet();
         let id = demande.id.unwrap_or_default();
         let id = match demande.action.as_str() {

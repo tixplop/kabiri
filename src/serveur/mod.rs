@@ -16,10 +16,13 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum_server::tls_rustls::{RustlsConfig, from_tcp_rustls};
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinSet;
 
 use crate::acces;
+use crate::claude::Claude;
 use crate::memoire::Memoire;
+use crate::questions;
 
 const PAGE: &str = "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\">\
 <title>Kabiri</title><h1>Kabiri</h1></html>";
@@ -76,6 +79,21 @@ pub fn adresse_du_poste() -> Option<IpAddr> {
     Some(socket.local_addr().ok()?.ip())
 }
 
+/// La demande d'arrêt : Ctrl+C, signal d'arrêt, ou terminal fermé. Les signaux sont pris en
+/// compte dès l'appel, avant même d'attendre.
+pub fn demande_d_arret() -> io::Result<impl Future<Output = ()>> {
+    let mut interruption = signal(SignalKind::interrupt())?;
+    let mut arret = signal(SignalKind::terminate())?;
+    let mut raccrochage = signal(SignalKind::hangup())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interruption.recv() => {}
+            _ = arret.recv() => {}
+            _ = raccrochage.recv() => {}
+        }
+    })
+}
+
 /// Refuse le réseau dès que le mot de passe est retiré, même sur une connexion restée ouverte.
 async fn filtrer_le_reseau(
     State(memoire): State<Arc<Memoire>>,
@@ -90,16 +108,20 @@ async fn filtrer_le_reseau(
     }
 }
 
-/// Sert la page sur les ports ouverts, jusqu'à l'arrêt du programme, et ouvre ou ferme
-/// le réseau quand le mot de passe est fixé ou retiré.
+/// Sert la page sur les ports ouverts jusqu'à la demande d'arrêt, ouvre ou ferme le réseau
+/// quand le mot de passe est fixé ou retiré, et arrête les sessions Claude Code à la fin.
 pub async fn servir(
-    memoire: Memoire,
+    memoire: Arc<Memoire>,
+    claude: Arc<Claude>,
+    arret: impl Future<Output = ()>,
     port: u16,
     mut reseau: bool,
     mut ecoutes: Vec<TcpListener>,
     tls: RustlsConfig,
 ) -> io::Result<()> {
-    let memoire = Arc::new(memoire);
+    let titres = claude.clone();
+    tokio::spawn(async move { titres.titrer_les_tickets().await });
+    tokio::pin!(arret);
     let routes = Router::new()
         .route("/", get(|| async { Html(PAGE) }))
         .merge(api::routes(memoire.clone()));
@@ -120,6 +142,11 @@ pub async fn servir(
         }
         let voulu = loop {
             tokio::select! {
+                () = &mut arret => {
+                    claude.arreter().await;
+                    oublier_les_questions(&memoire);
+                    return Ok(());
+                }
                 Some(fin) = serveurs.join_next() => fin.map_err(io::Error::other)??,
                 _ = relecture.tick() => {
                     let reglage = acces::reglage(&memoire);
@@ -147,5 +174,13 @@ pub async fn servir(
                 anciennes
             }
         };
+    }
+}
+
+/// Retire les questions qui n'ont plus personne au bout : au lancement, avant l'annonce, et à
+/// l'arrêt. Un kanban illisible n'empêche pas de servir la page.
+pub fn oublier_les_questions(memoire: &Memoire) {
+    if let Err(e) = questions::oublier(memoire, None) {
+        eprintln!("Impossible de retirer les anciennes questions : {e}");
     }
 }

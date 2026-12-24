@@ -12,14 +12,16 @@
     "suivant": { "type": "integer", "minimum": 1, "description": "Numéro du prochain ticket : un numéro ne sert qu'une fois." },
     "questions": {
       "type": "array",
-      "description": "Questions et demandes d'autorisation des sessions de tickets, en attente d'une réponse sur la page.",
+      "description": "Questions et demandes d'autorisation des sessions, en attente d'une réponse sur la page.",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "ticket", "date", "outil", "entree"],
+        "required": ["id", "date", "outil", "entree"],
+        "oneOf": [{ "required": ["ticket"] }, { "required": ["activite"] }],
         "properties": {
           "id": { "type": "string" },
           "ticket": { "type": "integer" },
+          "activite": { "enum": ["atelier", "construction"], "description": "À la place de ticket : la question d'un atelier ou d'une construction." },
           "date": { "$ref": "#/$defs/date" },
           "outil": { "type": "string", "description": "AskUserQuestion : une question ; sinon l'outil à autoriser." },
           "entree": { "type": "object", "description": "Entrée de l'outil, abrégée au-delà de 4 000 caractères pour une autorisation." }

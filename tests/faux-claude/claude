@@ -1,12 +1,52 @@
 #!/usr/bin/env bash
 # Faux Claude Code des tests : aucun token dépensé.
 # FAUX_CLAUDE_DECONNECTE : répond comme un Claude Code non connecté.
+# FAUX_CLAUDE_TITRE : dossier d'un appel pour un titre ; il rend le fichier `titre` de ce dossier,
+# reste en cours si `attendre` y est, et échoue sinon.
+# .kabiri/faux/ dans le dossier courant : une session, en cours jusqu'à ce que le test y pose
+# `fin`, sa sortie JSON.
 if [[ "$*" == "auth status" ]]; then
   if [[ -n "${FAUX_CLAUDE_DECONNECTE:-}" ]]; then
     echo '{"loggedIn": false}'
     exit 1
   fi
   echo '{"loggedIn": true}'
+  exit 0
+fi
+
+# Note dans le dossier $1 ce que reçoit cet appel.
+noter() {
+  local dossier="$1"
+  shift
+  printf '%s\0' "$@" >"$dossier/arguments"
+  env >"$dossier/environnement"
+  cat >"$dossier/entree"
+  echo "$PWD" >"$dossier/courant"
+  echo appel >>"$dossier/appels"
+}
+
+# Reste en cours, avec un processus enfant, jusqu'au fichier `fin` du dossier $1.
+patienter() {
+  sleep 30 >/dev/null 2>&1 &
+  echo "$!" >"$1/enfant"
+  echo "$$" >"$1/pid.tmp"
+  mv "$1/pid.tmp" "$1/pid"
+  # Le dossier disparu, le test est fini : ne pas rester orphelin.
+  until [[ -e "$1/fin" || ! -d "$1" ]]; do sleep 0.02; done
+  kill "$!"
+}
+
+if [[ "$1" == -p && " $* " == *" --model haiku "* && -n "${FAUX_CLAUDE_TITRE:-}" ]]; then
+  noter "$FAUX_CLAUDE_TITRE" "$@"
+  [[ -e "$FAUX_CLAUDE_TITRE/attendre" ]] && patienter "$FAUX_CLAUDE_TITRE"
+  cat "$FAUX_CLAUDE_TITRE/titre" 2>/dev/null
+  exit
+fi
+if [[ "$1" == -p && -d .kabiri/faux ]]; then
+  noter .kabiri/faux "$@"
+  patienter .kabiri/faux
+  cat .kabiri/faux/fin
+  grep -q '"is_error": *true' .kabiri/faux/fin && exit 1
   exit 0
 fi
 echo "faux claude : commande non prévue : $*" >&2

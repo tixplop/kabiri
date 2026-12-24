@@ -5,7 +5,8 @@ use std::ffi::OsString;
 const USAGE: &str =
     "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --version";
 /// Modes d'autorisation des sessions Claude Code.
-const MODES: [&str; 3] = ["auto", "acceptEdits", "manual"];
+const MODES: [&str; 3] = [MODE_PAR_DEFAUT, "acceptEdits", "manual"];
+pub(crate) const MODE_PAR_DEFAUT: &str = "auto";
 
 #[derive(Debug, PartialEq)]
 pub enum Demande {
@@ -18,6 +19,8 @@ pub enum Demande {
     },
     /// Commande interne sur les tickets, appelée par les scripts et les sessions.
     Kanban(Vec<String>),
+    /// Commande interne lancée par Claude Code : le relais des questions d'une session.
+    Mcp(Vec<String>),
 }
 
 /// Lit les arguments, sans le nom du programme ; l'erreur est le message à afficher.
@@ -30,10 +33,15 @@ pub fn lire(arguments: impl Iterator<Item = OsString>) -> Result<Demande, String
         return Ok(Demande::MotDePasse);
     }
     if let [premier, suite @ ..] = arguments.as_slice()
-        && premier == "kanban"
+        && (premier == "kanban" || premier == "mcp")
     {
         let suite = suite.iter().map(|a| a.to_string_lossy().into_owned());
-        return Ok(Demande::Kanban(suite.collect()));
+        let interne = if premier == "mcp" {
+            Demande::Mcp
+        } else {
+            Demande::Kanban
+        };
+        return Ok(interne(suite.collect()));
     }
     let (mut port_demande, mut mode_demande) = (None, None);
     for paire in arguments.chunks(2) {

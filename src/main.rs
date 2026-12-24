@@ -1,10 +1,13 @@
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use kabiri::claude::Claude;
 use kabiri::cli::{self, Demande};
 use kabiri::memoire::Memoire;
 use kabiri::projet::{self, Instance};
 use kabiri::serveur::{self, tls};
-use kabiri::{acces, claude, commandes, factory};
+use kabiri::tickets::Erreur;
+use kabiri::{acces, claude, commandes, factory, relais};
 
 /// Premier port essayé quand le projet n'en retient pas.
 const PREMIER_PORT: u16 = 8443;
@@ -25,15 +28,8 @@ async fn main() -> ExitCode {
             println!("{}", kabiri::VERSION);
             return ExitCode::SUCCESS;
         }
-        Demande::Kanban(arguments) => {
-            return match commandes::executer(&arguments) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(erreur) => {
-                    eprintln!("ERREUR: {erreur}");
-                    ExitCode::from(2)
-                }
-            };
-        }
+        Demande::Kanban(arguments) => return interne(commandes::executer(&arguments)),
+        Demande::Mcp(arguments) => return interne(relais::executer(&arguments)),
         Demande::MotDePasse => (None, None, true),
         Demande::Lancer { port, mode } => (port, mode, false),
     };
@@ -46,18 +42,29 @@ async fn main() -> ExitCode {
     }
 }
 
+/// La fin d'une commande interne.
+fn interne(resultat: Result<(), Erreur>) -> ExitCode {
+    match resultat {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(erreur) => {
+            eprintln!("ERREUR: {erreur}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 /// Sert la page du projet du dossier courant, sauf si une instance le fait déjà ;
 /// avec `saisie`, fixe d'abord le mot de passe.
 async fn lancer(
     port_demande: Option<u16>,
-    mode_demande: Option<&str>,
+    mode_demande: Option<&'static str>,
     saisie: bool,
 ) -> Result<(), String> {
     claude::verifier()?;
     let dossier =
         std::env::current_dir().map_err(|e| format!("Impossible de lire ce dossier : {e}"))?;
     projet::verifier_dossier(&dossier)?;
-    factory::preparer()?;
+    let factory = factory::preparer()?;
     // Demandé avant de toucher au projet : un refus n'y change rien.
     let mot_de_passe = saisie.then(acces::saisir).transpose()?;
     let memoire =
@@ -97,12 +104,27 @@ async fn lancer(
     if let Some(voulu) = voulu.filter(|&voulu| voulu != port) {
         println!("Le port {voulu} est pris : page sur {port} pour cette fois.");
     }
+    let kabiri =
+        std::env::current_exe().map_err(|e| format!("Impossible de trouver kabiri : {e}"))?;
+    let memoire = Arc::new(memoire);
+    let claude = Claude::new(
+        "claude".into(),
+        kabiri,
+        factory,
+        memoire.clone(),
+        mode_demande,
+    );
+    // Celles d'un Kabiri précédent, avant que l'annonce n'en laisse poser d'autres.
+    serveur::oublier_les_questions(&memoire);
+    // Avant l'annonce : un arrêt demandé dès qu'elle paraît est entendu.
+    let arret = serveur::demande_d_arret()
+        .map_err(|e| format!("Impossible d'écouter les demandes d'arrêt : {e}"))?;
     println!("Kabiri tourne : https://localhost:{port}");
     if let Some(adresse) = serveur::adresse_du_poste().filter(|_| reseau) {
         println!("Depuis un autre appareil : https://{adresse}:{port}");
     }
     println!("Ctrl+C pour l'arrêter.");
-    serveur::servir(memoire, port, reseau, ecoutes, tls)
+    serveur::servir(memoire, Arc::new(claude), arret, port, reseau, ecoutes, tls)
         .await
         .map_err(|e| format!("Le serveur s'est arrêté : {e}"))
 }

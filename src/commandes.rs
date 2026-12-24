@@ -4,6 +4,7 @@
 use std::io::Read;
 use std::path::PathBuf;
 
+use crate::claude::SESSION_DE_TICKET;
 use crate::factory;
 use crate::memoire::{self, Memoire};
 use crate::rapports;
@@ -15,8 +16,6 @@ use crate::tickets::{
 const USAGE: &str =
     "usage : kanban.sh liste | ajouter | soumettre | prochain | prendre | rapport | fait | bloqué";
 const USAGE_SOUMETTRE: &str = "usage : kanban.sh soumettre prêt|à-trier [titre] <<< \"<demande>\", soumettre revue|audit [tout | non-livré | vX.Y.Z], ou soumettre livraison [version] [local]";
-/// Posée dans la session qui traite un ticket.
-const SESSION_DE_TICKET: &str = "KANBAN_TICKET";
 
 pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
     let dossier = std::env::current_dir()?;

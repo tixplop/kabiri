@@ -1,0 +1,213 @@
+//! Les questions et demandes d'autorisation des sessions, gardées dans le kanban jusqu'à la
+//! réponse de la page, déposée dans un fichier à côté.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::fs;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::memoire::{self, Memoire};
+use crate::tickets::{self, Erreur, Kanban};
+
+/// L'outil par lequel une session pose une question ; les autres demandent une autorisation.
+pub const DEMANDER: &str = "AskUserQuestion";
+const PREFIXE_REPONSE: &str = ".reponse-";
+
+/// Le travail dont vient une question : un ticket, ou une activité.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Sujet {
+    #[serde(rename = "ticket")]
+    Ticket(u64),
+    #[serde(rename = "activite")]
+    Activite(Activite),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Activite {
+    Atelier,
+    Construction,
+}
+
+impl Sujet {
+    /// L'argument de `kabiri mcp` : un numéro de ticket, « atelier » ou « construction ».
+    pub fn lire(texte: &str) -> Option<Self> {
+        match texte {
+            "atelier" => Some(Self::Activite(Activite::Atelier)),
+            "construction" => Some(Self::Activite(Activite::Construction)),
+            numero => numero.parse().ok().map(Self::Ticket),
+        }
+    }
+}
+
+impl fmt::Display for Sujet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ticket(id) => write!(f, "{id}"),
+            Self::Activite(Activite::Atelier) => f.write_str("atelier"),
+            Self::Activite(Activite::Construction) => f.write_str("construction"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Question {
+    pub id: String,
+    #[serde(flatten)]
+    pub sujet: Sujet,
+    pub date: String,
+    /// `AskUserQuestion`, ou l'outil à autoriser.
+    pub outil: String,
+    /// L'entrée de l'outil.
+    pub entree: Value,
+}
+
+/// Ce que la page répond : un texte par question, ou un accord et sa raison.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Reponse {
+    #[serde(default, skip_serializing)]
+    pub question: String,
+    #[serde(default)]
+    pub reponses: HashMap<String, String>,
+    #[serde(default)]
+    pub accord: Option<bool>,
+    #[serde(default)]
+    pub message: String,
+}
+
+fn fichier_reponse(id: &str) -> String {
+    format!("{}/{PREFIXE_REPONSE}{id}.json", tickets::DOSSIER)
+}
+
+/// Les textes des questions d'un `AskUserQuestion` ; `None` si l'entrée n'en a pas la forme.
+fn textes(entree: &Value) -> Option<Vec<&str>> {
+    let questions = entree["questions"].as_array()?;
+    let textes: Option<Vec<&str>> = questions.iter().map(|q| q["question"].as_str()).collect();
+    textes.filter(|t| !t.is_empty())
+}
+
+/// Pose une question sur la page, et rend son identifiant.
+pub fn poser(
+    memoire: &Memoire,
+    sujet: Sujet,
+    outil: &str,
+    entree: Value,
+) -> Result<String, Erreur> {
+    if outil == DEMANDER && textes(&entree).is_none() {
+        return Err(Erreur::refus("question sans texte"));
+    }
+    let id = memoire::alea().map_err(|e| Erreur::Panne(e.to_string()))?;
+    tickets::modifier(memoire, |kanban| {
+        kanban.tete.questions.push(Question {
+            id: id.clone(),
+            sujet,
+            date: tickets::maintenant(),
+            outil: outil.to_string(),
+            entree,
+        });
+        Ok(())
+    })?;
+    Ok(id)
+}
+
+/// La réponse à cette question, une fois donnée ; elle n'est rendue qu'une fois.
+pub fn recevoir(memoire: &Memoire, id: &str) -> Result<Option<Reponse>, Erreur> {
+    let fichier = fichier_reponse(id);
+    let Some(texte) = memoire.lire(&fichier)? else {
+        return Ok(None);
+    };
+    memoire.supprimer(&fichier)?;
+    serde_json::from_str(&texte)
+        .map(Some)
+        .map_err(|e| Erreur::Panne(format!("réponse illisible : {e}")))
+}
+
+/// Dépose la réponse pour la session et retire la question ; rend son ticket, s'il y en a un.
+/// À appeler sous le verrou du kanban (`tickets::modifier`).
+pub fn repondre(
+    memoire: &Memoire,
+    kanban: &mut Kanban,
+    reponse: &Reponse,
+) -> Result<Option<u64>, Erreur> {
+    let questions = &mut kanban.tete.questions;
+    let position = questions
+        .iter()
+        .position(|q| q.id == reponse.question)
+        .ok_or_else(|| Erreur::refus("cette question n'attend plus de réponse"))?;
+    let question = &questions[position];
+    let mut retenue = Reponse::default();
+    if question.outil == DEMANDER {
+        for texte in textes(&question.entree).unwrap_or_default() {
+            let donnee = reponse.reponses.get(texte).map_or("", |r| r.trim());
+            if donnee.is_empty() {
+                return Err(Erreur::refus("réponds à chaque question"));
+            }
+            retenue
+                .reponses
+                .insert(texte.to_string(), donnee.to_string());
+        }
+    } else {
+        retenue.accord = Some(
+            reponse
+                .accord
+                .ok_or_else(|| Erreur::refus("choisis « Autoriser » ou « Refuser »"))?,
+        );
+        retenue.message = reponse.message.trim().to_string();
+    }
+    let texte = serde_json::to_string(&retenue).map_err(|e| Erreur::Panne(e.to_string()))?;
+    memoire.ecrire(&fichier_reponse(&question.id), &texte, 0o600)?;
+    let sujet = questions.remove(position).sujet;
+    Ok(match sujet {
+        Sujet::Ticket(id) => Some(id),
+        Sujet::Activite(_) => None,
+    })
+}
+
+/// L'entrée d'une demande d'autorisation, abrégée si elle est trop longue pour la page.
+pub fn abreger(entree: &Value) -> Value {
+    const MAX: usize = 4000;
+    let texte = serde_json::to_string_pretty(entree).unwrap_or_default();
+    if texte.chars().count() <= MAX {
+        return entree.clone();
+    }
+    let debut: String = texte.chars().take(MAX).collect();
+    json!({"apercu": format!("{debut}\n…")})
+}
+
+/// Retire les questions qui n'ont plus personne au bout : celles de `sujet`, ou toutes.
+pub fn oublier(memoire: &Memoire, sujet: Option<Sujet>) -> Result<(), Erreur> {
+    let vise = |q: &Question| sujet.is_none_or(|s| q.sujet == s);
+    // Sans question à retirer, rien n'est écrit.
+    if tickets::lire(memoire)?.tete.questions.iter().any(vise) {
+        tickets::modifier(memoire, |kanban| {
+            kanban.tete.questions.retain(|q| !vise(q));
+            Ok(())
+        })?;
+    }
+    if sujet.is_none() {
+        effacer_les_reponses(memoire)?;
+    }
+    Ok(())
+}
+
+/// Les réponses qu'aucune session n'a lues.
+fn effacer_les_reponses(memoire: &Memoire) -> Result<(), Erreur> {
+    let entrees = match fs::read_dir(memoire.chemin(tickets::DOSSIER)) {
+        Ok(entrees) => entrees,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    for entree in entrees {
+        let entree = entree?;
+        if entree
+            .file_name()
+            .to_string_lossy()
+            .starts_with(PREFIXE_REPONSE)
+        {
+            fs::remove_file(entree.path())?;
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,146 @@
+//! La commande interne `kabiri mcp <ticket | atelier | construction>` : le serveur MCP que Claude
+//! Code appelle (`--permission-prompt-tool`) pour les questions et les demandes d'autorisation
+//! d'une session. L'outil reçoit `{ tool_name, input }` et rend `{ behavior, … }`.
+
+use std::io::{self, BufRead, Write};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::memoire::Memoire;
+use crate::questions::{self, DEMANDER, Reponse, Sujet};
+use crate::tickets::Erreur;
+
+/// Nom du serveur et de son outil, tels que la session les désigne.
+pub const SERVEUR: &str = "kabiri";
+pub const OUTIL: &str = "demander";
+/// Intervalle de lecture de la réponse.
+const ATTENTE: Duration = Duration::from_millis(100);
+/// Intervalle des signes de vie envoyés tant que la réponse n'est pas là.
+const SIGNE_DE_VIE: Duration = Duration::from_secs(60);
+
+/// Sert la session du dossier courant, jusqu'à la fin de son entrée.
+pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
+    let usage = "usage : kabiri mcp <ticket | atelier | construction>";
+    let sujet = match arguments {
+        [texte] => Sujet::lire(texte),
+        _ => None,
+    }
+    .ok_or_else(|| Erreur::refus(usage))?;
+    let memoire = Arc::new(Memoire::ouvrir(&std::env::current_dir()?)?);
+    for ligne in io::stdin().lock().lines() {
+        // Une ligne illisible ou une notification n'attend pas de réponse.
+        let Ok(message) = serde_json::from_str::<Value>(&ligne?) else {
+            continue;
+        };
+        let Some(id) = message.get("id").cloned() else {
+            continue;
+        };
+        let parametres = &message["params"];
+        let mut reponse = match message["method"].as_str() {
+            Some("initialize") => json!({"result": {
+                "protocolVersion": parametres["protocolVersion"],
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": SERVEUR, "version": env!("CARGO_PKG_VERSION")},
+            }}),
+            Some("tools/list") => json!({"result": {"tools": [description()]}}),
+            Some("tools/call") => {
+                let memoire = memoire.clone();
+                let parametres = parametres.clone();
+                // La réponse de l'humain peut tarder : l'entrée reste lue pendant ce temps.
+                thread::spawn(move || {
+                    let decision = decider(&memoire, sujet, &parametres);
+                    let contenu = json!([{"type": "text", "text": decision.to_string()}]);
+                    envoyer(json!({"id": id, "result": {"content": contenu}}));
+                });
+                continue;
+            }
+            Some("ping") => json!({"result": {}}),
+            _ => json!({"error": {"code": -32601, "message": "méthode inconnue"}}),
+        };
+        reponse["id"] = id;
+        envoyer(reponse);
+    }
+    Ok(())
+}
+
+fn description() -> Value {
+    json!({
+        "name": OUTIL,
+        "description": "Transmet une question ou une demande d'autorisation à l'humain. \
+            Réservé à Claude Code : ne l'appelle pas.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tool_name": {"type": "string"},
+                "input": {"type": "object"},
+                "tool_use_id": {"type": "string"},
+            },
+            "required": ["tool_name", "input"],
+        },
+    })
+}
+
+fn envoyer(mut message: Value) {
+    message["jsonrpc"] = json!("2.0");
+    let mut sortie = io::stdout().lock();
+    // La session partie, il n'y a plus personne à prévenir : la fin de l'entrée arrête le relais.
+    let _ = writeln!(sortie, "{message}").and_then(|()| sortie.flush());
+}
+
+/// Ce que Claude Code doit faire, d'après la réponse de l'humain.
+fn decider(memoire: &Memoire, sujet: Sujet, parametres: &Value) -> Value {
+    let arguments = &parametres["arguments"];
+    let outil = arguments["tool_name"].as_str().unwrap_or_default();
+    let mut entree = arguments["input"].clone();
+    let jeton = &parametres["_meta"]["progressToken"];
+    match attendre(memoire, sujet, outil, &entree, jeton) {
+        Ok(reponse) if outil == DEMANDER => {
+            entree["answers"] = json!(reponse.reponses);
+            json!({"behavior": "allow", "updatedInput": entree})
+        }
+        Ok(reponse) if reponse.accord == Some(true) => {
+            json!({"behavior": "allow", "updatedInput": entree})
+        }
+        Ok(reponse) => {
+            let raison = match reponse.message.as_str() {
+                "" => ".".to_string(),
+                message => format!(" : {message}"),
+            };
+            json!({"behavior": "deny", "message": format!("Refusé par l'humain{raison}")})
+        }
+        Err(e) => json!({"behavior": "deny", "message": format!("Question non transmise : {e}")}),
+    }
+}
+
+/// Pose la question et attend la réponse, aussi longtemps qu'il le faut.
+fn attendre(
+    memoire: &Memoire,
+    sujet: Sujet,
+    outil: &str,
+    entree: &Value,
+    jeton: &Value,
+) -> Result<Reponse, Erreur> {
+    let montree = if outil == DEMANDER {
+        json!({"questions": entree["questions"]})
+    } else {
+        questions::abreger(entree)
+    };
+    let id = questions::poser(memoire, sujet, outil, montree)?;
+    let mut signe = Instant::now();
+    let mut progres = 0;
+    loop {
+        if let Some(reponse) = questions::recevoir(memoire, &id)? {
+            return Ok(reponse);
+        }
+        if !jeton.is_null() && signe.elapsed() >= SIGNE_DE_VIE {
+            signe = Instant::now();
+            progres += 1;
+            let avancee = json!({"progressToken": jeton, "progress": progres});
+            envoyer(json!({"method": "notifications/progress", "params": avancee}));
+        }
+        thread::sleep(ATTENTE);
+    }
+}

@@ -12,6 +12,7 @@ use serde_json::Value;
 use time::OffsetDateTime;
 
 use crate::memoire::Memoire;
+use crate::questions::Question;
 use crate::rapports::{self, Forme, Rapport, Releve};
 
 pub(crate) const DOSSIER: &str = "factory/suivis";
@@ -194,19 +195,20 @@ pub struct Source {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Tete {
+pub(crate) struct Tete {
     #[serde(rename = "$schema")]
     schema: String,
     format: u32,
     suivant: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    questions: Option<Vec<Value>>,
+    /// Celles des sessions, en attente d'une réponse sur la page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) questions: Vec<Question>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Kanban {
     #[serde(flatten)]
-    tete: Tete,
+    pub(crate) tete: Tete,
     pub tickets: Vec<Ticket>,
 }
 
@@ -217,7 +219,7 @@ impl Default for Kanban {
                 schema: SCHEMA.to_string(),
                 format: 1,
                 suivant: 1,
-                questions: None,
+                questions: Vec::new(),
             },
             tickets: Vec::new(),
         }
@@ -539,6 +541,24 @@ impl Kanban {
         Ok(())
     }
 
+    /// Les demandes à faire qui attendent un titre : numéro et texte.
+    pub(crate) fn sans_titre(&self) -> impl Iterator<Item = (u64, &str)> {
+        self.tickets
+            .iter()
+            .filter(|t| t.genre == Genre::Demande && t.titre.is_none() && t.statut != Statut::Fait)
+            .map(|t| (t.id, t.texte.as_str()))
+    }
+
+    /// Pose le titre trouvé pour ce texte, si la demande l'attend toujours.
+    pub(crate) fn titrer(&mut self, id: u64, texte: &str, titre: String) {
+        if self.sans_titre().any(|attend| attend == (id, texte))
+            && let Ok(ticket) = self.trouver_mut(id)
+        {
+            ticket.titre = Some(titre);
+            ticket.titre_auto = true;
+        }
+    }
+
     /// Ceux qui manqueraient à cette livraison : bloqués depuis sa mise en file, ou constats
     /// à corriger avant de livrer.
     pub fn manquants(&self, livraison: &Ticket) -> Vec<&Ticket> {
@@ -551,6 +571,13 @@ impl Kanban {
             })
             .collect()
     }
+}
+
+/// Le titre rendu par Claude Code, s'il en est un : court, sur une ligne, sans balise.
+pub(crate) fn titre_trouve(sortie: &str) -> Option<String> {
+    let titre = titre_de(sortie);
+    let valable = !titre.is_empty() && longueur(&titre) <= TITRE_MAX && !titre.contains('<');
+    valable.then_some(titre)
 }
 
 /// « #1, #2 ».
@@ -599,9 +626,12 @@ fn remplir(ticket: &mut Ticket, saisie: &Saisie, projet: &Path) -> Result<(), Er
     Ok(())
 }
 
+/// Comptée comme le champ de la page la compte.
+fn longueur(texte: &str) -> usize {
+    texte.encode_utf16().count()
+}
+
 fn remplir_demande(ticket: &mut Ticket, saisie: &Saisie) -> Result<(), Erreur> {
-    // Comptées comme le champ de la page les compte.
-    let longueur = |texte: &str| texte.encode_utf16().count();
     let texte = saisie.texte.as_deref().unwrap_or("").trim();
     if texte.is_empty() {
         return Err(Erreur::refus("écris ta demande avant de créer le ticket"));
@@ -697,7 +727,7 @@ fn version_existe(projet: &Path, version: &str) -> Result<bool, Erreur> {
 }
 
 /// La date en temps universel, à la seconde ; `SUIVI_MAINTENANT` la remplace dans les tests.
-fn maintenant() -> String {
+pub(crate) fn maintenant() -> String {
     std::env::var("SUIVI_MAINTENANT").unwrap_or_else(|_| {
         let t = OffsetDateTime::now_utc();
         format!(
@@ -877,6 +907,24 @@ pub fn bloquer(memoire: &Memoire, scripts: &Path, id: u64, cause: &str) -> Resul
 #[allow(non_snake_case)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn REQ012_AC3_seul_un_titre_court_et_sans_balise_est_retenu() {
+        let propre = "Ajouter l'export CSV".to_string();
+        assert_eq!(titre_trouve("« ajouter l'export CSV ».\n"), Some(propre));
+        let long = "a".repeat(TITRE_MAX + 1);
+        for refuse in ["", "  \n", ".", "<demande>", long.as_str()] {
+            assert_eq!(titre_trouve(refuse), None, "{refuse:?}");
+        }
+        let mut kanban = Kanban::default();
+        let saisie = Saisie {
+            texte: Some("une demande bien trop longue pour servir elle-même de titre".into()),
+            ..Saisie::default()
+        };
+        kanban.creer(&saisie, Path::new(".")).expect("ticket");
+        kanban.titrer(1, "un texte modifié entre-temps", "Périmé".into());
+        assert_eq!(kanban.tickets[0].titre, None);
+    }
 
     #[test]
     fn REQ012_AC2_un_ticket_en_cours_ou_fait_ne_bouge_plus() {

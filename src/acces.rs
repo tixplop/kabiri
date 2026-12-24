@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 
-use crate::memoire::Memoire;
+use crate::memoire::{self, Memoire};
 
 /// Deux lignes : l'empreinte du mot de passe, puis le jeton des appareils connectés.
 const ACCES: &str = "acces";
@@ -46,9 +46,7 @@ pub fn appliquer(memoire: &Memoire, mot_de_passe: &str) -> Result<&'static str, 
     let empreinte = Argon2::default()
         .hash_password(mot_de_passe.as_bytes())
         .map_err(|e| erreur(&e))?;
-    let mut jeton = [0; 32];
-    getrandom::fill(&mut jeton).map_err(|e| erreur(&e))?;
-    let jeton: String = jeton.iter().map(|octet| format!("{octet:02x}")).collect();
+    let jeton = memoire::alea().map_err(|e| erreur(&e))?;
     memoire
         .ecrire(ACCES, &format!("{empreinte}\n{jeton}\n"), 0o600)
         .map_err(|e| erreur(&e))?;
