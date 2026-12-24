@@ -7,7 +7,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/main.rs — commande `kabiri` : contrôles puis lancement pour le dossier courant, mise à jour par le script d'installation inclus, messages du terminal — main(), lancer(), mettre_a_jour()
 - src/lib.rs — bibliothèque de Kabiri — VERSION
 - src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`), numéros de port et modes d'autorisation — lire(), port()
-- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, sessions et leur consigne, titres des tickets, arrêt des processus — verifier(), Claude::session(), Claude::arreter()
+- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, sessions et leur consigne, titres des tickets, lecture du budget (`/usage`), arrêt des processus — verifier(), Claude::session(), Claude::arreter()
+- src/budget.rs — REQ-026 : budget restant de Claude Code, lu au lancement puis toutes les 5 minutes, limites tirées du texte, état en mémoire pour la page — Budget::suivre(), vue()
 - src/traitement.rs — traitement automatique de « Prêt » : délai, attentes, confirmation d'une livraison, session, relance, pause, reprise, « Terminer » — Traitement::traiter(), Etat::vue()
 - src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution) ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) — Activites::reserver(), commencer(), vue()
 - src/activites.rs, construction — dépôt créé, session `build`, construction interrompue (`factory/suivis/construction`) — Activites::construire(), construction_interrompue()
@@ -25,7 +26,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/rapports.rs — rapports de `.kabiri/reviews/` : lecture, constats bloquants, demande d'un constat, `revues.json` et `revues.js` — rapport(), publier()
 - src/commandes.rs — commande interne `kabiri kanban` des scripts et des sessions, lancée à la racine du projet — executer()
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause, « Terminer », « importer » ou « plus-tard »
-- src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente) et `/donnees/atelier.json` — routes()
+- src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
 - src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, page d'attente, arrêt sur signal — ouvrir(), servir(), demande_d_arret()
 - src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes — routes(), statiques()
 - src/serveur/connexion.rs — page de saisie, envoi du mot de passe, cookie ; contrôle de toute requête (hôte, origine, connexion) ; fichiers servis sans connexion, dont l'icône (REQ-023) — proteger()
@@ -60,8 +61,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - factory/schemas/ — schémas JSON des fichiers de suivi
 
 ## Tests et outils
-- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, installation.rs
-- tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session et un titre
+- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, installation.rs, budget.rs
+- tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session, un titre et la lecture du budget
 - tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (dont lancer_installe()), Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer(), aides des tickets : page(), kanban(), ticket(), reussie(), refusee() ; atelier(), refus() ; produit livré : livrer(), version() ; factory_attendue() ; Appel : ce qu'a noté le faux claude
   - aides de la page et des sessions : donnees(), attente(), ecrire(), suivi_sh(), suivi(), depenser(), vit() ; Relais : `kabiri mcp` interrogé comme par Claude Code
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
@@ -97,3 +98,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-022 installer et utiliser → README.md, installer-kabiri.sh, .github/workflows/livraison.yml, build.rs, src/factory.rs, tests/installation.rs
 - REQ-024 version de Kabiri en pied de page → page/index.html, src/serveur/page.rs, page/styles/composants.css, tests/version.rs, e2e/aides.js, e2e/page.spec.js, e2e/import.spec.js, e2e/kanban.spec.js, e2e/connexion.spec.js
 - REQ-025 mise à jour par `kabiri --update` → src/cli.rs, src/main.rs, installer-kabiri.sh, README.md, tests/installation.rs, tests/version.rs
+- REQ-026 budget restant de Claude Code → src/budget.rs, src/claude.rs, src/serveur/api.rs, src/serveur/mod.rs, tests/budget.rs, tests/connexion.rs

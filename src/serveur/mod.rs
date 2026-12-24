@@ -21,6 +21,7 @@ use tokio::task::JoinSet;
 
 use crate::acces;
 use crate::activites::Activites;
+use crate::budget::Budget;
 use crate::claude::Claude;
 use crate::memoire::Memoire;
 use crate::questions;
@@ -109,8 +110,8 @@ async fn filtrer_le_reseau(
 }
 
 /// Sert la page sur les ports ouverts jusqu'à la demande d'arrêt, ouvre ou ferme le réseau
-/// quand le mot de passe est fixé ou retiré, traite « Prêt », et arrête les sessions Claude
-/// Code à la fin, même en erreur.
+/// quand le mot de passe est fixé ou retiré, traite « Prêt », lit le budget, et arrête les
+/// sessions Claude Code à la fin, même en erreur.
 pub async fn servir(
     memoire: Arc<Memoire>,
     claude: Arc<Claude>,
@@ -122,6 +123,9 @@ pub async fn servir(
 ) -> io::Result<()> {
     let titres = claude.clone();
     tokio::spawn(async move { titres.titrer_les_tickets().await });
+    let budget = Arc::new(Budget::default());
+    let (lu, lecteur) = (budget.clone(), claude.clone());
+    tokio::spawn(async move { lu.suivre(&lecteur).await });
     let etat = Arc::new(Etat::default());
     let activites = Arc::new(Activites::new(memoire.clone(), claude.clone()));
     // Avant le traitement : le suivi d'un atelier ou d'une construction interrompus est fermé.
@@ -143,6 +147,7 @@ pub async fn servir(
         etat,
         remis,
         activites,
+        budget,
     ));
     let routes = connexion::proteger(routes, memoire.clone()).layer(
         middleware::from_fn_with_state(memoire.clone(), filtrer_le_reseau),

@@ -3,7 +3,7 @@
 
 mod commun;
 
-use commun::{DEMARRE, Projet, Reponse, Terminal, adresses_du_poste, fixer};
+use commun::{DEMARRE, Projet, Reponse, Terminal, adresses_du_poste, attendre_que, fixer};
 
 const MOT_DE_PASSE: &str = "courgette farcie";
 
@@ -239,6 +239,32 @@ fn REQ021_AC5_un_autre_site_ne_lit_rien_et_n_agit_pas() {
             Some("frame-ancestors 'none'")
         );
         assert_eq!(reponse.entete("access-control-allow-origin"), None);
+    }
+}
+
+#[test]
+fn REQ026_AC6_le_budget_seulement_pour_un_appareil_connecte() {
+    let projet = Projet::nouveau();
+    let _kabiri = kabiri_protege(&projet);
+    let chemin = "/donnees/budget.json";
+    let cookie = format!("Cookie: {}", connecter(&projet, MOT_DE_PASSE));
+    let lire = || projet.requete("localhost", chemin, &["-H", &cookie]);
+    // Une fois lu : les refus ne tiennent pas à un budget encore absent.
+    attendre_que("budget lu", || lire().corps.contains("Fable"));
+
+    let distante = adresses_du_poste().remove(0);
+    for hote in ["localhost", distante.as_str()] {
+        let refus = projet.requete(hote, chemin, &[]);
+        assert_eq!(
+            (refus.statut, refus.corps.as_str()),
+            (401, "Connexion requise."),
+            "{hote}"
+        );
+        let saisie = projet.requete(hote, "/", &[]);
+        assert!(est_la_saisie(&saisie), "{}", saisie.corps);
+        for mot in ["Budget", "budget", "Fable"] {
+            assert!(!saisie.corps.contains(mot), "{mot} : {}", saisie.corps);
+        }
     }
 }
 

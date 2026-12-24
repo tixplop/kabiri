@@ -1,5 +1,5 @@
 //! Le programme Claude Code du poste : seul endroit qui lance `claude`, pour les tickets, les
-//! titres, l'atelier et la construction.
+//! titres, le budget, l'atelier et la construction.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -255,6 +255,24 @@ impl Claude {
             .await;
         let sortie = sortie.ok().filter(|s| s.status.success())?;
         tickets::titre_trouve(&String::from_utf8_lossy(&sortie.stdout))
+    }
+
+    /// Ce que répond la commande `/usage`, qui ne lance aucun modèle ; rien si elle échoue ou
+    /// dépasse `limite`.
+    pub(crate) async fn usage(&self, limite: Duration) -> Option<String> {
+        let mut commande = self.commande();
+        commande
+            .current_dir(std::env::temp_dir())
+            .args(["-p", "/usage", "--output-format", "json"])
+            .args(["--no-session-persistence", "--strict-mcp-config"])
+            .args(["--setting-sources", ""]);
+        let sortie = self.lancer(commande, "", Some(limite), None).await;
+        let sortie = sortie.ok().filter(|s| s.status.success())?;
+        let resultat: Value = serde_json::from_slice(&sortie.stdout).ok()?;
+        if resultat["is_error"] == json!(true) {
+            return None;
+        }
+        resultat["result"].as_str().map(str::to_string)
     }
 
     fn commande(&self) -> Command {

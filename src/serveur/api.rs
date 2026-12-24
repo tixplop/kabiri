@@ -1,7 +1,7 @@
 //! Les actions de la page sur les tickets, dont ceux des constats d'un rapport et d'une
 //! évolution, ses réponses aux questions des sessions, la levée d'une pause et « Terminer » ;
 //! l'import d'un projet simple-factory ; commencer, arrêter et reprendre l'atelier ; construire ;
-//! l'état du traitement et de l'atelier qu'elle lit.
+//! l'état du traitement, de l'atelier et du budget qu'elle lit.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +16,7 @@ use serde_json::json;
 
 use super::{oublier_les_questions, page};
 use crate::activites::Activites;
+use crate::budget::Budget;
 use crate::import;
 use crate::memoire::Memoire;
 use crate::questions::{self, Reponse};
@@ -50,13 +51,23 @@ pub(super) fn routes(
     etat: Arc<Etat>,
     remis: Arc<AtomicBool>,
     activites: Arc<Activites>,
+    budget: Arc<Budget>,
 ) -> Router {
+    let lecture = Router::new()
+        .route("/donnees/budget.json", get(budget_restant))
+        .with_state(budget);
     Router::new()
         .route("/api/kanban", post(kanban))
         .route("/donnees/traitement.json", get(traitement))
         .route("/donnees/atelier.json", get(atelier))
         .layer(DefaultBodyLimit::max(CORPS_MAX))
         .with_state((memoire, etat, remis, activites))
+        .merge(lecture)
+}
+
+/// La dernière lecture du budget de Claude Code.
+async fn budget_restant(State(budget): State<Arc<Budget>>) -> Response {
+    Json(budget.vue()).into_response()
 }
 
 /// La pause et ce qui retient les tickets.
