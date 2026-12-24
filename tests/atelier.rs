@@ -8,8 +8,9 @@ use std::fs;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, FICHIER_KANBAN, Projet, REUSSIE, Relais, attendre_que, attente, aucune_session, demande,
-    donnees, ecrire, kanban, lancer, page, projet, reussie, session, suivi_sh, ticket, vit,
+    FICHIER_KANBAN, Projet, REUSSIE, Relais, attendre_que, attente, aucune_session, demande,
+    depenser, donnees, ecrire, kanban, lancer, page, projet, reussie, session, suivi, suivi_sh,
+    ticket, vit,
 };
 
 const IDEE: &str = "un carnet de recettes pour retrouver vite ce que je cuisine";
@@ -56,11 +57,6 @@ fn spec(projet: &Projet, statut: &str) {
     ecrire(projet, ".kabiri/specs/produit.md", &texte);
 }
 
-fn suivi(projet: &Projet) -> Value {
-    let texte = fs::read_to_string(projet.memoire("factory/suivis/suivi.json")).expect("suivi");
-    serde_json::from_str(&texte).expect("JSON")
-}
-
 /// Le suivi d'une construction lancée hors de Kabiri.
 fn construction(projet: &Projet) {
     let texte = json!({"commande": "build", "statut": "en-cours", "debut": "2026-01-02T10:00:00Z"});
@@ -80,21 +76,6 @@ fn antidater(projet: &Projet) {
         let texte = fs::read_to_string(&fichier).expect(nom);
         fs::write(&fichier, texte.replace(&debut, "2026-01-02T10:00:00Z")).expect(nom);
     }
-}
-
-/// Un appel au modèle dans la transcription de la session, puis une étape, comme la session
-/// l'écrit : le suivi en tire le coût.
-fn depenser(projet: &Projet, session: &Appel) {
-    let id = session.option("--session-id");
-    let claude = projet.cache.join("claude");
-    let dossier = claude.join("projects/p");
-    fs::create_dir_all(&dossier).expect("transcriptions");
-    let date = suivi(projet)["debut"].as_str().expect("début").to_string();
-    let ligne = format!(
-        r#"{{"timestamp":"{date}","message":{{"id":"m1","model":"claude-opus-4-8","usage":{{"input_tokens":100000,"output_tokens":10000}}}}}}"#
-    );
-    fs::write(dossier.join(format!("{id}.jsonl")), ligne + "\n").expect("transcription");
-    suivi_sh(projet, &["étape", "comportements", "en-cours"], Some(&id));
 }
 
 #[test]
@@ -183,7 +164,7 @@ fn REQ016_AC3_la_page_lit_les_phases_celle_en_cours_et_le_cout() {
 
     spec(&projet, "en cours · Phase: 3");
     antidater(&projet);
-    depenser(&projet, &premiere);
+    depenser(&projet, &premiere, "comportements");
     let cout = suivi(&projet)["cout"]["usd"].as_f64().expect("coût");
     assert!(cout > 0.0);
     let lu = atelier(&projet);

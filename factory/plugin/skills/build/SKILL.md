@@ -1,6 +1,6 @@
 ---
 name: build
-description: Construit de façon autonome un produit à partir de spécifications (.kabiri/specs/ ou chemin donné) - exigences, stack proposée et tranchée par l'humain, design UX/UI si le produit a une interface, plan en tâches, tests d'abord, relecture indépendante, livraison v0.1.0 taguée à la racine du projet. Reprend une construction interrompue. Pas pour faire évoluer un produit livré (→ factory:improve).
+description: Construit de façon autonome un produit à partir de spécifications (.kabiri/specs/ ou chemin donné) - exigences, stack proposée et tranchée par l'humain, design UX/UI si le produit a une interface, plan en tâches, tests d'abord, relecture indépendante, livraison taguée à la racine du projet (v0.1.0, ou la version suivante d'un projet déjà tagué). Reprend une construction interrompue. Pas pour faire évoluer un produit livré (→ factory:improve).
 argument-hint: "[chemin des specs, défaut .kabiri/specs/]"
 ---
 
@@ -84,14 +84,14 @@ Si le rapport signale `STACK À VALIDER` ou `DONNÉES À ARBITRER` : lis ces seu
 6. Toujours en échec : `bash <scripts>/bloquer-tache.sh T-nnn "<cause en une ligne>"` (le travail part dans `.kabiri/factory/bloquees/T-nnn.patch` et un stash, la tâche passe `bloquée`), puis `architect`, `Mode: déblocage`, `Cibles: T-nnn`, et reprends la boucle sur les tâches qui la remplacent (`PROCHAINE:` de `etat.sh`). Si celles-ci bloquent aussi : laisse-les `bloquée` et continue. **On ne s'arrête jamais sur un blocage.**
 
 ## 5. Suite complète, puis livrer
-D'abord la version : `bash <scripts>/version.sh aligner` écrit `0.1.0` dans les manifestes du produit (`package.json`, `Cargo.toml`, `pyproject.toml`, `pubspec.yaml` et leurs fichiers de verrouillage), à la place de la version mise par le squelette, et commite `chore(version)`. Les tâches n'ont passé que leur test de tâche : la suite complète tourne ici. `bash <scripts>/suite.sh`, avec Bash `run_in_background: true` : attends sa notification, sans sonder. Le script ne relance rien si la suite et le lint sont déjà verts sur HEAD (`déjà verte`) ; sa première ligne donne `SUITE:` et la durée, les suivantes l'évolution des durées.
+D'abord la version : `bash <scripts>/version.sh aligner` écrit la version à livrer (`0.1.0` sans tag antérieur, sinon la suivante du dernier tag) dans les manifestes du produit (`package.json`, `Cargo.toml`, `pyproject.toml`, `pubspec.yaml` et leurs fichiers de verrouillage), à la place de la version mise par le squelette, et commite `chore(version)`. Sa ligne `VERSION ALIGNÉE: vX.Y.Z` est la version de cette construction : c'est elle que tu tagues et que tu donnes à l'humain. Les tâches n'ont passé que leur test de tâche : la suite complète tourne ici. `bash <scripts>/suite.sh`, avec Bash `run_in_background: true` : attends sa notification, sans sonder. Le script ne relance rien si la suite et le lint sont déjà verts sur HEAD (`déjà verte`) ; sa première ligne donne `SUITE:` et la durée, les suivantes l'évolution des durées.
 Rouge : traite l'échec comme une tâche de correction (une passe de la boucle, `developer`, `Note: corriger : <tests en échec>`, commit avec `bash <scripts>/commit-tache.sh - fix "<sujet>"`), puis réessaie une fois ; toujours rouge, ne tague pas et signale-le.
 
 **Limite de temps** : `rouge (limite de temps atteinte)` sans aucun test nommé en échec (chaque test a sa propre limite, qui nomme le test bloqué) : la suite est peut-être seulement longue ou la machine chargée. Relance une seule fois `bash <scripts>/suite.sh --limite 1800` ; encore coupée, c'est un blocage : traite-le comme un rouge.
 
 **Durée** : une information, jamais un motif de tâche. Ne lance aucun allègement de toi-même, quelle que soit la durée. Les lignes `DURÉES:` et `EN HAUSSE:` vont dans le rapport, en deux lignes au plus ; la page de suivi liste les tests en hausse et les plus lents, et l'humain y choisit ceux à optimiser (ticket « demande » : « alléger la suite : <tests> »).
 
-Vert : `git tag v0.1.0`.
+Vert : `git tag vX.Y.Z`, la version de `VERSION ALIGNÉE:`. Ligne finie par `(déjà taguée)` : rien à taguer.
 
 ## 6. Rapport à l'utilisateur (10 lignes max)
 Version et comment lancer le produit ; REQ couvertes / total ; tests (chiffres réels) ; la stack validée ; s'il y a eu design, les 3 décisions marquantes et les pistes hors périmètre ; tâches bloquées et pourquoi (`etat.sh`) ; agents arrêtés par la surveillance et limite de données autorisée, s'il y en a ; la suite, depuis le Kanban de la page : un ticket « demande » pour une évolution, « revue » pour une revue de projet, « livraison » pour livrer (tag et push) les évolutions.

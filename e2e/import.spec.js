@@ -2,7 +2,7 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { commande, historique, lancerKabiri } from './aides.js';
+import { bouton, commande, historique, lancerKabiri } from './aides.js';
 
 let kabiri;
 test.beforeEach(async () => {
@@ -67,7 +67,6 @@ const MEMOIRE = {
   'specs/produit.md': '# Produit\n',
 };
 
-const bouton = (page, name) => page.getByRole('button', { name, exact: true });
 const titre = (page, name) => page.getByRole('heading', { name });
 const vues = (page) => page.getByRole('navigation', { name: 'Vues' });
 const PROPOSITION = 'Importer ce projet de simple-factory\u00a0?';

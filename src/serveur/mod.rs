@@ -124,9 +124,9 @@ pub async fn servir(
     tokio::spawn(async move { titres.titrer_les_tickets().await });
     let etat = Arc::new(Etat::default());
     let activites = Arc::new(Activites::new(memoire.clone(), claude.clone()));
-    // Avant le traitement : le suivi d'un atelier interrompu ne retient pas les tickets.
+    // Avant le traitement : le suivi d'un atelier ou d'une construction interrompus est fermé.
     if let Err(e) = activites.clore_l_interrompu() {
-        eprintln!("Impossible de fermer le suivi de l'atelier interrompu : {e}");
+        eprintln!("Impossible de fermer le suivi interrompu : {e}");
     }
     let traitement = Traitement::new(
         memoire.clone(),

@@ -51,10 +51,17 @@ fi
 
 [ -f $F/suivis/suivi.json ] && bash "$D/suivi.sh" | head -1
 
+# Une construction lancée par Kabiri et pas finie (suivis/construction, les versions d'avant sur sa première
+# ligne) : seule une version apparue depuis dit le produit livré.
+livree=$tag
+if [ -n "$tag" ] && [ -f $F/suivis/construction ]; then
+  livree=$(git -C "$S" tag --merged HEAD --list 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF -f <(head -1 $F/suivis/construction | tr ' ' '\n'))
+fi
+
 # Phase, du point de vue de factory:build
 if [ "$nspecs" = 0 ] && [ ! -f "$SPEC" ]; then ph=specs-absentes
 elif [ -n "$atelier" ] && [ ! -f "$SPEC" ]; then ph=atelier-en-cours
-elif [ -f "$PLAN" ] && [ -n "$tag" ]; then ph=livré
+elif [ -f "$PLAN" ] && [ -n "$livree" ]; then ph=livré
 elif [ -f "$PLAN" ] && [ -n "$p" ]; then ph=boucle
 elif [ -f "$PLAN" ]; then ph=suite
 elif [ -n "$stack" ]; then ph=stack-à-valider

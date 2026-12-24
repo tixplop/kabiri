@@ -3,7 +3,6 @@
 
 mod commun;
 
-use std::fs;
 use std::process::Command;
 use std::thread::sleep;
 
@@ -11,7 +10,8 @@ use serde_json::{Value, json};
 
 use commun::{
     CALME, Projet, REUSSIE, agir, attendre_que, attente, aucune_session, continuer, demande,
-    donnees, ecrire, git, lancer, page, pas_de_session, projet, reussie, session, suivi_sh, ticket,
+    donnees, ecrire, git, lancer, page, pas_de_session, projet, reussie, session, suivi, suivi_sh,
+    ticket,
 };
 
 const PLAN: &str = "Produit: demo\n\n## Tâches\n\n### T-001 — socle\nStatut: fait\n\n### T-002 — tri par durée\nStatut: à-faire\n";
@@ -43,8 +43,7 @@ fn plan_fini(projet: &Projet) {
 }
 
 fn statut_du_suivi(projet: &Projet) -> Value {
-    let texte = fs::read_to_string(projet.memoire("factory/suivis/suivi.json")).expect("suivi");
-    serde_json::from_str::<Value>(&texte).expect("JSON")["statut"].clone()
+    suivi(projet)["statut"].clone()
 }
 
 #[test]

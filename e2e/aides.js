@@ -38,6 +38,9 @@ function saisieCachee(fichierPid) {
   }
 }
 
+// Le bouton de ce nom exact.
+export const bouton = (page, nom) => page.getByRole('button', { name: nom, exact: true });
+
 // Une commande passée, et `historique.js` qui les garde.
 export const commande = (jour, nom, autres) => ({
   debut: `2026-12-${jour}T10:00:00Z`,

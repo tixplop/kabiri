@@ -1,4 +1,5 @@
-// V-003 — Atelier : l'idée, puis les phases, les questions, les écrans et la spec validée.
+// V-003 — Atelier : les spécifications trouvées, l'idée, puis les phases, les questions, les écrans
+// et la spec validée.
 import {
   attente,
   bouton,
@@ -86,6 +87,17 @@ function leDebut(etat) {
       },
     });
     commencer.dataset.cle = 'commencer';
+    const erreurSpecs = zoneErreur();
+    const liste = h('ul', { class: 'simple' });
+    const actionsSpecs = h('div', { class: 'actions' });
+    const trouvees = h(
+      'section',
+      { class: 'carte dense' },
+      h('h2', null, 'Spécifications trouvées'),
+      liste,
+      erreurSpecs,
+      actionsSpecs,
+    );
     const rappel = h(
       'p',
       { class: 'note' },
@@ -93,13 +105,28 @@ function leDebut(etat) {
       h('code', null, '.kabiri/specs/'),
       ', puis recharge la page.',
     );
-    const element = h('div', { class: 'etroit' }, carte, rappel);
-    debut = { element, titre, actions, commencer, rappel };
+    const element = h(
+      'div',
+      { class: 'etroit' },
+      h('div', { class: 'pile' }, trouvees, carte),
+      rappel,
+    );
+    const specs = {
+      trouvees,
+      liste,
+      actions: actionsSpecs,
+      erreur: erreurSpecs,
+    };
+    debut = { element, titre, actions, commencer, rappel, specs };
   }
-  const { element, titre, actions, commencer, rappel } = debut;
-  const { produit } = etat.projet;
-  titre.textContent = produit ? 'Que veux-tu changer ?' : 'Que veux-tu construire ?';
-  rappel.hidden = produit;
+  const { element, titre, actions, commencer, rappel, specs } = debut;
+  const trouvees = etat.atelier.specs;
+  const changer = etat.projet.produit && !trouvees.length;
+  titre.textContent = changer ? 'Que veux-tu changer ?' : 'Que veux-tu construire ?';
+  rappel.hidden = etat.projet.produit || trouvees.length > 0;
+  lesSpecs(etat, specs, trouvees);
+  // Une seule action principale : « Construire », quand des spécifications attendent.
+  commencer.classList.toggle('fort', !trouvees.length);
   if (!commencer.hasAttribute('aria-busy')) {
     const { raison } = etat.atelier;
     siChange(actions, raison, () => {
@@ -109,6 +136,16 @@ function leDebut(etat) {
     commencer.disabled = etat.arrete || Boolean(raison);
   }
   return element;
+}
+
+// La carte des spécifications déposées, construites sans atelier.
+function lesSpecs(etat, { trouvees, liste, actions, erreur }, fichiers) {
+  trouvees.hidden = !fichiers.length;
+  siChange(liste, fichiers, () => fichiers.map((f) => h('li', null, f)));
+  if (actions.querySelector('[aria-busy]')) return;
+  siChange(actions, [etat.atelier.raison_construire, etat.arrete], () =>
+    construire(etat, envoyeur(trouvees, erreur)),
+  );
 }
 
 function lesPhases({ phases, phase, validee, cout }) {
@@ -181,6 +218,20 @@ const reprendre = (etat, envoyer, principal) =>
     raison: etat.atelier.raison,
   });
 
+// « Construire » : la construction lancée, la page montre la commande en cours.
+const construire = (etat, envoyer) =>
+  agirSurLAtelier(
+    etat,
+    'Construire',
+    'construire',
+    (lancer) =>
+      envoyer(async () => {
+        await lancer();
+        location.hash = '#/en-cours';
+      }),
+    { principal: true, raison: etat.atelier.raison_construire },
+  );
+
 function arrete(etat, droite) {
   const { phases, phase, idee, cause, spec } = etat.atelier;
   const erreur = zoneErreur();
@@ -230,11 +281,7 @@ function validee(etat, droite) {
     h(
       'div',
       { class: 'actions' },
-      produit
-        ? agirSurLAtelier(etat, 'Construire', 'construire', envoyer, {
-            principal: true,
-          })
-        : null,
+      produit ? construire(etat, envoyer) : null,
       lireLaSpec(spec),
       reprendre(etat, envoyer),
     ),
@@ -306,7 +353,7 @@ function leDeroule(etat) {
   let vue = enCours;
   if (atelier.validee) vue = validee;
   else if (atelier.etat === 'arrete') vue = arrete;
-  const { phase, idee, cause, raison, spec } = atelier;
+  const { phase, idee, cause, raison, raison_construire, spec } = atelier;
   siChange(
     droite,
     [
@@ -316,6 +363,7 @@ function leDeroule(etat) {
       idee,
       cause,
       raison,
+      raison_construire,
       spec,
       // Sans saisie à garder, la vue est refaite à l'arrêt de Kabiri.
       vue !== enCours && etat.arrete,

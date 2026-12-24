@@ -524,7 +524,7 @@ if t version; then projet ve
   lancer "$X/version.sh" aligner
   verifier "build : v0.1.0 écrit partout, verrous compris, dépendances intactes" '[ $code = 0 ] && grep -q "^version = \"0.1.0\"" Cargo.toml && grep -q "serde = { version = \"1.0.0\" }" Cargo.toml && [ "$(grep -c "version = \"0.1.0\"" Cargo.lock)" = 1 ] && grep -A1 "name = \"serde\"" Cargo.lock | grep -q 1.0.0 && [ "$(grep -c "\"version\": \"0.1.0\"" web/package-lock.json)" = 2 ] && grep -q "\"version\": \"0.1.0\"" web/package.json && [ "$(git log -1 --format=%s)" = "chore(version): v0.1.0" ] && [ -z "$(git status --porcelain)" ]'
   lancer "$X/version.sh" aligner
-  verifier "déjà aligné" 'echo "$sortie" | grep -q "DÉJÀ ALIGNÉ: v0.1.0"'
+  verifier "déjà aligné" 'echo "$sortie" | grep -q "DÉJÀ ALIGNÉ: v0.1.0" && echo "$sortie" | grep -qx "VERSION ALIGNÉE: v0.1.0"'
   git tag v0.1.0
   # Évolution : le bump consigné fixe la version ; un second improve plus faible ne la change pas.
   echo x >>srv/a.rs; git commit -qam "feat(T-002): x"; "$X/bump.sh" minor >/dev/null
@@ -552,6 +552,17 @@ if t version; then projet ve
   verifier "release : alignement puis suite à relancer" '[ $code = 4 ] && grep -q "^version = \"1.1.0\"" Cargo.toml && ! git rev-parse -q --verify refs/tags/v1.1.0 >/dev/null'
   "$X/suite.sh" >/dev/null; lancer "$X/release.sh" local
   verifier "puis tague v1.1.0" '[ $code = 0 ] && git rev-parse -q --verify refs/tags/v1.1.0 >/dev/null'
+  # La version que la construction tague (DEC-010) : sans tag, puis dans un projet déjà tagué.
+  for cas in "aucun 1.0.0 v0.1.0" "v0.1.0 0.1.0 v0.2.0" "v1.2.0 1.2.0 v1.3.0"; do
+    read -r tag manifeste attendue <<<"$cas"; projet "ve-$tag"
+    printf '{\n  "name": "demo",\n  "version": "%s"\n}\n' "$manifeste" >package.json; git add -A; git commit -qm "chore: socle"
+    git tag -d v0.1.0 >/dev/null; [ "$tag" = aucun ] || git tag "$tag"
+    echo x >>srv/a.rs; git commit -qam "feat(T-001): socle"
+    lancer "$X/version.sh" aligner
+    verifier "tag $tag : $attendue annoncée, écrite et taguable" '[ $code = 0 ] && echo "$sortie" | grep -qx "VERSION ALIGNÉE: $attendue" && grep -q "\"version\": \"${attendue#v}\"" package.json && git tag "$attendue"'
+  done
+  lancer "$X/version.sh" aligner
+  verifier "rien à livrer : la version déjà taguée" '[ $code = 0 ] && echo "$sortie" | grep -qx "VERSION ALIGNÉE: v1.3.0 (déjà taguée)"'
 fi
 
 if t version-avance; then projet va

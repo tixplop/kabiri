@@ -3,7 +3,9 @@
 # Usage : version.sh lire                       version de chaque manifeste, et la version à livrer
 #         version.sh ecrire vX.Y.Z              écrit la version (et les fichiers de verrouillage), commite chore(version)
 #         version.sh aligner [patch|minor|major|vX.Y.Z]
-#                                               écrit la version à livrer si un manifeste en diffère (fin de build et d'improve)
+#                                               écrit la version à livrer si un manifeste en diffère (fin de build et d'improve) ;
+#                                               sa ligne « VERSION ALIGNÉE: vX.Y.Z » la donne dans tous les cas, avec
+#                                               « (déjà taguée) » s'il n'y a rien à livrer
 # pubspec.yaml : le numéro de build (+N) augmente de 1 à chaque écriture. Code 1 : rien d'écrit (déjà aligné).
 D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
 exiger_produit
@@ -67,8 +69,9 @@ case "${1:-}" in
   ecrire) [ -n "${2:-}" ] || erreur "usage : version.sh ecrire vX.Y.Z"; ecrire "$2" ;;
   aligner)
     t=$(dernier_tag)
-    [ -z "$t" ] || [ -n "$(git -C "$S" log --format=%h "$t"..HEAD | head -1)" ] || { echo "RIEN À LIVRER: aucun commit depuis $t"; exit 0; }
+    [ -z "$t" ] || [ -n "$(git -C "$S" log --format=%h "$t"..HEAD | head -1)" ] || { echo "RIEN À LIVRER: aucun commit depuis $t"; echo "VERSION ALIGNÉE: $t (déjà taguée)"; exit 0; }
     version_cible "${2:-}"
+    echo "VERSION ALIGNÉE: $CIBLE"
     ecart=$(for f in $(manifestes); do x=$(version_de "$f"); [ -z "$x" ] || [ "${x%%+*}" = "${CIBLE#v}" ] || echo "$f"; done)
     if [ -z "$ecart" ]; then echo "DÉJÀ ALIGNÉ: $CIBLE ($RAISON)"; exit 0; fi
     echo "À LIVRER: $CIBLE ($RAISON)"; ecrire "$CIBLE" || exit 0 ;;

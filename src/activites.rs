@@ -1,6 +1,7 @@
-//! Une seule activité à la fois (ticket, atelier, construction, évolution à finir), et l'atelier
-//! mené depuis la page : le commencer, l'arrêter, le reprendre. Son état est dans
-//! `factory/suivis/atelier.json` jusqu'à l'atelier suivant ; sa phase vient de la spec qu'il écrit.
+//! Une seule activité à la fois (ticket, atelier, construction, évolution à finir), et ce que la
+//! page mène : l'atelier, qu'elle commence, arrête et reprend, et la construction. L'état de
+//! l'atelier est dans `factory/suivis/atelier.json` jusqu'à l'atelier suivant ; sa phase vient de
+//! la spec qu'il écrit. `factory/suivis/construction` dit qu'une construction n'est pas livrée.
 
 use std::fs;
 use std::io;
@@ -18,6 +19,7 @@ use crate::tickets::{self, Erreur, Statut};
 use crate::traitement::hors_des_requetes;
 
 const ATELIER: Sujet = Sujet::Activite(Activite::Atelier);
+const CONSTRUIRE: Sujet = Sujet::Activite(Activite::Construction);
 /// La commande de la factory qui mène l'atelier.
 const IDEATE: &str = "ideate";
 const ETAT: &str = "factory/suivis/atelier.json";
@@ -34,6 +36,14 @@ const PHASES: [&str; 7] = [
 /// La ligne d'une spec dont l'atelier n'est pas validé, et celle d'une spec validée.
 const EN_COURS: &str = "Atelier: en cours";
 const TERMINE: &str = "Atelier: terminé";
+/// La commande de la factory qui construit le produit.
+const BUILD: &str = "build";
+/// Présent tant que la construction lancée par Kabiri n'a rien livré : sur sa première ligne, les
+/// versions que le projet avait avant elle ; puis la cause de son interruption, vide pendant sa
+/// session. `etat.sh` de la factory lit la première ligne.
+const CONSTRUCTION: &str = "factory/suivis/construction";
+const KABIRI_ARRETE: &str = "Kabiri s'est arrêté";
+const UNE_CONSTRUCTION: &str = "Une construction est en cours.";
 
 /// L'atelier commencé depuis la page.
 #[derive(Default, Serialize, Deserialize)]
@@ -98,6 +108,11 @@ impl Activites {
         self.occupee() == Some(ATELIER)
     }
 
+    /// Une session de construction lancée par Kabiri est en cours.
+    pub fn construit(&self) -> bool {
+        self.occupee() == Some(CONSTRUIRE)
+    }
+
     /// Un atelier mené hors de Kabiri, dans un terminal, a son suivi ouvert.
     fn suivi_d_atelier_ouvert(&self) -> Result<bool, Erreur> {
         let suivi = tickets::commande_libre(&self.memoire)?;
@@ -134,14 +149,114 @@ impl Activites {
         }
     }
 
-    /// Réserve pour l'atelier, ou dit pourquoi il ne peut pas `verbe`.
-    fn reserver_l_atelier(self: &Arc<Self>, verbe: &str) -> Result<Reservation, Erreur> {
+    /// Réserve pour ce sujet, sauf si `raison` dit, de l'activité menée, pourquoi il ne peut pas.
+    fn reserver_sauf(
+        self: &Arc<Self>,
+        sujet: Sujet,
+        raison: impl FnOnce(&Memoire, Option<Sujet>) -> Result<Option<String>, Erreur>,
+    ) -> Result<Reservation, Erreur> {
         let mut occupation = self.occupation();
         let occupee = occupation.as_ref().map(|o| o.sujet);
-        match raison(&self.memoire, occupee, verbe)? {
+        match raison(&self.memoire, occupee)? {
             Some(raison) => Err(Erreur::refus(raison)),
-            None => Ok(self.prise(&mut occupation, ATELIER)),
+            None => Ok(self.prise(&mut occupation, sujet)),
         }
+    }
+
+    /// Réserve pour l'atelier, ou dit pourquoi il ne peut pas `verbe`.
+    fn reserver_l_atelier(self: &Arc<Self>, verbe: &str) -> Result<Reservation, Erreur> {
+        self.reserver_sauf(ATELIER, |memoire, occupee| raison(memoire, occupee, verbe))
+    }
+
+    /// Construit le produit, ou reprend sa construction, depuis les spécifications de
+    /// `.kabiri/specs/` ; le dépôt du projet est créé s'il manque.
+    pub fn construire(self: &Arc<Self>) -> Result<(), Erreur> {
+        let reservation = self.reserver_sauf(CONSTRUIRE, raison_de_construire)?;
+        let projet = self.memoire.projet();
+        if livre(&self.memoire)? {
+            return Err(Erreur::refus(
+                "Le produit est déjà livré : prépare une évolution dans l'atelier.",
+            ));
+        }
+        if specs_a_construire(&self.memoire)?.is_empty()
+            && construction_interrompue(&self.memoire)?.is_none()
+        {
+            return Err(Erreur::refus(
+                "Dépose tes spécifications dans .kabiri/specs/, ou mène l'atelier, avant de construire.",
+            ));
+        }
+        if phase_inachevee(&self.memoire)?.is_some() {
+            return Err(Erreur::refus(
+                "Un atelier n'est pas terminé. Reprends-le avant de construire.",
+            ));
+        }
+        tickets::creer_le_depot(projet)?;
+        // Reprise : les versions d'avant sont celles du premier départ.
+        let avant = match lire_construction(&self.memoire)? {
+            Some((avant, _)) => avant,
+            None => tickets::versions(projet)?.join(" "),
+        };
+        let session = memoire::uuid().map_err(|e| Erreur::Panne(e.to_string()))?;
+        tickets::ouvrir_commande(
+            &self.memoire,
+            &self.claude.scripts(),
+            BUILD,
+            &[],
+            Some(&session),
+        )?;
+        ecrire_construction(&self.memoire, &avant, "")?;
+        tokio::spawn(self.clone().batir(reservation, session));
+        Ok(())
+    }
+
+    /// La session de la construction, jusqu'à sa fin.
+    async fn batir(self: Arc<Self>, reservation: Reservation, id: String) {
+        let texte = format!("/factory:{BUILD}");
+        let fin = self
+            .claude
+            .session(Session {
+                travail: Travail::Construction,
+                id: &id,
+                reprise: false,
+                texte: &texte,
+            })
+            .await;
+        // Kabiri s'arrête : la construction sera dite interrompue au lancement suivant.
+        if self.claude.arrete() {
+            return;
+        }
+        let activites = self.clone();
+        let close = hors_des_requetes(move || activites.clore_la_construction(&fin));
+        if let Err(e) = close.await {
+            eprintln!("Impossible de fermer le suivi de la construction : {e}");
+        }
+        drop(reservation);
+    }
+
+    /// Ferme le suivi resté ouvert ; rien de livré, garde pourquoi la construction s'est
+    /// interrompue.
+    fn clore_la_construction(&self, fin: &Fin) -> Result<(), Erreur> {
+        let livre = livre(&self.memoire)?;
+        let statut = match (livre, fin.reussie) {
+            (true, _) => "terminé",
+            (false, true) => "arrêté",
+            (false, false) => "échec",
+        };
+        self.fermer_le_suivi(BUILD, statut)?;
+        if livre {
+            return Ok(self.memoire.supprimer(CONSTRUCTION)?);
+        }
+        let cause = if fin.reussie {
+            "La session s'est terminée sans livrer de version".to_string()
+        } else {
+            format!("La session s'est coupée : {}", fin.cause)
+        };
+        let avant = lire_construction(&self.memoire)?.map(|(avant, _)| avant);
+        Ok(ecrire_construction(
+            &self.memoire,
+            &avant.unwrap_or_default(),
+            &cause,
+        )?)
     }
 
     /// Commence un atelier sur cette idée, si aucun n'attend d'être validé.
@@ -195,11 +310,11 @@ impl Activites {
         if !self.suivi_d_atelier_ouvert()? {
             return Err(Erreur::refus("aucun atelier à arrêter"));
         }
-        self.fermer_le_suivi("arrêté")
+        self.fermer_le_suivi(IDEATE, "arrêté")
     }
 
-    fn fermer_le_suivi(&self, statut: &str) -> Result<(), Erreur> {
-        tickets::fermer_commande_libre(&self.memoire, &self.claude.scripts(), IDEATE, statut)
+    fn fermer_le_suivi(&self, commande: &str, statut: &str) -> Result<(), Erreur> {
+        tickets::fermer_commande_libre(&self.memoire, &self.claude.scripts(), commande, statut)
     }
 
     /// Ouvre le suivi et lance la session, sans l'attendre. `ecrite` : sa spec dit où reprendre ;
@@ -262,8 +377,15 @@ impl Activites {
         drop(reservation);
     }
 
-    /// Au lancement : clôt la session d'un atelier que l'arrêt de Kabiri a interrompu.
+    /// Au lancement : clôt la session d'un atelier ou d'une construction que l'arrêt de Kabiri a
+    /// interrompue.
     pub fn clore_l_interrompu(&self) -> Result<(), Erreur> {
+        if let Some((avant, cause)) = lire_construction(&self.memoire)?
+            && cause.is_empty()
+        {
+            self.fermer_le_suivi(BUILD, "arrêté")?;
+            ecrire_construction(&self.memoire, &avant, KABIRI_ARRETE)?;
+        }
         if self.lu()?.is_none_or(|atelier| atelier.debut.is_none()) {
             return Ok(());
         }
@@ -290,7 +412,7 @@ impl Activites {
             (false, true) if validee => "terminé",
             (false, true) => "arrêté",
         };
-        self.fermer_le_suivi(statut)?;
+        self.fermer_le_suivi(IDEATE, statut)?;
         if validee && spec.is_none() {
             return Ok(self.memoire.supprimer(ETAT)?);
         }
@@ -325,15 +447,19 @@ impl Activites {
     }
 
     /// L'atelier tel que la page le montre ; `raison` : pourquoi il ne peut ni commencer ni
-    /// reprendre.
+    /// reprendre ; `specs` : les spécifications à construire sans atelier ; `raison_construire` :
+    /// pourquoi la construction ne peut pas démarrer. Livré, le produit n'a plus de spec à
+    /// construire.
     pub fn vue(&self) -> Result<Value, Erreur> {
         let occupee = self.occupee();
         let lu = self.lu()?;
         let phase = phase_inachevee(&self.memoire)?;
+        let livre = livre(&self.memoire)?;
         let validee = match lu.as_ref().and_then(|a| a.validee.as_ref()) {
             Some(chemin) if phase.is_none() => specs(&self.memoire)?
                 .into_iter()
-                .find(|(c, texte)| c == chemin && est_validee(texte)),
+                .find(|(c, texte)| c == chemin && est_validee(texte))
+                .filter(|(c, _)| !livre || est_une_evolution(c)),
             _ => None,
         };
         let (etat, verbe) = if occupee == Some(ATELIER) || self.suivi_d_atelier_ouvert()? {
@@ -349,6 +475,11 @@ impl Activites {
             Some(verbe) => raison(&self.memoire, occupee, verbe)?,
             None => None,
         };
+        let a_construire = if etat == "aucun" && validee.is_none() && !livre {
+            specs_a_construire(&self.memoire)?
+        } else {
+            Vec::new()
+        };
         let cout = lu.as_ref().map(|a| a.cout + self.cout_de_la_session(a));
         let est_une_validee = etat == "aucun" && validee.is_some();
         // La spec que la page donne à lire, l'atelier arrêté ou validé.
@@ -357,10 +488,7 @@ impl Activites {
             "aucun" => validee,
             _ => None,
         };
-        let spec = spec.map(|(chemin, texte)| {
-            let fichier = chemin.file_name().unwrap_or_default().to_string_lossy();
-            json!({"fichier": fichier, "texte": texte})
-        });
+        let spec = spec.map(|(chemin, texte)| json!({"fichier": nom_de(&chemin), "texte": texte}));
         // Validée pendant que la session finit : la dernière phase, pas la première.
         let phase = match (phase, lu.as_ref().filter(|a| a.validee.is_none())) {
             (None, Some(atelier)) if etat == "en-cours" => {
@@ -378,17 +506,20 @@ impl Activites {
             "cout": cout,
             "cause": lu.map(|a| a.cause).unwrap_or_default(),
             "raison": raison,
+            "specs": a_construire,
+            "raison_construire": raison_de_construire(&self.memoire, occupee)?,
         }))
     }
 }
 
-/// Pourquoi l'atelier ne peut pas `verbe` (« commencer » ou « reprendre ») ; `occupee` :
-/// l'activité que Kabiri mène, sinon le kanban et le suivi disent ce qui tourne.
-fn raison(
-    memoire: &Memoire,
-    occupee: Option<Sujet>,
-    verbe: &str,
-) -> Result<Option<String>, Erreur> {
+/// Ce qui occupe déjà Kabiri.
+enum Occupe {
+    Ticket(u64),
+    Commande(String),
+}
+
+/// `occupee` : l'activité que Kabiri mène, sinon le kanban et le suivi disent ce qui tourne.
+fn ce_qui_occupe(memoire: &Memoire, occupee: Option<Sujet>) -> Result<Option<Occupe>, Erreur> {
     let ticket = match occupee {
         Some(Sujet::Ticket(id)) => Some(id),
         _ => tickets::lire(memoire)?
@@ -396,25 +527,107 @@ fn raison(
             .map(|t| t.id),
     };
     if let Some(id) = ticket {
-        return Ok(Some(format!(
-            "Le ticket #{id} est en cours. L'atelier pourra {verbe} quand il sera fini."
-        )));
+        return Ok(Some(Occupe::Ticket(id)));
     }
     let commande = match occupee {
-        Some(Sujet::Activite(Activite::Atelier)) => Some(IDEATE.to_string()),
-        Some(Sujet::Activite(Activite::Construction)) => Some("build".to_string()),
+        Some(ATELIER) => Some(IDEATE.to_string()),
+        Some(CONSTRUIRE) => Some(BUILD.to_string()),
         Some(_) => Some(tickets::Genre::Demande.commande().to_string()),
         None => tickets::commande_libre(memoire)?
             .and_then(|suivi| suivi["commande"].as_str().map(String::from)),
     };
-    Ok(commande.map(|commande| match commande.as_str() {
-        IDEATE => "Un atelier est en cours. Finis-le ou arrête-le avant d'en commencer un autre."
-            .to_string(),
-        "build" => format!(
-            "Une construction est en cours. L'atelier pourra {verbe} quand elle sera finie."
-        ),
-        _ => format!("Une commande est en cours. L'atelier pourra {verbe} quand elle sera finie."),
+    Ok(commande.map(Occupe::Commande))
+}
+
+/// Pourquoi l'atelier ne peut pas `verbe` (« commencer » ou « reprendre »).
+fn raison(
+    memoire: &Memoire,
+    occupee: Option<Sujet>,
+    verbe: &str,
+) -> Result<Option<String>, Erreur> {
+    Ok(ce_qui_occupe(memoire, occupee)?.map(|occupe| match occupe {
+        Occupe::Ticket(id) => {
+            format!("Le ticket #{id} est en cours. L'atelier pourra {verbe} quand il sera fini.")
+        }
+        Occupe::Commande(commande) => match commande.as_str() {
+            IDEATE => {
+                "Un atelier est en cours. Finis-le ou arrête-le avant d'en commencer un autre."
+                    .to_string()
+            }
+            BUILD => {
+                format!("{UNE_CONSTRUCTION} L'atelier pourra {verbe} quand elle sera finie.")
+            }
+            _ => format!(
+                "Une commande est en cours. L'atelier pourra {verbe} quand elle sera finie."
+            ),
+        },
     }))
+}
+
+/// Pourquoi la construction ne peut pas démarrer.
+fn raison_de_construire(
+    memoire: &Memoire,
+    occupee: Option<Sujet>,
+) -> Result<Option<String>, Erreur> {
+    Ok(ce_qui_occupe(memoire, occupee)?.map(|occupe| match occupe {
+        Occupe::Ticket(id) => format!(
+            "Le ticket #{id} est en cours. La construction pourra commencer quand il sera fini."
+        ),
+        Occupe::Commande(commande) => match commande.as_str() {
+            IDEATE => "Un atelier est en cours. Finis-le ou arrête-le avant de construire.",
+            BUILD => UNE_CONSTRUCTION,
+            _ => {
+                "Une commande est en cours. La construction pourra commencer quand elle sera finie."
+            }
+        }
+        .to_string(),
+    }))
+}
+
+/// Les versions d'avant la construction et la cause de son interruption, s'il y en a une.
+fn lire_construction(memoire: &Memoire) -> io::Result<Option<(String, String)>> {
+    Ok(memoire.lire(CONSTRUCTION)?.map(|texte| {
+        let (avant, cause) = texte.split_once('\n').unwrap_or((&texte, ""));
+        (avant.to_string(), cause.to_string())
+    }))
+}
+
+fn ecrire_construction(memoire: &Memoire, avant: &str, cause: &str) -> io::Result<()> {
+    memoire.ecrire(CONSTRUCTION, &format!("{avant}\n{cause}"), 0o644)
+}
+
+/// Le produit est livré : son plan, et une version qu'il n'avait pas avant la construction en
+/// cours, s'il y en a une.
+fn livre(memoire: &Memoire) -> Result<bool, Erreur> {
+    if !memoire.a_un_produit() {
+        return Ok(false);
+    }
+    let avant = lire_construction(memoire)?.map(|(avant, _)| avant);
+    let avant = avant.unwrap_or_default();
+    Ok(tickets::versions(memoire.projet())?
+        .iter()
+        .any(|version| !avant.split(' ').any(|ancienne| ancienne == version)))
+}
+
+/// Pourquoi la construction est à reprendre : celle que Kabiri a lancée sans rien livrer, ou,
+/// hors évolution, le plan inachevé d'un dépôt sans version. `None` si aucune, ou si elle tourne
+/// encore hors de Kabiri.
+pub(crate) fn construction_interrompue(memoire: &Memoire) -> Result<Option<String>, Erreur> {
+    let projet = memoire.projet();
+    let cause = match lire_construction(memoire)? {
+        // Vide : sa session tourne, ou son suivi n'a pas pu être fermé au lancement.
+        Some((_, cause)) if cause.is_empty() => Some(KABIRI_ARRETE.to_string()),
+        Some((_, cause)) => Some(cause),
+        None => (tickets::a_un_depot(projet)
+            && tickets::derniere_demande(memoire)?.is_none()
+            && tickets::tache_a_faire(memoire)?.is_some())
+        .then(|| "La construction n'est pas finie".to_string()),
+    };
+    // Sans interruption à dire, `git` n'est pas lancé.
+    if cause.is_none() || livre(memoire)? {
+        return Ok(None);
+    }
+    Ok(cause)
 }
 
 /// Les specs de `.kabiri/specs/`, par nom, avec leur texte.
@@ -433,6 +646,24 @@ fn specs(memoire: &Memoire) -> io::Result<Vec<(PathBuf, String)>> {
         .into_iter()
         .map(|chemin| fs::read_to_string(&chemin).map(|texte| (chemin, texte)))
         .collect()
+}
+
+fn nom_de(chemin: &Path) -> String {
+    let nom = chemin.file_name().unwrap_or_default();
+    nom.to_string_lossy().into_owned()
+}
+
+fn est_une_evolution(chemin: &Path) -> bool {
+    nom_de(chemin).starts_with("evolution-")
+}
+
+/// Les noms des specs d'un produit : celles d'une évolution ne se construisent pas.
+fn specs_a_construire(memoire: &Memoire) -> io::Result<Vec<String>> {
+    Ok(specs(memoire)?
+        .into_iter()
+        .filter(|(chemin, _)| !est_une_evolution(chemin))
+        .map(|(chemin, _)| nom_de(&chemin))
+        .collect())
 }
 
 fn est_validee(texte: &str) -> bool {
@@ -467,9 +698,8 @@ fn rouvrir(memoire: &Memoire, chemin: &Path) -> Result<bool, Erreur> {
             l
         }
     });
-    let nom = chemin.file_name().unwrap_or_default().to_string_lossy();
     memoire.ecrire(
-        &format!("specs/{nom}"),
+        &format!("specs/{}", nom_de(chemin)),
         &lignes.collect::<Vec<_>>().join("\n"),
         0o644,
     )?;

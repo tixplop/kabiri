@@ -1,4 +1,5 @@
-// Les avis (C-004), dans l'ordre de design.md : questions, pause, attentes des tickets, arrêt.
+// Les avis (C-004), dans l'ordre de design.md : questions, pause, attentes des tickets ou
+// construction interrompue, arrêt.
 import { avis, bouton, chargement, h } from './composants.js';
 import { agir } from './donnees.js';
 import { COMMANDES, pluriel, quand } from './format.js';
@@ -14,14 +15,15 @@ const DE = {
 // Les fichiers non commités montrés avant « et N autres ».
 const FICHIERS = 5;
 
-// L'échec du dernier « Continuer » ou « Terminer » : son action et son message.
+// L'échec du dernier « Continuer », « Terminer » ou « Reprendre la construction » : son action et
+// son message.
 let echec = null;
 
 // Kabiri arrêté, l'action reste visible et désactivée.
 const modifiante = (etat, texte, action) =>
   quandEnvoyable(etat, bouton(texte, { principal: true, action }));
 
-// « Continuer » ou « Terminer » : envoyé au traitement, en chargement jusqu'à la réponse.
+// Un clic qui n'a qu'une action à envoyer, en chargement jusqu'à la réponse.
 function duTraitement(etat, texte, action, redessiner) {
   const element = modifiante(etat, texte, async () => {
     echec = null;
@@ -126,6 +128,20 @@ const avisArret = () =>
     ],
   });
 
+// L'attente que vise chaque action d'avis.
+const GENRES = { terminer: 'evolution', construire: 'interrompue' };
+// L'action encore proposée : celle qui a échoué garde son alerte tant qu'elle l'est.
+const proposee = (action, pause, attente) =>
+  action === 'continuer' ? Boolean(pause) : GENRES[action] === attente?.genre;
+
+// La construction interrompue : en plus du kanban, dans la commande en cours.
+const interrompue = (etat, { cause }, redessiner) =>
+  avis({
+    debut: 'Construction interrompue.',
+    texte: `${cause.replace(/[.\s]+$/, '')}. Rien ne reprend sans toi.`,
+    action: duTraitement(etat, 'Reprendre la construction', 'construire', redessiner),
+  });
+
 // La pause et les attentes ne se montrent que dans le kanban.
 export function lesAvis(etat, vue, redessiner) {
   const kanban = vue === 'kanban';
@@ -133,16 +149,18 @@ export function lesAvis(etat, vue, redessiner) {
   const questions = (etat.kanban?.questions ?? []).filter(
     (q) => vue !== 'atelier' || q.activite !== 'atelier',
   );
-  const { pause, attente } = (kanban && etat.traitement) || {};
+  const { pause, attente: retenue } = etat.traitement || {};
+  const reprise = retenue?.genre === 'interrompue' && (kanban || vue === 'en-cours');
+  const visibles = kanban || reprise;
+  const attente = visibles ? retenue : null;
   // Ce que visait l'action refusée n'est plus là : son alerte non plus.
-  if (kanban && echec && !(echec.action === 'continuer' ? pause : attente?.genre === 'evolution')) {
-    echec = null;
-  }
+  if (visibles && echec && !proposee(echec.action, pause, attente)) echec = null;
   return [
     ...questions.map((q) => avisQuestion(etat, q)),
-    echec && kanban ? avis({ texte: echec.message, echec: true }) : null,
-    pause ? avisPause(etat, pause, redessiner) : null,
-    attente ? avisAttente(etat, attente, redessiner) : null,
+    echec && visibles ? avis({ texte: echec.message, echec: true }) : null,
+    pause && kanban ? avisPause(etat, pause, redessiner) : null,
+    attente && !reprise ? avisAttente(etat, attente, redessiner) : null,
+    reprise ? interrompue(etat, attente, redessiner) : null,
     etat.arrete ? avisArret() : null,
   ].filter(Boolean);
 }

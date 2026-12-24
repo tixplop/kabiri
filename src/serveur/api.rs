@@ -1,7 +1,7 @@
 //! Les actions de la page sur les tickets, dont ceux des constats d'un rapport, ses réponses aux
 //! questions des sessions, la levée d'une pause et « Terminer » ; l'import d'un projet
-//! simple-factory ; commencer, arrêter et reprendre l'atelier ; l'état du traitement et de l'atelier
-//! qu'elle lit.
+//! simple-factory ; commencer, arrêter et reprendre l'atelier ; construire ; l'état du traitement et
+//! de l'atelier qu'elle lit.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -123,6 +123,12 @@ fn agir(
     if let Some(fait) = atelier {
         fait?;
         return Ok(json!({"atelier": activites.vue()?}));
+    }
+    if demande.action == "construire" {
+        activites.construire()?;
+        return Ok(
+            json!({"atelier": activites.vue()?, "traitement": etat.vue(memoire, activites)?}),
+        );
     }
     let traitement = match demande.action.as_str() {
         "continuer" => Some(etat.continuer()),

@@ -671,6 +671,27 @@ pub fn suivi_sh(projet: &Projet, arguments: &[&str], session: Option<&str>) {
     reussie(commande.output().expect("suivi.sh"));
 }
 
+/// Le suivi de la commande en cours.
+pub fn suivi(projet: &Projet) -> Value {
+    let texte = fs::read_to_string(projet.memoire("factory/suivis/suivi.json")).expect("suivi");
+    serde_json::from_str(&texte).expect("JSON")
+}
+
+/// Un appel au modèle dans la transcription de la session, puis une étape, comme la session
+/// l'écrit : le suivi en tire le coût.
+pub fn depenser(projet: &Projet, session: &Appel, etape: &str) {
+    let id = session.option("--session-id");
+    let claude = projet.cache.join("claude");
+    let dossier = claude.join("projects/p");
+    fs::create_dir_all(&dossier).expect("transcriptions");
+    let date = suivi(projet)["debut"].as_str().expect("début").to_string();
+    let ligne = format!(
+        r#"{{"timestamp":"{date}","message":{{"id":"m1","model":"claude-opus-4-8","usage":{{"input_tokens":100000,"output_tokens":10000}}}}}}"#
+    );
+    fs::write(dossier.join(format!("{id}.jsonl")), ligne + "\n").expect("transcription");
+    suivi_sh(projet, &["étape", etape, "en-cours"], Some(&id));
+}
+
 /// Le processus tourne encore.
 pub fn vit(pid: &str) -> bool {
     // Un processus mort pas encore recueilli est à l'état Z.

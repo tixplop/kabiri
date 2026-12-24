@@ -730,9 +730,45 @@ fn git(projet: &Path, args: &[&str]) -> Result<Output, Erreur> {
         .output()?)
 }
 
+/// Le projet a son dépôt, à sa racine : celui d'un dossier parent ne compte pas.
+pub(crate) fn a_un_depot(projet: &Path) -> bool {
+    projet.join(".git").exists()
+}
+
+/// Crée le dépôt du projet s'il n'en a pas.
+pub(crate) fn creer_le_depot(projet: &Path) -> Result<(), Erreur> {
+    if a_un_depot(projet) {
+        return Ok(());
+    }
+    let sortie = git(projet, &["init", "--quiet"])?;
+    if sortie.status.success() {
+        Ok(())
+    } else {
+        let erreur = String::from_utf8_lossy(&sortie.stderr);
+        Err(Erreur::Panne(format!("git init : {}", erreur.trim())))
+    }
+}
+
+/// Les tags `vX.Y.Z` atteignables depuis HEAD, comme `dernier_tag` de la factory ; sans dépôt ou
+/// sans commit, aucun.
+pub(crate) fn versions(projet: &Path) -> Result<Vec<String>, Erreur> {
+    if !a_un_depot(projet) {
+        return Ok(Vec::new());
+    }
+    let sortie = git(projet, &["tag", "--merged", "HEAD", "--list", "v[0-9]*"])?;
+    if !sortie.status.success() {
+        return Ok(Vec::new());
+    }
+    Ok(String::from_utf8_lossy(&sortie.stdout)
+        .lines()
+        .filter(|tag| est_un_numero(tag))
+        .map(String::from)
+        .collect())
+}
+
 /// Sans dépôt à la racine, rien à vérifier.
 fn version_existe(projet: &Path, version: &str) -> Result<bool, Erreur> {
-    if !projet.join(".git").exists() {
+    if !a_un_depot(projet) {
         return Ok(true);
     }
     let tag = format!("refs/tags/{version}");
@@ -917,6 +953,22 @@ pub(crate) fn commande_libre(memoire: &Memoire) -> Result<Option<Value>, Erreur>
     Ok((!porte).then_some(suivi))
 }
 
+/// Le titre de la première tâche à faire du plan.
+pub(crate) fn tache_a_faire(memoire: &Memoire) -> io::Result<Option<String>> {
+    let plan = memoire.lire("factory/plan.md")?.unwrap_or_default();
+    let mut titre = None;
+    for ligne in plan.lines() {
+        if let Some(tache) = ligne.strip_prefix("### T-") {
+            titre = Some(tache.split_once('—').map_or(tache, |(_, t)| t).trim());
+        } else if ligne.starts_with("##") {
+            titre = None;
+        } else if titre.is_some() && ligne.starts_with("Statut: à-faire") {
+            return Ok(titre.map(String::from));
+        }
+    }
+    Ok(None)
+}
+
 /// La demande de la dernière commande `improve` qui en avait une : suivie, sinon passée.
 pub(crate) fn derniere_demande(memoire: &Memoire) -> io::Result<Option<String>> {
     let demande = |commande: &Value| {
@@ -974,7 +1026,7 @@ fn clore(memoire: &Memoire, scripts: &Path, fin: &str) -> Result<(), Erreur> {
 
 /// Les fichiers modifiés et non commités du projet ; sans dépôt à la racine, aucun.
 pub(crate) fn non_commites(projet: &Path) -> Result<Vec<String>, Erreur> {
-    if !projet.join(".git").exists() {
+    if !a_un_depot(projet) {
         return Ok(Vec::new());
     }
     // Sans verrou facultatif : une session commite peut-être au même moment.

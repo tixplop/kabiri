@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use crate::activites::Activites;
+use crate::activites::{Activites, construction_interrompue};
 use crate::claude::{Claude, Session, Travail};
 use crate::commandes;
 use crate::import;
@@ -69,6 +69,10 @@ struct Pause {
 enum Attente {
     Atelier,
     Construction,
+    /// La construction interrompue, à reprendre.
+    Interrompue {
+        cause: String,
+    },
     /// Une autre commande lancée hors du kanban.
     Commande {
         commande: String,
@@ -133,6 +137,9 @@ impl Etat {
         if activites.mene_l_atelier() {
             return Ok(Some(Attente::Atelier));
         }
+        if activites.construit() {
+            return Ok(Some(Attente::Construction));
+        }
         if self.interne().terminer || tickets::lire(memoire)?.premier(Statut::EnCours).is_some() {
             return Ok(None);
         }
@@ -148,6 +155,9 @@ fn empechement(memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
         Some("ideate") => return Ok(Some(Attente::Atelier)),
         Some("build") => return Ok(Some(Attente::Construction)),
         _ => {}
+    }
+    if let Some(cause) = construction_interrompue(memoire)? {
+        return Ok(Some(Attente::Interrompue { cause }));
     }
     // Avant la commande hors du kanban : une évolution coupée laisse son suivi ouvert, parfois
     // après sa dernière tâche.
@@ -168,25 +178,13 @@ fn empechement(memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
 /// Ce que demandait l'évolution dont le suivi est resté ouvert, ou dont le plan a encore une
 /// tâche à faire.
 fn evolution_inachevee(memoire: &Memoire, ouverte: bool) -> io::Result<Option<String>> {
-    let plan = memoire.lire("factory/plan.md")?.unwrap_or_default();
-    let mut titre = None;
-    let mut a_faire = None;
-    for ligne in plan.lines() {
-        if let Some(tache) = ligne.strip_prefix("### T-") {
-            titre = Some(tache.split_once('—').map_or(tache, |(_, t)| t).trim());
-        } else if ligne.starts_with("##") {
-            titre = None;
-        } else if titre.is_some() && ligne.starts_with("Statut: à-faire") {
-            a_faire = titre;
-            break;
-        }
-    }
+    let a_faire = tickets::tache_a_faire(memoire)?;
     if a_faire.is_none() && !ouverte {
         return Ok(None);
     }
     let demande = tickets::derniere_demande(memoire)?;
     Ok(Some(demande.unwrap_or_else(|| {
-        a_faire.unwrap_or("évolution commencée").to_string()
+        a_faire.unwrap_or_else(|| "évolution commencée".to_string())
     })))
 }
 

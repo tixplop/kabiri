@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { lancerKabiri } from './aides.js';
+import { bouton, lancerKabiri } from './aides.js';
 
 const IDEE = 'un carnet de recettes pour retrouver vite ce que je cuisine';
 const IDEE_VIDE = 'Écris ton idée en une phrase avant de commencer.';
@@ -50,7 +50,6 @@ test.afterEach(() => kabiri?.arreter());
 
 const lu = (chemin) => readFileSync(join(kabiri.dossier, '.kabiri', chemin), 'utf8');
 const questions = () => JSON.parse(lu('factory/suivis/kanban.json')).questions;
-const bouton = (page, nom) => page.getByRole('button', { name: nom, exact: true });
 // Deux lectures de l'atelier, sans attendre leur période : la page s'est redessinée avec ce qui
 // vient d'être écrit.
 async function relue(page) {
