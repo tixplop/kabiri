@@ -5,7 +5,7 @@ mod commun;
 
 use std::process::Command;
 
-use commun::Projet;
+use commun::{Projet, USAGE};
 
 #[test]
 fn version_affiche_la_version_du_manifeste() {
@@ -28,10 +28,18 @@ fn option_inconnue_est_refusee() {
         .expect("lancement de kabiri");
     assert_eq!(sortie.status.code(), Some(2));
     assert!(sortie.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8_lossy(&sortie.stderr),
-        "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --version\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&sortie.stderr), USAGE);
+}
+
+#[test]
+fn REQ025_AC5_update_melee_a_une_autre_option_est_refusee_avec_l_usage() {
+    let sortie = Command::new(env!("CARGO_BIN_EXE_kabiri"))
+        .args(["--update", "--port", "9000"])
+        .output()
+        .expect("lancement de kabiri");
+    assert_eq!(sortie.status.code(), Some(2));
+    assert!(sortie.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&sortie.stderr), USAGE);
 }
 
 #[test]

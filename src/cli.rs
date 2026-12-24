@@ -2,8 +2,7 @@
 
 use std::ffi::OsString;
 
-const USAGE: &str =
-    "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --version";
+const USAGE: &str = "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --update | kabiri --version";
 /// Modes d'autorisation des sessions Claude Code.
 const MODES: [&str; 3] = [MODE_PAR_DEFAUT, "acceptEdits", "manual"];
 pub(crate) const MODE_PAR_DEFAUT: &str = "auto";
@@ -13,6 +12,8 @@ pub enum Demande {
     Version,
     /// Fixer ou retirer le mot de passe, puis lancer Kabiri s'il ne tourne pas.
     MotDePasse,
+    /// Remplacer le programme lancé par la dernière version publiée.
+    MiseAJour,
     Lancer {
         port: Option<u16>,
         mode: Option<&'static str>,
@@ -31,6 +32,9 @@ pub fn lire(arguments: impl Iterator<Item = OsString>) -> Result<Demande, String
     }
     if arguments.as_slice() == ["--mot-de-passe"] {
         return Ok(Demande::MotDePasse);
+    }
+    if arguments.as_slice() == ["--update"] {
+        return Ok(Demande::MiseAJour);
     }
     if let [premier, suite @ ..] = arguments.as_slice()
         && (premier == "kanban" || premier == "mcp")
@@ -85,6 +89,21 @@ mod tests {
 
     fn lire_mots(mots: &[&str]) -> Result<Demande, String> {
         lire(mots.iter().map(OsString::from))
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ025_AC5_update_se_lit_seule_et_se_refuse_melee() {
+        assert_eq!(lire_mots(&["--update"]), Ok(Demande::MiseAJour));
+        for mots in [
+            &["--update", "--version"][..],
+            &["--update", "--mot-de-passe"],
+            &["--port", "9000", "--update"],
+            &["--update", "--update"],
+        ] {
+            assert_eq!(lire_mots(mots), Err(USAGE.to_string()), "{mots:?}");
+        }
+        assert!(USAGE.contains("kabiri --update"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::sync::Arc;
 
 use kabiri::claude::Claude;
@@ -13,6 +13,8 @@ use kabiri::{acces, claude, commandes, factory, relais};
 const PREMIER_PORT: u16 = 8443;
 /// Réservée aux tests : remplace le premier port essayé.
 const REGLAGE_PREMIER_PORT: &str = "KABIRI_PREMIER_PORT";
+/// Le script d'installation, qui fait aussi la mise à jour.
+const INSTALLATION: &str = include_str!("../installer-kabiri.sh");
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -28,18 +30,46 @@ async fn main() -> ExitCode {
             println!("{}", kabiri::VERSION);
             return ExitCode::SUCCESS;
         }
+        Demande::MiseAJour => return terminer(mettre_a_jour()),
         Demande::Kanban(arguments) => return interne(commandes::executer(&arguments)),
         Demande::Mcp(arguments) => return interne(relais::executer(&arguments)),
         Demande::MotDePasse => (None, None, true),
         Demande::Lancer { port, mode } => (port, mode, false),
     };
-    match lancer(port, mode, saisie).await {
+    terminer(lancer(port, mode, saisie).await)
+}
+
+/// La fin d'une commande de l'utilisateur.
+fn terminer(resultat: Result<(), String>) -> ExitCode {
+    match resultat {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Remplace le programme lancé par la dernière version publiée ; le script dit ce qu'il fait.
+fn mettre_a_jour() -> Result<(), String> {
+    // Lu avant le lancement : ensuite, le fichier du programme lancé n'est plus là.
+    let programme =
+        std::env::current_exe().map_err(|e| format!("Impossible de trouver kabiri : {e}"))?;
+    let dossier = programme
+        .parent()
+        .ok_or("Impossible de trouver le dossier de kabiri.")?;
+    let etat = Command::new("sh")
+        .args(["-c", INSTALLATION])
+        .env("KABIRI_DOSSIER", dossier)
+        // Toujours la dernière version, même si l'environnement en fixe une.
+        .env_remove("KABIRI_VERSION")
+        .status()
+        .map_err(|e| format!("Impossible de lancer « sh » : {e}"))?;
+    if !etat.success() {
+        return Err("La mise à jour a échoué.".to_string());
+    }
+    println!("Si Kabiri tourne déjà, arrête-le (Ctrl+C) puis relance-le.");
+    Ok(())
 }
 
 /// La fin d'une commande interne.

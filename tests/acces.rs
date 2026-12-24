@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use argon2::{Argon2, PasswordVerifier};
-use commun::{Connexion, DEMARRE, Projet, adresses_du_poste, attendre_que, fixer};
+use commun::{Connexion, DEMARRE, Projet, USAGE, adresses_du_poste, attendre_que, fixer};
 
 const TROP_COURT: &str = "Mot de passe trop court : 8 caractères au moins. Rien n'a changé.";
 const ENREGISTRE: &str = "Mot de passe enregistré. Les appareils connectés devront le saisir.";
@@ -147,10 +147,7 @@ fn REQ020_AC2_AC6_AC7_saisie_cachee_puis_demarrage_ouvert_au_reseau() {
     assert!(convient(secret, &empreinte));
     let refus = projet.executer(&["--mot-de-passe", secret]);
     assert_eq!(refus.status.code(), Some(2));
-    assert_eq!(
-        String::from_utf8_lossy(&refus.stderr),
-        "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --version\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&refus.stderr), USAGE);
 }
 
 #[test]

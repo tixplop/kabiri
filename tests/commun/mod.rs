@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
 const PREMIER_PORT: &str = "KABIRI_PREMIER_PORT";
+/// Le message d'usage, tel que le terminal le donne.
+pub const USAGE: &str = "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --update | kabiri --version\n";
 /// Dossier du faux `claude` des tests.
 const FAUX_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/faux-claude");
 

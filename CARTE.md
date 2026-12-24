@@ -4,9 +4,9 @@ Une ligne par fichier ou dossier de code : chemin — rôle — 3 points d'entr�
 Une ligne par fonctionnalité : REQ → fichiers.
 
 ## Programme (Rust)
-- src/main.rs — commande `kabiri` : contrôles puis lancement pour le dossier courant, messages du terminal — main(), lancer()
+- src/main.rs — commande `kabiri` : contrôles puis lancement pour le dossier courant, mise à jour par le script d'installation inclus, messages du terminal — main(), lancer(), mettre_a_jour()
 - src/lib.rs — bibliothèque de Kabiri — VERSION
-- src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--version`), numéros de port et modes d'autorisation — lire(), port()
+- src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`), numéros de port et modes d'autorisation — lire(), port()
 - src/claude.rs — seul endroit qui lance `claude` : présent et connecté, sessions et leur consigne, titres des tickets, arrêt des processus — verifier(), Claude::session(), Claude::arreter()
 - src/traitement.rs — traitement automatique de « Prêt » : délai, attentes, confirmation d'une livraison, session, relance, pause, reprise, « Terminer » — Traitement::traiter(), Etat::vue()
 - src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution) ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) — Activites::reserver(), commencer(), vue()
@@ -15,7 +15,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) — executer()
 - src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri — installer(), cache()
 - build.rs — inclut `factory/plugin/` dans le programme
-- installer-kabiri.sh — installe le dernier programme publié sur GitHub (WSL, Linux x86_64) ; publié avec lui — installer()
+- installer-kabiri.sh — installe le dernier programme publié sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
 - .github/workflows/livraison.yml — à chaque envoi, tests et programme (musl, sans dépendance) ; publié sous « dernier » depuis master, ou en version fixe par un tag `v…` — tester, construire, publier
 - src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits — proposition(), possible(), importer()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, verrou — Memoire
@@ -96,3 +96,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, page/vues/question.js, e2e/page.spec.js, e2e/question.spec.js
 - REQ-022 installer et utiliser → README.md, installer-kabiri.sh, .github/workflows/livraison.yml, build.rs, src/factory.rs, tests/installation.rs
 - REQ-024 version de Kabiri en pied de page → page/index.html, src/serveur/page.rs, page/styles/composants.css, tests/version.rs, e2e/aides.js, e2e/page.spec.js, e2e/import.spec.js, e2e/kanban.spec.js, e2e/connexion.spec.js
+- REQ-025 mise à jour par `kabiri --update` → src/cli.rs, src/main.rs, installer-kabiri.sh, README.md, tests/installation.rs, tests/version.rs

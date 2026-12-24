@@ -3,6 +3,7 @@
 
 mod commun;
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -76,10 +77,7 @@ fn REQ022_AC1_le_script_installe_met_a_jour_et_refuse_une_archive_abimee() {
     let installer = || {
         let sortie = Command::new("sh")
             .arg(Path::new(DEPOT).join("installer-kabiri.sh"))
-            .env(
-                "KABIRI_ADRESSE",
-                format!("file://{}", livraison.display()).replace(' ', "%20"),
-            )
+            .env("KABIRI_ADRESSE", adresse(&livraison))
             .env("KABIRI_DOSSIER", &dossier)
             .output()
             .expect("lancement du script");
@@ -117,6 +115,114 @@ fn REQ022_AC1_le_script_installe_met_a_jour_et_refuse_une_archive_abimee() {
     );
     assert_eq!(version(), "kabiri 0.3.0\n");
     assert_eq!(std::fs::read_dir(&dossier).expect("dossier").count(), 1);
+}
+
+/// L'adresse `file://` d'une version livrée, donnée au script par `KABIRI_ADRESSE`.
+fn adresse(livraison: &Path) -> String {
+    format!("file://{}", livraison.display()).replace(' ', "%20")
+}
+
+#[test]
+fn REQ025_AC1_AC2_AC3_AC4_update_remplace_le_programme_lance_ou_dit_pourquoi_il_reste() {
+    let projet = Projet::nouveau();
+    let livraison = projet.cache.join("version livree");
+    let dossier = projet.cache.join("mes programmes");
+    // Une copie du programme compilé, hors du PATH, lancée depuis un dossier vide.
+    let programme = dossier.join("kabiri");
+    std::fs::create_dir_all(&dossier).expect("dossier du programme");
+    std::fs::copy(env!("CARGO_BIN_EXE_kabiri"), &programme).expect("copie de kabiri");
+    let origine = std::fs::read(&programme).expect("programme");
+    // Sans Claude Code : le PATH ne contient que les outils du système.
+    let systeme = "/usr/bin:/bin";
+    assert!(std::env::split_paths(systeme).all(|d| !d.join("claude").exists()));
+    let mettre_a_jour = |reglages: &[(&str, String)]| {
+        let sortie = Command::new(&programme)
+            .arg("--update")
+            .current_dir(&projet.dossier)
+            .env_clear()
+            .env("PATH", systeme)
+            .env("HOME", &projet.cache)
+            // Remplacé par le dossier du programme lancé.
+            .env("KABIRI_DOSSIER", projet.cache.join("ailleurs"))
+            .envs(reglages.iter().map(|(nom, valeur)| (nom, valeur)))
+            .output()
+            .expect("lancement de kabiri");
+        (
+            sortie.status.code(),
+            String::from_utf8(sortie.stdout).expect("UTF-8"),
+            String::from_utf8(sortie.stderr).expect("UTF-8"),
+        )
+    };
+    let livree = [("KABIRI_ADRESSE", adresse(&livraison))];
+    let echec = |reglages: &[(&str, String)], raison: &str| {
+        let (code, sortie, erreurs) = mettre_a_jour(reglages);
+        assert_eq!(code, Some(1), "{sortie}{erreurs}");
+        assert!(erreurs.contains(raison), "{erreurs}");
+        assert!(erreurs.contains("Rien n'a été changé."), "{erreurs}");
+        assert!(erreurs.contains("La mise à jour a échoué."), "{erreurs}");
+        assert!(!sortie.contains("relance-le"), "{sortie}");
+        assert_eq!(std::fs::read(&programme).expect("programme"), origine);
+        assert_eq!(std::fs::read_dir(&dossier).expect("dossier").count(), 1);
+        erreurs
+    };
+
+    // La dernière version publiée, même avec une version fixée dans l'environnement. Le faux
+    // `curl` échoue : rien n'est demandé à GitHub.
+    let outils = projet.cache.join("outils");
+    std::fs::create_dir_all(&outils).expect("outils");
+    std::os::unix::fs::symlink("/bin/false", outils.join("curl")).expect("faux curl");
+    echec(
+        &[
+            ("PATH", format!("{}:{systeme}", outils.display())),
+            ("KABIRI_VERSION", "v0.0.1".to_string()),
+        ],
+        "téléchargement impossible : https://github.com/tixplop/kabiri/releases/latest/download/",
+    );
+
+    livrer(&livraison, "9.9.9");
+    let archive = livraison.join("kabiri-linux-x86_64.tar.gz");
+    let intacte = std::fs::read(&archive).expect("archive");
+    std::fs::write(&archive, "abîmée").expect("archive");
+    echec(&livree, "ne correspond pas à son empreinte");
+    std::fs::remove_file(&archive).expect("archive");
+    echec(&livree, "téléchargement impossible");
+
+    std::fs::write(&archive, intacte).expect("archive");
+    let droits = |mode| {
+        std::fs::set_permissions(&dossier, std::fs::Permissions::from_mode(mode)).expect("droits")
+    };
+    droits(0o555);
+    let protege = format!("impossible d'écrire dans le dossier {}", dossier.display());
+    let erreurs = echec(&livree, &protege);
+    droits(0o755);
+    // Le message est celui du script, pas celui, en anglais, de l'outil.
+    assert!(!erreurs.contains("mktemp"), "{erreurs}");
+
+    let (code, sortie, erreurs) = mettre_a_jour(&livree);
+    assert_eq!(code, Some(0), "{sortie}{erreurs}");
+    let installe = format!("Installé : kabiri 9.9.9, dans {}", programme.display());
+    assert!(sortie.contains(&installe), "{sortie}");
+    assert!(
+        sortie.contains("Si Kabiri tourne déjà, arrête-le (Ctrl+C) puis relance-le."),
+        "{sortie}"
+    );
+    let remplace = Command::new(&programme).output().expect("nouveau kabiri");
+    assert_eq!(String::from_utf8_lossy(&remplace.stdout), "kabiri 9.9.9\n");
+    assert!(!projet.cache.join("ailleurs").exists());
+    // Ni `.kabiri/` ni rien d'autre dans le dossier courant.
+    assert_eq!(
+        std::fs::read_dir(&projet.dossier).expect("projet").count(),
+        0
+    );
+}
+
+#[test]
+fn REQ025_AC5_le_readme_donne_la_commande_de_mise_a_jour() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    let installation = section(&readme, "Installation");
+    assert!(installation.contains("\nkabiri --update\n"));
+    assert!(installation.contains("puis relance Kabiri"));
+    assert!(!installation.contains("relance la même commande"));
 }
 
 /// Le texte d'une section `## <titre>` du README, sous-sections comprises.

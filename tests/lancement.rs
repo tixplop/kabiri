@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Output};
 use std::time::Duration;
 
-use commun::{Projet, est_libre, lire_lignes, occuper, ports_libres};
+use commun::{Projet, USAGE, est_libre, lire_lignes, occuper, ports_libres};
 
 fn texte(octets: &[u8]) -> String {
     String::from_utf8_lossy(octets).into_owned()
@@ -288,10 +288,7 @@ fn REQ002_valeur_de_port_invalide_refusee_sans_rien_creer() {
     }
     let sans_valeur = projet.executer(&["--port"]);
     assert_eq!(sans_valeur.status.code(), Some(2));
-    assert_eq!(
-        texte(&sans_valeur.stderr),
-        "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --version\n"
-    );
+    assert_eq!(texte(&sans_valeur.stderr), USAGE);
     assert!(!projet.memoire("").exists());
 }
 

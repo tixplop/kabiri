@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installe Kabiri, construit par GitHub au dernier envoi sur master, sous Linux ou WSL :
 #   curl -fsSL https://github.com/tixplop/kabiri/releases/latest/download/installer-kabiri.sh | sh
+# Inclus dans le programme : `kabiri --update` le lance, avec le dossier du programme.
 # Réglages : KABIRI_VERSION (une version fixe : v0.2.0, par exemple), KABIRI_DOSSIER (~/.local/bin par défaut).
 set -eu
 
@@ -32,9 +33,11 @@ installer() {
   # Pour les tests : les fichiers d'une version, ailleurs que sur GitHub.
   adresse=${KABIRI_ADRESSE:-$adresse}
 
-  mkdir -p "$dossier"
+  mkdir -p "$dossier" 2>/dev/null ||
+    erreur "impossible de créer le dossier $dossier. Rien n'a été changé."
   # Dans le dossier d'arrivée : le programme y est ensuite remplacé d'un coup.
-  temporaire=$(mktemp -d "$dossier/.kabiri.XXXXXX")
+  temporaire=$(mktemp -d "$dossier/.kabiri.XXXXXX" 2>/dev/null) ||
+    erreur "impossible d'écrire dans le dossier $dossier (protégé en écriture ou disque plein). Rien n'a été changé."
   trap 'rm -rf "$temporaire"' EXIT
   trap 'exit 1' HUP INT TERM
 

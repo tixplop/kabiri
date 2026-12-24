@@ -23,7 +23,16 @@ curl -fsSL https://github.com/tixplop/kabiri/releases/latest/download/installer-
 
 Le script télécharge le programme construit par GitHub au dernier envoi sur `master`, vérifie son
 empreinte et installe la commande `kabiri` dans `~/.local/bin`, qui doit être dans ton `PATH`. Elle
-contient sa page et sa factory. Pour mettre à jour, relance la même commande, puis Kabiri.
+contient sa page et sa factory.
+
+Pour mettre à jour, dans n'importe quel dossier :
+
+```sh
+kabiri --update
+```
+
+La commande télécharge la dernière version publiée et remplace le programme `kabiri` lancé, là où
+il se trouve. Si Kabiri tourne déjà, arrête-le (Ctrl+C) puis relance Kabiri.
 
 Pour choisir une version fixe (un tag `v…` publié) ou le dossier, ajoute-les devant `sh` :
 `curl … | KABIRI_VERSION=v0.2.0 KABIRI_DOSSIER=~/bin sh`.
