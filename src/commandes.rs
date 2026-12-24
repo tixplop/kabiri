@@ -6,13 +6,14 @@ use std::path::PathBuf;
 
 use crate::factory;
 use crate::memoire::{self, Memoire};
+use crate::rapports;
 use crate::tickets::{
     self, Erreur, Genre, Kanban, Saisie, Statut, Ticket, arguments_de_livraison, composer,
-    en_une_ligne,
+    en_une_ligne, numeros,
 };
 
 const USAGE: &str =
-    "usage : kanban.sh liste | ajouter | soumettre | prochain | prendre | fait | bloqué";
+    "usage : kanban.sh liste | ajouter | soumettre | prochain | prendre | rapport | fait | bloqué";
 const USAGE_SOUMETTRE: &str = "usage : kanban.sh soumettre prêt|à-trier [titre] <<< \"<demande>\", soumettre revue|audit [tout | non-livré | vX.Y.Z], ou soumettre livraison [version] [local]";
 /// Posée dans la session qui traite un ticket.
 const SESSION_DE_TICKET: &str = "KANBAN_TICKET";
@@ -55,6 +56,7 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
             decrire(&kanban, kanban.trouver(id)?, "en cours");
             print!("{suivi}");
         }
+        "rapport" => rapport(&memoire, argument(0))?,
         "fait" => {
             let id = numero()?;
             tickets::faire(&memoire, &scripts()?, id)?;
@@ -180,6 +182,44 @@ fn prochain(kanban: &Kanban) {
         .iter()
         .filter(|t| t.statut == Statut::Pret && Some(t.id) != ticket.map(|pris| pris.id));
     println!("RESTE: {} dans « Prêt »", reste.count());
+}
+
+/// Le rapport tout juste écrit par un ticket ou une commande lancée à la main.
+fn rapport(memoire: &Memoire, chemin: &str) -> Result<(), Erreur> {
+    let chemin = composer(chemin);
+    let dossier = format!("{}/{}/", memoire::DOSSIER, rapports::DOSSIER);
+    let fichier = chemin.rsplit_once(&dossier).map_or(&*chemin, |(_, f)| f);
+    let projet = memoire.projet();
+    let rapport = rapports::rapport(projet, fichier)
+        .ok_or_else(|| Erreur::refus(format!("rapport introuvable : {dossier}{fichier}")))?;
+    let Some(analyse) = &rapport.analyse else {
+        return Err(Erreur::refus(format!(
+            "{dossier}{fichier} n'a pas la forme attendue : verdict ou constats absents"
+        )));
+    };
+    rapports::publier(memoire)?;
+    let session = std::env::var(SESSION_DE_TICKET).ok();
+    let session = session.and_then(|n| n.parse::<u64>().ok());
+    let (corrections, livraisons) = tickets::modifier(memoire, |kanban| {
+        let ticket = kanban.tickets.iter_mut().find(|t| Some(t.id) == session);
+        if let Some(ticket) = ticket.filter(|t| t.genre.rend_un_rapport()) {
+            ticket.rapport = Some(rapport.fichier.clone());
+        }
+        kanban.recevoir(&rapport, projet)
+    })?;
+    println!("RAPPORT: {fichier} · {}", analyse.verdict);
+    if !corrections.is_empty() {
+        println!("À CORRIGER: {} dans « À trier »", numeros(&corrections));
+    }
+    let apres = if corrections.is_empty() {
+        String::new()
+    } else {
+        format!(", après {}", numeros(&corrections))
+    };
+    for id in livraisons {
+        println!("LIVRAISON REPORTÉE: #{id} remise dans « À trier »{apres}");
+    }
+    Ok(())
 }
 
 /// Un nouveau ticket à la fin d'une colonne ; la demande arrive sur l'entrée standard,

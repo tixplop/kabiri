@@ -4,12 +4,10 @@
 mod commun;
 
 use std::fs;
-use std::process::{Command, Output};
+use std::process::Command;
 
-use commun::Projet;
+use commun::{FICHIER_KANBAN, Projet, kanban, page, refusee, reussie, texte, ticket};
 use serde_json::{Value, json};
-
-const FICHIER: &str = "factory/suivis/kanban.json";
 
 /// Un projet qui a une mémoire, un plan et un dépôt avec la version v0.1.0.
 fn projet() -> Projet {
@@ -34,46 +32,6 @@ fn git(projet: &Projet, args: &[&str]) {
         .status()
         .expect("git");
     assert!(statut.success(), "git {args:?}");
-}
-
-/// Une action de la page : statut et réponse.
-fn page(projet: &Projet, corps: &str) -> (u16, Value) {
-    let origine = format!("Origin: https://localhost:{}", projet.base);
-    let reponse = projet.requete(
-        "localhost",
-        "/api/kanban",
-        &["-H", &origine, "--data-raw", corps],
-    );
-    let valeur = serde_json::from_str(&reponse.corps).unwrap_or(Value::Null);
-    (reponse.statut, valeur)
-}
-
-fn texte(projet: &Projet) -> String {
-    fs::read_to_string(projet.memoire(FICHIER)).expect("kanban.json")
-}
-
-fn kanban(projet: &Projet) -> Value {
-    serde_json::from_str(&texte(projet)).expect("kanban.json lisible")
-}
-
-fn ticket(projet: &Projet, id: u64) -> Value {
-    let kanban = kanban(projet);
-    let tickets = kanban["tickets"].as_array().expect("tickets");
-    let trouve = tickets.iter().find(|t| t["id"] == id);
-    trouve.expect("ticket").clone()
-}
-
-/// La sortie d'une commande réussie.
-fn reussie(sortie: Output) -> String {
-    let erreurs = String::from_utf8_lossy(&sortie.stderr);
-    assert!(sortie.status.success(), "{erreurs}");
-    String::from_utf8(sortie.stdout).expect("sortie en UTF-8")
-}
-
-/// Le message d'une commande refusée.
-fn refusee(sortie: Output) -> String {
-    assert_eq!(sortie.status.code(), Some(2), "{sortie:?}");
-    String::from_utf8(sortie.stderr).expect("erreur en UTF-8")
 }
 
 /// La commande que le suivi a démarrée, avec ses arguments et son début.
@@ -285,7 +243,10 @@ fn REQ012_AC1_les_commandes_des_sessions() {
 
     let prochain = reussie(projet.kanban(&["prochain"], ""));
     assert_eq!(prochain, "TICKET: aucun\nRESTE: 0 dans « Prêt »\n");
-    assert!(!projet.memoire(FICHIER).exists(), "lire n'écrit rien");
+    assert!(
+        !projet.memoire(FICHIER_KANBAN).exists(),
+        "lire n'écrit rien"
+    );
 
     let demande = "l'export \"csv\" ; $HOME `id`";
     let soumis = reussie(projet.kanban(&["soumettre", "à-trier"], demande));
@@ -488,7 +449,7 @@ fn REQ012_AC1_les_commandes_des_sessions() {
         "ERREUR: le ticket #5 n'a pas de rapport : « kanban.sh rapport <chemin> » d'abord\n"
     );
 
-    fs::write(projet.memoire(FICHIER), "{").expect("fichier abîmé");
+    fs::write(projet.memoire(FICHIER_KANBAN), "{").expect("fichier abîmé");
     assert_eq!(
         refusee(projet.kanban(&["ajouter", "x"], "")),
         "ERREUR: .kabiri/factory/suivis/kanban.json est illisible : corrige-le ou restaure-le, \

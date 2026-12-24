@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 use std::env::{join_paths, split_paths};
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -10,6 +11,8 @@ use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
+
+use serde_json::Value;
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
 const PREMIER_PORT: &str = "KABIRI_PREMIER_PORT";
@@ -486,4 +489,46 @@ impl Drop for Connexion {
     fn drop(&mut self) {
         arreter(&mut self.processus);
     }
+}
+
+pub const FICHIER_KANBAN: &str = "factory/suivis/kanban.json";
+
+/// Une action de la page : statut et réponse.
+pub fn page(projet: &Projet, corps: &str) -> (u16, Value) {
+    let origine = format!("Origin: https://localhost:{}", projet.base);
+    let reponse = projet.requete(
+        "localhost",
+        "/api/kanban",
+        &["-H", &origine, "--data-raw", corps],
+    );
+    let valeur = serde_json::from_str(&reponse.corps).unwrap_or(Value::Null);
+    (reponse.statut, valeur)
+}
+
+pub fn texte(projet: &Projet) -> String {
+    fs::read_to_string(projet.memoire(FICHIER_KANBAN)).expect("kanban.json")
+}
+
+pub fn kanban(projet: &Projet) -> Value {
+    serde_json::from_str(&texte(projet)).expect("kanban.json lisible")
+}
+
+pub fn ticket(projet: &Projet, id: u64) -> Value {
+    let kanban = kanban(projet);
+    let tickets = kanban["tickets"].as_array().expect("tickets");
+    let trouve = tickets.iter().find(|t| t["id"] == id);
+    trouve.expect("ticket").clone()
+}
+
+/// La sortie d'une commande réussie.
+pub fn reussie(sortie: Output) -> String {
+    let erreurs = String::from_utf8_lossy(&sortie.stderr);
+    assert!(sortie.status.success(), "{erreurs}");
+    String::from_utf8(sortie.stdout).expect("sortie en UTF-8")
+}
+
+/// Le message d'une commande refusée.
+pub fn refusee(sortie: Output) -> String {
+    assert_eq!(sortie.status.code(), Some(2), "{sortie:?}");
+    String::from_utf8(sortie.stderr).expect("erreur en UTF-8")
 }

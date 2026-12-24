@@ -12,15 +12,16 @@ use serde_json::Value;
 use time::OffsetDateTime;
 
 use crate::memoire::Memoire;
+use crate::rapports::{self, Forme, Rapport, Releve};
 
-const DOSSIER: &str = "factory/suivis";
+pub(crate) const DOSSIER: &str = "factory/suivis";
 const FICHIER: &str = "factory/suivis/kanban.json";
 const DOUBLE: &str = "factory/suivis/kanban.js";
 const VERROU: &str = "factory/suivis/.kanban.lock";
 const SUIVI: &str = "factory/suivis/suivi.json";
 const SCHEMA: &str =
     "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/kanban.schema.json";
-const TITRE_MAX: usize = 80;
+pub(crate) const TITRE_MAX: usize = 80;
 /// Une demande aussi courte est son propre titre.
 const TITRE_COURT: usize = 50;
 const TEXTE_MAX: usize = 4000;
@@ -178,6 +179,18 @@ pub struct Saisie {
     pub statut: Option<String>,
     /// Le ticket avant lequel le ranger ; sinon à la fin de la colonne.
     pub avant: Option<u64>,
+    /// Le constat dont naît une demande.
+    pub constat: Option<Source>,
+    /// Seul un rapport à corriger le pose : la page et les sessions ne le donnent pas.
+    #[serde(skip)]
+    pub bloquant: bool,
+}
+
+/// Un constat d'un rapport, tel qu'on le désigne.
+#[derive(Debug, Deserialize)]
+pub struct Source {
+    pub rapport: String,
+    pub id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -326,12 +339,158 @@ impl Kanban {
             rapport: None,
             constat: None,
         };
+        if let Some(source) = saisie
+            .constat
+            .as_ref()
+            .filter(|_| ticket.genre == Genre::Demande)
+        {
+            ticket.constat = Some(self.constat_de(source, saisie.bloquant, projet)?);
+        }
         remplir(&mut ticket, saisie, projet)?;
         self.tickets.push(ticket);
         self.tete.suivant += 1;
         let statut = saisie.statut.as_deref().unwrap_or(Statut::ATrier.nom());
         self.placer(id, statut, saisie.avant)?;
         Ok(id)
+    }
+
+    /// Le constat désigné, s'il est dans les rapports et n'a pas encore de ticket.
+    fn constat_de(
+        &self,
+        source: &Source,
+        bloquant: bool,
+        projet: &Path,
+    ) -> Result<Constat, Erreur> {
+        let rapport = rapports::rapport(projet, &source.rapport);
+        let releve = rapport
+            .as_ref()
+            .and_then(|r| r.constats().iter().find(|c| c.id == source.id))
+            .ok_or_else(|| Erreur::refus("constat introuvable dans les rapports"))?;
+        if let Some(deja) = self.ticket_du_constat(&source.rapport, &source.id) {
+            return Err(Erreur::refus(format!(
+                "ce constat a déjà le ticket #{}",
+                deja.id
+            )));
+        }
+        Ok(Constat {
+            rapport: source.rapport.clone(),
+            id: releve.id.clone(),
+            severite: releve.severite.to_string(),
+            bloquant,
+        })
+    }
+
+    fn ticket_du_constat(&self, rapport: &str, id: &str) -> Option<&Ticket> {
+        self.tickets.iter().find(|t| {
+            let constat = t.constat.as_ref();
+            constat.is_some_and(|c| c.rapport == rapport && c.id == id)
+        })
+    }
+
+    /// Une demande dans « À trier » par constat qui n'en a pas encore, dans leur ordre : en tête
+    /// de la colonne s'ils sont à corriger avant de livrer. Rend le dernier numéro créé.
+    fn creer_constats(
+        &mut self,
+        rapport: &Rapport,
+        constats: &[&Releve],
+        bloquant: bool,
+        projet: &Path,
+    ) -> Result<Option<u64>, Erreur> {
+        let tete = self.premier(Statut::ATrier).map(|t| t.id);
+        let mut dernier = None;
+        for releve in constats {
+            if self
+                .ticket_du_constat(&rapport.fichier, &releve.id)
+                .is_some()
+            {
+                continue;
+            }
+            let saisie = Saisie {
+                titre: Some(releve.demande.titre.clone()),
+                texte: Some(releve.demande.texte.clone()),
+                constat: Some(Source {
+                    rapport: rapport.fichier.clone(),
+                    id: releve.id.clone(),
+                }),
+                bloquant,
+                avant: tete.filter(|_| bloquant),
+                ..Saisie::default()
+            };
+            dernier = Some(self.creer(&saisie, projet)?);
+        }
+        Ok(dernier)
+    }
+
+    /// Les tickets de tous les constats critiques et majeurs d'un rapport.
+    pub fn creer_les_graves(&mut self, fichier: &str, projet: &Path) -> Result<u64, Erreur> {
+        let rapport = rapports::rapport(projet, fichier)
+            .filter(|r| r.analyse.is_some())
+            .ok_or_else(|| Erreur::refus("rapport introuvable"))?;
+        let graves: Vec<&Releve> = rapport
+            .constats()
+            .iter()
+            .filter(|c| c.est_grave())
+            .collect();
+        self.creer_constats(&rapport, &graves, false, projet)?
+            .ok_or_else(|| Erreur::refus("ces constats ont déjà leur ticket"))
+    }
+
+    /// Un rapport tout juste écrit. À corriger avant livraison : ses constats bloquants passent
+    /// en tête de « À trier », et les livraisons de « Prêt » y reviennent juste après.
+    /// Rend les tickets à corriger et les livraisons reportées.
+    pub fn recevoir(
+        &mut self,
+        rapport: &Rapport,
+        projet: &Path,
+    ) -> Result<(Vec<u64>, Vec<u64>), Erreur> {
+        let analyse = rapport.analyse.as_ref();
+        if analyse.is_none_or(|a| a.verdict != rapports::A_CORRIGER) {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let livraisons: Vec<u64> = self
+            .tickets
+            .iter()
+            .filter(|t| t.genre == Genre::Livraison && t.statut == Statut::Pret)
+            .map(|t| t.id)
+            .collect();
+        self.creer_constats(rapport, &rapport.bloquants(), true, projet)?;
+        let corrections: Vec<u64> = self
+            .tickets
+            .iter()
+            .filter(|t| {
+                let constat = t.constat.as_ref();
+                constat.is_some_and(|c| c.rapport == rapport.fichier && c.bloquant)
+                    && t.statut != Statut::Fait
+            })
+            .map(|t| t.id)
+            .collect();
+        // Les livraisons se rangent après la dernière correction de « À trier », sinon en tête.
+        let a_trier: Vec<u64> = self
+            .tickets
+            .iter()
+            .filter(|t| t.statut == Statut::ATrier)
+            .map(|t| t.id)
+            .collect();
+        let apres = a_trier.iter().rposition(|id| corrections.contains(id));
+        let suivant = a_trier.get(apres.map_or(0, |i| i + 1)).copied();
+        let nature = if rapport.forme == Forme::Audit {
+            "Audit de sécurité"
+        } else {
+            "Revue"
+        };
+        let abord = if corrections.is_empty() {
+            String::new()
+        } else {
+            format!(", {} d'abord", numeros(&corrections))
+        };
+        let cause = format!("{nature} : {}{abord}", rapports::A_CORRIGER);
+        for &id in &livraisons {
+            self.placer(id, Statut::ATrier.nom(), suivant)?;
+            let ticket = self.trouver_mut(id)?;
+            ticket.cause = Some(cause.clone());
+            ticket.bloque = Some(maintenant());
+        }
+        Ok((corrections, livraisons))
     }
 
     pub fn modifier(&mut self, id: u64, saisie: &Saisie, projet: &Path) -> Result<u64, Erreur> {
@@ -392,6 +551,12 @@ impl Kanban {
             })
             .collect()
     }
+}
+
+/// « #1, #2 ».
+pub fn numeros(ids: &[u64]) -> String {
+    let numeros = ids.iter().map(|id| format!("#{id}"));
+    numeros.collect::<Vec<_>>().join(", ")
 }
 
 /// Contrôle la saisie selon le genre du ticket, et l'y reporte.
@@ -491,12 +656,15 @@ fn titre_de(texte: &str) -> String {
     }
 }
 
-/// Recompose les accents des mots-clés (« prêt », « bloqué »), qu'un terminal peut décomposer.
+/// Recompose les accents des mots-clés (« prêt », « bloqué », « synthèse »), qu'un terminal ou un
+/// fichier peut décomposer.
 pub fn composer(texte: &str) -> String {
     texte
         .replace("e\u{301}", "é")
         .replace("e\u{302}", "ê")
         .replace("a\u{300}", "à")
+        .replace("e\u{300}", "è")
+        .replace("E\u{301}", "É")
 }
 
 /// `vX.Y.Z`.

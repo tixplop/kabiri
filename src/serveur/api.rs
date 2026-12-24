@@ -1,4 +1,4 @@
-//! Les actions de la page sur les tickets.
+//! Les actions de la page sur les tickets, dont ceux des constats d'un rapport.
 
 use std::sync::Arc;
 
@@ -21,6 +21,9 @@ struct Action {
     #[serde(default)]
     action: String,
     id: Option<u64>,
+    /// Le rapport dont prendre les constats.
+    #[serde(default)]
+    rapport: String,
     #[serde(flatten)]
     saisie: Saisie,
 }
@@ -58,6 +61,7 @@ fn agir(memoire: &Memoire, corps: &str) -> Result<serde_json::Value, Erreur> {
         let id = demande.id.unwrap_or_default();
         let id = match demande.action.as_str() {
             "creer" => kanban.creer(&demande.saisie, projet)?,
+            "constats" => kanban.creer_les_graves(&demande.rapport, projet)?,
             "modifier" => kanban.modifier(id, &demande.saisie, projet)?,
             "deplacer" => kanban.deplacer(id, &demande.saisie)?,
             "supprimer" => kanban.supprimer(id)?,

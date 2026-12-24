@@ -7,6 +7,7 @@ pub mod commandes;
 pub mod factory;
 pub mod memoire;
 pub mod projet;
+pub mod rapports;
 pub mod serveur;
 pub mod tickets;
 
