@@ -1,6 +1,7 @@
 //! Les actions de la page sur les tickets, dont ceux des constats d'un rapport, ses réponses aux
 //! questions des sessions, la levée d'une pause et « Terminer » ; l'import d'un projet
-//! simple-factory ; l'état du traitement qu'elle lit.
+//! simple-factory ; commencer, arrêter et reprendre l'atelier ; l'état du traitement et de l'atelier
+//! qu'elle lit.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +15,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{oublier_les_questions, page};
+use crate::activites::Activites;
 use crate::import;
 use crate::memoire::Memoire;
 use crate::questions::{self, Reponse};
@@ -31,32 +33,46 @@ struct Action {
     /// Le rapport dont prendre les constats.
     #[serde(default)]
     rapport: String,
+    /// L'idée d'un atelier.
+    #[serde(default)]
+    idee: String,
     #[serde(flatten)]
     reponse: Reponse,
     #[serde(flatten)]
     saisie: Saisie,
 }
 
-/// La mémoire, l'état du traitement, et « Pas maintenant » répondu à l'import.
-type Contexte = (Arc<Memoire>, Arc<Etat>, Arc<AtomicBool>);
+/// La mémoire, l'état du traitement, « Pas maintenant » répondu à l'import, et les activités.
+type Contexte = (Arc<Memoire>, Arc<Etat>, Arc<AtomicBool>, Arc<Activites>);
 
-pub(super) fn routes(memoire: Arc<Memoire>, etat: Arc<Etat>, remis: Arc<AtomicBool>) -> Router {
+pub(super) fn routes(
+    memoire: Arc<Memoire>,
+    etat: Arc<Etat>,
+    remis: Arc<AtomicBool>,
+    activites: Arc<Activites>,
+) -> Router {
     Router::new()
         .route("/api/kanban", post(kanban))
         .route("/donnees/traitement.json", get(traitement))
+        .route("/donnees/atelier.json", get(atelier))
         .layer(DefaultBodyLimit::max(CORPS_MAX))
-        .with_state((memoire, etat, remis))
+        .with_state((memoire, etat, remis, activites))
 }
 
 /// La pause et ce qui retient les tickets.
-async fn traitement(State((memoire, etat, _)): State<Contexte>) -> Response {
-    repondre(hors_des_requetes(move || etat.vue(&memoire)).await)
+async fn traitement(State((memoire, etat, _, activites)): State<Contexte>) -> Response {
+    repondre(hors_des_requetes(move || etat.vue(&memoire, &activites)).await)
+}
+
+/// L'atelier : son état, sa phase et son coût.
+async fn atelier(State((.., activites)): State<Contexte>) -> Response {
+    repondre(hors_des_requetes(move || activites.vue()).await)
 }
 
 /// Le ticket touché et le kanban à jour.
-async fn kanban(State((memoire, etat, remis)): State<Contexte>, corps: String) -> Response {
+async fn kanban(State(contexte): State<Contexte>, corps: String) -> Response {
     // Attendre le verrou des tickets bloque.
-    repondre(hors_des_requetes(move || agir(&memoire, &etat, &remis, &corps)).await)
+    repondre(hors_des_requetes(move || agir(&contexte, &corps)).await)
 }
 
 /// Sinon `erreur`, avec 400 pour un refus.
@@ -74,9 +90,7 @@ fn repondre(fait: Result<serde_json::Value, Erreur>) -> Response {
 }
 
 fn agir(
-    memoire: &Memoire,
-    etat: &Etat,
-    remis: &AtomicBool,
+    (memoire, etat, remis, activites): &Contexte,
     corps: &str,
 ) -> Result<serde_json::Value, Erreur> {
     let demande: Action =
@@ -100,15 +114,27 @@ fn agir(
         }
         _ => {}
     }
+    let atelier = match demande.action.as_str() {
+        "commencer-atelier" => Some(activites.commencer(&demande.idee)),
+        "reprendre-atelier" => Some(activites.reprendre()),
+        "arreter-atelier" => Some(activites.arreter()),
+        _ => None,
+    };
+    if let Some(fait) = atelier {
+        fait?;
+        return Ok(json!({"atelier": activites.vue()?}));
+    }
     let traitement = match demande.action.as_str() {
         "continuer" => Some(etat.continuer()),
-        "terminer" => Some(etat.terminer(memoire)),
+        "terminer" => Some(etat.terminer(memoire, activites)),
         _ => None,
     };
     if let Some(fait) = traitement {
         fait?;
         let kanban = tickets::lire(memoire)?;
-        return Ok(json!({"ticket": null, "kanban": kanban, "traitement": etat.vue(memoire)?}));
+        return Ok(
+            json!({"ticket": null, "kanban": kanban, "traitement": etat.vue(memoire, activites)?}),
+        );
     }
     tickets::modifier(memoire, |kanban| {
         if demande.action == "repondre" {

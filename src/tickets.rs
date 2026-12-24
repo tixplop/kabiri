@@ -810,7 +810,7 @@ pub(crate) fn demande_de_session(
 }
 
 /// Le suivi de la commande en cours.
-fn suivi(memoire: &Memoire) -> Value {
+pub(crate) fn suivi(memoire: &Memoire) -> Value {
     let texte = memoire.lire(SUIVI).ok().flatten().unwrap_or_default();
     // Un suivi absent ou coupé ne dit rien.
     serde_json::from_str(&texte).unwrap_or_default()
@@ -854,9 +854,27 @@ pub fn prendre(
         }
         Ok(ticket.genre)
     })?;
+    let texte = ouvrir_commande(memoire, scripts, genre.commande(), &arguments, session)?;
+    let debut = suivi(memoire)["debut"].as_str().map(String::from);
+    modifier(memoire, |kanban| {
+        kanban.trouver_mut(id)?.commande = debut;
+        Ok(())
+    })?;
+    Ok((lire(memoire)?, texte))
+}
+
+/// Démarre, ou reprend s'il est ouvert, le suivi d'une commande au compte de `session` ; rend ce
+/// que `suivi.sh` a écrit.
+pub(crate) fn ouvrir_commande(
+    memoire: &Memoire,
+    scripts: &Path,
+    commande: &str,
+    arguments: &[String],
+    session: Option<&str>,
+) -> Result<String, Erreur> {
     // Chaque argument passe tel quel, sans interpréteur : guillemets, `$` et `;` restent du texte.
-    let mut debut = script(scripts, projet, "suivi.sh");
-    debut.args(["début", genre.commande()]).args(arguments);
+    let mut debut = script(scripts, memoire.projet(), "suivi.sh");
+    debut.args(["début", commande]).args(arguments);
     if let Some(session) = session {
         debut.env("CLAUDE_CODE_SESSION_ID", session);
     }
@@ -869,13 +887,7 @@ pub fn prendre(
             erreurs.trim()
         )));
     }
-    let debut = suivi(memoire)["debut"].as_str().map(String::from);
-    modifier(memoire, |kanban| {
-        kanban.trouver_mut(id)?.commande = debut;
-        Ok(())
-    })?;
-    let texte = String::from_utf8_lossy(&sortie.stdout).into_owned();
-    Ok((lire(memoire)?, texte))
+    Ok(String::from_utf8_lossy(&sortie.stdout).into_owned())
 }
 
 /// Le suivi d'une commande qui n'est pas finie.
@@ -896,7 +908,12 @@ pub(crate) fn commande_libre(memoire: &Memoire) -> Result<Option<Value>, Erreur>
     let porte = lire(memoire)?
         .tickets
         .iter()
-        .any(|t| t.commande.is_some() && t.commande.as_deref() == debut);
+        // La commande aussi : un atelier peut commencer à la seconde où un ticket a été pris.
+        .any(|t| {
+            t.commande.is_some()
+                && t.commande.as_deref() == debut
+                && suivi["commande"] == t.genre.commande()
+        });
     Ok((!porte).then_some(suivi))
 }
 

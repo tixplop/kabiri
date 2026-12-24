@@ -12,11 +12,12 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
+use crate::activites::Activites;
 use crate::claude::{Claude, Session, Travail};
 use crate::commandes;
 use crate::import;
 use crate::memoire::{self, Memoire};
-use crate::questions::{self, DEMANDER, Sujet};
+use crate::questions::{self, Activite, DEMANDER, Sujet};
 use crate::tickets::{self, Erreur, Genre, Statut, Ticket};
 
 /// Intervalle entre deux lectures du kanban.
@@ -109,8 +110,8 @@ impl Etat {
     }
 
     /// Demande à finir l'évolution inachevée ; les tickets repartent ensuite.
-    pub fn terminer(&self, memoire: &Memoire) -> Result<(), Erreur> {
-        let attente = self.attente(memoire)?;
+    pub fn terminer(&self, memoire: &Memoire, activites: &Activites) -> Result<(), Erreur> {
+        let attente = self.attente(memoire, activites)?;
         let mut interne = self.interne();
         if interne.terminer || !matches!(attente, Some(Attente::Evolution { .. })) {
             return Err(Erreur::refus("aucune évolution à finir"));
@@ -121,13 +122,17 @@ impl Etat {
     }
 
     /// La pause et l'attente, telles que la page les montre.
-    pub fn vue(&self, memoire: &Memoire) -> Result<Value, Erreur> {
-        let attente = self.attente(memoire)?;
+    pub fn vue(&self, memoire: &Memoire, activites: &Activites) -> Result<Value, Erreur> {
+        let attente = self.attente(memoire, activites)?;
         Ok(json!({"pause": self.interne().pause, "attente": attente}))
     }
 
     /// Aucune attente tant qu'un ticket est en cours, ou pendant qu'une évolution se finit.
-    fn attente(&self, memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
+    fn attente(&self, memoire: &Memoire, activites: &Activites) -> Result<Option<Attente>, Erreur> {
+        // Sa session retient les tickets même son suivi clos, à la validation.
+        if activites.mene_l_atelier() {
+            return Ok(Some(Attente::Atelier));
+        }
         if self.interne().terminer || tickets::lire(memoire)?.premier(Statut::EnCours).is_some() {
             return Ok(None);
         }
@@ -189,6 +194,7 @@ pub(crate) struct Traitement {
     memoire: Arc<Memoire>,
     claude: Arc<Claude>,
     etat: Arc<Etat>,
+    activites: Arc<Activites>,
     delai: u64,
 }
 
@@ -199,11 +205,17 @@ fn delai(reglage: Option<&str>) -> u64 {
 }
 
 impl Traitement {
-    pub fn new(memoire: Arc<Memoire>, claude: Arc<Claude>, etat: Arc<Etat>) -> Self {
+    pub fn new(
+        memoire: Arc<Memoire>,
+        claude: Arc<Claude>,
+        etat: Arc<Etat>,
+        activites: Arc<Activites>,
+    ) -> Self {
         Self {
             memoire,
             claude,
             etat,
+            activites,
             delai: delai(std::env::var(REGLAGE_DELAI).ok().as_deref()),
         }
     }
@@ -224,6 +236,10 @@ impl Traitement {
             return;
         }
         if self.etat.interne().terminer {
+            let evolution = Sujet::Activite(Activite::Evolution);
+            let Some(_reservation) = self.activites.reserver(evolution) else {
+                return;
+            };
             self.finir_l_evolution().await;
             self.etat.interne().terminer = false;
             return;
@@ -242,7 +258,15 @@ impl Traitement {
             return;
         };
         let repris = ticket.statut == Statut::EnCours;
-        if !repris {
+        // Une seule activité à la fois : le ticket attend la fin de l'atelier.
+        let reserver = || self.activites.reserver(Sujet::Ticket(ticket.id));
+        let _reservation;
+        if repris {
+            let Some(reservation) = reserver() else {
+                return;
+            };
+            _reservation = reservation;
+        } else {
             let seuil = tickets::il_y_a(self.delai);
             if ticket.pret.as_ref().is_some_and(|pret| *pret > seuil) {
                 return;
@@ -253,6 +277,10 @@ impl Traitement {
                 Ok(Some(_)) => return sleep(PAS_ATTENTE).await,
                 Err(e) => return self.interrompre(ticket.id, &e.to_string()).await,
             }
+            let Some(reservation) = reserver() else {
+                return sleep(PAS_ATTENTE).await;
+            };
+            _reservation = reservation;
             let manquants = match ticket.genre {
                 Genre::Livraison => kanban.manquants(ticket),
                 _ => Vec::new(),

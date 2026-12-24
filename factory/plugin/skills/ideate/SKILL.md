@@ -33,6 +33,7 @@ Tu animes l'atelier. Ici, **c'est l'humain qui décide** : tu prépares des opti
   ## Interface
   ## Laissé à la factory
   ```
+- La page de Kabiri lit la ligne `Atelier: en cours · Phase: n` : écris le fichier dès l'ouverture, garde la ligne sous cette forme, et mets `Phase: 7` à la clôture.
 
 ## 1. Phases
 
@@ -44,6 +45,8 @@ Tu animes l'atelier. Ici, **c'est l'humain qui décide** : tu prépares des opti
 | 4 | **Contraintes** | Plateforme et interface (web, CLI, mobile…), données (personnelles ? volume ?), hors ligne, coût récurrent. Si les tests devront manipuler plus de 3 Go de données : dis-le, avec la taille estimée, et fais trancher (réduire le jeu ou autoriser plus) ; note la réponse dans « Contraintes ». Demande s'il a une préférence de technologie ; sinon, la stack sera proposée au build. |
 | 5 | **Interface** | Seulement si le produit a une interface (web, mobile, desktop, TUI, CLI interactive) ou si l'évolution change ce que l'utilisateur voit ; sinon `Interface: aucune` dans la section et phase suivante. Voir § 2 bis. |
 | 6 | **Relecture** | Relis la spec entière en objecteur : contradictions, fonctionnalité sans exemple, cas limite oublié, règle ambiguë. Une carte par trou réel, sinon rien. |
+
+Abandon : déplace le fichier de spec dans `.kabiri/factory/idees-abandonnees/` (sans écraser une idée du même nom), puis `suivi.sh fin terminé "idée abandonnée"`. « stop » reste `arrêté`.
 
 ## 2. Déroulé d'une phase
 1. Prépare **au plus 4 cartes** (questions), par impact décroissant. Ce qui va de soi devient un **choix par défaut**, pas une question.

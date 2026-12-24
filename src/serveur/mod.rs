@@ -20,6 +20,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinSet;
 
 use crate::acces;
+use crate::activites::Activites;
 use crate::claude::Claude;
 use crate::memoire::Memoire;
 use crate::questions;
@@ -122,7 +123,17 @@ pub async fn servir(
     let titres = claude.clone();
     tokio::spawn(async move { titres.titrer_les_tickets().await });
     let etat = Arc::new(Etat::default());
-    let traitement = Traitement::new(memoire.clone(), claude.clone(), etat.clone());
+    let activites = Arc::new(Activites::new(memoire.clone(), claude.clone()));
+    // Avant le traitement : le suivi d'un atelier interrompu ne retient pas les tickets.
+    if let Err(e) = activites.clore_l_interrompu() {
+        eprintln!("Impossible de fermer le suivi de l'atelier interrompu : {e}");
+    }
+    let traitement = Traitement::new(
+        memoire.clone(),
+        claude.clone(),
+        etat.clone(),
+        activites.clone(),
+    );
     tokio::spawn(traitement.traiter());
     tokio::pin!(arret);
     // « Pas maintenant » vaut jusqu'à l'arrêt.
@@ -131,6 +142,7 @@ pub async fn servir(
         memoire.clone(),
         etat,
         remis,
+        activites,
     ));
     let routes = connexion::proteger(routes, memoire.clone()).layer(
         middleware::from_fn_with_state(memoire.clone(), filtrer_le_reseau),

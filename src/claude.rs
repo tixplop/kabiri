@@ -1,7 +1,7 @@
 //! Le programme Claude Code du poste : seul endroit qui lance `claude`, pour les tickets, les
 //! titres, l'atelier et la construction.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
@@ -115,8 +115,8 @@ pub struct Fin {
 
 #[derive(Default)]
 struct Vivants {
-    /// Groupes de processus des `claude` en cours.
-    groupes: HashSet<u32>,
+    /// Groupes de processus des `claude` en cours, avec le travail de chaque session.
+    groupes: HashMap<u32, Option<Sujet>>,
     arrete: bool,
 }
 
@@ -190,7 +190,10 @@ impl Claude {
         if let Sujet::Ticket(id) = sujet {
             commande.env(SESSION_DE_TICKET, id.to_string());
         }
-        let fin = match self.lancer(commande, session.texte, None).await {
+        let fin = match self
+            .lancer(commande, session.texte, None, Some(sujet))
+            .await
+        {
             Ok(sortie) => fin(&sortie),
             Err(e) => Fin {
                 reussie: false,
@@ -247,7 +250,9 @@ impl Claude {
             .args(["--disable-slash-commands", "--no-session-persistence"])
             .args(["--system-prompt", POUR_TITRE]);
         let entree = format!("<demande>\n{demande}\n</demande>");
-        let sortie = self.lancer(commande, &entree, Some(DELAI_TITRE)).await;
+        let sortie = self
+            .lancer(commande, &entree, Some(DELAI_TITRE), None)
+            .await;
         let sortie = sortie.ok().filter(|s| s.status.success())?;
         tickets::titre_trouve(&String::from_utf8_lossy(&sortie.stdout))
     }
@@ -280,6 +285,7 @@ impl Claude {
         mut commande: Command,
         entree: &str,
         limite: Option<Duration>,
+        sujet: Option<Sujet>,
     ) -> io::Result<Output> {
         commande
             .process_group(0)
@@ -294,7 +300,7 @@ impl Claude {
             }
             let processus = commande.spawn()?;
             let groupe = processus.id().ok_or_else(|| io::Error::other("sans pid"))?;
-            vivants.groupes.insert(groupe);
+            vivants.groupes.insert(groupe, sujet);
             (processus, groupe)
         };
         let tube = processus.stdin.take();
@@ -323,21 +329,35 @@ impl Claude {
         let groupes: Vec<u32> = {
             let mut vivants = self.vivants();
             vivants.arrete = true;
-            vivants.groupes.iter().copied().collect()
+            vivants.groupes.keys().copied().collect()
         };
-        for &groupe in &groupes {
-            signaler("TERM", groupe);
+        terminer(&groupes).await;
+    }
+
+    /// Arrête la session de ce travail et ses processus.
+    pub(crate) async fn arreter_session(&self, sujet: Sujet) {
+        let groupes: Vec<u32> = (self.vivants().groupes.iter())
+            .filter(|&(_, &de)| de == Some(sujet))
+            .map(|(&groupe, _)| groupe)
+            .collect();
+        terminer(&groupes).await;
+    }
+}
+
+/// Demande à ces groupes de processus de s'arrêter, et les tue après `GRACE`.
+async fn terminer(groupes: &[u32]) {
+    for &groupe in groupes {
+        signaler("TERM", groupe);
+    }
+    let fini = async {
+        // Le signal 0 ne fait que dire si le groupe a encore un processus.
+        while groupes.iter().any(|&groupe| signaler("0", groupe)) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        let fini = async {
-            // Le signal 0 ne fait que dire si le groupe a encore un processus.
-            while groupes.iter().any(|&groupe| signaler("0", groupe)) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        };
-        if tokio::time::timeout(GRACE, fini).await.is_err() {
-            for &groupe in &groupes {
-                signaler("KILL", groupe);
-            }
+    };
+    if tokio::time::timeout(GRACE, fini).await.is_err() {
+        for &groupe in groupes {
+            signaler("KILL", groupe);
         }
     }
 }

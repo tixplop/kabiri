@@ -569,6 +569,115 @@ impl Appel {
     }
 }
 
+/// `kabiri mcp`, lancé et interrogé comme Claude Code le fait.
+pub struct Relais {
+    processus: Child,
+    entree: ChildStdin,
+    lignes: Receiver<String>,
+}
+
+impl Relais {
+    pub fn lancer(dossier: &Path, programme: &str, arguments: &[&str]) -> Self {
+        let mut processus = Command::new(programme)
+            .args(arguments)
+            .current_dir(dossier)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("lancement du relais");
+        Self {
+            entree: processus.stdin.take().expect("entrée du relais"),
+            lignes: lire_lignes(&mut processus),
+            processus,
+        }
+    }
+
+    /// Celui que la session en cours a reçu dans `--mcp-config`.
+    pub fn de_la_session(projet: &Projet, appel: &Appel) -> Self {
+        let conf: Value = serde_json::from_str(&appel.option("--mcp-config")).expect("JSON");
+        let serveur = &conf["mcpServers"]["kabiri"];
+        let arguments = serveur["args"].as_array().expect("arguments");
+        let arguments: Vec<&str> = arguments.iter().filter_map(Value::as_str).collect();
+        let programme = serveur["command"].as_str().expect("programme");
+        Self::lancer(&projet.dossier, programme, &arguments)
+    }
+
+    pub fn envoyer(&mut self, message: Value) {
+        writeln!(self.entree, "{message}").expect("écriture au relais");
+    }
+
+    pub fn recevoir(&mut self) -> Value {
+        let ligne = self.lignes.recv_timeout(Duration::from_secs(10));
+        serde_json::from_str(&ligne.expect("réponse du relais")).expect("JSON")
+    }
+
+    pub fn appeler(&mut self, id: u64, outil: &str, entree: Value) {
+        self.envoyer(
+            json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+            "name": "demander", "arguments": {"tool_name": outil, "input": entree}}}),
+        );
+    }
+
+    /// La décision rendue à l'appel `id`.
+    pub fn decision(&mut self, id: u64) -> Value {
+        let reponse = self.recevoir();
+        assert_eq!(reponse["id"], id, "{reponse}");
+        let texte = reponse["result"]["content"][0]["text"].as_str();
+        serde_json::from_str(texte.expect("texte")).expect("décision")
+    }
+}
+
+impl Drop for Relais {
+    fn drop(&mut self) {
+        let _ = self.processus.kill();
+        let _ = self.processus.wait();
+    }
+}
+
+/// Une lecture de la page dans `/donnees/`.
+pub fn donnees(projet: &Projet, nom: &str) -> Value {
+    let reponse = projet.requete("localhost", &format!("/donnees/{nom}.json"), &[]);
+    assert_eq!(reponse.statut, 200, "{}", reponse.corps);
+    serde_json::from_str(&reponse.corps).expect("JSON")
+}
+
+/// Ce qui retient les tickets, d'après la page.
+pub fn attente(projet: &Projet) -> Value {
+    donnees(projet, "traitement")["attente"].clone()
+}
+
+/// Écrit un fichier du projet, dossiers compris.
+pub fn ecrire(projet: &Projet, nom: &str, contenu: &str) {
+    let fichier = projet.dossier.join(nom);
+    fs::create_dir_all(fichier.parent().expect("parent")).expect("dossier");
+    fs::write(fichier, contenu).expect("fichier");
+}
+
+/// `suivi.sh …` de la factory, comme un script d'une session le lance.
+pub fn suivi_sh(projet: &Projet, arguments: &[&str], session: Option<&str>) {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/factory/plugin/scripts/suivi.sh"
+    );
+    let mut commande = Command::new("bash");
+    commande
+        .arg(script)
+        .args(arguments)
+        .current_dir(&projet.dossier)
+        .env("CLAUDE_CONFIG_DIR", projet.cache.join("claude"));
+    if let Some(session) = session {
+        commande.env("CLAUDE_CODE_SESSION_ID", session);
+    }
+    reussie(commande.output().expect("suivi.sh"));
+}
+
+/// Le processus tourne encore.
+pub fn vit(pid: &str) -> bool {
+    // Un processus mort pas encore recueilli est à l'état Z.
+    fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|etat| !etat.rsplit(')').next().unwrap_or("").starts_with(" Z"))
+}
+
 /// Un rapport de revue, avec ses constats critiques puis majeurs, et un mineur.
 pub fn revue(projet: &Projet, fichier: &str, verdict: &str, critiques: &[&str], majeurs: &[&str]) {
     let table = |ids: &[&str]| {

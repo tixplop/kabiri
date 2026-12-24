@@ -10,31 +10,19 @@ use std::thread::sleep;
 use serde_json::{Value, json};
 
 use commun::{
-    CALME, Projet, REUSSIE, agir, attendre_que, aucune_session, continuer, demande, git, lancer,
-    page, pas_de_session, projet, reussie, session, ticket,
+    CALME, Projet, REUSSIE, agir, attendre_que, attente, aucune_session, continuer, demande,
+    donnees, ecrire, git, lancer, page, pas_de_session, projet, reussie, session, suivi_sh, ticket,
 };
 
 const PLAN: &str = "Produit: demo\n\n## Tâches\n\n### T-001 — socle\nStatut: fait\n\n### T-002 — tri par durée\nStatut: à-faire\n";
 
 /// Ce que la page lit du traitement.
 fn traitement(projet: &Projet) -> Value {
-    let reponse = projet.requete("localhost", "/donnees/traitement.json", &[]);
-    assert_eq!(reponse.statut, 200, "{}", reponse.corps);
-    serde_json::from_str(&reponse.corps).expect("JSON")
-}
-
-fn attente(projet: &Projet) -> Value {
-    traitement(projet)["attente"].clone()
+    donnees(projet, "traitement")
 }
 
 fn terminer(projet: &Projet) -> (u16, Value) {
     page(projet, r#"{"action":"terminer"}"#)
-}
-
-fn ecrire(projet: &Projet, nom: &str, contenu: &str) {
-    let fichier = projet.dossier.join(nom);
-    fs::create_dir_all(fichier.parent().expect("parent")).expect("dossier");
-    fs::write(fichier, contenu).expect("fichier");
 }
 
 /// Un plan avec une tâche à faire, et l'évolution « Trier par durée » dans l'historique.
@@ -52,21 +40,6 @@ fn evolution_inachevee(projet: &Projet) {
 fn plan_fini(projet: &Projet) {
     let plan = PLAN.replace("à-faire", "fait");
     ecrire(projet, ".kabiri/factory/plan.md", &plan);
-}
-
-/// `suivi.sh …` de la factory, comme un script d'une session le lance.
-fn suivi_sh(projet: &Projet, arguments: &[&str]) {
-    let script = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/factory/plugin/scripts/suivi.sh"
-    );
-    let mut commande = Command::new("bash");
-    commande
-        .arg(script)
-        .args(arguments)
-        .current_dir(&projet.dossier)
-        .env("CLAUDE_CONFIG_DIR", projet.cache.join("claude"));
-    reussie(commande.output().expect("suivi.sh"));
 }
 
 fn statut_du_suivi(projet: &Projet) -> Value {
@@ -120,7 +93,7 @@ fn REQ015_AC2_une_evolution_inachevee_retient_les_tickets_jusqu_a_terminer() {
     aucune_session(&projet, 2);
 
     // Coupée en route : le suivi qu'elle a ouvert est fermé, et « Terminer » revient.
-    suivi_sh(&projet, &["début", "improve"]);
+    suivi_sh(&projet, &["début", "improve"], None);
     evolution.finir(r#"{"is_error": true, "result": "limite d'usage atteinte"}"#);
     attendre_que("évolution à reprendre", || {
         attente(&projet)["genre"] == "evolution"
@@ -144,7 +117,7 @@ fn REQ015_AC2_une_evolution_coupee_apres_sa_derniere_tache_reste_a_terminer() {
     let projet = projet();
     plan_fini(&projet);
     // Kabiri arrêté pendant « Terminer » : le suivi est resté ouvert.
-    suivi_sh(&projet, &["début", "improve", "Trier par durée"]);
+    suivi_sh(&projet, &["début", "improve", "Trier par durée"], None);
     let _kabiri = lancer(&projet, "0");
     demande(&projet, "export");
     // La commande encore ouverte est dite à la page : elle tourne peut-être dans un terminal.
@@ -267,10 +240,12 @@ fn REQ013_AC4_une_livraison_refusee_met_en_pause_avec_sa_raison() {
     agir(&projet, json!({"action": "creer", "texte": "idée"}));
     demande(&projet, "tri");
     let premiere = session(&projet, 1);
+    // En file avant le blocage : la livraison ne compte que les tickets bloqués depuis, à la
+    // seconde près.
+    commun::pret(&projet, json!({"type": "livraison"}));
     reussie(projet.kanban(&["bloqué", "2", "test rouge"], ""));
     premiere.finir(REUSSIE);
     attendre_que("pause", || continuer(&projet).0 == 200);
-    commun::pret(&projet, json!({"type": "livraison"}));
     attendre_que("question", || {
         commun::kanban(&projet)["questions"][0].is_object()
     });

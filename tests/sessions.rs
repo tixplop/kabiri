@@ -5,12 +5,8 @@ mod commun;
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
-use std::time::Duration;
 
 use kabiri::claude::{Claude, Fin, Session, Travail};
 use kabiri::cli::{self, Demande};
@@ -20,7 +16,7 @@ use kabiri::tickets::Genre;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
-use commun::{Appel, Projet, attendre_que, kanban, lire_lignes, page, reussie, ticket};
+use commun::{Appel, Projet, Relais, attendre_que, kanban, page, reussie, ticket, vit};
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
 const FAUX_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/faux-claude/claude");
@@ -65,77 +61,6 @@ fn demarrer(claude: &Arc<Claude>, travail: Travail, reprise: bool) -> JoinHandle
 /// La session en cours dans `.kabiri/faux/`.
 fn appel_de_session(projet: &Projet) -> Appel {
     Appel::attendre(projet.memoire("faux"))
-}
-
-fn vit(pid: &str) -> bool {
-    // Un processus mort pas encore recueilli est à l'état Z.
-    fs::read_to_string(format!("/proc/{pid}/stat"))
-        .is_ok_and(|etat| !etat.rsplit(')').next().unwrap_or("").starts_with(" Z"))
-}
-
-/// `kabiri mcp`, lancé et interrogé comme Claude Code le fait.
-struct Relais {
-    processus: Child,
-    entree: ChildStdin,
-    lignes: Receiver<String>,
-}
-
-impl Relais {
-    fn lancer(dossier: &Path, programme: &str, arguments: &[&str]) -> Self {
-        let mut processus = Command::new(programme)
-            .args(arguments)
-            .current_dir(dossier)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("lancement du relais");
-        Self {
-            entree: processus.stdin.take().expect("entrée du relais"),
-            lignes: lire_lignes(&mut processus),
-            processus,
-        }
-    }
-
-    /// Celui que la session en cours a reçu dans `--mcp-config`.
-    fn de_la_session(projet: &Projet, appel: &Appel) -> Self {
-        let conf: Value = serde_json::from_str(&appel.option("--mcp-config")).expect("JSON");
-        let serveur = &conf["mcpServers"]["kabiri"];
-        let arguments = serveur["args"].as_array().expect("arguments");
-        let arguments: Vec<&str> = arguments.iter().filter_map(Value::as_str).collect();
-        let programme = serveur["command"].as_str().expect("programme");
-        Self::lancer(&projet.dossier, programme, &arguments)
-    }
-
-    fn envoyer(&mut self, message: Value) {
-        writeln!(self.entree, "{message}").expect("écriture au relais");
-    }
-
-    fn recevoir(&mut self) -> Value {
-        let ligne = self.lignes.recv_timeout(Duration::from_secs(10));
-        serde_json::from_str(&ligne.expect("réponse du relais")).expect("JSON")
-    }
-
-    fn appeler(&mut self, id: u64, outil: &str, entree: Value) {
-        self.envoyer(
-            json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
-            "name": "demander", "arguments": {"tool_name": outil, "input": entree}}}),
-        );
-    }
-
-    /// La décision rendue à l'appel `id`.
-    fn decision(&mut self, id: u64) -> Value {
-        let reponse = self.recevoir();
-        assert_eq!(reponse["id"], id, "{reponse}");
-        let texte = reponse["result"]["content"][0]["text"].as_str();
-        serde_json::from_str(texte.expect("texte")).expect("décision")
-    }
-}
-
-impl Drop for Relais {
-    fn drop(&mut self) {
-        let _ = self.processus.kill();
-        let _ = self.processus.wait();
-    }
 }
 
 fn questions(projet: &Projet) -> Vec<Value> {

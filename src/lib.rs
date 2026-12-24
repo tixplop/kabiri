@@ -1,6 +1,7 @@
 //! Kabiri.
 
 pub mod acces;
+mod activites;
 pub mod claude;
 pub mod cli;
 pub mod commandes;
