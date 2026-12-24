@@ -21,7 +21,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/commandes.rs — commande interne `kabiri kanban` des scripts et des sessions, lancée à la racine du projet — executer()
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause, « Terminer » ; `GET /donnees/traitement.json` (pause et attente) — routes()
 - src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, page d'attente, arrêt sur signal — ouvrir(), servir(), demande_d_arret()
-- src/serveur/page.rs — la page incluse dans le programme et la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) — routes(), statiques()
+- src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes — routes(), statiques()
 - src/serveur/connexion.rs — page de saisie, envoi du mot de passe, cookie ; contrôle de toute requête (hôte, origine, connexion) — proteger()
 - src/serveur/tls.rs — certificat du projet (`certificat.pem`, `cle.pem`) — configuration()
 
@@ -36,6 +36,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/format.js — dates, durées, montants de toutes les vues — duree(), dureeActive(), montant()
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer — vueKanban(), outilsKanban()
 - page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, modifier, déplacer, supprimer, en cours), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
+- page/vues/question.js — V-005 : panneau d'une question (maquettes citées comprises) ou d'une autorisation, et sa réponse — ouvrirQuestion(), suivreQuestion()
 - page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, durée des tests (cases à alléger), coûts — vueEnCours()
 - page/vues/revues.js — V-007 : liste et lecture des rapports, constats et leurs tickets — vueRevues(), compte()
 - page/vues/statistiques.js — V-008 : filtres, chiffres, graphiques, demandes, détail d'une demande ou d'une tâche (`#/d/…`) — vueStatistiques(), vueDetail()
@@ -49,7 +50,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - factory/schemas/ — schémas JSON des fichiers de suivi
 
 ## Tests et outils
-- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, sessions.rs, traitement.rs, attente.rs
+- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session et un titre
 - tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet, Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer(), aides des tickets : page(), kanban(), ticket(), reussie(), refusee() ; Appel : ce qu'a noté le faux claude
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
@@ -73,5 +74,6 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-004 reconnaître le type de dossier → src/projet.rs, src/main.rs, tests/controles.rs
 - REQ-005 mode d'autorisation des sessions → src/cli.rs, src/main.rs, src/claude.rs, tests/controles.rs, tests/sessions.rs
 - REQ-007 questions et autorisations des sessions → src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, tests/sessions.rs
+- REQ-007 sur la page → page/vues/question.js, page/avis.js, src/serveur/page.rs, tests/maquettes.rs, e2e/question.spec.js
 - REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, src/serveur/page.rs, src/rapports.rs, e2e/page.spec.js, e2e/kanban.spec.js, e2e/vues.spec.js
-- REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, e2e/page.spec.js
+- REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, page/vues/question.js, e2e/page.spec.js, e2e/question.spec.js

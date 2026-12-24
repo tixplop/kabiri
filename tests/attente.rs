@@ -147,9 +147,10 @@ fn REQ015_AC2_une_evolution_coupee_apres_sa_derniere_tache_reste_a_terminer() {
     suivi_sh(&projet, &["début", "improve", "Trier par durée"]);
     let _kabiri = lancer(&projet, "0");
     demande(&projet, "export");
+    // La commande encore ouverte est dite à la page : elle tourne peut-être dans un terminal.
     assert_eq!(
         attente(&projet),
-        json!({"genre": "evolution", "demande": "Trier par durée"})
+        json!({"genre": "evolution", "demande": "Trier par durée", "ouverte": true})
     );
     pas_de_session(&projet, 1);
 
@@ -243,7 +244,7 @@ fn REQ015_AC1_une_commande_hors_du_kanban_retient_les_tickets() {
     assert_eq!(attente(&projet), json!({"genre": "atelier"}));
     suivi("build", "en-cours");
     assert_eq!(attente(&projet), json!({"genre": "construction"}));
-    // Une commande lancée à la main, sans avis propre.
+    // Une autre commande lancée à la main : « Commande en cours. », avec son nom et sa date.
     suivi("release", "en-cours");
     assert_eq!(
         attente(&projet),

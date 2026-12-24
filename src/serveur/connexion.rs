@@ -219,7 +219,8 @@ async fn controler(
     };
     let entetes = reponse.headers_mut();
     // Aucun site ne l'affiche dans un cadre, et rien ne reste en cache après une déconnexion.
-    entetes.insert(
+    // Ajoutée : une réponse qui a déjà la sienne (maquettes) garde les deux.
+    entetes.append(
         CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("frame-ancestors 'none'"),
     );

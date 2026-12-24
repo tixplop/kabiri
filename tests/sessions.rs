@@ -368,13 +368,11 @@ fn REQ007_AC2_l_autorisation_montre_la_demande_et_transmet_l_accord_ou_le_refus(
         assert_eq!(relais.decision(id), decision);
     }
 
-    // Une entrée trop longue pour la page est abrégée, et rendue entière à la session.
-    let longue = json!({"content": "é".repeat(5000)});
+    // Une longue entrée arrive entière à la page : ce qui est accordé y est écrit.
+    let longue = json!({"content": "é".repeat(5000), "file_path": "notes.txt"});
     relais.appeler(4, "Write", longue.clone());
     let posees = attendre_questions(&projet, 1);
-    let apercu = posees[0]["entree"]["apercu"].as_str().expect("aperçu");
-    assert_eq!(apercu.chars().count(), 4002);
-    assert!(apercu.ends_with("\n…"));
+    assert_eq!(posees[0]["entree"], longue);
     repondre(&projet, &posees[0], json!({"accord": true}));
     assert_eq!(relais.decision(4)["updatedInput"], longue);
 }

@@ -6,7 +6,7 @@ use std::fmt;
 use std::fs;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::memoire::{self, Memoire};
 use crate::tickets::{self, Erreur, Kanban};
@@ -167,17 +167,6 @@ pub fn repondre(
         Sujet::Ticket(id) => Some(id),
         Sujet::Activite(_) => None,
     })
-}
-
-/// L'entrée d'une demande d'autorisation, abrégée si elle est trop longue pour la page.
-pub fn abreger(entree: &Value) -> Value {
-    const MAX: usize = 4000;
-    let texte = serde_json::to_string_pretty(entree).unwrap_or_default();
-    if texte.chars().count() <= MAX {
-        return entree.clone();
-    }
-    let debut: String = texte.chars().take(MAX).collect();
-    json!({"apercu": format!("{debut}\n…")})
 }
 
 /// Retire les questions qui n'ont plus personne au bout : celles de `sujet`, ou toutes.

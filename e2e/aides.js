@@ -1,7 +1,15 @@
 // Lance Kabiri pour Playwright : un projet neuf sous `.test-data/`, avec son mot de passe.
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,7 +61,9 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
   };
   let processus;
   let sortie;
+  const relais = [];
   const arreter = () => {
+    for (const r of relais) r.kill();
     processus.kill();
     rmSync(base, { recursive: true, force: true });
   };
@@ -104,5 +114,44 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
   // `kabiri kanban …`, comme une session le lance.
   const kanban = (args, entree = '') =>
     execFileSync(options.env.KABIRI, ['kanban', ...args], { ...options, input: entree });
-  return { adresse, dossier, ecrire, kanban, arreter, couper, relancer };
+  // `kabiri mcp <sujet>`, interrogé comme Claude Code le fait : rend la décision de l'humain.
+  const demander = (sujet, outil, entree) => {
+    const serveur = spawn(options.env.KABIRI, ['mcp', sujet], options);
+    relais.push(serveur);
+    const params = { name: 'demander', arguments: { tool_name: outil, input: entree } };
+    const appel = { jsonrpc: '2.0', id: 1, method: 'tools/call', params };
+    serveur.stdin.write(`${JSON.stringify(appel)}\n`);
+    return new Promise((resoudre) => {
+      let recu = '';
+      serveur.stdout.on('data', (morceau) => {
+        recu += morceau;
+        if (!recu.includes('\n')) return;
+        resoudre(JSON.parse(JSON.parse(recu).result.content[0].text));
+      });
+    });
+  };
+  // Ce que le faux claude a reçu de la session de ce rang ; il la note sous `.kabiri/sessions/`,
+  // que le test crée.
+  const session = (rang, nom) => join(dossier, '.kabiri/sessions', String(rang), nom);
+  const attendreSession = (rang) =>
+    expect
+      .poll(() => existsSync(session(rang, 'pid')), { message: `session ${rang}` })
+      .toBe(true);
+  const finir = (rang, sortie) => {
+    ecrire(`sessions/${rang}/fin.tmp`, sortie);
+    renameSync(session(rang, 'fin.tmp'), session(rang, 'fin'));
+  };
+  return {
+    adresse,
+    dossier,
+    ecrire,
+    kanban,
+    demander,
+    session,
+    attendreSession,
+    finir,
+    arreter,
+    couper,
+    relancer,
+  };
 }

@@ -74,6 +74,9 @@ enum Attente {
     },
     Evolution {
         demande: String,
+        /// Sa commande est encore ouverte : elle tourne peut-être dans un terminal.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        ouverte: bool,
     },
     Fichiers {
         fichiers: Vec<String>,
@@ -144,7 +147,7 @@ fn empechement(memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
     // après sa dernière tâche.
     let ouverte = champ("commande") == Some(Genre::Demande.commande());
     if let Some(demande) = evolution_inachevee(memoire, ouverte)? {
-        return Ok(Some(Attente::Evolution { demande }));
+        return Ok(Some(Attente::Evolution { demande, ouverte }));
     }
     if let Some(commande) = champ("commande") {
         return Ok(Some(Attente::Commande {

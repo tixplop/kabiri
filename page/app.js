@@ -4,6 +4,7 @@ import { cacherBulle, entete, h } from './composants.js';
 import { suivre } from './donnees.js';
 import { vueEnCours } from './vues/en-cours.js';
 import { enGlisse, outilsKanban, vueKanban } from './vues/kanban.js';
+import { suivreQuestion } from './vues/question.js';
 import { vueRevues } from './vues/revues.js';
 import { vueDetail, vueStatistiques } from './vues/statistiques.js';
 import { fermerPanneau } from './vues/ticket.js';
@@ -85,6 +86,7 @@ function dessiner() {
   const outils = actif === 'kanban' ? outilsKanban(etat) : null;
   const lesVues = VUES[vue](etat, dessiner, reste);
   poser([outils, ...lesAvis(etat, actif === 'kanban', dessiner), ...lesVues].filter(Boolean));
+  suivreQuestion(etat);
   affichee = location.hash;
 }
 

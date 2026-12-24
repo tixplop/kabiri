@@ -24,7 +24,7 @@
           "activite": { "enum": ["atelier", "construction", "evolution"], "description": "À la place de ticket : la question d'un atelier, d'une construction ou d'une évolution qui se finit." },
           "date": { "$ref": "#/$defs/date" },
           "outil": { "type": "string", "description": "AskUserQuestion : une question ; sinon l'outil à autoriser." },
-          "entree": { "type": "object", "description": "Entrée de l'outil, abrégée au-delà de 4 000 caractères pour une autorisation." }
+          "entree": { "type": "object", "description": "Entrée de l'outil, entière." }
         }
       }
     },

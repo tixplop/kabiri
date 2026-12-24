@@ -205,6 +205,7 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
   await enCours.click();
   await expect(panneau(page).getByRole('button')).toHaveText([
     'Fermer',
+    'Répondre : Quelle base ?',
     'Voir la commande en cours',
   ]);
   await cliquer(page, 'Fermer');
@@ -303,6 +304,9 @@ test('REQ009_AC11 : en 390 px, le kanban défile dans sa zone et « Prêt » se 
   await expect(titres(page, 'À trier')).toHaveText(['Copier la liste']);
 
   // Une mise à jour ne ramène pas les colonnes à leur début.
+  // Le panneau fermé rend le focus à la carte, en différé : ce geste la montre, et ramènerait les
+  // colonnes au début s'il arrivait après le défilement.
+  await expect(carte(page, 'Copier la liste')).toBeFocused();
   const zone = page.locator('.tableau-k');
   await zone.evaluate((e) => e.scrollTo(200, 0));
   ecrireKanban([...lireKanban(), ticket(4, 'Partager')]);

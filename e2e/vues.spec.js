@@ -314,6 +314,14 @@ async function ouvrirReference(browser) {
   return page;
 }
 
+// La référence ne lit le kanban qu'à son ouverture et sur sa vue, et ne redessine pas ses
+// statistiques à son arrivée : elle est rechargée sur le kanban, et il est attendu.
+async function recharger(reference) {
+  await reference.goto('http://reference.test/#/');
+  await reference.reload();
+  await expect(reference.locator('.col-k .ticket', { hasText: 'Lire le rapport' })).toBeVisible();
+}
+
 // Les écarts voulus avec simple-factory dans les textes comparés (design.md : textes remplacés,
 // durées). Dans la commande en cours, les maquettes (V-006) en ajoutent, hors comparaison : pas de
 // pourcentage ni de coût par étape, pas de ligne « Durée » (elle est en tête), la date de la
@@ -502,7 +510,7 @@ test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-fa
 
     // Les filtres reviennent à leur choix de départ.
     await page.reload();
-    await reference.reload();
+    await recharger(reference);
     await memeVue(page, reference, 'statistiques');
     const barre = (p) => p.locator('g.col').first();
     const bulles = () =>
@@ -549,7 +557,7 @@ test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-fa
         ),
       ),
     );
-    await reference.reload();
+    await recharger(reference);
     await memeVue(page, reference, 'statistiques');
     await expect(page.getByText('médiane des 10 dernières')).toBeVisible();
     const courbes = (p) =>
@@ -560,7 +568,7 @@ test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-fa
       () => courbes(reference.locator('#m')),
     );
     kabiri.ecrire('factory/suivis/historique.js', historique(COMMANDES));
-    await reference.reload();
+    await recharger(reference);
   });
 
   await test.step('Versions', async () => {

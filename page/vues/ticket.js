@@ -26,6 +26,7 @@ import {
   pluriel,
   quand,
 } from '../format.js';
+import { ouvrirQuestion, questionsDe, quandEnvoyable, resume } from './question.js';
 
 export const REVUES = { revue: 'Revue', audit: 'Audit de sécurité' };
 const perimetre = (p) =>
@@ -60,7 +61,7 @@ export function delai(etat, c) {
 
 // Un seul panneau à la fois : le suivant garde le bouton d'origine du précédent.
 let courant = null;
-function montrer(contenu) {
+export function montrer(contenu) {
   const origine = courant?.element.open ? courant.origine : undefined;
   courant?.element.remove();
   courant = panneau(contenu);
@@ -70,7 +71,7 @@ function montrer(contenu) {
 export const fermerPanneau = () => courant?.element.open && courant.fermer();
 
 // Un envoi à la fois ; l'erreur s'affiche dans le panneau, qui reste ouvert.
-const envoyer = (action) => async (evenement) => {
+export const envoyer = (action) => async (evenement) => {
   const p = courant;
   const boutons = [...p.element.querySelectorAll('button:not(:disabled)')];
   const repos = chargement(evenement.currentTarget);
@@ -85,7 +86,7 @@ const envoyer = (action) => async (evenement) => {
   repos();
   for (const b of boutons) b.disabled = false;
 };
-const envoi = (texte, action, principal = false) =>
+export const envoi = (texte, action, principal = false) =>
   bouton(texte, { action: envoyer(action), principal });
 
 const note = (texte) => h('p', { class: 'note' }, texte);
@@ -575,6 +576,15 @@ function ouvrirEnCours(etat, t) {
       session(t),
     ],
     actions: [
+      questionsDe(etat, t).map((q, i) =>
+        quandEnvoyable(
+          etat,
+          bouton(`Répondre : ${resume(q).slice(0, 60)}`, {
+            principal: i === 0,
+            action: () => ouvrirQuestion(etat, q),
+          }),
+        ),
+      ),
       bouton('Voir la commande en cours', {
         action: () => {
           location.hash = '#/en-cours';

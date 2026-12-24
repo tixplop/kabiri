@@ -126,7 +126,7 @@ fn attendre(
     let montree = if outil == DEMANDER {
         json!({"questions": entree["questions"]})
     } else {
-        questions::abreger(entree)
+        entree.clone()
     };
     let id = questions::poser(memoire, sujet, outil, montree)?;
     let mut signe = Instant::now();

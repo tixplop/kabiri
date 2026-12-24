@@ -1,16 +1,19 @@
-//! La page et ce qu'elle lit de `.kabiri/` : une liste fixe de fichiers, jamais l'accès, le
-//! certificat ni le jeton.
+//! La page et ce qu'elle lit de `.kabiri/` : une liste fixe de fichiers et les images des
+//! maquettes, jamais l'accès, le certificat ni le jeton.
 
+use std::fs;
+use std::path::Path as Chemin;
 use std::sync::Arc;
 
+use axum::extract::Path;
 use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::json;
 
-use crate::memoire::Memoire;
+use crate::memoire::{self, Memoire};
 use crate::rapports;
 
 const HTML: &str = "text/html; charset=utf-8";
@@ -21,7 +24,7 @@ const JSON: &str = "application/json";
 /// Chemin, type et contenu d'un fichier inclus dans le programme.
 pub(super) type Fichier = (&'static str, &'static str, &'static str);
 
-const PAGE: [Fichier; 12] = [
+const PAGE: [Fichier; 13] = [
     ("/", HTML, include_str!("../../page/index.html")),
     ("/app.js", JS, include_str!("../../page/app.js")),
     ("/avis.js", JS, include_str!("../../page/avis.js")),
@@ -54,6 +57,11 @@ const PAGE: [Fichier; 12] = [
         include_str!("../../page/vues/statistiques.js"),
     ),
     (
+        "/vues/question.js",
+        JS,
+        include_str!("../../page/vues/question.js"),
+    ),
+    (
         "/vues/versions.js",
         JS,
         include_str!("../../page/vues/versions.js"),
@@ -68,6 +76,31 @@ const SUIVIS: [(&str, &str); 5] = [
     ("historique.js", JS),
     ("revues.json", JSON),
 ];
+
+/// Les seuls fichiers des maquettes donnés à la page : des images, par leur extension.
+const IMAGES: [(&str, &str); 4] = [
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("webp", "image/webp"),
+];
+
+/// L'image `chemin` des maquettes et son type ; rien qui en sorte, même au bout d'un lien.
+fn maquette(projet: &Chemin, chemin: &str) -> Option<(&'static str, Vec<u8>)> {
+    // Seul le projet est résolu : un dossier de maquettes qui serait un lien ne sert rien.
+    let dossier = projet
+        .canonicalize()
+        .ok()?
+        .join(memoire::DOSSIER)
+        .join("factory/maquettes");
+    let fichier = dossier.join(chemin).canonicalize().ok()?;
+    if !fichier.starts_with(&dossier) || !fichier.is_file() {
+        return None;
+    }
+    let extension = fichier.extension()?.to_str()?;
+    let (_, genre) = IMAGES.iter().find(|(connue, _)| *connue == extension)?;
+    Some((genre, fs::read(&fichier).ok()?))
+}
 
 /// Sert chacun de ces fichiers à son chemin.
 pub(super) fn statiques(fichiers: &[Fichier]) -> Router {
@@ -93,6 +126,25 @@ pub(super) fn routes(memoire: Arc<Memoire>) -> Router {
                 // Le plan de la factory nomme le produit dès sa construction.
                 "produit": projet.chemin("factory/plan.md").is_file(),
             }))
+        }),
+    );
+    let projet = memoire.clone();
+    routes = routes.route(
+        "/donnees/maquettes/{*chemin}",
+        get(move |Path(chemin): Path<String>| async move {
+            match maquette(projet.projet(), &chemin) {
+                // Ouverte seule, elle ne peut rien faire sur Kabiri.
+                Some((genre, image)) => (
+                    [
+                        (CONTENT_TYPE, genre),
+                        (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                        (CONTENT_SECURITY_POLICY, "sandbox"),
+                    ],
+                    image,
+                )
+                    .into_response(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
         }),
     );
     for (nom, genre) in SUIVIS {

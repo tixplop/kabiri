@@ -2,6 +2,7 @@
 import { avis, bouton, chargement, h } from './composants.js';
 import { agir } from './donnees.js';
 import { COMMANDES, pluriel, quand } from './format.js';
+import { DEMANDER, ouvrirQuestion, quandEnvoyable, resume } from './vues/question.js';
 import { colonneDe } from './vues/ticket.js';
 
 const PRET = '«\u00a0Prêt\u00a0»';
@@ -17,11 +18,8 @@ const FICHIERS = 5;
 let echec = null;
 
 // Kabiri arrêté, l'action reste visible et désactivée.
-function modifiante(etat, texte, action) {
-  const element = bouton(texte, { principal: true, action });
-  element.disabled = etat.arrete;
-  return element;
-}
+const modifiante = (etat, texte, action) =>
+  quandEnvoyable(etat, bouton(texte, { principal: true, action }));
 
 // « Continuer » ou « Terminer » : envoyé au traitement, en chargement jusqu'à la réponse.
 function duTraitement(etat, texte, action, redessiner) {
@@ -41,17 +39,12 @@ function duTraitement(etat, texte, action, redessiner) {
 }
 
 function avisQuestion(etat, question) {
-  const { entree, outil } = question;
-  const demande = outil === 'AskUserQuestion';
   const de = question.ticket ? `#${question.ticket}` : DE[question.activite];
-  const texte = demande
-    ? entree.questions.map((q) => q.question).join(' · ')
-    : [outil, entree.description].filter(Boolean).join('\u00a0: ');
-  const action = modifiante(etat, 'Répondre');
+  const action = modifiante(etat, 'Répondre', () => ouvrirQuestion(etat, question));
   action.dataset.cle = `question-${question.id}`;
   return avis({
-    debut: `${de} ${demande ? 'te pose une question.' : 'demande une autorisation.'}`,
-    texte,
+    debut: `${de} ${question.outil === DEMANDER ? 'te pose une question.' : 'demande une autorisation.'}`,
+    texte: resume(question),
     action,
   });
 }
@@ -76,9 +69,12 @@ function avisPause(etat, { ticket, genre, cause }, redessiner) {
 
 function avisAttente(etat, attente, redessiner) {
   if (attente.genre === 'evolution') {
+    const ouverte = attente.ouverte
+      ? ' Si elle tourne encore dans un terminal, attends sa fin.'
+      : '';
     return avis({
       debut: 'Évolution inachevée.',
-      texte: `«\u00a0${attente.demande}\u00a0» n'est pas finie. Les tickets attendent.`,
+      texte: `«\u00a0${attente.demande}\u00a0» n'est pas finie. Les tickets attendent.${ouverte}`,
       action: duTraitement(etat, 'Terminer', 'terminer', redessiner),
     });
   }

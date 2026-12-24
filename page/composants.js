@@ -732,7 +732,22 @@ export function panneau({
     // Un clic sur le voile vise le dialogue lui-même, à gauche de son bord.
     if (e.target === element && e.offsetX < 0) element.close();
   });
+  // Tab et Maj+Tab tournent dans le panneau : sinon le focus part vers le navigateur.
+  element.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const atteignables = [
+      ...element.querySelectorAll('a[href], button, input, select, textarea'),
+    ].filter((x) => !x.disabled);
+    const bords = [atteignables[0], atteignables.at(-1)];
+    const [bord, autre] = e.shiftKey ? bords : bords.reverse();
+    if (document.activeElement === bord) {
+      e.preventDefault();
+      autre.focus();
+    }
+  });
   element.addEventListener('close', () => {
+    // L'événement arrive en différé : le panneau a pu être rouvert depuis.
+    if (element.open) return;
     element.remove();
     // La vue a pu redessiner le bouton d'origine depuis l'ouverture.
     const cle = origine?.dataset.cle;

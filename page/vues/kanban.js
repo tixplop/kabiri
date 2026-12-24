@@ -28,6 +28,7 @@ import {
   pourcentage,
 } from '../format.js';
 import { VERDICTS, compte } from './revues.js';
+import { questionsDe } from './question.js';
 import {
   REVUES,
   colonneDe,
@@ -137,8 +138,6 @@ const cibles = (etat, statut, redessiner) =>
           deposer(etat, statut, sousPointeur(e.currentTarget, e.clientY), redessiner);
         },
       };
-
-const questionsDe = (etat, t) => (etat.kanban?.questions ?? []).filter((q) => q.ticket === t.id);
 
 const cliquer = (action) => ({
   click: () => {

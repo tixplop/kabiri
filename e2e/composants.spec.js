@@ -354,6 +354,17 @@ test('C-009 panneau : modal, fermeture, focus rendu, erreur au-dessus des bouton
   await page.evaluate(() => window.galerie.panneau.fermer());
   await ferme();
 
+  // Rouvert avant que l'événement « close » n'arrive : il ne retire pas le panneau rouvert.
+  await ouvrir();
+  await page.evaluate(async () => {
+    window.galerie.panneau.fermer();
+    window.galerie.panneau.ouvrir();
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+  });
+  await expect(dialogue).toBeVisible();
+  await page.keyboard.press('Escape');
+  await ferme();
+
   await ouvrir();
   await dialogue.click({ position: { x: 5, y: 5 } });
   await expect(dialogue).toBeVisible();
