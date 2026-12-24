@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { lancerKabiri } from './aides.js';
+import { lancerKabiri, verifierPied } from './aides.js';
 
 let kabiri;
 test.beforeEach(async () => {
@@ -117,8 +117,10 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
     'Exporter en PDF A4',
     "Revue : ce qui n'est pas livré",
   ]);
+  // Le point de chute reste à l'écran avec la carte prise, toujours avant la première carte : un
+  // défilement de Playwright pendant le geste ferait prendre le modèle voisin.
   await carte(page, 'Taguer et pousser une version').dragTo(colonne(page, 'Prêt'), {
-    targetPosition: { x: 20, y: 15 },
+    targetPosition: { x: 20, y: 60 },
   });
   await panneau(page).getByRole('radio', { name: /Autre numéro/ }).check();
   await cliquer(page, 'Mettre dans Prêt');
@@ -253,7 +255,7 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
   await expect(panneau(page).getByRole('button')).toHaveText(['Fermer']);
 });
 
-test('REQ009_AC11 : en 390 px, le kanban défile dans sa zone et « Prêt » se range aux boutons', async ({
+test('REQ009_AC11 REQ024_AC3_AC5 : en 390 px, le kanban défile dans sa zone et « Prêt » se range aux boutons', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -275,6 +277,12 @@ test('REQ009_AC11 : en 390 px, le kanban défile dans sa zone et « Prêt » se 
     });
   expect((await largeurs()).page).toBe(390);
   expect((await largeurs()).zone).toBeGreaterThan(0);
+  // Contenu long : la version suit le contenu, et n'est vue qu'en bas de la page.
+  const pied = await verifierPied(page);
+  await expect(pied).not.toBeInViewport();
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  // Le défilement s’arrête au pixel entier : le bas du pied peut dépasser d’une fraction.
+  await expect(pied).toBeInViewport({ ratio: 0.95 });
 
   await carte(page, 'Exporter en PDF').click();
   expect((await panneau(page).boundingBox()).width).toBe(390);

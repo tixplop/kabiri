@@ -25,8 +25,10 @@ const JSON: &str = "application/json";
 /// Chemin, type et contenu d'un fichier inclus dans le programme.
 pub(super) type Fichier = (&'static str, &'static str, &'static str);
 
-const PAGE: [Fichier; 16] = [
-    ("/", HTML, include_str!("../../page/index.html")),
+/// La page, servie à `/` avec la version du programme.
+const ACCUEIL: &str = include_str!("../../page/index.html");
+
+const PAGE: [Fichier; 15] = [
     ("/app.js", JS, include_str!("../../page/app.js")),
     ("/avis.js", JS, include_str!("../../page/avis.js")),
     ("/donnees.js", JS, include_str!("../../page/donnees.js")),
@@ -148,10 +150,16 @@ pub(super) fn projet(memoire: &Memoire, remis: bool) -> Value {
 /// La page, le projet, et les suivis : 204 pour un fichier absent.
 pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
     let lue = memoire.clone();
-    let mut routes = statiques(&PAGE).route(
-        "/donnees/projet.json",
-        get(move || async move { Json(projet(&lue, remis.load(Ordering::Relaxed))) }),
-    );
+    let accueil = ACCUEIL.replace("{{version}}", env!("CARGO_PKG_VERSION"));
+    let mut routes = statiques(&PAGE)
+        .route(
+            "/",
+            get(move || async move { ([(CONTENT_TYPE, HTML)], accueil) }),
+        )
+        .route(
+            "/donnees/projet.json",
+            get(move || async move { Json(projet(&lue, remis.load(Ordering::Relaxed))) }),
+        );
     let projet = memoire.clone();
     routes = routes.route(
         "/donnees/maquettes/{*chemin}",

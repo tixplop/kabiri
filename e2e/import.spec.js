@@ -2,7 +2,7 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { bouton, commande, historique, lancerKabiri } from './aides.js';
+import { bouton, commande, historique, lancerKabiri, verifierPied } from './aides.js';
 
 let kabiri;
 test.beforeEach(async () => {
@@ -136,14 +136,24 @@ test('REQ008_AC2_AC7 importer : sans onglets, copie en cours, Kanban puis les ci
   }
 });
 
-test('REQ008_AC7_AC8 un import qui échoue le dit, puis « Pas maintenant » le remet', async ({
+test('REQ008_AC7_AC8 REQ024_AC1_AC5 un import qui échoue le dit, puis « Pas maintenant » le remet', async ({
   page,
 }) => {
   const { 'factory/suivis/historique.js': _, ...sansHistorique } = MEMOIRE;
   ecrireAncien(sansHistorique);
   chmodSync(ancien('specs/produit.md'), 0o000);
   kabiri.ecrire('factory/spec.md', 'atelier');
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(kabiri.adresse);
+  // Contenu court : le pied touche le bas de la fenêtre, sans défilement vertical.
+  const piedEnBas = async () => {
+    const pied = await verifierPied(page);
+    const bas = await pied.evaluate((e) => e.getBoundingClientRect().bottom);
+    expect(Math.abs(bas - 800)).toBeLessThanOrEqual(0.5);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(800);
+  };
+  await expect(titre(page, PROPOSITION)).toBeVisible();
+  await piedEnBas();
   await expect(page.locator('dl > div').first()).toHaveText('Dernière versionaucune');
   await expect(page.locator('.carte')).toContainText(
     /Ce que contient déjà \.kabiri\/factory\/ sera mis de côté dans \.kabiri\/avant-import-[\d-]+\/, rien n'est effacé\./,
@@ -155,6 +165,7 @@ test('REQ008_AC7_AC8 un import qui échoue le dit, puis « Pas maintenant » le 
   );
   await expect(bouton(page, 'Importer')).toBeEnabled();
   await expect(bouton(page, 'Pas maintenant')).toBeEnabled();
+  await piedEnBas();
 
   await bouton(page, 'Pas maintenant').click();
   await expect(titre(page, 'Import remis à plus tard')).toBeVisible();

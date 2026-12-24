@@ -41,6 +41,32 @@ function saisieCachee(fichierPid) {
 // Le bouton de ce nom exact.
 export const bouton = (page, nom) => page.getByRole('button', { name: nom, exact: true });
 
+// Le texte du pied de page, d'après `kabiri --version`.
+export const textePied = () => {
+  const annoncee = execFileSync(join(RACINE, 'target', 'debug', 'kabiri'), ['--version']);
+  return `Kabiri ${annoncee.toString().trim().replace(/^kabiri /, '')}`;
+};
+
+// Le pied de page (C-019) : après le contenu sans le recouvrir, son texte à 16 px du bord droit.
+export async function verifierPied(page) {
+  const pied = page.locator('body > main + footer');
+  await expect(pied).toHaveText(textePied(), { useInnerText: true });
+  await expect(pied).toBeVisible();
+  const place = await pied.evaluate((footer) => {
+    const texte = document.createRange();
+    texte.selectNodeContents(footer);
+    return {
+      marge: document.documentElement.clientWidth - texte.getBoundingClientRect().right,
+      ecart: footer.getBoundingClientRect().top - footer.previousElementSibling.getBoundingClientRect().bottom,
+      position: getComputedStyle(footer).position,
+    };
+  });
+  expect(Math.abs(place.marge - 16)).toBeLessThanOrEqual(0.5);
+  expect(place.ecart).toBeGreaterThanOrEqual(-0.5);
+  expect(place.position).toBe('static');
+  return pied;
+}
+
 // Le logo (C-018) à gauche du titre `nom`, hors de lui, ni lien ni bouton ; rend les deux.
 export async function verifierLogo(page, nom) {
   const logo = page.getByRole('img', { name: 'Kabiri', exact: true });

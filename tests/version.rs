@@ -1,4 +1,11 @@
+// Les noms des tests citent l'exigence et le critère d'acceptation qu'ils prouvent.
+#![allow(non_snake_case)]
+
+mod commun;
+
 use std::process::Command;
+
+use commun::Projet;
 
 #[test]
 fn version_affiche_la_version_du_manifeste() {
@@ -25,4 +32,26 @@ fn option_inconnue_est_refusee() {
         String::from_utf8_lossy(&sortie.stderr),
         "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --version\n"
     );
+}
+
+#[test]
+fn REQ024_AC1_AC2_la_page_servie_donne_la_version_du_manifeste() {
+    let sortie = Command::new(env!("CARGO_BIN_EXE_kabiri"))
+        .arg("--version")
+        .output()
+        .expect("lancement de kabiri");
+    let annoncee = String::from_utf8(sortie.stdout).expect("version en UTF-8");
+    let version = annoncee.trim().strip_prefix("kabiri ").expect("version");
+    assert_eq!(version, env!("CARGO_PKG_VERSION"));
+
+    let projet = Projet::nouveau();
+    let _kabiri = projet.lancer(&[]);
+    let page = projet.page(projet.base);
+    let pied = format!("<footer class=\"pied\">Kabiri {version}</footer>");
+    assert!(page.contains(&format!("</main>\n{pied}\n")), "{page}");
+
+    // La page du dépôt ne porte pas le numéro : il y est mis d'après le manifeste.
+    let source = include_str!("../page/index.html");
+    assert!(source.contains("<footer class=\"pied\">Kabiri {{version}}</footer>"));
+    assert!(!source.contains(version));
 }

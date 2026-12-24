@@ -1,6 +1,6 @@
 // La page : onglets, thème, arrêt de Kabiri et commande en cours (V-006).
 import { expect, test } from '@playwright/test';
-import { lancerKabiri, verifierLogo } from './aides.js';
+import { lancerKabiri, verifierLogo, verifierPied } from './aides.js';
 
 const ONGLETS = ['Atelier', 'Kanban', 'Revues', 'Statistiques', 'Versions', 'Commande en cours'];
 
@@ -121,7 +121,7 @@ const TESTS = {
   lents: [{ nom: 'tests::long', duree: 4000 }],
 };
 
-test('REQ009_AC1_AC5_AC7_AC10 : six onglets, ouverture selon le produit, thème retenu', async ({
+test('REQ009_AC1_AC5_AC7_AC10 REQ024_AC1_AC3_AC4_AC6 : six onglets, ouverture selon le produit, thème retenu, version en pied', async ({
   page,
 }) => {
   // Le thème sombre ne vient pas du réglage du système.
@@ -131,9 +131,20 @@ test('REQ009_AC1_AC5_AC7_AC10 : six onglets, ouverture selon le produit, thème 
   await expect(nav.getByRole('link')).toHaveText(ONGLETS);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('recettes');
   await ouvert(page, 'Atelier');
-  for (const nom of [...ONGLETS].reverse()) {
-    await nav.getByRole('link', { name: nom }).click();
-    await ouvert(page, nom);
+  await expect(page.getByLabel('Ton idée')).toBeVisible();
+  // Shift+Tab va au dernier élément qui prend le focus : il est dans le contenu, pas en pied.
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('main :focus')).toHaveCount(1);
+  for (const largeur of [390, 1280]) {
+    await page.setViewportSize({ width: largeur, height: 720 });
+    for (const nom of [...ONGLETS].reverse()) {
+      await nav.getByRole('link', { name: nom }).click();
+      await ouvert(page, nom);
+      const pied = await verifierPied(page);
+      // Le seul texte d'un pied placé après le contenu, sans lien ni bouton.
+      await expect(page.locator('body > footer')).toHaveCount(1);
+      await expect(pied.locator('*')).toHaveCount(0);
+    }
   }
 
   const racine = page.locator('html');
