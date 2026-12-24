@@ -1,6 +1,6 @@
 // V-010 — les panneaux des tickets : créer, lire, modifier, déplacer, supprimer ; bilan d'une
 // demande faite et contenu d'une version. Repris de simple-factory.
-import { demandesFaites, derniereVersion, mediane, somme } from '../commandes.js';
+import { ROLES, demandesFaites, derniereVersion, mediane, somme } from '../commandes.js';
 import {
   avis,
   barre,
@@ -12,10 +12,20 @@ import {
   h,
   lignes,
   panneau,
+  pastille,
   repartition,
 } from '../composants.js';
 import { agir } from '../donnees.js';
-import { COMMANDES, duree, montant, nombre, pluriel, quand } from '../format.js';
+import {
+  COMMANDES,
+  duree,
+  dureeActive,
+  jour,
+  montant,
+  nombre,
+  pluriel,
+  quand,
+} from '../format.js';
 
 export const REVUES = { revue: 'Revue', audit: 'Audit de sécurité' };
 const perimetre = (p) =>
@@ -32,12 +42,11 @@ export const colonneDe = (etat, statut) => ticketsDe(etat).filter((t) => t.statu
 export const commandesDe = (etat) => etat.historique ?? [];
 export const commandeDe = (etat, t) => commandesDe(etat).find((c) => c.id === t.commande);
 const ticketDeCommande = (etat, c) => ticketsDe(etat).find((t) => t.commande === c.id);
-const texteCommande = (c) =>
+export const texteCommande = (c) =>
   c.arguments || `${COMMANDES[c.commande]}${c.produit ? ` ${c.produit}` : ''}`;
 // Une commande porte le titre de son ticket, sinon le texte de la demande.
 export const nomCommande = (etat, c) => ticketDeCommande(etat, c)?.titre || texteCommande(c);
 export const prix = (d) => `${montant(d.usd)}${d.sans ? ' +' : ''}`;
-export const dureeActive = (secondes) => duree(secondes * 1000);
 
 // Délai d'un ticket fait : dans la file, travail de la factory, et le reste.
 export function delai(etat, c) {
@@ -80,6 +89,9 @@ const envoi = (texte, action, principal = false) =>
   bouton(texte, { action: envoyer(action), principal });
 
 const note = (texte) => h('p', { class: 'note' }, texte);
+const SEVERITES_PASTILLES = { critique: 'erreur', majeure: 'alerte', mineure: 'information' };
+export const severite = (s) =>
+  pastille(s[0].toUpperCase() + s.slice(1), { variante: SEVERITES_PASTILLES[s] });
 const titre2 = (texte) => h('h2', null, texte);
 const bloque = (debut, cause) => (cause ? avis({ debut, texte: cause }) : null);
 
@@ -158,14 +170,15 @@ const champDemande = (libelle, valeur, aide) =>
     exemple: 'Une phrase suffit : la factory écrit la spec.',
   });
 
-export function ouvrirNouveau(etat) {
+// `texte` : la demande déjà écrite.
+export function ouvrirNouveau(etat, texte = '') {
   const faites = demandesFaites(commandesDe(etat));
   const habituel = faites.length
     ? ` Une demande coûte en général ${montant(mediane(faites.map((c) => c.usd)))} et ${dureeActive(mediane(faites.map((c) => c.actif)))} de travail.`
     : '';
   const demande = champDemande(
     'Que veux-tu ?',
-    '',
+    texte,
     `Si l'écran change, tu approuveras les maquettes avant tout code.${habituel}`,
   );
   const titre = champTitre('');
@@ -189,6 +202,45 @@ export function ouvrirNouveau(etat) {
     ],
   });
   demande.saisie.focus();
+}
+
+// Ticket né d'un constat : la demande est reprise du rapport.
+export function ouvrirConstat(etat, rapport, constat) {
+  const titre = champTitre(constat.demande.titre);
+  const demande = champDemande('Demande', constat.demande.texte);
+  const ou = ouLeMettre(etat, constat.severite === 'critique' ? 'tete' : 'trier');
+  const revue = REVUES[rapport.type].toLowerCase();
+  montrer({
+    titre: 'Créer un ticket',
+    sousTitre: `Depuis le constat ${constat.id}, ${revue} du ${jour(rapport.date).replace(/\.$/, '')}.`,
+    contenu: [
+      h(
+        'div',
+        { class: 'rang' },
+        severite(constat.severite),
+        h('span', { class: 'doux petit' }, constat.sujet),
+      ),
+      titre.element,
+      demande.element,
+      note('Repris du rapport. Tu peux tout changer.'),
+      ou.element,
+    ],
+    actions: [
+      envoi(
+        'Créer le ticket',
+        () =>
+          agir({
+            action: 'creer',
+            type: 'demande',
+            titre: titre.saisie.value,
+            texte: demande.saisie.value,
+            constat: { rapport: rapport.fichier, id: constat.id },
+            ...ou.place(),
+          }),
+        true,
+      ),
+    ],
+  });
 }
 
 // `t` : le ticket existant ; `avant` : la place dans « Prêt » après un glisser-déposer.
@@ -532,19 +584,7 @@ function ouvrirEnCours(etat, t) {
   });
 }
 
-const ROLES = {
-  orchestrateur: 'Orchestrateur',
-  architect: 'Architecte',
-  'ux-designer': 'Designer UX/UI',
-  developer: 'Développeur',
-  reviewer: 'Relecteur',
-  'release-reviewer': 'Revue de projet',
-  'security-reviewer': 'Sécurité du code',
-  'vulnerability-analyst': 'Vulnérabilités',
-  'sous-agent': 'Autre agent',
-  inconnu: 'Non précisé',
-};
-const DELAIS = [
+export const DELAIS = [
   ['Dans la file', 'file'],
   ['Travail de la factory', 'travail'],
   ['Tes réponses et pauses', 'reste'],

@@ -5,6 +5,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 use serde::Serialize;
@@ -157,12 +158,19 @@ fn rapports(projet: &Path) -> Vec<Rapport> {
     tous.into_iter().map(|(r, _)| r).collect()
 }
 
-/// Écrit `revues.json` et son double `revues.js`, que la page lit.
+/// Écrit `revues.json` et son double `revues.js`, que la page lit ; rien si rien n'a changé.
 pub fn publier(memoire: &Memoire) -> io::Result<()> {
+    // Deux lectures de la page en même temps écriraient le même fichier provisoire.
+    static ECRITURE: Mutex<()> = Mutex::new(());
+    let _seul = ECRITURE.lock().unwrap_or_else(PoisonError::into_inner);
     let texte = serde_json::to_string(&rapports(memoire.projet()))?;
     let suivis = tickets::DOSSIER;
-    fs::create_dir_all(memoire.chemin(suivis))?;
     let json = format!("{texte}\n");
+    let publie = memoire.lire(&format!("{suivis}/revues.json"))?;
+    if publie.as_deref().unwrap_or("[]\n") == json {
+        return Ok(());
+    }
+    fs::create_dir_all(memoire.chemin(suivis))?;
     memoire.ecrire(&format!("{suivis}/revues.json"), &json, 0o644)?;
     let double = format!("revuesRecues({texte});\n");
     memoire.ecrire(&format!("{suivis}/revues.js"), &double, 0o644)

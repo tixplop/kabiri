@@ -184,7 +184,9 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
     });
   };
   suivi(20);
-  const enCours = carte(page, 'Importer une recette');
+  // Par son numéro : une lecture faite pendant la prise en charge montre aussi, un instant, la
+  // carte « Lancé sans ticket » du même nom.
+  const enCours = page.locator('.ticket[data-id="7"]');
   await expect(enCours).toContainText('Attend ta réponse');
   await expect(enCours).toContainText('20 % · Validation de la stack');
   await expect(page.getByText('#7 te pose une question.')).toBeVisible();
@@ -220,13 +222,10 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
   await cliquer(page, 'Fermer');
 
   // Une revue faite montre son verdict et mène à son rapport.
-  kabiri.ecrire('factory/suivis/revues.json', [
-    {
-      fichier: 'r.md',
-      verdict: 'livrable avec réserves',
-      constats: [{ severite: 'majeure' }, { severite: 'majeure' }],
-    },
-  ]);
+  kabiri.ecrire(
+    'reviews/r.md',
+    '# Revue — Tout\n\nVerdict : livrable avec réserves\n\n## Constats\n\n### Majeure\n\n| ID | Problème |\n| --- | --- |\n| C-1 | Lent |\n| C-2 | Fragile |\n',
+  );
   const revue = { ...ticket(9, null, 'fait'), type: 'revue', perimetre: 'tout', rapport: 'r.md' };
   ecrireKanban([...lireKanban(), { ...revue, texte: '', fini: '2026-01-04T10:00:00Z' }]);
   const faite = carte(page, 'Revue : tout le projet');
@@ -324,6 +323,8 @@ test('REQ009_AC11 : en 390 px, le kanban défile dans sa zone et « Prêt » se 
       fini: faite.fin,
     },
   ]);
+  // La carte de la demande porte le numéro du ticket une fois le kanban relu.
+  await expect(carte(page, 'Trier par durée')).toContainText('#5');
   await carte(page, 'Trier par durée').click();
   await expect(panneau(page)).toContainText('Où passe le délai');
   await expect(panneau(page)).toContainText('Où passe le coût');

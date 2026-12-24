@@ -207,3 +207,17 @@ textarea.saisie.courte { min-height:64px; }
 .option:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; } .option input:focus-visible { outline:none; }
 /* Panneau d'un ticket (V-010) : les champs sont espacés comme les groupes de choix. */
 .panneau > div:not(.tete, .actions, .avis) { margin-top:var(--e-20); }
+
+/* Statistiques, versions et revues */
+.graphiques { margin-top:var(--e-16); } .revues summary .doux { font-weight:400; }
+.graphiques h3 + svg { margin-top:var(--e-8); } .graphiques svg + h3 { margin-top:var(--e-20); }
+.legende .demande-l { width:10px; height:10px; border-radius:var(--e-2); background:var(--accent); } .legende .mediane-l { width:18px; height:2px; background:var(--texte); }
+svg text.sur-bande { fill:var(--texte); }
+.rep.trois { grid-template-columns:minmax(120px,170px) 1fr 84px; } @media (max-width:640px) { .rep.trois { grid-template-columns:1fr 76px; } }
+.inacheve { color:var(--alerte); }
+h1.demande.longue { font-size:var(--t-l); font-weight:600; }
+.intro { max-width:75ch; font-size:var(--t-m); margin:0; }
+tr.peu td { color:var(--doux); } tr.peu .trace { opacity:.4; } td.part-cout { width:130px; vertical-align:middle; }
+.montrer label { display:flex; gap:var(--e-8); align-items:center; }
+.revues h2 { margin:0 0 var(--e-4); } .revues h3 small { font-weight:400; } .revues .avis { margin:var(--e-16) 0 0; } .synthese { max-width:80ch; }
+.tete-constats { align-items:center; margin:var(--e-20) 0 var(--e-12); } .tete-constats h3 { margin:0; }

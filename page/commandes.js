@@ -2,6 +2,17 @@
 
 export const somme = (liste, de) => liste.reduce((total, x) => total + de(x), 0);
 
+// Les éléments de même clé ensemble, dans l'ordre de leur première apparition.
+export function grouper(liste, cle) {
+  const groupes = new Map();
+  for (const x of liste) {
+    const k = cle(x);
+    if (!groupes.has(k)) groupes.set(k, []);
+    groupes.get(k).push(x);
+  }
+  return groupes;
+}
+
 export function mediane(valeurs) {
   const triees = [...valeurs].sort((a, b) => a - b);
   const n = triees.length;
@@ -51,3 +62,16 @@ export const estDemande = (c) => ['build', 'improve'].includes(c.commande);
 export const demandesFaites = (commandes) =>
   commandes.filter((c) => estDemande(c) && c.statut === 'terminé');
 export const derniereVersion = (commandes) => commandes.findLast((c) => c.version)?.version ?? '';
+
+export const ROLES = {
+  orchestrateur: 'Orchestrateur',
+  architect: 'Architecte',
+  'ux-designer': 'Designer UX/UI',
+  developer: 'Développeur',
+  reviewer: 'Relecteur',
+  'release-reviewer': 'Revue de projet',
+  'security-reviewer': 'Sécurité du code',
+  'vulnerability-analyst': 'Vulnérabilités',
+  'sous-agent': 'Autre agent',
+  inconnu: 'Non précisé',
+};

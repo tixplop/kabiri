@@ -11,6 +11,7 @@ use axum::{Json, Router};
 use serde_json::json;
 
 use crate::memoire::Memoire;
+use crate::rapports;
 
 const HTML: &str = "text/html; charset=utf-8";
 pub(super) const JS: &str = "text/javascript; charset=utf-8";
@@ -20,7 +21,7 @@ const JSON: &str = "application/json";
 /// Chemin, type et contenu d'un fichier inclus dans le programme.
 pub(super) type Fichier = (&'static str, &'static str, &'static str);
 
-const PAGE: [Fichier; 8] = [
+const PAGE: [Fichier; 11] = [
     ("/", HTML, include_str!("../../page/index.html")),
     ("/app.js", JS, include_str!("../../page/app.js")),
     ("/donnees.js", JS, include_str!("../../page/donnees.js")),
@@ -40,6 +41,21 @@ const PAGE: [Fichier; 8] = [
         "/vues/ticket.js",
         JS,
         include_str!("../../page/vues/ticket.js"),
+    ),
+    (
+        "/vues/revues.js",
+        JS,
+        include_str!("../../page/vues/revues.js"),
+    ),
+    (
+        "/vues/statistiques.js",
+        JS,
+        include_str!("../../page/vues/statistiques.js"),
+    ),
+    (
+        "/vues/versions.js",
+        JS,
+        include_str!("../../page/vues/versions.js"),
     ),
 ];
 
@@ -83,7 +99,12 @@ pub(super) fn routes(memoire: Arc<Memoire>) -> Router {
         routes = routes.route(
             &format!("/donnees/{nom}"),
             get(move || async move {
-                match memoire.lire(&format!("factory/suivis/{nom}")) {
+                // Un rapport écrit hors de Kabiri paraît à la lecture suivante.
+                let publie = match nom {
+                    "revues.json" => rapports::publier(&memoire),
+                    _ => Ok(()),
+                };
+                match publie.and_then(|()| memoire.lire(&format!("factory/suivis/{nom}"))) {
                     Ok(Some(texte)) => ([(CONTENT_TYPE, genre)], texte).into_response(),
                     Ok(None) => StatusCode::NO_CONTENT.into_response(),
                     Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),

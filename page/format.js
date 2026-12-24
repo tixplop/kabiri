@@ -9,6 +9,9 @@ export const nombre = (x, decimales = 0) =>
 export const montant = (usd) =>
   usd > 0 && usd < 0.01 ? '< 0,01\u00a0$' : `${nombre(usd, 2)}\u00a0$`;
 
+// Un coût cumulé : sans les centimes à partir de mille dollars.
+export const total = (usd) => (usd >= 1000 ? `${nombre(usd)}\u00a0$` : montant(usd));
+
 export const pourcentage = (valeur) => `${valeur}\u00a0%`;
 
 export const tokens = (n) => {
@@ -25,13 +28,36 @@ export function duree(millisecondes) {
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
 }
 
-export const dateHeure = (iso) =>
+// Le temps d'une commande, en secondes, arrondi à la minute la plus proche.
+export function dureeActive(secondes) {
+  const minutes = Math.round(secondes / 60);
+  return duree((minutes < 1 ? Math.round(secondes) : minutes * 60) * 1000);
+}
+
+// « 08/12 ».
+export const jourCourt = (iso) =>
+  new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+
+// « 18 déc. », avec l'année si ce n'est pas celle en cours ; `date` : AAAA-MM-JJ.
+export function jour(date) {
+  if (!date) return '';
+  const annee = date.startsWith(String(new Date().getFullYear())) ? undefined : 'numeric';
+  return new Date(`${date}T12:00:00`).toLocaleDateString('fr-FR', {
+    day: 'numeric',
+    month: 'short',
+    year: annee,
+  });
+}
+
+export const dateHeure = (iso, second) =>
   new Date(iso).toLocaleString('fr-FR', {
     day: '2-digit',
     month: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    second,
   });
+export const dateHeureSeconde = (iso) => dateHeure(iso, '2-digit');
 
 // « 12 décembre à 14:03 ».
 export const quand = (iso) =>

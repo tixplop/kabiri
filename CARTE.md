@@ -31,13 +31,16 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/styles/composants.css — styles des composants C-001 à C-017 et des vues de simple-factory, repris des maquettes
 - page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis (arrêt, questions), vue de l'adresse — dessiner()
 - page/donnees.js — lecture toutes les secondes de `/donnees/…`, arrêt de Kabiri, envoi des actions sur les tickets — suivre(), agir()
-- page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane — lireCommandes(), demandesFaites()
-- page/format.js — dates, durées, montants de toutes les vues — duree(), montant(), dateHeure()
+- page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane, noms des agents — lireCommandes(), demandesFaites(), grouper()
+- page/format.js — dates, durées, montants de toutes les vues — duree(), dureeActive(), montant()
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer — vueKanban(), outilsKanban()
-- page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, modifier, déplacer, supprimer, en cours), bilan d'une demande, version — ouvrirTicket(), ouvrirNouveau()
-- page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, durée des tests, coûts — vueEnCours()
+- page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, modifier, déplacer, supprimer, en cours), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
+- page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, durée des tests (cases à alléger), coûts — vueEnCours()
+- page/vues/revues.js — V-007 : liste et lecture des rapports, constats et leurs tickets — vueRevues(), compte()
+- page/vues/statistiques.js — V-008 : filtres, chiffres, graphiques, demandes, détail d'une demande ou d'une tâche (`#/d/…`) — vueStatistiques(), vueDetail()
+- page/vues/versions.js — V-009 : coût et temps par tâche, par version de la factory et modèles — vueVersions()
 - page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; inclus dans le programme
-- page/composants.js — composants du design system, en nœuds DOM sans HTML interprété — h(), bouton(), champ()
+- page/composants.js — composants du design system (dont tableau, graphique, texte de rapport), en nœuds DOM sans HTML interprété — h(), bouton(), champ()
 
 ## Factory jointe
 - factory/plugin/ — copie du plugin simple-factory 0.38.0, hors du lint : agents et skills adaptés à Kabiri (build, ideate, improve, release, review, security) ; scripts bash : mémoire dans `.kabiri/`, code à la racine — scripts/lib.sh
@@ -68,5 +71,5 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-004 reconnaître le type de dossier → src/projet.rs, src/main.rs, tests/controles.rs
 - REQ-005 mode d'autorisation des sessions → src/cli.rs, src/main.rs, src/claude.rs, tests/controles.rs, tests/sessions.rs
 - REQ-007 questions et autorisations des sessions → src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, tests/sessions.rs
-- REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, src/serveur/page.rs, e2e/page.spec.js, e2e/kanban.spec.js
+- REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, src/serveur/page.rs, src/rapports.rs, e2e/page.spec.js, e2e/kanban.spec.js, e2e/vues.spec.js
 - REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, e2e/page.spec.js

@@ -434,6 +434,242 @@ export const chiffres = (liste, { carte = false } = {}) =>
       ),
   );
 
+// C-014. `enTete` : avec `trier`, l'en-tête est un bouton ; `sens` vaut alors 'ascending',
+// 'descending' ou rien.
+export function enTete(texte, { classe, colonnes, trier, sens, cle } = {}) {
+  const fleche = { ascending: ' ↑', descending: ' ↓' }[sens] ?? '';
+  return h(
+    'th',
+    { class: classe, scope: 'col', colspan: colonnes, 'aria-sort': sens },
+    trier
+      ? h('button', { type: 'button', 'data-cle': cle, on: { click: trier } }, texte + fleche)
+      : texte,
+  );
+}
+export const tableau = (tetes, lignes, classe) =>
+  h('table', { class: classe }, h('thead', null, h('tr', null, tetes)), h('tbody', null, lignes));
+
+// C-016. Le texte d'un rapport mis en forme : `code`, **gras**, titres, listes, tables, blocs de
+// code, paragraphes. Tout reste du texte.
+export const enLigne = (texte) =>
+  texte
+    .split(/(`[^`]+`|\*\*[^*]+\*\*)/)
+    .filter(Boolean)
+    .map((p) => {
+      if (/^`[^`]+`$/.test(p)) return h('code', null, p.slice(1, -1));
+      return /^\*\*[^*]+\*\*$/.test(p) ? h('b', null, enLigne(p.slice(2, -2))) : p;
+    });
+
+const PUCE = /^\s*(?:[-*]|\d+[.)]) /;
+const cellules = (ligne) =>
+  ligne
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split(/(?<!\\)\|/)
+    .map((c) => enLigne(c.trim().replace(/\\\|/g, '|')));
+
+export function texteMisEnForme(texte) {
+  const lignes = texte.split('\n');
+  const blocs = [];
+  let i = 0;
+  const prendre = (convient) => {
+    const prises = [];
+    while (i < lignes.length && convient(lignes[i])) prises.push(lignes[i++]);
+    return prises;
+  };
+  while (i < lignes.length) {
+    const l = lignes[i];
+    if (!l.trim()) {
+      i++;
+    } else if (/^\s*```/.test(l)) {
+      i++;
+      blocs.push(
+        h(
+          'pre',
+          null,
+          prendre((x) => !/^\s*```/.test(x)).join('\n'),
+        ),
+      );
+      i++;
+    } else if (/^#{1,6} /.test(l)) {
+      blocs.push(h(/^#{1,2} /.test(l) ? 'h3' : 'h4', null, enLigne(l.replace(/^#+ /, ''))));
+      i++;
+    } else if (/^\s*\|/.test(l)) {
+      const [tete = [], ...corps] = prendre((x) => /^\s*\|/.test(x))
+        .filter((x) => !/^[\s|:-]+$/.test(x))
+        .map(cellules);
+      const table = tableau(
+        tete.map((c) => enTete(c)),
+        corps.map((r) =>
+          h(
+            'tr',
+            null,
+            r.map((c) => h('td', null, c)),
+          ),
+        ),
+      );
+      blocs.push(h('div', { class: 'defile' }, table));
+    } else if (PUCE.test(l)) {
+      const points = [];
+      for (const x of prendre((x) => PUCE.test(x) || /^\s{2,}[^\s`]/.test(x))) {
+        if (PUCE.test(x)) points.push(x.replace(PUCE, ''));
+        else points[points.length - 1] += ` ${x.trim()}`;
+      }
+      blocs.push(
+        h(
+          /^\s*\d/.test(l) ? 'ol' : 'ul',
+          null,
+          points.map((p) => h('li', null, enLigne(p))),
+        ),
+      );
+    } else {
+      // La première ligne est prise même si elle ressemble au début d'un autre bloc.
+      const suite = [lignes[i++]];
+      suite.push(
+        ...prendre((x) => x.trim() && !/^(\s*(```|\||[-*] |\d+[.)] )|#{1,6} )/.test(x)),
+      );
+      blocs.push(h('p', null, enLigne(suite.join(' '))));
+    }
+  }
+  return h('div', { class: 'texte-md' }, blocs);
+}
+
+// C-015. La bulle d'un graphique, au survol et au focus ; une seule pour toute la page.
+let bulle = null;
+export function cacherBulle() {
+  if (bulle) bulle.style.display = 'none';
+}
+function montrerBulle(evenement, contenu) {
+  bulle ??= document.body.appendChild(h('div', { id: 'bulle', role: 'status' }));
+  bulle.replaceChildren(...contenu);
+  bulle.style.display = 'block';
+  let { clientX: x, clientY: y } = evenement;
+  // Au focus, il n'y a pas de pointeur.
+  if (!x) ({ left: x, top: y } = evenement.target.getBoundingClientRect());
+  const gauche = Math.min(innerWidth - bulle.offsetWidth - 10, x + 14);
+  const dessous = y + bulle.offsetHeight + 24 <= innerHeight;
+  bulle.style.left = `${Math.max(8, gauche)}px`;
+  bulle.style.top = `${dessous ? y + 16 : y - bulle.offsetHeight - 12}px`;
+}
+const avecBulle = (contenu) => ({
+  pointermove: (e) => montrerBulle(e, contenu()),
+  pointerleave: cacherBulle,
+});
+
+// Marge de gauche des graphiques, où s'écrivent les graduations et les noms des bandes.
+const MARGE = 46;
+const pas = (max) => {
+  const puissance = 10 ** Math.floor(Math.log10(max || 1));
+  return [1, 2, 2.5, 5, 10].map((x) => x * puissance).find((x) => max / x <= 4);
+};
+
+// Une barre par point. `points` : { valeur, nom (lu), bulle(), clic (facultatif) }.
+// `tendance` : les valeurs d'une courbe par-dessus, `null` où elle n'en a pas.
+export function graphique(points, { largeur, nom, ecrire, tendance = [] }) {
+  const H = 150;
+  const pasX = (largeur - MARGE - 8) / points.length;
+  const epaisseur = Math.min(24, Math.max(1.5, pasX - 2));
+  const max = Math.max(...points.map((p) => p.valeur)) * 1.05;
+  const y = (v) => H - (v / max) * (H - 8);
+  const graduations = [];
+  for (let v = 0; v <= max; v += pas(max)) {
+    graduations.push(
+      svg('line', { x1: MARGE, x2: largeur - 8, y1: y(v), y2: y(v), stroke: 'var(--trait)' }),
+      svg('text', { x: MARGE - 8, y: y(v) + 4, 'text-anchor': 'end' }, ecrire(v)),
+    );
+  }
+  const barres = points.map((p, i) => {
+    const x = MARGE + i * pasX + (pasX - epaisseur) / 2;
+    const haut = y(p.valeur);
+    const r = Math.min(epaisseur / 2, 4, H - haut);
+    const d = `M${x},${H}V${haut + r}Q${x},${haut} ${x + r},${haut}H${x + epaisseur - r}Q${x + epaisseur},${haut} ${x + epaisseur},${haut + r}V${H}Z`;
+    return svg(
+      'g',
+      {
+        class: 'col',
+        tabindex: '0',
+        role: 'link',
+        'aria-label': p.nom,
+        on: {
+          ...avecBulle(p.bulle),
+          focus: (e) => montrerBulle(e, p.bulle()),
+          blur: cacherBulle,
+          click: p.clic,
+          keydown: p.clic && ((e) => e.key === 'Enter' && p.clic()),
+        },
+      },
+      svg('path', { class: 'barre-g', d }),
+      svg('rect', { class: 'zone', x: MARGE + i * pasX, y: 0, width: pasX, height: H }),
+    );
+  });
+  const trace = tendance
+    .map((v, i) => (v === null ? null : [MARGE + i * pasX + pasX / 2, y(v)].join(',')))
+    .filter(Boolean)
+    .join('L');
+  const courbe = (stroke, epais) =>
+    svg('path', {
+      d: `M${trace}`,
+      fill: 'none',
+      stroke,
+      'stroke-width': epais,
+      'stroke-linejoin': 'round',
+      'pointer-events': 'none',
+    });
+  return svg(
+    'svg',
+    { viewBox: `0 0 ${largeur} ${H + 4}`, height: H + 4, role: 'group', 'aria-label': nom },
+    graduations,
+    barres,
+    trace ? [courbe('var(--carte)', 5), courbe('var(--texte)', 2)] : null,
+  );
+}
+
+// Sous les barres : leurs dates, puis une bande par `rangee` ({ nom, valeurs, court, bulle }).
+export function bandes(dates, rangees, { largeur, nom }) {
+  const pasX = (largeur - MARGE - 8) / dates.length;
+  let ecrite = -99;
+  const axe = dates.map((date, i) => {
+    const x = MARGE + i * pasX + pasX / 2;
+    if (x - ecrite <= 58 || (i && dates[i - 1] === date)) return null;
+    ecrite = x;
+    return svg('text', { x, y: 13, 'text-anchor': 'middle' }, date);
+  });
+  const traces = rangees.map(({ nom: rangee, valeurs, court, bulle }, rang) => {
+    const y = 24 + rang * 26;
+    const parties = [svg('text', { x: MARGE - 6, y: y + 14, 'text-anchor': 'end' }, rangee)];
+    // Une seule bande pour les barres voisines de même valeur.
+    for (let i = 0, j = 0; i < valeurs.length; i = j) {
+      while (j < valeurs.length && valeurs[j] === valeurs[i]) j++;
+      const x = MARGE + i * pasX;
+      const l = (j - i) * pasX - 2;
+      const tient = (t) => l > t.length * 6.4 + 8;
+      const texte = tient(valeurs[i]) ? valeurs[i] : court(valeurs[i]);
+      const [valeur, n] = [valeurs[i], j - i];
+      parties.push(
+        svg(
+          'g',
+          { on: avecBulle(() => bulle(valeur, n)) },
+          svg('rect', { x, y, width: Math.max(1, l), height: 20, rx: 3, fill: 'var(--bande)' }),
+          tient(texte)
+            ? svg(
+                'text',
+                { x: x + l / 2, y: y + 14, 'text-anchor': 'middle', class: 'sur-bande' },
+                texte,
+              )
+            : null,
+        ),
+      );
+    }
+    return parties;
+  });
+  return svg(
+    'svg',
+    { viewBox: `0 0 ${largeur} 74`, height: 74, role: 'img', 'aria-label': nom },
+    axe,
+    traces,
+  );
+}
+
 // Listes d'un panneau : des paires [nom, valeur].
 export const lignes = (paires) =>
   h(
@@ -441,17 +677,20 @@ export const lignes = (paires) =>
     null,
     paires.map(([nom, valeur]) => h('li', null, h('span', null, nom), h('span', null, valeur))),
   );
+// Des paires [nom, valeur], ou des triplets avec une précision écrite avant la valeur.
 export function repartition(paires, ecrire) {
+  const precise = paires.some((p) => p.length > 2);
   const max = Math.max(...paires.map(([, v]) => v), 0.001);
   return h(
     'div',
-    { class: 'rep' },
-    paires.map(([nom, valeur]) => {
+    { class: precise ? 'rep' : 'rep trois' },
+    paires.map(([nom, valeur, precision]) => {
       const trace = h('div', { class: 'trace' });
       trace.style.width = `${(valeur * 100) / max}%`;
       return [
         h('span', null, nom),
         h('div', { class: 'piste' }, trace),
+        precise ? h('span', { class: 'n doux' }, precision) : null,
         h('span', { class: 'n' }, ecrire(valeur)),
       ];
     }),

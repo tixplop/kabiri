@@ -1,5 +1,12 @@
 // V-004 — le kanban : « Nouveau ticket », chiffres et cinq colonnes, avec le glisser-déposer.
-import { demandesFaites, derniereVersion, estDemande, mediane, somme } from '../commandes.js';
+import {
+  demandesFaites,
+  derniereVersion,
+  estDemande,
+  grouper,
+  mediane,
+  somme,
+} from '../commandes.js';
 import {
   avis,
   barre,
@@ -12,14 +19,21 @@ import {
   ticket,
 } from '../composants.js';
 import { agir } from '../donnees.js';
-import { COMMANDES, montant, nombre, pluriel, pourcentage } from '../format.js';
+import {
+  COMMANDES,
+  dureeActive,
+  montant,
+  nombre,
+  pluriel,
+  pourcentage,
+} from '../format.js';
+import { VERDICTS, compte } from './revues.js';
 import {
   REVUES,
   colonneDe,
   commandeDe,
   commandesDe,
   delai,
-  dureeActive,
   nomCommande,
   nomTicket,
   ouvrirBilan,
@@ -39,13 +53,6 @@ const MODELES = [
   ['audit', 'Audit de sécurité', 'Failles du code et des bibliothèques'],
   ['livraison', 'Livraison', 'Taguer et pousser une version'],
 ];
-const VERDICTS = {
-  livrable: ['Livrable', 'fait'],
-  'livrable avec réserves': ['Livrable avec réserves', 'alerte'],
-  'à corriger avant livraison': ['À corriger avant livraison', 'erreur'],
-  'non concluant': ['Non concluant', 'neutre'],
-};
-const SEVERITES = ['critique', 'majeure', 'mineure', 'info'];
 
 // Ce qui est glissé : `{ id }` d'un ticket ou `{ modele }`.
 let glisse = null;
@@ -208,12 +215,6 @@ function carteLibre(etat) {
     }),
   });
 }
-
-const compte = (constats) =>
-  SEVERITES.map((s) => [constats.filter((c) => c.severite === s).length, s])
-    .filter(([n]) => n)
-    .map(([n, s]) => `${n}\u00a0${s}${n > 1 && s !== 'info' ? 's' : ''}`)
-    .join(' · ') || 'aucun constat';
 
 // Revue faite : son verdict ; un clic ouvre le rapport.
 function carteRevue(etat, t) {
@@ -394,10 +395,8 @@ function colonneFait(etat, redessiner) {
 }
 
 function colonneLivre(etat) {
-  const versions = new Map();
-  for (const c of demandesFaites(commandesDe(etat)).filter((c) => c.produit)) {
-    versions.set(c.produit, [...(versions.get(c.produit) ?? []), c]);
-  }
+  const livrees = demandesFaites(commandesDe(etat)).filter((c) => c.produit);
+  const versions = grouper(livrees, (c) => c.produit);
   const recentes = [...versions].reverse();
   return colonne(
     {

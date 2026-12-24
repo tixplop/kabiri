@@ -89,8 +89,8 @@ fn req006_ac3_chaque_bloc_a_son_test() {
     assert_eq!(dans_le_script, testes);
 }
 
-/// Chaque fichier texte de `factory/plugin/`, hors les fichiers Node et `projet.html`, encore
-/// à remplacer : chemin relatif au plugin, contenu.
+/// Chaque fichier texte de `factory/plugin/`, hors les fichiers Node : chemin relatif au plugin,
+/// contenu.
 fn fichiers_du_plugin() -> Vec<(String, String)> {
     let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("factory/plugin");
     let mut dossiers = vec![plugin.clone()];
@@ -104,7 +104,7 @@ fn fichiers_du_plugin() -> Vec<(String, String)> {
             }
             let nom = chemin.strip_prefix(&plugin).expect("sous le plugin");
             let nom = nom.to_string_lossy().into_owned();
-            if !nom.ends_with(".mjs") && nom != "scripts/projet.html" {
+            if !nom.ends_with(".mjs") {
                 let texte = std::fs::read_to_string(&chemin).expect("fichier texte");
                 fichiers.push((nom, texte));
             }

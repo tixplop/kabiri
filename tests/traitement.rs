@@ -480,7 +480,7 @@ fn REQ006_AC4_tickets_questions_et_rapports_passent_par_kabiri_sans_node() {
                 continue;
             }
             let nom = chemin.file_name().and_then(|n| n.to_str()).expect("nom");
-            if nom.starts_with("rendre-maquette.") || nom == "projet.html" {
+            if nom.starts_with("rendre-maquette.") {
                 continue;
             }
             let texte = fs::read_to_string(&chemin).expect("texte");

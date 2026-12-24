@@ -1,0 +1,719 @@
+// Les vues Revues, Statistiques, Versions et Commande en cours, comparées à la page de
+// simple-factory 0.38.0 (e2e/reference/projet.html) avec la même mémoire.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test } from '@playwright/test';
+import { lancerKabiri } from './aides.js';
+
+let kabiri;
+test.beforeEach(async () => {
+  kabiri = await lancerKabiri();
+});
+test.afterEach(() => kabiri?.arreter());
+
+const suivis = () => join(kabiri.dossier, '.kabiri/factory/suivis');
+const tickets = () => JSON.parse(readFileSync(join(suivis(), 'kanban.json'), 'utf8')).tickets;
+
+const REVUE = `# Revue — Code non livré (v0.2.0-3-gabc1234)
+
+Date : 2026-12-18 · Commit : abc1234
+Périmètre : v0.2.0..HEAD
+Verdict : livrable avec réserves
+
+## Synthèse
+
+Le code est **clair**. Voir \`src/recherche.rs\`.
+
+## Constats
+
+### Majeure
+
+| ID | Élément | Problème | Risque | Preuve |
+| --- | --- | --- | --- | --- |
+| C-001 | Performance | La recherche relit tout. Elle ralentit. | Page lente. | \`a.rs:42\` |
+| C-002 | Stockage | Le cache grossit sans fin | Disque plein. | b.rs |
+
+### Mineure
+
+| ID | Élément | Problème |
+| --- | --- | --- |
+| C-003 | Textes | Le message <b>aucun résultat</b> ne propose rien |
+
+### Info
+
+| ID | Élément | Problème |
+| --- | --- | --- |
+| C-004 | Style | Un nom peu clair |
+
+## Solutions
+
+| ID | Solution | Effort |
+| --- | --- | --- |
+| C-001 | Garder une liste en mémoire. | S |
+
+## Limites
+
+- Les maquettes ne sont pas relues.
+`;
+const AUDIT = `# Revue de sécurité — Projet (v0.2.0)
+
+Date : 2026-12-12 · Commit : def5678
+Périmètre : dépôt entier
+Verdict : livrable, analyse incomplète
+
+## Synthèse
+
+Rien de grave.
+
+## Constats
+`;
+const NOTES = `# Notes de la revue
+
+Un **texte** libre.
+
+1. premier
+2. second
+
+| a | b |
+| --- | --- |
+| 1 | 2 |
+`;
+
+const agent = (nom, usd, appels = 3) => ({
+  agent: nom,
+  modele: 'claude-opus-5-6',
+  appels,
+  entree: 1000,
+  cache_ecriture: 2000,
+  cache_lecture: 3_000_000,
+  sortie: 500,
+  usd,
+  sans_tarif: 0,
+});
+const tache = (id, titre, corrections, usd) => ({
+  id,
+  titre,
+  statut: 'fait',
+  debut: '2026-12-08T10:00:00Z',
+  fin: '2026-12-08T10:20:00Z',
+  actif: 1200,
+  corrections,
+  commit: 'abc1234',
+  agents: [agent('developer', usd)],
+  phases: [
+    { phase: 'développement', usd: usd / 2, duree: 600 },
+    { phase: 'relecture', usd: usd / 4, duree: 300 },
+    { phase: 'correction', usd: usd / 4, duree: 300 },
+  ],
+});
+const commande = (jour, nom, autres) => ({
+  debut: `2026-12-${jour}T10:00:00Z`,
+  fin: `2026-12-${jour}T11:00:00Z`,
+  commande: nom,
+  arguments: '',
+  statut: 'terminé',
+  factory: ['0.38.0'],
+  version: null,
+  actif: 2280,
+  etapes: [],
+  agents: [],
+  taches: [],
+  ...autres,
+});
+const COMMANDES = [
+  commande('08', 'build', {
+    actif: 12720,
+    agents: [agent('developer', 12), agent('reviewer', 6.4)],
+    etapes: [
+      { id: 'specifier', usd: 4, actif: 600 },
+      { id: 'boucle', usd: 12, actif: 9000 },
+    ],
+    taches: [tache('T-001', 'Socle', 1, 6), tache('T-002', 'Liste', 0, 4)],
+  }),
+  commande('09', 'release', { version: 'v0.1.0', actif: 300, agents: [agent('developer', 0.4)] }),
+  commande('10', 'improve', {
+    arguments: 'Noter une recette',
+    agents: [agent('developer', 2.11)],
+    taches: [tache('T-003', 'Note', 0, 1)],
+  }),
+  commande('11', 'review', { actif: 600, agents: [agent('release-reviewer', 1.5)] }),
+  commande('12', 'improve', { arguments: 'Trier les ingrédients', statut: 'arrêté' }),
+  commande('13', 'release', { version: 'v0.2.0', actif: 300 }),
+  commande('20', 'improve', {
+    arguments: 'Trier par durée',
+    agents: [agent('developer', 2.29)],
+    taches: [tache('T-004', 'Tri', 1, 1.2)],
+  }),
+];
+const historique = (commandes) =>
+  [
+    'projet({"format":1,"produit":"recettes"});\n',
+    ...commandes.map((c) => `demande(${JSON.stringify(c)});\n`),
+  ].join('');
+
+const ticket = (id, titre, statut, autres) => ({
+  id,
+  type: 'demande',
+  titre,
+  texte: titre,
+  statut,
+  version: null,
+  local: false,
+  cree: '2026-12-02T10:00:00Z',
+  pret: statut === 'prêt' ? new Date().toISOString().replace(/\.\d+Z$/, 'Z') : null,
+  ...autres,
+});
+const TICKETS = [
+  ticket(1, 'Exporter en PDF', 'à-trier'),
+  ticket(2, 'Accélérer la recherche', 'à-trier', {
+    constat: { rapport: 'revue.md', id: 'C-002', bloquant: false },
+  }),
+  ticket(3, 'Partager', 'prêt'),
+  ticket(4, null, 'prêt', { type: 'livraison', texte: '' }),
+  ticket(5, 'Trier par durée', 'fait', {
+    commande: COMMANDES[6].debut,
+    pret: '2026-12-20T09:00:00Z',
+    pris: '2026-12-20T09:30:00Z',
+    fini: COMMANDES[6].fin,
+  }),
+  ticket(6, null, 'fait', {
+    type: 'revue',
+    texte: '',
+    perimetre: 'non-livré',
+    rapport: 'revue.md',
+    commande: COMMANDES[3].debut,
+    fini: '2026-12-18T10:00:00Z',
+  }),
+];
+const kanban = (liste) => ({
+  $schema:
+    'https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/kanban.schema.json',
+  format: 1,
+  suivant: Math.max(0, ...liste.map((t) => t.id)) + 1,
+  questions: [],
+  tickets: liste,
+});
+
+const debut = new Date(Date.now() - 12 * 60_000 - 5000).toISOString();
+const cout = (usd) => ({
+  appels: 4,
+  entree: 1000,
+  cache_ecriture: 2000,
+  cache_lecture: 3000,
+  sortie: 500,
+  usd,
+  sans_tarif: 0,
+});
+const tacheSuivie = (id, titre, statut, autres) => ({
+  id,
+  titre,
+  statut,
+  phase: null,
+  progression: 0,
+  corrections: 0,
+  relances: 0,
+  detail: '',
+  debut: null,
+  fin: null,
+  ...autres,
+});
+const SUIVI = {
+  commande: 'build',
+  arguments: 'des recettes',
+  statut: 'en-cours',
+  debut,
+  mise_a_jour: debut,
+  fin: null,
+  progression: 15,
+  etape_courante: 'boucle',
+  activite: null,
+  tarifs: '2026-12-01',
+  compteurs: { info: 1, alerte: 1, erreur: 0 },
+  cout: cout(1.9),
+  etapes: [
+    {
+      id: 'specifier',
+      titre: 'Spécifier',
+      statut: 'fait',
+      detail: '11 exigences',
+      total: null,
+      faits: null,
+      debut: '2026-12-01T10:00:00Z',
+      fin: '2026-12-01T10:09:00Z',
+      cout: cout(1.5),
+    },
+    {
+      id: 'boucle',
+      titre: 'Réalisation des tâches',
+      statut: 'en-cours',
+      detail: '',
+      total: 3,
+      faits: 1,
+      debut,
+      fin: null,
+    },
+  ],
+  taches: [
+    tacheSuivie('T-001', 'Socle', 'fait', {
+      debut: '2026-12-01T10:00:00Z',
+      fin: '2026-12-01T10:12:00Z',
+      corrections: 1,
+      cout: cout(0.3),
+    }),
+    tacheSuivie('T-002', 'Liste', 'en-cours', {
+      phase: 'relecture',
+      progression: 80,
+      corrections: 2,
+      relances: 1,
+      detail: 'reviewer',
+      debut,
+    }),
+    tacheSuivie('T-003', 'Fiche', 'à-faire'),
+  ],
+  modeles: [{ modele: 'claude-opus-5-6', cout: cout(1.9) }],
+  messages: [
+    { date: debut, niveau: 'info', etape: 'boucle', source: 'orchestrateur', texte: 'Spec <b>' },
+    { date: debut, niveau: 'alerte', etape: 'boucle', source: 'suite', texte: 'Machine lente' },
+  ],
+};
+const TESTS = {
+  suites: [
+    { date: '2026-12-01T10:00:00Z', commit: 'a', duree: 50, corrigee: 50, tests: 9, facteur: 1 },
+    { date: debut, commit: 'b', duree: 65, corrigee: 65, tests: 12, facteur: 1.2 },
+  ],
+  hausses: [{ nom: 'tests::lent', avant: 1000, apres: 2000, pct: 100, mesures: 3 }],
+  lents: [{ nom: 'tests::long ; bis', duree: 4000 }],
+};
+
+function memoire() {
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  kabiri.ecrire('reviews/revue.md', REVUE);
+  kabiri.ecrire('reviews/audit.md', AUDIT);
+  kabiri.ecrire('reviews/notes.md', NOTES);
+  kabiri.ecrire('factory/suivis/kanban.json', kanban(TICKETS));
+  kabiri.ecrire('factory/suivis/historique.js', historique(COMMANDES));
+  kabiri.ecrire('factory/suivis/suivi.json', SUIVI);
+  kabiri.ecrire('factory/suivis/tests.js', `testsRecus(${JSON.stringify(TESTS)});\n`);
+}
+
+// La page de simple-factory, servie avec la mémoire du même projet. Dans sa propre fenêtre : le
+// rendu d'un onglet en arrière-plan est ralenti, et chaque geste y attend près d'une seconde.
+async function ouvrirReference(browser) {
+  const page = await browser.newPage();
+  const fichier = fileURLToPath(new URL('./reference/projet.html', import.meta.url));
+  await page.route('http://reference.test/**', (route) => {
+    const chemin = new URL(route.request().url()).pathname;
+    if (chemin === '/') return route.fulfill({ path: fichier, contentType: 'text/html' });
+    const suivi = join(suivis(), chemin.replace('/project/factory/suivis/', ''));
+    return existsSync(suivi)
+      ? route.fulfill({ body: readFileSync(suivi, 'utf8') })
+      : route.fulfill({ status: 404, body: '' });
+  });
+  await page.goto('http://reference.test/');
+  return page;
+}
+
+// Les écarts voulus avec simple-factory dans les textes comparés (design.md : textes remplacés,
+// durées). Dans la commande en cours, les maquettes (V-006) en ajoutent, hors comparaison : pas de
+// pourcentage ni de coût par étape, pas de ligne « Durée » (elle est en tête), la date de la
+// dernière mise à jour au lieu de « il y a … ».
+const REMPLACEMENTS = [
+  [/project\/(reviews|factory)/g, '.kabiri/$1'],
+  [
+    /\/factory:kanban traite «\s*Prêt\s*» [\s\S]*? en pause\./g,
+    'Kabiri traite « Prêt » de haut en bas, un ticket à la fois. Un ticket mis dans « Prêt » démarre seul ; un échec met en pause.',
+  ],
+  [/(\d+)\s*min \d\d s/g, '$1 min'],
+  [
+    /Coche les tests à optimiser : la commande à coller dans Claude Code s'affichera ici\./g,
+    "Coche les tests à optimiser : « Créer le ticket » s'affichera ici.",
+  ],
+  [/≈/g, 'environ'],
+];
+const remplace = (texte) =>
+  REMPLACEMENTS.reduce((t, [avant, apres]) => t.replace(avant, apres), texte);
+// Sans les blancs : la mise en page diffère, pas les contenus.
+const serre = (texte) => texte.replace(/\s+/g, '');
+
+const texteDe = async (locator) => serre((await locator.allInnerTexts()).join(' '));
+// La vue de la référence sans son en-tête, propre à chaque page.
+const vueReference = (reference) =>
+  reference.evaluate(() => {
+    const vue = document.querySelector('#m').cloneNode(true);
+    vue.querySelector('.haut')?.remove();
+    document.body.append(vue);
+    const texte = vue.innerText;
+    const dessins = [...vue.querySelectorAll('svg')].map((s) => s.textContent);
+    vue.remove();
+    return { texte, dessins };
+  });
+
+// Les deux côtés sont relus à chaque essai : les durées en cours avancent.
+const pareil = (lu, attendu, message) =>
+  expect(async () => expect(await lu(), message).toEqual(await attendu())).toPass();
+const memesTextes = (page, reference) =>
+  pareil(
+    () => texteDe(page.locator('.contenu')),
+    async () => (await lue(reference)).texte,
+  );
+
+async function memeVue(page, reference, adresse) {
+  await reference.goto(`http://reference.test/#/${adresse}`);
+  await page.goto(`${kabiri.adresse}/#/${adresse}`);
+  await pareil(
+    async () => ({
+      texte: await texteDe(page.locator('.contenu')),
+      dessins: (await page.locator('.contenu svg').allTextContents()).map(serre),
+    }),
+    () => lue(reference),
+    `vue ${adresse}`,
+  );
+  await sansCommande(page);
+}
+async function lue(reference) {
+  const { texte, dessins } = await vueReference(reference);
+  return { texte: serre(remplace(texte)), dessins: dessins.map(serre) };
+}
+
+// Aucun texte de la page ne renvoie à une commande de la factory ni à Claude Code.
+async function sansCommande(page) {
+  const texte = await page.evaluate(() =>
+    [
+      document.body.textContent,
+      ...[...document.querySelectorAll('[placeholder], [title], [aria-label]')].map(
+        (e) => `${e.placeholder ?? ''} ${e.title} ${e.ariaLabel ?? ''}`,
+      ),
+    ].join(' '),
+  );
+  expect(texte).not.toContain('/factory:');
+  expect(texte).not.toMatch(/dans\s+Claude\s+Code/);
+}
+
+// Le kanban : chiffres, colonnes et cartes ; l'ordre des détails d'une carte suit la maquette.
+const lireKanban = (page) =>
+  page.evaluate(() => {
+    const fragments = (e) => {
+      const marcheur = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+      const lus = [];
+      while (marcheur.nextNode()) lus.push(marcheur.currentNode.textContent.replace(/\s+/g, ''));
+      return lus.filter(Boolean).sort().join('|');
+    };
+    return {
+      chiffres: document.querySelector('.chiffres')?.innerText.replace(/\s+/g, ''),
+      colonnes: [...document.querySelectorAll('.col-k')].map((c) => ({
+        titre: c.firstElementChild.textContent.replace(/\s+/g, ''),
+        cartes: [...c.querySelectorAll('.ticket')].map(fragments),
+      })),
+    };
+  });
+
+// Les blocs de simple-factory dans la commande en cours, chacun sous son titre.
+const blocReference = (reference, titre) =>
+  reference.evaluate((nom) => {
+    const h2 = [...document.querySelectorAll('#direct h2')].find((e) => e.textContent === nom);
+    const textes = [];
+    for (let e = h2; e && (e === h2 || e.tagName !== 'H2'); e = e.nextElementSibling) {
+      textes.push(e.innerText);
+    }
+    return textes.join(' ');
+  }, titre);
+
+test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-factory 0.38.0', async ({
+  page,
+  browser,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  memoire();
+  // Kabiri d'abord : il écrit revues.json à la lecture, pour les deux pages.
+  await page.goto(`${kabiri.adresse}/#/revues`);
+  await expect(page.getByRole('link', { name: /Revue Code non livré|Code non livré/ })).toBeVisible();
+  const reference = await ouvrirReference(browser);
+  await reference.setViewportSize({ width: 1280, height: 900 });
+
+  await test.step('Kanban', async () => {
+    await page.goto(`${kabiri.adresse}/#/`);
+    await expect(reference.locator('.col-k')).toHaveCount(5);
+    await expect(reference.locator('.col-k .ticket', { hasText: 'Lire le rapport' })).toBeVisible();
+    await pareil(
+      () => lireKanban(page),
+      () => lireKanban(reference),
+    );
+    const regle = reference.locator('.outils .petit');
+    expect(serre(remplace(await regle.innerText()))).toBe(
+      await texteDe(page.locator('.outils .petit')),
+    );
+    await sansCommande(page);
+  });
+
+  await test.step('Revues', async () => {
+    for (const adresse of ['revues', 'revues/revue.md', 'revues/audit.md', 'revues/notes.md']) {
+      await memeVue(page, reference, adresse);
+    }
+    await memeVue(page, reference, 'revues/absent.md');
+  });
+
+  await test.step('Statistiques et détails', async () => {
+    await memeVue(page, reference, 'statistiques');
+    for (const nom of ['Période', 'Commandes', 'Une barre par']) {
+      await expect(page.getByRole('combobox', { name: nom })).toBeVisible();
+    }
+    for (const [nom, valeur] of [
+      ['Commandes', 'Toutes'],
+      ['Une barre par', 'semaine'],
+      ['Période', '14 derniers jours'],
+    ]) {
+      await page.getByRole('combobox', { name: nom }).selectOption({ label: valeur });
+      await reference.getByRole('combobox', { name: nom }).selectOption({ label: valeur });
+      await memesTextes(page, reference);
+    }
+    await reference.getByRole('button', { name: 'Coût' }).click();
+    await page.getByRole('button', { name: 'Coût' }).click();
+    await expect(page.getByRole('columnheader', { name: 'Coût ↓' }).first()).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+    await memesTextes(page, reference);
+
+    // La recherche garde son texte et le focus pendant que l'historique grandit.
+    const recherche = page.getByRole('searchbox', { name: 'Chercher une demande' });
+    await recherche.pressSequentially('tri');
+    await reference.getByRole('searchbox').fill('tri');
+    await memesTextes(page, reference);
+    kabiri.ecrire(
+      'factory/suivis/historique.js',
+      historique([...COMMANDES, commande('21', 'improve', { arguments: 'Trier encore' })]),
+    );
+    await expect(page.getByRole('link', { name: 'Trier encore' })).toBeVisible();
+    await expect(recherche).toBeFocused();
+    await expect(recherche).toHaveValue('tri');
+    kabiri.ecrire('factory/suivis/historique.js', historique(COMMANDES));
+
+    const [construction, , , , arretee] = COMMANDES;
+    for (const adresse of [
+      `d/${construction.debut}`,
+      `d/${arretee.debut}`,
+      `d/${construction.debut}/T-001`,
+      `d/${construction.debut}/T-009`,
+      'd/2000-01-01T00:00:00Z',
+    ]) {
+      await memeVue(page, reference, adresse);
+    }
+
+    // Les filtres reviennent à leur choix de départ.
+    await page.reload();
+    await reference.reload();
+    await memeVue(page, reference, 'statistiques');
+    const barre = (p) => p.locator('g.col').first();
+    const bulles = () =>
+      pareil(
+        () => texteDe(page.locator('#bulle')),
+        () => texteDe(reference.locator('#bulle')),
+      );
+    for (const montrer of ['focus', 'hover']) {
+      await barre(page)[montrer]();
+      await barre(reference)[montrer]();
+      await expect(page.locator('#bulle')).toBeVisible();
+      await bulles();
+      await barre(page).blur();
+      await page.mouse.move(0, 0);
+      await expect(page.locator('#bulle')).toBeHidden();
+    }
+    await barre(page).focus();
+    await barre(page).press('Enter');
+    await expect(page).toHaveURL(`${kabiri.adresse}/#/d/${construction.debut}`);
+    await expect(page.locator('#bulle')).toBeHidden();
+
+    // Un détail s'ouvre en haut ; au retour, la liste retrouve sa place.
+    await page.goBack();
+    const hauteur = () => page.evaluate(() => Math.round(window.scrollY));
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const bas = await hauteur();
+    expect(bas).toBeGreaterThan(0);
+    await page.getByRole('link', { name: 'Construction', exact: true }).click();
+    await expect.poll(hauteur).toBe(0);
+    await page.goBack();
+    await expect.poll(hauteur).toBe(bas);
+
+    // À partir de douze demandes : la médiane des dix dernières, en courbe.
+    const jours = Array.from({ length: 12 }, (_, i) => String(i + 10));
+    kabiri.ecrire(
+      'factory/suivis/historique.js',
+      historique(
+        jours.map((jour, i) =>
+          commande(jour, 'improve', {
+            arguments: `Demande ${jour}`,
+            actif: 600 * (i + 1),
+            agents: [agent('developer', i + 1)],
+          }),
+        ),
+      ),
+    );
+    await reference.reload();
+    await memeVue(page, reference, 'statistiques');
+    await expect(page.getByText('médiane des 10 dernières')).toBeVisible();
+    const courbes = (p) =>
+      p.locator('path[stroke]').evaluateAll((traits) => traits.map((t) => t.getAttribute('d')));
+    await expect(page.locator('.contenu path[stroke]')).toHaveCount(4);
+    await pareil(
+      () => courbes(page.locator('.contenu')),
+      () => courbes(reference.locator('#m')),
+    );
+    kabiri.ecrire('factory/suivis/historique.js', historique(COMMANDES));
+    await reference.reload();
+  });
+
+  await test.step('Versions', async () => {
+    await memeVue(page, reference, 'versions');
+    await expect(page.getByRole('heading', { level: 2 })).toHaveText([
+      'Par version de la factory',
+      'Par modèles',
+    ]);
+  });
+
+  await test.step('Commande en cours', async () => {
+    await reference.goto('http://reference.test/#/en-cours');
+    await page.goto(`${kabiri.adresse}/#/en-cours`);
+    const sections = page.locator('.contenu > section');
+    for (const nom of ['Tâches', 'Messages', 'Durée des tests', 'Coûts']) {
+      const titre = page.getByRole('heading', { level: 2, name: nom, exact: true });
+      await expect(reference.locator('#direct h2', { hasText: nom }).first()).toBeVisible();
+      await pareil(
+        () => texteDe(sections.filter({ has: titre })),
+        async () => serre(remplace(await blocReference(reference, nom))),
+        nom,
+      );
+    }
+    for (const selecteur of ['.etape .titre', '.etape .detail:not(:empty)', '.args']) {
+      expect(await texteDe(page.locator(selecteur))).toBe(
+        await texteDe(reference.locator(`#direct ${selecteur}`)),
+      );
+    }
+    for (const nom of ['Début', 'Messages', 'Coût estimé à ce jour', 'Projection à la fin']) {
+      const valeur = (p) => p.locator('.infos div', { hasText: nom }).locator('dd');
+      expect(await texteDe(valeur(page))).toBe(serre(remplace(await valeur(reference).innerText())));
+    }
+    await sansCommande(page);
+  });
+});
+
+test('REQ009_AC3_AC8 : tickets des constats, et tests à alléger en un ticket', async ({ page }) => {
+  memoire();
+  kabiri.ecrire('factory/suivis/kanban.json', kanban([]));
+  await page.goto(`${kabiri.adresse}/#/revues/revue.md`);
+  const panneau = page.getByRole('dialog');
+  const constat = (id) => page.getByRole('article').filter({ hasText: id });
+
+  await constat('C-003').getByRole('button', { name: 'Créer un ticket' }).click();
+  await expect(panneau.getByRole('heading', { level: 1 })).toHaveText('Créer un ticket');
+  await expect(panneau).toContainText('Depuis le constat C-003, revue du 18 déc.');
+  await expect(panneau.getByLabel('Titre')).toHaveValue(
+    'Le message <b>aucun résultat</b> ne propose rien',
+  );
+  await expect(panneau.getByLabel('Demande')).toHaveValue(/^Corriger : .*revue\.md\)$/s);
+  await expect(panneau).toContainText('Repris du rapport. Tu peux tout changer.');
+  await expect(panneau.getByRole('radio', { name: /^À trier/ })).toBeChecked();
+  await sansCommande(page);
+  await panneau.getByRole('button', { name: 'Créer le ticket' }).click();
+  await expect(panneau).toHaveCount(0);
+  await expect(constat('C-003').getByRole('link')).toHaveText(/Ticket #1\s*À trier/);
+  expect(tickets()[0].constat).toMatchObject({ rapport: 'revue.md', id: 'C-003' });
+
+  await page.getByRole('button', { name: 'Créer les 2 tickets critiques et majeurs' }).click();
+  await expect(constat('C-001').getByRole('link')).toContainText('Ticket #2');
+  await expect(constat('C-002').getByRole('link')).toContainText('Ticket #3');
+  expect(tickets().map((t) => t.constat.id)).toEqual(['C-003', 'C-001', 'C-002']);
+  await constat('C-001').getByRole('link').click();
+  await expect(panneau.getByRole('heading', { level: 1 })).toHaveText('Ticket #2');
+  await panneau.getByRole('button', { name: 'Fermer' }).click();
+
+  await page.getByRole('button', { name: 'Demander une revue' }).click();
+  await panneau.getByRole('button', { name: 'Créer le ticket' }).click();
+  await expect(panneau).toHaveCount(0);
+  await page.getByRole('button', { name: 'Demander un audit de sécurité' }).click();
+  await panneau.getByRole('button', { name: 'Créer le ticket' }).click();
+  await expect(panneau).toHaveCount(0);
+  expect(tickets().slice(3).map((t) => t.type)).toEqual(['revue', 'audit']);
+
+  // Les tests cochés deviennent la demande d'un nouveau ticket.
+  await page.getByRole('link', { name: 'Commande en cours' }).click();
+  const creer = page.getByRole('button', { name: 'Créer le ticket' });
+  await expect(page.getByRole('checkbox')).toHaveCount(2);
+  await expect(creer).toHaveCount(0);
+  await page.getByRole('checkbox', { name: 'tests::lent' }).check();
+  await page.getByRole('checkbox', { name: 'tests::long ; bis' }).check();
+  await expect(creer).toBeVisible();
+  await sansCommande(page);
+  await creer.click();
+  await expect(panneau.getByRole('heading', { level: 1 })).toHaveText('Nouveau ticket');
+  const demande = 'Alléger la suite : « tests::lent », « tests::long , bis »';
+  await expect(panneau.getByLabel('Que veux-tu ?')).toHaveValue(demande);
+  await panneau.getByRole('button', { name: 'Créer le ticket' }).click();
+  await expect(panneau).toHaveCount(0);
+  expect(tickets().at(-1)).toMatchObject({ type: 'demande', texte: demande });
+  await page.getByRole('checkbox', { name: 'tests::lent' }).uncheck();
+  await page.getByRole('checkbox', { name: 'tests::long ; bis' }).uncheck();
+  await expect(creer).toHaveCount(0);
+
+  // Kabiri arrêté : rien n'est modifiable.
+  await page.getByRole('checkbox', { name: 'tests::lent' }).check();
+  await kabiri.couper();
+  await expect(creer).toBeDisabled();
+  await page.getByRole('link', { name: 'Revues' }).click();
+  await expect(page.getByRole('button', { name: 'Demander une revue' })).toBeDisabled();
+});
+
+test('REQ009 : vues vides, commande finie ou en échec, écran étroit', async ({ page }) => {
+  await page.goto(`${kabiri.adresse}/#/revues`);
+  await expect(page.locator('.contenu')).toContainText(
+    "Aucun rapport pour l'instant. Une revue relit la qualité, la stabilité et la sécurité du projet ; un audit cherche les failles du code et des bibliothèques.",
+  );
+  await page.getByRole('link', { name: 'Statistiques' }).click();
+  await expect(page.locator('.contenu')).toHaveText(
+    "Aucune commande terminée pour l'instant : chacune s'ajoute ici à sa fin.",
+  );
+  await page.getByRole('link', { name: 'Versions' }).click();
+  await expect(page.locator('.contenu')).toHaveText(
+    "Rien à comparer pour l'instant : les constructions et les évolutions finies s'ajoutent ici.",
+  );
+
+  // Commande finie : ses coûts sont dans les statistiques.
+  const fin = new Date().toISOString();
+  kabiri.ecrire('factory/suivis/historique.js', historique([commande('01', 'build', { debut })]));
+  kabiri.ecrire('factory/suivis/suivi.json', { ...SUIVI, statut: 'terminé', fin, progression: 100 });
+  await page.getByRole('link', { name: 'Commande en cours' }).click();
+  await expect(page.locator('.pastille')).toHaveText('Terminé');
+  await expect(page.locator('.global')).toContainText('en 12 min · environ 1,90 $');
+  await expect(page.locator('.barre.grande')).toHaveClass(/\bok\b/);
+  await expect(page.getByRole('heading', { name: 'Coûts' })).toHaveCount(0);
+  kabiri.ecrire('factory/suivis/suivi.json', { ...SUIVI, statut: 'échec', fin });
+  await expect(page.locator('.pastille')).toHaveText('Échec');
+  await expect(page.locator('.barre.grande')).toHaveClass(/\bko\b/);
+  await page.getByRole('link', { name: 'Détail des coûts de cette demande' }).click();
+  await expect(page.getByRole('heading', { level: 2, name: 'Agents et modèles' })).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Vues' });
+  await expect(nav.getByRole('link', { name: 'Statistiques' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+
+  // Sous 800 px : la liste, puis le rapport et son retour.
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (let i = 10; i < 22; i++) kabiri.ecrire(`reviews/revue-${i}.md`, REVUE);
+  await page.goto(`${kabiri.adresse}/#/revues`);
+  const liste = page.getByRole('navigation', { name: 'Rapports' });
+  const rapport = page.getByRole('region', { name: 'Rapport' });
+  await expect(liste).toBeVisible();
+  await expect(rapport).toBeHidden();
+  await expect(liste.getByRole('link')).toHaveCount(12);
+  await liste.getByRole('link').last().scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await liste.getByRole('link').last().click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(rapport).toBeVisible();
+  await expect(liste).toBeHidden();
+  const largeur = () => page.evaluate(() => document.documentElement.scrollWidth);
+  expect(await largeur()).toBe(390);
+  await page.getByRole('link', { name: '← Tous les rapports' }).click();
+  await expect(liste).toBeVisible();
+});

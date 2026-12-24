@@ -261,3 +261,28 @@ fn REQ012_AC5_la_page_cree_les_tickets_des_constats() {
          RESTE: 0 dans « Prêt »\n"
     );
 }
+
+#[test]
+fn REQ009_AC4_un_rapport_ecrit_hors_de_kabiri_parait_a_la_lecture() {
+    let projet = projet();
+    let kabiri = projet.lancer(&[]);
+    let lire = || projet.requete("localhost", "/donnees/revues.json", &[]);
+    // Sans rapport, rien n'est écrit dans la mémoire.
+    assert_eq!(lire().statut, 204);
+    fs::write(projet.memoire("reviews/notes.md"), "# Notes\n\nTexte.\n").expect("rapport");
+    let reponse = lire();
+    assert_eq!(reponse.statut, 200);
+    assert!(
+        reponse.corps.contains(r#""fichier":"notes.md""#),
+        "{}",
+        reponse.corps
+    );
+    let double = fs::read_to_string(projet.memoire("factory/suivis/revues.js")).expect("revues.js");
+    assert_eq!(
+        double,
+        format!("revuesRecues({});\n", reponse.corps.trim_end())
+    );
+    fs::remove_file(projet.memoire("reviews/notes.md")).expect("retrait");
+    assert_eq!(lire().corps, "[]\n");
+    drop(kabiri);
+}

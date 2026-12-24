@@ -1,14 +1,16 @@
 // V-006 — commande en cours : ce que la factory consigne dans suivi.json et tests.js.
-import { barre, etapes, h, pastille } from '../composants.js';
+import { barre, bouton, enTete, etapes, h, pastille, tableau } from '../composants.js';
 import {
   COMMANDES,
   dateHeure,
+  dateHeureSeconde,
   duree,
   montant,
   nombre,
   pourcentage,
   tokens,
 } from '../format.js';
+import { ouvrirNouveau } from './ticket.js';
 
 const STATUTS = {
   'en-cours': ['En cours', 'information'],
@@ -24,6 +26,8 @@ const MARQUES = { fait: '✓', bloquée: '!', 'à-faire': '○', 'en-cours': '�
 // Choix gardés d'une lecture à l'autre.
 let filtre = 'tout';
 let faitesOuvertes = false;
+// Les tests cochés pour les alléger.
+const choisis = new Set();
 
 const depuis = (debut, fin) => duree((fin ? Date.parse(fin) : Date.now()) - Date.parse(debut));
 const totalTokens = (c) => c.entree + c.cache_ecriture + c.cache_lecture + c.sortie;
@@ -81,11 +85,16 @@ const dureeDe = (e) => (e.fin || e.statut === 'en-cours' ? depuis(e.debut, e.fin
 function informations(suivi) {
   const { compteurs: n, cout, activite } = suivi;
   const lignes = [
-    ['Début', dateHeure(suivi.debut)],
-    suivi.fin ? ['Fin', dateHeure(suivi.fin)] : null,
+    ['Début', dateHeureSeconde(suivi.debut)],
+    suivi.fin ? ['Fin', dateHeureSeconde(suivi.fin)] : null,
     ['Dernière mise à jour', dateHeure(suivi.mise_a_jour)],
     ['Messages', `${n.info} info · ${n.alerte} alertes · ${n.erreur} erreurs`],
-    cout ? ['Coût estimé', `${prix(cout)} · ${tokens(totalTokens(cout))} tokens`] : null,
+    cout
+      ? [
+          `Coût estimé${suivi.fin ? '' : ' à ce jour'}`,
+          `${prix(cout)} · ${tokens(totalTokens(cout))} tokens`,
+        ]
+      : null,
     cout && !suivi.fin && cout.usd > 0 && suivi.progression >= 10 && suivi.progression < 100
       ? ['Projection à la fin', `environ ${montant((cout.usd * 100) / suivi.progression)}`]
       : null,
@@ -306,7 +315,7 @@ function lesMessages(suivi, redessiner) {
           h(
             'div',
             { class: 'meta' },
-            [dateHeure(m.date), m.source, m.etape].filter(Boolean).join(' · '),
+            [dateHeureSeconde(m.date), m.source, m.etape].filter(Boolean).join(' · '),
           ),
           h('div', { class: 'texte' }, m.texte),
         ),
@@ -316,25 +325,46 @@ function lesMessages(suivi, redessiner) {
 }
 
 const secondes = (ms) => `${nombre(ms / 1000, 1)} s`;
-const colonne = (texte) => h('th', { scope: 'col' }, texte);
 // Une ligne qui sépare deux parties d'un tableau.
 const section = (texte, colonnes) =>
   h('tr', { class: 'section' }, h('th', { colspan: colonnes, scope: 'colgroup' }, texte));
-const tableau = (classe, tetes, lignes) =>
-  h('table', { class: classe }, h('thead', null, h('tr', null, tetes)), h('tbody', null, lignes));
+// Les tests cochés deviennent la demande d'un nouveau ticket.
+function alleger(etat) {
+  if (!choisis.size) {
+    return h(
+      'p',
+      { class: 'note' },
+      'Coche les tests à optimiser : «\u00a0Créer le ticket\u00a0» s\'affichera ici.',
+    );
+  }
+  // `;` sépare des commandes dans la demande d'une session.
+  const noms = [...choisis].map((n) => `« ${n.replace(/;/g, ',')} »`).join(', ');
+  const creer = bouton('Créer le ticket', {
+    principal: true,
+    action: () => ouvrirNouveau(etat, `Alléger la suite : ${noms}`),
+  });
+  creer.dataset.cle = 'alleger';
+  creer.disabled = etat.arrete;
+  return h('div', { class: 'actions' }, creer);
+}
 
-function dureeDesTests({ suites, hausses, lents }) {
+function dureeDesTests(etat, redessiner) {
+  const { suites, hausses, lents } = etat.tests;
   const premiere = suites[0];
   const derniere = suites[suites.length - 1];
   let phrase = `Dernière suite verte\u00a0: ${duree(derniere.duree * 1000)}`;
   if (derniere.tests) phrase += ` · ${derniere.tests} tests`;
-  phrase += ` · ${dateHeure(derniere.date)}`;
+  phrase += ` · ${dateHeureSeconde(derniere.date)}`;
   if (derniere.facteur >= 1.1) {
     phrase += ` · machine ${nombre(derniere.facteur, 1)} fois plus lente que d'habitude (${duree(derniere.corrigee * 1000)} à vitesse habituelle)`;
   }
   if (suites.length > 1 && premiere.corrigee) {
     const ecart = Math.round(((derniere.corrigee - premiere.corrigee) * 100) / premiere.corrigee);
-    phrase += ` · ${ecart > 0 ? '+' : ''}${pourcentage(ecart)} depuis le ${dateHeure(premiere.date)}`;
+    phrase += ` · ${ecart > 0 ? '+' : ''}${pourcentage(ecart)} depuis le ${new Date(premiere.date).toLocaleDateString('fr-FR')}`;
+    if (derniere.tests && premiere.tests) {
+      const de = derniere.tests - premiere.tests;
+      phrase += ` (${de >= 0 ? '+' : ''}${de} tests)`;
+    }
   }
   const carte = (...contenu) =>
     h(
@@ -354,27 +384,52 @@ function dureeDesTests({ suites, hausses, lents }) {
   }
   const enHausse = new Set(hausses.map((t) => t.nom));
   const autres = lents.filter((t) => !enHausse.has(t.nom));
+  const noms = new Set([...enHausse, ...autres.map((t) => t.nom)]);
+  for (const n of choisis) if (!noms.has(n)) choisis.delete(n);
+  const caseDe = (t) =>
+    h(
+      'label',
+      null,
+      h('input', {
+        type: 'checkbox',
+        checked: choisis.has(t.nom),
+        'data-cle': `test-${t.nom}`,
+        on: {
+          change: (e) => {
+            if (e.target.checked) choisis.add(t.nom);
+            else choisis.delete(t.nom);
+            redessiner();
+          },
+        },
+      }),
+      h('span', null, t.nom),
+    );
   const ligne = (t) =>
     h(
       'tr',
       null,
-      h('td', null, t.nom),
+      h('td', null, caseDe(t)),
       h('td', null, t.avant == null ? '' : secondes(t.avant)),
       h('td', null, secondes(t.apres ?? t.duree)),
       h('td', { class: 'hausse' }, t.pct == null ? '' : `+${pourcentage(t.pct)}`),
     );
   return carte(
-    tableau('couts durees', ['Test', 'Avant', 'Maintenant', 'Hausse'].map(colonne), [
-      section('En hausse', 4),
-      hausses.length
-        ? hausses.map(ligne)
-        : h(
-            'tr',
-            null,
-            h('td', { class: 'vide', colspan: 4 }, "Aucun test n'a nettement ralenti."),
-          ),
-      autres.length ? [section('Les plus lents', 4), autres.map(ligne)] : null,
-    ]),
+    tableau(
+      ['Test', 'Avant', 'Maintenant', 'Hausse'].map((t) => enTete(t)),
+      [
+        section('En hausse', 4),
+        hausses.length
+          ? hausses.map(ligne)
+          : h(
+              'tr',
+              null,
+              h('td', { class: 'vide', colspan: 4 }, "Aucun test n'a nettement ralenti."),
+            ),
+        autres.length ? [section('Les plus lents', 4), autres.map(ligne)] : null,
+      ],
+      'couts durees',
+    ),
+    h('div', { 'aria-live': 'polite' }, alleger(etat)),
     h(
       'p',
       { class: 'note' },
@@ -396,7 +451,23 @@ const COLONNES = [
 ];
 
 function lesCouts(suivi) {
-  const rangee = (nom, cout, classe) =>
+  const avecCout = (liste = [], nom) =>
+    liste
+      .filter((x) => x.cout?.appels)
+      .map((x) => [nom(x), x.cout, x.statut === 'en-cours' ? 'en-cours' : null]);
+  const groupes = [
+    ['Étapes', avecCout(suivi.etapes, (e) => e.titre)],
+    ['Tâches', avecCout(suivi.taches, (t) => `${t.id} — ${t.titre}`)],
+    ['Modèles', avecCout(suivi.modeles, (m) => m.modele)],
+  ];
+  const max = Math.max(0, ...groupes.flatMap(([, lignes]) => lignes.map(([, c]) => c.usd)));
+  // Sa part du plus gros coût, en barre.
+  const part = (usd) => {
+    const barreDe = h('span', { class: 'part', 'aria-hidden': 'true' });
+    barreDe.style.width = `${Math.max(2, Math.round((usd * 40) / max))}px`;
+    return barreDe;
+  };
+  const rangee = ([nom, cout, classe], avecPart) =>
     h(
       'tr',
       { class: classe },
@@ -406,17 +477,30 @@ function lesCouts(suivi) {
         h('td', { class: 'detail' }, tokens(v)),
       ),
       h('td', { class: 'court' }, tokens(totalTokens(cout))),
-      h('td', { class: 'cout-fort' }, prix(cout)),
+      h('td', { class: 'cout-fort' }, avecPart && max ? part(cout.usd) : null, prix(cout)),
     );
-  const avecCout = (liste = [], nom) =>
-    liste
-      .filter((x) => x.cout?.appels)
-      .map((x) => rangee(nom(x), x.cout, x.statut === 'en-cours' ? 'en-cours' : null));
-  const groupes = [
-    ['Étapes', avecCout(suivi.etapes, (e) => e.titre)],
-    ['Tâches', avecCout(suivi.taches, (t) => `${t.id} — ${t.titre}`)],
-    ['Modèles', avecCout(suivi.modeles, (m) => m.modele)],
-  ];
+  const corps = groupes.map(([nom, lignes], i) => {
+    if (i && !lignes.length) return null;
+    return [
+      section(nom, 8),
+      lignes.length
+        ? lignes.map((l) => rangee(l, true))
+        : h(
+            'tr',
+            null,
+            h('td', { class: 'vide', colspan: 8 }, "Aucun appel compté pour l'instant."),
+          ),
+    ];
+  });
+  const hors = suivi.cout.usd - groupes[0][1].reduce((t, [, c]) => t + c.usd, 0);
+  const note = [
+    "Tokens des appels de la session Claude Code et de ses sous-agents, rattachés à l'étape et à la tâche en cours à leur heure",
+    hors >= 0.01 ? ` (${montant(hors)} hors étapes)` : '',
+    `. Prix estimés au tarif public de l'API${suivi.tarifs ? ` relevé le ${suivi.tarifs}` : ''}\u00a0; avec un abonnement, rien n'est facturé à l'appel.`,
+    suivi.cout.sans_tarif
+      ? ` « + » ou « tarif manquant » : ${suivi.cout.sans_tarif} appel(s) d'un modèle sans tarif, comptés en tokens seulement.`
+      : '',
+  ].join('');
   return h(
     'section',
     null,
@@ -425,23 +509,21 @@ function lesCouts(suivi) {
       'div',
       { class: 'carte tableau' },
       tableau(
+        COLONNES.map(([texte, classe]) => enTete(texte, { classe })),
+        [corps, rangee(['Total de la commande', suivi.cout, 'total'], false)],
         'couts',
-        COLONNES.map(([texte, classe]) => h('th', { class: classe, scope: 'col' }, texte)),
-        [
-          groupes.map(([nom, lignes]) => (lignes.length ? [section(nom, 8), lignes] : null)),
-          rangee('Total de la commande', suivi.cout, 'total'),
-        ],
       ),
-      h(
-        'p',
-        { class: 'note' },
-        `Prix estimés au tarif public de l'API${suivi.tarifs ? ` relevé le ${suivi.tarifs}` : ''}\u00a0; avec un abonnement, rien n'est facturé à l'appel.`,
-      ),
+      h('p', { class: 'note' }, note),
     ),
   );
 }
 
-export function vueEnCours({ projet, suivi, tests, arrete }, redessiner) {
+// Une commande finie a ses coûts dans les statistiques.
+const lienCouts = (suivi) =>
+  h('p', null, h('a', { href: `#/d/${suivi.debut}` }, 'Détail des coûts de cette demande'));
+
+export function vueEnCours(etat, redessiner) {
+  const { projet, suivi, tests, arrete } = etat;
   if (!suivi) {
     return [
       h(
@@ -460,8 +542,8 @@ export function vueEnCours({ projet, suivi, tests, arrete }, redessiner) {
     informations(suivi),
     suivi.taches?.length ? lesTaches(suivi.taches) : null,
     lesMessages(suivi, redessiner),
-    tests?.suites?.length ? dureeDesTests(tests) : null,
-    suivi.cout ? lesCouts(suivi) : null,
+    tests?.suites?.length ? dureeDesTests(etat, redessiner) : null,
+    suivi.cout ? (suivi.fin ? lienCouts(suivi) : lesCouts(suivi)) : null,
     h(
       'footer',
       null,

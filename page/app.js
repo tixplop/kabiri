@@ -1,30 +1,37 @@
 // La page : en-tête et onglets, avis, vue de l'adresse, redessinés à chaque lecture.
-import { avis, bouton, entete, h } from './composants.js';
+import { avis, bouton, cacherBulle, entete, h } from './composants.js';
 import { suivre } from './donnees.js';
 import { vueEnCours } from './vues/en-cours.js';
 import { enGlisse, outilsKanban, vueKanban } from './vues/kanban.js';
+import { vueRevues } from './vues/revues.js';
+import { vueDetail, vueStatistiques } from './vues/statistiques.js';
 import { fermerPanneau } from './vues/ticket.js';
+import { vueVersions } from './vues/versions.js';
 
-// Une vue rend ses blocs ; les onglets sans vue n'en ont pas encore.
+// Une vue rend ses blocs ; les onglets sans vue n'en ont pas encore. `d` : le détail d'une
+// demande, dans l'onglet Statistiques.
 const VUES = {
   atelier: () => [],
   kanban: vueKanban,
-  revues: () => [],
-  statistiques: () => [],
-  versions: () => [],
+  revues: vueRevues,
+  statistiques: vueStatistiques,
+  d: vueDetail,
+  versions: vueVersions,
   'en-cours': vueEnCours,
 };
-const ETROITES = ['atelier', 'versions'];
+const ETROITES = ['atelier', 'versions', 'd'];
 
 const main = document.querySelector('main');
 const contenu = h('div', { class: 'contenu' });
 let tete;
 let etat;
+// L'adresse de la vue dessinée.
+let affichee = '';
 
-const onglet = () => {
-  // `#/revues/<fichier>` est dans l'onglet Revues.
-  const [nom] = location.hash.slice(2).split('/');
-  return Object.hasOwn(VUES, nom) ? nom : 'kanban';
+// La vue de l'adresse et ce qui la précise : `#/revues/<fichier>` est la vue `revues`.
+const route = () => {
+  const [nom, ...reste] = location.hash.slice(2).split('/');
+  return Object.hasOwn(VUES, nom) ? [nom, reste] : ['kanban', []];
 };
 const adresse = (nom) => (nom === 'kanban' ? '#/' : `#/${nom}`);
 
@@ -98,7 +105,8 @@ function dessiner() {
   const { nom, produit } = etat.projet;
   // Adresse nue : l'atelier tant qu'il n'y a pas de produit.
   if (!location.hash) history.replaceState(null, '', adresse(produit ? 'kanban' : 'atelier'));
-  const actif = onglet();
+  const [vue, reste] = route();
+  const actif = vue === 'd' ? 'statistiques' : vue;
   if (!tete) {
     tete = entete(nom, actif, { surTheme: retenirTheme });
     main.append(tete, contenu);
@@ -107,18 +115,35 @@ function dessiner() {
     if (lien.getAttribute('href') === adresse(actif)) lien.setAttribute('aria-current', 'page');
     else lien.removeAttribute('aria-current');
   }
-  main.classList.toggle('large', !ETROITES.includes(actif));
+  main.classList.toggle('large', !ETROITES.includes(vue));
   // Les styles de la commande en cours partent de `#direct`.
   contenu.id = actif === 'en-cours' ? 'direct' : '';
   document.title = `${etat.kanban?.questions?.length ? '⏸ ' : ''}${nom}`;
   const outils = actif === 'kanban' ? outilsKanban(etat) : null;
-  poser([outils, ...lesAvis(), ...VUES[actif](etat, dessiner)].filter(Boolean));
+  poser([outils, ...lesAvis(), ...VUES[vue](etat, dessiner, reste)].filter(Boolean));
+  affichee = location.hash;
 }
 
+// Une autre adresse s'ouvre en haut ; la liste des statistiques retrouve sa place au retour.
+const LISTE = '#/statistiques';
+let hauteur = 0;
+history.scrollRestoration = 'manual';
+addEventListener(
+  'scroll',
+  () => {
+    // Entre le changement d'adresse et le dessin, la page montre encore l'autre vue.
+    if (location.hash === LISTE && affichee === LISTE) hauteur = scrollY;
+  },
+  { passive: true },
+);
 addEventListener('hashchange', () => {
   fermerPanneau();
+  cacherBulle();
   dessiner();
+  scrollTo(0, location.hash === LISTE ? hauteur : 0);
 });
+// Les graphiques prennent la largeur de la fenêtre.
+addEventListener('resize', dessiner);
 suivre((recu) => {
   etat = recu;
   dessiner();
