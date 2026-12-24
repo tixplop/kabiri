@@ -15,6 +15,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) — executer()
 - src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri — installer(), cache()
 - build.rs — inclut `factory/plugin/` dans le programme
+- installer-kabiri.sh — installe la dernière version livrée sur GitHub (WSL, Linux x86_64) ; livré avec elle — installer()
+- .github/workflows/livraison.yml — construit le programme (musl, sans dépendance) à chaque envoi ; un tag `v…` publie la version — construire, publier
 - src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits — proposition(), possible(), importer()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, verrou — Memoire
 - src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, enregistrement, retrait, vérification et compte des essais — appliquer(), Acces, Essais
@@ -91,4 +93,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-019 construire depuis la page, reprendre → src/activites.rs, src/tickets.rs, src/traitement.rs, src/serveur/api.rs, page/vues/atelier.js, page/avis.js, tests/construction.rs, e2e/construction.spec.js
 - REQ-010 notifications du navigateur → page/notifications.js, page/app.js, page/avis.js, page/notifications.test.mjs, e2e/notifications.spec.js
 - REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, page/vues/question.js, e2e/page.spec.js, e2e/question.spec.js
-- REQ-022 installer et utiliser → README.md, build.rs, src/factory.rs, tests/installation.rs
+- REQ-022 installer et utiliser → README.md, installer-kabiri.sh, .github/workflows/livraison.yml, build.rs, src/factory.rs, tests/installation.rs

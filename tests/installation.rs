@@ -55,6 +55,70 @@ fn REQ022_AC1_une_commande_installe_kabiri_qui_se_lance_depuis_un_autre_projet()
     assert_eq!(fichiers(&copie), factory_attendue());
 }
 
+/// Une fausse version livrée dans `livraison` : un `kabiri` qui ne sait dire que `version`.
+fn livrer(livraison: &Path, version: &str) {
+    let script = format!(
+        "set -e; mkdir -p '{0}'; cd '{0}'; printf '#!/bin/sh\necho kabiri {version}\n' > kabiri
+         chmod +x kabiri; tar -czf kabiri-linux-x86_64.tar.gz kabiri; rm kabiri
+         sha256sum kabiri-linux-x86_64.tar.gz > kabiri-linux-x86_64.tar.gz.sha256",
+        livraison.display()
+    );
+    let etat = Command::new("sh").args(["-c", &script]).status();
+    assert!(etat.expect("lancement de sh").success());
+}
+
+#[test]
+fn REQ022_AC1_le_script_installe_met_a_jour_et_refuse_une_archive_abimee() {
+    let projet = Projet::nouveau();
+    // Une espace dans les chemins : ils doivent être protégés dans le script.
+    let livraison = projet.cache.join("version livree");
+    let dossier = projet.cache.join("mes programmes");
+    let installer = || {
+        let sortie = Command::new("sh")
+            .arg(Path::new(DEPOT).join("installer-kabiri.sh"))
+            .env(
+                "KABIRI_ADRESSE",
+                format!("file://{}", livraison.display()).replace(' ', "%20"),
+            )
+            .env("KABIRI_DOSSIER", &dossier)
+            .output()
+            .expect("lancement du script");
+        let texte = [sortie.stdout, sortie.stderr].concat();
+        (
+            sortie.status.success(),
+            String::from_utf8(texte).expect("UTF-8"),
+        )
+    };
+    let version = || {
+        let sortie = Command::new(dossier.join("kabiri")).output();
+        String::from_utf8(sortie.expect("kabiri installé").stdout).expect("UTF-8")
+    };
+
+    for numero in ["0.2.0", "0.3.0"] {
+        livrer(&livraison, numero);
+        let (reussi, texte) = installer();
+        assert!(reussi, "{texte}");
+        assert!(texte.contains(&format!("Installé : kabiri {numero}")));
+        assert!(texte.contains("PATH"), "{texte}");
+        assert_eq!(version(), format!("kabiri {numero}\n"));
+    }
+
+    // Archive abîmée, puis absente : la version installée reste en place, sans reste de copie.
+    livrer(&livraison, "0.4.0");
+    let archive = livraison.join("kabiri-linux-x86_64.tar.gz");
+    std::fs::write(&archive, "abîmée").expect("archive");
+    let (reussi, texte) = installer();
+    assert!(!reussi && texte.contains("empreinte"), "{texte}");
+    std::fs::remove_file(&archive).expect("archive");
+    let (reussi, texte) = installer();
+    assert!(
+        !reussi && texte.contains("téléchargement impossible"),
+        "{texte}"
+    );
+    assert_eq!(version(), "kabiri 0.3.0\n");
+    assert_eq!(std::fs::read_dir(&dossier).expect("dossier").count(), 1);
+}
+
 /// Le texte d'une section `## <titre>` du README, sous-sections comprises.
 fn section<'a>(readme: &'a str, titre: &str) -> &'a str {
     readme
@@ -68,8 +132,15 @@ fn REQ022_AC2_le_readme_explique_de_l_installation_au_telephone() {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
     let rust = concat!("Rust ", env!("CARGO_PKG_RUST_VERSION"));
     let attendus: [(&str, &[&str]); 7] = [
-        ("Installation", &["\ncargo install --path .\n"]),
-        ("Prérequis", &[rust, "Claude Code", "connecté", "git"]),
+        (
+            "Installation",
+            &[
+                "releases/latest/download/installer-kabiri.sh | sh\n",
+                "\ncargo install --path .\n",
+                rust,
+            ],
+        ),
+        ("Prérequis", &["Claude Code", "connecté", "git"]),
         (
             "Premier lancement",
             &["\nkabiri\n", "Kabiri tourne : https://localhost:8443"],

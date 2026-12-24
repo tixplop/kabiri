@@ -7,7 +7,6 @@ qui font le travail) : aucun plugin à installer.
 ## Prérequis
 
 - Linux, ou Windows avec WSL 2.
-- Rust 1.89 ou plus récent, avec `cargo` (<https://rustup.rs>), et un compilateur C (`gcc`).
 - [Claude Code](https://claude.com/claude-code), installé et connecté : lance `claude` une fois
   pour te connecter. Les sessions lancées par Kabiri consomment ton compte Claude.
 - `git`, `bash`, `awk` et les coreutils.
@@ -16,15 +15,30 @@ qui font le travail) : aucun plugin à installer.
 
 ## Installation
 
+Dans un terminal WSL ou Linux (processeur x86_64) :
+
+```sh
+curl -fsSL https://github.com/tixplop/kabiri/releases/latest/download/installer-kabiri.sh | sh
+```
+
+Le script télécharge la dernière version, vérifie son empreinte et installe la commande `kabiri`
+dans `~/.local/bin`, qui doit être dans ton `PATH`. Elle contient sa page et sa factory : il n'y a
+rien d'autre à installer. Pour mettre à jour, relance la même commande, puis Kabiri.
+
+Pour choisir la version ou le dossier, ajoute-les devant `sh` :
+`curl … | KABIRI_VERSION=v0.2.0 KABIRI_DOSSIER=~/bin sh`.
+
+### Depuis le dépôt
+
+Il faut Rust 1.89 ou plus récent, avec `cargo` (<https://rustup.rs>), et un compilateur C (`gcc`).
 Dans le dépôt de Kabiri :
 
 ```sh
 cargo install --path .
 ```
 
-La commande `kabiri` est installée dans `~/.cargo/bin`, qui doit être dans ton `PATH`. Elle
-contient sa page et sa factory : elle n'a plus besoin du dépôt. Pour mettre à jour, récupère la
-nouvelle version du dépôt et relance la même commande.
+`kabiri` est alors installé dans `~/.cargo/bin`. S'il est aussi dans `~/.local/bin`, le premier
+des deux dans ton `PATH` l'emporte.
 
 ## Premier lancement
 

@@ -1,0 +1,84 @@
+# Construit Kabiri pour WSL et Linux x86_64. Un tag « v… » publie en plus la version.
+name: Livraison
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Bibliothèque C incluse (musl) : le programme tourne sur toute distribution WSL.
+  CIBLE: x86_64-unknown-linux-musl
+
+jobs:
+  construire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Version du tag et de Cargo.toml identiques
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version $version de Cargo.toml."
+            exit 1
+          fi
+
+      # La version de Rust annoncée par Cargo.toml et le README : la construction prouve qu'elle suffit.
+      - name: Rust et compilateur C pour musl
+        run: |
+          rust=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal --target "$CIBLE"
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends musl-tools
+
+      - name: Construire
+        run: cargo build --release --locked --target "$CIBLE"
+
+      - name: Préparer les fichiers à livrer
+        run: |
+          mkdir livraison
+          tar -czf livraison/kabiri-linux-x86_64.tar.gz -C "target/$CIBLE/release" kabiri
+          cp installer-kabiri.sh livraison/
+          cd livraison
+          sha256sum kabiri-linux-x86_64.tar.gz > kabiri-linux-x86_64.tar.gz.sha256
+
+      - name: Essayer l'installation, puis dans une autre distribution
+        run: |
+          KABIRI_ADRESSE="file://$PWD/livraison" KABIRI_DOSSIER="$PWD/essai" sh livraison/installer-kabiri.sh
+          docker run --rm -v "$PWD/essai:/essai:ro" alpine:3 /essai/kabiri --version
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: livraison
+          path: livraison/
+          if-no-files-found: error
+
+  publier:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: construire
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: livraison
+          path: livraison
+
+      - name: Publier la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" livraison/* --verify-tag --generate-notes
