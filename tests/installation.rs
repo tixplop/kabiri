@@ -406,6 +406,44 @@ fn REQ027_AC1_AC2_AC3_AC4_seul_un_tag_publie_une_release() {
 }
 
 #[test]
+fn REQ027_AC6_le_programme_livre_est_construit_avec_rust_1_101_0() {
+    let workflow =
+        std::fs::read_to_string(Path::new(DEPOT).join(".github/workflows/livraison.yml"))
+            .expect("livraison.yml");
+    let tester = job(&workflow, "tester");
+    let construire = job(&workflow, "construire");
+
+    // La version installée est celle qu'utilise la suite du job, et la seule.
+    for (nom, texte) in [("tester", tester), ("construire", construire)] {
+        assert!(
+            texte.contains("rustup toolchain install \"$rust\" "),
+            "{nom}"
+        );
+        assert!(
+            texte.contains("echo \"RUSTUP_TOOLCHAIN=$rust\" >> \"$GITHUB_ENV\"\n"),
+            "{nom}"
+        );
+        assert_eq!(
+            texte.matches("rustup toolchain install").count(),
+            1,
+            "{nom}"
+        );
+        assert_eq!(texte.matches("RUSTUP_TOOLCHAIN").count(), 1, "{nom}");
+        assert_eq!(texte.matches(" rust=").count(), 1, "{nom}");
+    }
+
+    // Le programme livré : Rust 1.101.0, sans lire la version minimale.
+    assert!(construire.contains("\n          rust=1.101.0\n"));
+    assert!(!construire.contains("rust-version"));
+
+    // Les tests : la version minimale de `Cargo.toml`, qui reste 1.89.
+    assert!(tester.contains(
+        "\n          rust=$(sed -n 's/^rust-version = \"\\(.*\\)\"$/\\1/p' Cargo.toml)\n"
+    ));
+    assert_eq!(env!("CARGO_PKG_RUST_VERSION"), "1.89");
+}
+
+#[test]
 fn REQ027_AC5_le_readme_dit_quelle_version_est_prise_et_ou_est_leur_liste() {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
     let installation = section(&readme, "Installation");

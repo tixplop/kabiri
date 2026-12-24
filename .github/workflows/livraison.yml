@@ -65,10 +65,11 @@ jobs:
             exit 1
           fi
 
-      # La version de Rust annoncée par Cargo.toml et le README : la construction prouve qu'elle suffit.
+      # Le programme livré est construit avec une version stable et suivie de Rust, à relever à la
+      # main. La version minimale, celle de Cargo.toml, est prouvée par le job « tester ».
       - name: Rust et compilateur C pour musl
         run: |
-          rust=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rust=1.101.0
           rustup toolchain install "$rust" --profile minimal --target "$CIBLE"
           echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
           sudo apt-get update
