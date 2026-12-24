@@ -1,6 +1,6 @@
 // La page : en-tête et onglets, avis, vue de l'adresse, redessinés à chaque lecture.
 import { lesAvis } from './avis.js';
-import { cacherBulle, entete, h } from './composants.js';
+import { budget, cacherBulle, entete, h } from './composants.js';
 import { suivre } from './donnees.js';
 import { demanderAccord, notifier } from './notifications.js';
 import { vueAtelier } from './vues/atelier.js';
@@ -29,6 +29,7 @@ const ETROITES = ['versions', 'd'];
 const main = document.querySelector('main');
 const contenu = h('div', { class: 'contenu' });
 let tete;
+let restant;
 let etat;
 // L'adresse de la vue dessinée.
 let affichee = '';
@@ -84,12 +85,22 @@ function entetePour(nom, actif, onglets) {
   tete = neuve;
 }
 
+// Le budget, entre l'en-tête et le contenu ; remplacé seulement s'il change.
+function poserBudget(lu) {
+  const neuf = budget(lu);
+  if (!restant?.isConnected) contenu.before(neuf);
+  else if (!restant.isEqualNode(neuf)) restant.replaceWith(neuf);
+  else return;
+  restant = neuf;
+}
+
 function dessiner() {
   // Redessiner pendant un glisser-déposer retirerait la carte glissée.
   if (!etat || enGlisse()) return;
   const { nom, produit, import: propose } = etat.projet;
   if (propose) {
     entetePour(nom, null, false);
+    restant?.remove();
     main.classList.add('large');
     contenu.id = '';
     document.title = nom;
@@ -101,6 +112,7 @@ function dessiner() {
   const [vue, reste] = route();
   const actif = vue === 'd' ? 'statistiques' : vue;
   entetePour(nom, actif, true);
+  poserBudget(etat.budget);
   for (const lien of tete.querySelectorAll('nav a')) {
     if (lien.getAttribute('href') === adresse(actif)) lien.setAttribute('aria-current', 'page');
     else lien.removeAttribute('aria-current');

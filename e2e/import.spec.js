@@ -71,7 +71,7 @@ const titre = (page, name) => page.getByRole('heading', { name });
 const vues = (page) => page.getByRole('navigation', { name: 'Vues' });
 const PROPOSITION = 'Importer ce projet de simple-factory\u00a0?';
 
-test('REQ008_AC2_AC7 importer : sans onglets, copie en cours, Kanban puis les cinq vues', async ({
+test('REQ008_AC2_AC7 REQ026_AC7 importer : sans onglets, copie en cours, Kanban puis les cinq vues', async ({
   page,
 }) => {
   ecrireAncien(MEMOIRE);
@@ -90,6 +90,7 @@ test('REQ008_AC2_AC7 importer : sans onglets, copie en cours, Kanban puis les ci
   await expect(titre(page, PROPOSITION)).toBeVisible();
   await expect(titre(page, 'recettes')).toBeVisible();
   await expect(page.getByRole('navigation')).toHaveCount(0);
+  await expect(page.locator('.budget')).toHaveCount(0);
   await expect(page.getByText('Kabiri a trouvé sa mémoire dans ../project/.')).toBeVisible();
   await expect(page.locator('dl > div')).toHaveText([
     'Dernière versionv0.2.0',

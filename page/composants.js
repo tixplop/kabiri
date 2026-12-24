@@ -349,6 +349,27 @@ export const entete = (projet, actif, { surTheme, onglets = true } = {}) =>
     ),
   );
 
+// C-020. `lu` : ce que Kabiri a lu, `{ etat, limites }` ; les noms sont du texte.
+export function budget(lu) {
+  if (lu?.etat !== 'lu') {
+    const texte =
+      lu?.etat === 'indisponible'
+        ? 'Budget Claude indisponible'
+        : 'Budget Claude : lecture en cours…';
+    return h('div', { class: 'budget' }, h('span', null, texte));
+  }
+  return h(
+    'div',
+    { class: 'budget' },
+    h('span', { id: 'budget-titre' }, 'Budget Claude restant'),
+    h(
+      'ul',
+      { 'aria-labelledby': 'budget-titre' },
+      lu.limites.map(({ nom, reste }) => h('li', null, `${nom} `, h('b', null, `${reste}\u00a0%`))),
+    ),
+  );
+}
+
 // C-007. États : à-faire, en-cours, fait, bloquée, échec, ignorée.
 const SIGNES = { fait: ['✓', 'fait'], bloquée: ['!'], échec: ['✕', 'échec'] };
 const signe = (etat, rang) => {

@@ -14,6 +14,7 @@ const SOURCES = {
   revues: 'revues.json',
   traitement: 'traitement.json',
   atelier: 'atelier.json',
+  budget: 'budget.json',
 };
 // Ce que rend aussi une action : une lecture partie avant elle ne le défait pas.
 const RENDUES = ['projet', 'kanban', 'traitement', 'atelier'];

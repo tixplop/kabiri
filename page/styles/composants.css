@@ -1,4 +1,4 @@
-/* Styles des composants du design system (C-001 à C-019), repris des maquettes. Valeurs : tokens.css. */
+/* Styles des composants du design system (C-001 à C-020), repris des maquettes. Valeurs : tokens.css. */
 * { box-sizing:border-box; }
 body { margin:0; background:radial-gradient(900px 420px at 15% -120px,var(--halo-g),transparent 70%) no-repeat,radial-gradient(800px 380px at 90% -140px,var(--halo-d),transparent 70%) no-repeat,var(--fond); color:var(--texte); font:var(--t-base)/1.5 var(--texte-famille); }
 a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
@@ -14,6 +14,11 @@ nav.onglets { display:flex; gap:var(--e-4); } nav.onglets a { color:var(--doux);
 nav.onglets a[aria-current] { color:var(--sur-plein); font-weight:600; background:var(--accent); }
 .reglages { display:flex; align-items:center; gap:var(--e-16); } .theme { width:38px; height:38px; flex:none; display:grid; place-items:center; padding:0; color:var(--doux); background:none; border:1px solid var(--trait); border-radius:50%; cursor:pointer; } .theme:hover { color:var(--texte); border-color:var(--neutre); }
 .theme svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; } .theme .lune, [data-theme=jour] .theme .soleil { display:none; } [data-theme=jour] .theme .lune { display:block; }
+/* C-020 : budget restant de Claude Code, sous l'en-tête. */
+.budget { display:flex; flex-wrap:wrap; gap:var(--e-4) var(--e-20); margin:var(--e-12) 0 var(--e-16); font-size:var(--t-s); color:var(--doux); }
+.budget ul { display:flex; flex-wrap:wrap; gap:var(--e-4) var(--e-20); margin:0; padding:0; list-style:none; } .budget b { color:var(--texte); font-weight:600; font-variant-numeric:tabular-nums; }
+/* L'écart avec le contenu est celui du budget, pas la marge de la vue. */
+.budget + .contenu, .budget + #direct { margin-top:0; }
 .carte { background:var(--carte); border:1px solid var(--bord); border-radius:var(--r-l); padding:var(--e-16); box-shadow:0 1px 0 var(--reflet) inset,var(--ombre); }
 .filtres { display:flex; flex-wrap:wrap; gap:var(--e-12) var(--e-20); margin:var(--e-20) 0 var(--e-16); align-items:center; font-size:var(--t-m); } .filtres label { display:flex; gap:var(--e-8); align-items:center; color:var(--doux); }
 select,input[type=search] { font:inherit; font-size:var(--t-m); color:var(--texte); background:var(--carte); border:1px solid var(--trait); border-radius:var(--r-plein); padding:var(--e-8) var(--e-12); }
