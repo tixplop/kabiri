@@ -1,9 +1,9 @@
 // Lance Kabiri pour Playwright : un projet neuf sous `.test-data/`, avec son mot de passe.
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect } from '@playwright/test';
 
@@ -45,6 +45,8 @@ export async function lancerKabiri({ motDePasse } = {}) {
       XDG_CACHE_HOME: join(base, 'cache'),
       KABIRI_PREMIER_PORT: String(await portLibre()),
       SHELL: '/bin/sh',
+      // « Prêt » n'est pas traité pendant un test de la page.
+      KABIRI_DELAI: '3600',
       KABIRI: join(RACINE, 'target', 'debug', 'kabiri'),
       PID: pid,
     },
@@ -93,5 +95,11 @@ export async function lancerKabiri({ motDePasse } = {}) {
     await demarrer();
     expect(sortie).toContain(`Kabiri tourne : ${adresse}`);
   };
-  return { adresse, dossier, arreter, couper, relancer };
+  // Écrit un fichier de la mémoire du projet, comme les scripts de la factory.
+  const ecrire = (chemin, contenu) => {
+    const fichier = join(dossier, '.kabiri', chemin);
+    mkdirSync(dirname(fichier), { recursive: true });
+    writeFileSync(fichier, typeof contenu === 'string' ? contenu : JSON.stringify(contenu));
+  };
+  return { adresse, dossier, ecrire, arreter, couper, relancer };
 }

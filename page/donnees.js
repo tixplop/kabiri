@@ -1,4 +1,6 @@
-// Lecture à intervalle court de ce que Kabiri donne de la mémoire du projet.
+// Lecture à intervalle court de ce que Kabiri donne de la mémoire du projet, et envoi des actions
+// sur les tickets.
+import { lireCommandes } from './commandes.js';
 
 const PERIODE = 1000;
 // Au-delà, Kabiri est tenu pour arrêté.
@@ -8,7 +10,24 @@ const SOURCES = {
   kanban: 'kanban.json',
   suivi: 'suivi.json',
   tests: 'tests.js',
+  historique: 'historique.js',
+  revues: 'revues.json',
 };
+const ARRET = 'Kabiri ne répond pas. Relance kabiri, puis réessaie.';
+// L'envoi attend le verrou des tickets : plus longtemps qu'une lecture.
+const DELAI_ENVOI = 30_000;
+
+const etat = { arrete: false };
+let recevoir = () => {};
+// Compte les actions : une lecture partie avant l'une d'elles ne la défait pas.
+let actions = 0;
+// L'historique ne fait que grandir : il n'est relu que s'il change.
+let historique = { texte: '', commandes: [] };
+
+function commandes(texte) {
+  if (texte !== historique.texte) historique = { texte, commandes: lireCommandes(texte) };
+  return historique.commandes;
+}
 
 // La valeur d'un fichier, `null` s'il n'existe pas, `undefined` s'il est illisible.
 async function lire(nom) {
@@ -22,6 +41,7 @@ async function lire(nom) {
   if (reponse.status === 204) return null;
   if (!reponse.ok) return undefined;
   const texte = await reponse.text();
+  if (nom === SOURCES.historique) return commandes(texte);
   try {
     // `tests.js` entoure son JSON d'un appel : testsRecus(…);
     return JSON.parse(texte.replace(/^testsRecus\(|\);\s*$/g, ''));
@@ -30,15 +50,17 @@ async function lire(nom) {
   }
 }
 
-// Appelle `recevoir` après chaque lecture avec le dernier état connu ; `arrete` quand Kabiri ne
-// répond plus.
-export function suivre(recevoir) {
-  const etat = { arrete: false };
+// Appelle `surLecture` après chaque lecture avec le dernier état connu, toujours le même objet ;
+// `arrete` quand Kabiri ne répond plus.
+export function suivre(surLecture) {
+  recevoir = surLecture;
   async function tour() {
+    const avant = actions;
     try {
       const valeurs = await Promise.all(Object.values(SOURCES).map(lire));
       Object.keys(SOURCES).forEach((cle, i) => {
-        if (valeurs[i] !== undefined) etat[cle] = valeurs[i];
+        const depassee = cle === 'kanban' && actions !== avant;
+        if (valeurs[i] !== undefined && !depassee) etat[cle] = valeurs[i];
       });
       etat.arrete = false;
     } catch {
@@ -49,4 +71,26 @@ export function suivre(recevoir) {
     if (etat.projet) recevoir(etat);
   }
   tour();
+}
+
+// Une action sur les tickets ; la page montre aussitôt le kanban rendu. Un refus est une erreur.
+export async function agir(corps) {
+  let reponse;
+  let recu;
+  try {
+    reponse = await fetch('/api/kanban', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corps),
+      signal: AbortSignal.timeout(DELAI_ENVOI),
+    });
+    if (reponse.status === 401) location.reload();
+    recu = await reponse.json();
+  } catch {
+    throw new Error(ARRET);
+  }
+  if (!reponse.ok) throw new Error(recu.erreur);
+  actions += 1;
+  etat.kanban = recu.kanban;
+  recevoir(etat);
 }

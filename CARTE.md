@@ -30,8 +30,11 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/styles/tokens.css — tokens du design system : thème sombre sur `:root`, clair sur `data-theme=jour` — tokens.test.mjs vérifie les contrastes
 - page/styles/composants.css — styles des composants C-001 à C-017 et des vues de simple-factory, repris des maquettes
 - page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis (arrêt, questions), vue de l'adresse — dessiner()
-- page/donnees.js — lecture toutes les secondes de `/donnees/…`, arrêt de Kabiri — suivre()
+- page/donnees.js — lecture toutes les secondes de `/donnees/…`, arrêt de Kabiri, envoi des actions sur les tickets — suivre(), agir()
+- page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane — lireCommandes(), demandesFaites()
 - page/format.js — dates, durées, montants de toutes les vues — duree(), montant(), dateHeure()
+- page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer — vueKanban(), outilsKanban()
+- page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, modifier, déplacer, supprimer, en cours), bilan d'une demande, version — ouvrirTicket(), ouvrirNouveau()
 - page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, durée des tests, coûts — vueEnCours()
 - page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; inclus dans le programme
 - page/composants.js — composants du design system, en nœuds DOM sans HTML interprété — h(), bouton(), champ()
@@ -46,7 +49,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session et un titre
 - tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet, Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer(), aides des tickets : page(), kanban(), ticket(), reussie(), refusee() ; Appel : ce qu'a noté le faux claude
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
-- e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, arrêt et relance — lancerKabiri()
+- e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, arrêt et relance, écriture dans `.kabiri/` — lancerKabiri()
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017 ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
@@ -60,10 +63,10 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-021 connexion d'un appareil → src/acces.rs, src/serveur/connexion.rs, page/connexion.js, tests/connexion.rs, e2e/connexion.spec.js
 - REQ-006 factory adaptée à `.kabiri/` → factory/plugin/scripts/, src/claude.rs, factory/tests/, tests/sessions.rs, tests/traitement.rs
 - REQ-013, REQ-014 traiter « Prêt », échec, pause et reprise → src/traitement.rs, src/tickets.rs, src/serveur/api.rs, tests/traitement.rs
-- REQ-012 gérer les tickets → src/tickets.rs, src/commandes.rs, src/serveur/api.rs, src/rapports.rs, src/claude.rs, tests/tickets.rs, tests/rapports.rs, tests/sessions.rs
+- REQ-012 gérer les tickets → src/tickets.rs, src/commandes.rs, src/serveur/api.rs, src/rapports.rs, src/claude.rs, tests/tickets.rs, tests/rapports.rs, tests/sessions.rs, page/vues/kanban.js, page/vues/ticket.js
 - REQ-003 vérifier Claude Code au lancement → src/claude.rs, src/main.rs, tests/controles.rs
 - REQ-004 reconnaître le type de dossier → src/projet.rs, src/main.rs, tests/controles.rs
 - REQ-005 mode d'autorisation des sessions → src/cli.rs, src/main.rs, src/claude.rs, tests/controles.rs, tests/sessions.rs
 - REQ-007 questions et autorisations des sessions → src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, tests/sessions.rs
-- REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/format.js, src/serveur/page.rs, e2e/page.spec.js
+- REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, src/serveur/page.rs, e2e/page.spec.js, e2e/kanban.spec.js
 - REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, e2e/page.spec.js

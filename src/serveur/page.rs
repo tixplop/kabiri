@@ -20,23 +20,36 @@ const JSON: &str = "application/json";
 /// Chemin, type et contenu d'un fichier inclus dans le programme.
 pub(super) type Fichier = (&'static str, &'static str, &'static str);
 
-const PAGE: [Fichier; 5] = [
+const PAGE: [Fichier; 8] = [
     ("/", HTML, include_str!("../../page/index.html")),
     ("/app.js", JS, include_str!("../../page/app.js")),
     ("/donnees.js", JS, include_str!("../../page/donnees.js")),
     ("/format.js", JS, include_str!("../../page/format.js")),
+    ("/commandes.js", JS, include_str!("../../page/commandes.js")),
     (
         "/vues/en-cours.js",
         JS,
         include_str!("../../page/vues/en-cours.js"),
     ),
+    (
+        "/vues/kanban.js",
+        JS,
+        include_str!("../../page/vues/kanban.js"),
+    ),
+    (
+        "/vues/ticket.js",
+        JS,
+        include_str!("../../page/vues/ticket.js"),
+    ),
 ];
 
 /// Les seuls fichiers de `.kabiri/factory/suivis/` donnés à la page.
-const SUIVIS: [(&str, &str); 3] = [
+const SUIVIS: [(&str, &str); 5] = [
     ("kanban.json", JSON),
     ("suivi.json", JSON),
     ("tests.js", JS),
+    ("historique.js", JS),
+    ("revues.json", JSON),
 ];
 
 /// Sert chacun de ces fichiers à son chemin.

@@ -1,0 +1,343 @@
+// Le kanban et les panneaux des tickets (V-004, V-010).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { lancerKabiri } from './aides.js';
+
+let kabiri;
+test.beforeEach(async () => {
+  kabiri = await lancerKabiri();
+});
+test.afterEach(() => kabiri?.arreter());
+
+const ticket = (id, titre, statut = 'à-trier') => ({
+  id,
+  type: 'demande',
+  titre,
+  texte: titre,
+  statut,
+  version: null,
+  local: false,
+  cree: '2026-01-02T10:00:00Z',
+  // Mis à l'instant : le traitement de « Prêt » attend encore.
+  pret: statut === 'prêt' ? new Date().toISOString().replace(/\.\d+Z$/, 'Z') : null,
+});
+const ecrireKanban = (tickets, questions = []) =>
+  kabiri.ecrire('factory/suivis/kanban.json', {
+    $schema:
+      'https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/kanban.schema.json',
+    format: 1,
+    suivant: Math.max(0, ...tickets.map((t) => t.id)) + 1,
+    questions,
+    tickets,
+  });
+const lireKanban = () =>
+  JSON.parse(readFileSync(join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json'), 'utf8'))
+    .tickets;
+// Ce qui est écrit de chaque ticket : « numéro statut titre », dans l'ordre.
+const ecrits = () => lireKanban().map((t) => `${t.id} ${t.statut} ${t.titre}`);
+
+const colonne = (page, nom) => page.getByRole('region', { name: nom, exact: true });
+const titres = (page, nom) => colonne(page, nom).locator('.ticket:not(.modele) .t');
+const carte = (page, titre) => page.locator('.ticket', { hasText: titre });
+const panneau = (page) => page.getByRole('dialog');
+const cliquer = (page, nom) => panneau(page).getByRole('button', { name: nom, exact: true }).click();
+
+// Une évolution livrée dans la v0.1.0 et une autre pas encore livrée.
+const commande = (jour, nom, autres) => ({
+  debut: `2026-01-0${jour}T10:00:00Z`,
+  fin: `2026-01-0${jour}T11:00:00Z`,
+  commande: nom,
+  arguments: '',
+  statut: 'terminé',
+  version: null,
+  actif: 1800,
+  agents: [{ agent: 'developer', usd: 2, sans_tarif: 0 }],
+  taches: [],
+  ...autres,
+});
+const HISTORIQUE = [
+  commande(1, 'improve', { arguments: 'Noter les plats' }),
+  commande(2, 'release', { version: 'v0.1.0' }),
+  commande(3, 'improve', {
+    arguments: 'Trier par durée',
+    taches: [{ id: 'T-001', titre: 'Tri', corrections: 1, agents: [] }],
+  }),
+]
+  .map((c) => `demande(${JSON.stringify(c)});\n`)
+  .join('');
+
+test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  await page.goto(kabiri.adresse);
+  await expect(colonne(page, 'En cours')).toContainText('Rien en cours.');
+  await expect(colonne(page, 'Livré')).toContainText('Rien de livré.');
+  await page.evaluate(() => {
+    window.sansRechargement = true;
+  });
+
+  // Créer : un refus laisse le panneau ouvert, puis le ticket part dans « À trier ».
+  const nouveau = page.getByRole('button', { name: 'Nouveau ticket' });
+  await nouveau.click();
+  const erreurs = [];
+  page.on('pageerror', (erreur) => erreurs.push(erreur.message));
+  await panneau(page).getByRole('radio', { name: /^Livraison/ }).click();
+  await expect(panneau(page).getByRole('heading', { level: 1 })).toHaveText('Livraison');
+  await cliquer(page, 'Fermer');
+  expect(erreurs).toEqual([]);
+  await nouveau.click();
+  await cliquer(page, 'Créer le ticket');
+  await expect(panneau(page).getByRole('alert')).toHaveText(
+    'écris ta demande avant de créer le ticket',
+  );
+  await panneau(page).getByLabel('Que veux-tu ?').fill('Exporter en PDF');
+  await cliquer(page, 'Créer le ticket');
+  await expect(panneau(page)).toHaveCount(0);
+  await expect(titres(page, 'À trier')).toHaveText(['Exporter en PDF']);
+  await expect(nouveau).toBeFocused();
+  expect(ecrits()).toEqual(['1 à-trier Exporter en PDF']);
+
+  // Modifier, puis mettre dans « Prêt ».
+  await carte(page, 'Exporter en PDF').click();
+  await panneau(page).getByLabel('Titre').fill('Exporter en PDF A4');
+  await panneau(page).getByLabel('Demande').fill('Exporter une recette en PDF au format A4');
+  await cliquer(page, 'Enregistrer');
+  await expect(titres(page, 'À trier')).toHaveText(['Exporter en PDF A4']);
+  await expect(carte(page, 'Exporter en PDF A4')).toBeFocused();
+  expect(lireKanban()[0].texte).toBe('Exporter une recette en PDF au format A4');
+  await carte(page, 'Exporter en PDF A4').click();
+  await cliquer(page, 'Mettre dans Prêt');
+  await expect(titres(page, 'Prêt')).toHaveText(['Exporter en PDF A4']);
+
+  // Une revue, créée par son modèle, et une livraison, glissée dans « Prêt ».
+  await carte(page, 'Qualité, stabilité, sécurité').click();
+  await cliquer(page, 'Créer le ticket');
+  await expect(titres(page, 'Prêt')).toHaveText([
+    'Exporter en PDF A4',
+    "Revue : ce qui n'est pas livré",
+  ]);
+  await carte(page, 'Taguer et pousser une version').dragTo(colonne(page, 'Prêt'), {
+    targetPosition: { x: 20, y: 15 },
+  });
+  await panneau(page).getByRole('radio', { name: /Autre numéro/ }).check();
+  await cliquer(page, 'Mettre dans Prêt');
+  await expect(panneau(page).getByRole('alert')).toHaveText('Écris le numéro de version.');
+  await panneau(page).getByRole('textbox', { name: 'Numéro de version' }).fill('v1.0.0');
+  await cliquer(page, 'Mettre dans Prêt');
+  await expect(titres(page, 'Prêt')).toHaveText([
+    'Livraison v1.0.0',
+    'Exporter en PDF A4',
+    "Revue : ce qui n'est pas livré",
+  ]);
+
+  // Déplacer par glisser-déposer, puis supprimer.
+  await carte(page, "Revue : ce qui n'est pas livré").dragTo(colonne(page, 'À trier'));
+  await expect(titres(page, 'À trier')).toHaveText(["Revue : ce qui n'est pas livré"]);
+  await carte(page, 'Livraison v1.0.0').click();
+  page.once('dialog', (confirmation) => confirmation.accept());
+  await cliquer(page, 'Supprimer');
+  await expect(titres(page, 'Prêt')).toHaveText(['Exporter en PDF A4']);
+  expect(lireKanban().map((t) => `${t.id} ${t.statut}`)).toEqual(['1 prêt', '2 à-trier']);
+
+  // Un ticket, une question et l'avancement écrits ailleurs apparaissent ; la saisie, le focus et
+  // le défilement ne bougent pas.
+  await page.evaluate(() => window.scrollTo(0, 60));
+  await nouveau.evaluate((e) => e.click());
+  const saisie = panneau(page).getByLabel('Que veux-tu ?');
+  await saisie.pressSequentially('Partager une recette');
+  await saisie.press('ArrowLeft');
+  const etat = () =>
+    saisie.evaluate((e) => ({
+      texte: e.value,
+      focus: document.activeElement === e,
+      curseur: e.selectionStart,
+      panneau: e.closest('dialog').scrollTop,
+      page: window.scrollY,
+    }));
+  const avant = await etat();
+  expect(avant).toMatchObject({ texte: 'Partager une recette', focus: true, curseur: 19 });
+  expect(avant.page).toBeGreaterThan(0);
+  // La session du ticket #7 reste en cours, sans rien dépenser.
+  kabiri.ecrire('faux/garder', '');
+  ecrireKanban([
+    { ...ticket(7, 'Importer une recette', 'prêt'), pret: '2026-01-02T11:00:00Z' },
+    ...lireKanban(),
+  ]);
+  const prisEnCharge = () => lireKanban().find((t) => t.id === 7).commande;
+  await expect.poll(prisEnCharge).toBeTruthy();
+  const question = {
+    id: 'a',
+    ticket: 7,
+    date: '2026-01-02T12:00:00Z',
+    outil: 'AskUserQuestion',
+    entree: { questions: [{ question: 'Quelle base ?' }] },
+  };
+  ecrireKanban(lireKanban(), [question]);
+  const suivi = (progression) => {
+    const fichier = join(kabiri.dossier, '.kabiri/factory/suivis/suivi.json');
+    kabiri.ecrire('factory/suivis/suivi.json', {
+      ...JSON.parse(readFileSync(fichier, 'utf8')),
+      progression,
+      etape_courante: 'stack',
+      etapes: [{ id: 'stack', titre: 'Validation de la stack', statut: 'en-cours' }],
+    });
+  };
+  suivi(20);
+  const enCours = carte(page, 'Importer une recette');
+  await expect(enCours).toContainText('Attend ta réponse');
+  await expect(enCours).toContainText('20 % · Validation de la stack');
+  await expect(page.getByText('#7 te pose une question.')).toBeVisible();
+  expect(await etat()).toEqual(avant);
+  await cliquer(page, 'Fermer');
+
+  // Hors panneau, une carte garde le focus quand la vue est redessinée.
+  await carte(page, 'Exporter en PDF A4').focus();
+  const defilement = await page.evaluate(() => window.scrollY);
+  suivi(45);
+  await expect(enCours).toContainText('45 % · Validation de la stack');
+  await expect(carte(page, 'Exporter en PDF A4')).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(defilement);
+
+  // Un ticket en cours se lit sans se modifier.
+  await enCours.click();
+  await expect(panneau(page).getByRole('button')).toHaveText([
+    'Fermer',
+    'Voir la commande en cours',
+  ]);
+  await cliquer(page, 'Fermer');
+
+  // Les commandes passées : chiffres, « Fait », « Livré » et leurs panneaux.
+  kabiri.ecrire('factory/suivis/historique.js', HISTORIQUE);
+  await expect(titres(page, 'Fait')).toHaveText(['Trier par durée']);
+  await expect(page.locator('.chiffres')).toContainText('médiane sur 2 demandes');
+  await carte(page, 'Trier par durée').click();
+  await expect(panneau(page)).toContainText('pas encore livré');
+  await expect(panneau(page)).toContainText('T-001 · Tri');
+  await cliquer(page, 'Fermer');
+  await carte(page, 'v0.1.0').click();
+  await expect(panneau(page).getByRole('link', { name: 'Noter les plats' })).toBeVisible();
+  await cliquer(page, 'Fermer');
+
+  // Une revue faite montre son verdict et mène à son rapport.
+  kabiri.ecrire('factory/suivis/revues.json', [
+    {
+      fichier: 'r.md',
+      verdict: 'livrable avec réserves',
+      constats: [{ severite: 'majeure' }, { severite: 'majeure' }],
+    },
+  ]);
+  const revue = { ...ticket(9, null, 'fait'), type: 'revue', perimetre: 'tout', rapport: 'r.md' };
+  ecrireKanban([...lireKanban(), { ...revue, texte: '', fini: '2026-01-04T10:00:00Z' }]);
+  const faite = carte(page, 'Revue : tout le projet');
+  await expect(faite).toContainText('Livrable avec réserves2 majeuresLire le rapport');
+  await faite.click();
+  await expect(page).toHaveURL(/#\/revues\/r\.md$/);
+  await page.goBack();
+  expect(await page.evaluate(() => window.sansRechargement)).toBe(true);
+
+  // Un échec du glisser-déposer s'annonce et le ticket reste à sa place.
+  kabiri.ecrire('factory/suivis/kanban.json', 'illisible');
+  // Depuis une page défilée, `dragTo` la fait défiler entre l'appui et le déplacement : rien ne glisse.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await carte(page, 'Exporter en PDF A4').dragTo(colonne(page, 'À trier'), {
+    targetPosition: { x: 20, y: 15 },
+  });
+  await expect(page.getByRole('alert')).toContainText('est illisible');
+  await expect(titres(page, 'Prêt')).toHaveText(['Exporter en PDF A4']);
+
+  // Kabiri arrêté : tout se lit, rien ne se modifie.
+  await kabiri.couper();
+  await expect(carte(page, 'Taguer et pousser une version')).toBeDisabled();
+  await carte(page, 'Exporter en PDF A4').click();
+  await expect(panneau(page).getByRole('button')).toHaveText(['Fermer']);
+});
+
+test('REQ009_AC11 : en 390 px, le kanban défile dans sa zone et « Prêt » se range aux boutons', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const tickets = [
+    ticket(1, 'Copier la liste', 'prêt'),
+    ticket(2, 'Noter les plats', 'prêt'),
+    ticket(3, 'Exporter en PDF'),
+  ];
+  ecrireKanban(tickets);
+  await page.goto(`${kabiri.adresse}/#/`);
+  await expect(titres(page, 'Prêt')).toHaveText(['Copier la liste', 'Noter les plats']);
+  const largeurs = () =>
+    page.evaluate(() => {
+      const zone = document.querySelector('.tableau-k');
+      return {
+        page: document.documentElement.scrollWidth,
+        zone: zone.scrollWidth - zone.clientWidth,
+      };
+    });
+  expect((await largeurs()).page).toBe(390);
+  expect((await largeurs()).zone).toBeGreaterThan(0);
+
+  await carte(page, 'Exporter en PDF').click();
+  expect((await panneau(page).boundingBox()).width).toBe(390);
+  await cliquer(page, 'Mettre dans Prêt');
+  await expect(titres(page, 'Prêt')).toHaveText([
+    'Copier la liste',
+    'Noter les plats',
+    'Exporter en PDF',
+  ]);
+  await carte(page, 'Exporter en PDF').click();
+  await cliquer(page, 'Monter');
+  await expect(titres(page, 'Prêt')).toHaveText([
+    'Copier la liste',
+    'Exporter en PDF',
+    'Noter les plats',
+  ]);
+  await carte(page, 'Copier la liste').click();
+  await cliquer(page, 'Descendre');
+  await expect(titres(page, 'Prêt')).toHaveText([
+    'Exporter en PDF',
+    'Copier la liste',
+    'Noter les plats',
+  ]);
+  expect(ecrits().map((t) => t.slice(0, 5))).toEqual(['3 prê', '1 prê', '2 prê']);
+  await carte(page, 'Copier la liste').click();
+  await cliquer(page, 'Remettre à trier');
+  await expect(titres(page, 'À trier')).toHaveText(['Copier la liste']);
+
+  // Une mise à jour ne ramène pas les colonnes à leur début.
+  const zone = page.locator('.tableau-k');
+  await zone.evaluate((e) => e.scrollTo(200, 0));
+  ecrireKanban([...lireKanban(), ticket(4, 'Partager')]);
+  await expect(carte(page, 'Partager')).toBeAttached();
+  expect(await zone.evaluate((e) => e.scrollLeft)).toBe(200);
+  expect((await largeurs()).page).toBe(390);
+
+  // Le bilan d'une demande faite : chaque montant reste sur la ligne de son nom.
+  const faite = commande(3, 'improve', { arguments: 'Trier par durée' });
+  kabiri.ecrire('factory/suivis/historique.js', `demande(${JSON.stringify(faite)});\n`);
+  ecrireKanban([
+    ...lireKanban(),
+    {
+      ...ticket(5, 'Trier par durée', 'fait'),
+      commande: faite.debut,
+      pret: '2026-01-03T09:00:00Z',
+      pris: '2026-01-03T10:00:00Z',
+      fini: faite.fin,
+    },
+  ]);
+  await carte(page, 'Trier par durée').click();
+  await expect(panneau(page)).toContainText('Où passe le délai');
+  await expect(panneau(page)).toContainText('Où passe le coût');
+  const decalages = await panneau(page)
+    .locator('.rep')
+    .evaluateAll((listes) =>
+      listes.flatMap((liste) => {
+        const noms = liste.querySelectorAll(':scope > span:not(.n)');
+        const montants = liste.querySelectorAll(':scope > .n');
+        return [...noms].map((nom, i) =>
+          Math.abs(nom.getBoundingClientRect().top - montants[i].getBoundingClientRect().top),
+        );
+      }),
+    );
+  // Trois délais et un rôle.
+  expect(decalages).toEqual([0, 0, 0, 0]);
+});

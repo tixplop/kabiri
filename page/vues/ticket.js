@@ -1,0 +1,652 @@
+// V-010 — les panneaux des tickets : créer, lire, modifier, déplacer, supprimer ; bilan d'une
+// demande faite et contenu d'une version. Repris de simple-factory.
+import { demandesFaites, derniereVersion, mediane, somme } from '../commandes.js';
+import {
+  avis,
+  barre,
+  bouton,
+  champ,
+  chargement,
+  chiffres,
+  choix,
+  h,
+  lignes,
+  panneau,
+  repartition,
+} from '../composants.js';
+import { agir } from '../donnees.js';
+import { COMMANDES, duree, montant, nombre, pluriel, quand } from '../format.js';
+
+export const REVUES = { revue: 'Revue', audit: 'Audit de sécurité' };
+const perimetre = (p) =>
+  ({ tout: 'tout le projet', 'non-livré': "ce qui n'est pas livré" })[p] ?? `depuis la ${p}`;
+
+export function nomTicket(t) {
+  if (t.type === 'livraison') return `Livraison${t.version ? ` ${t.version}` : ''}`;
+  if (REVUES[t.type]) return `${REVUES[t.type]} : ${perimetre(t.perimetre)}`;
+  return t.titre || t.texte;
+}
+
+export const ticketsDe = (etat) => etat.kanban?.tickets ?? [];
+export const colonneDe = (etat, statut) => ticketsDe(etat).filter((t) => t.statut === statut);
+export const commandesDe = (etat) => etat.historique ?? [];
+export const commandeDe = (etat, t) => commandesDe(etat).find((c) => c.id === t.commande);
+const ticketDeCommande = (etat, c) => ticketsDe(etat).find((t) => t.commande === c.id);
+const texteCommande = (c) =>
+  c.arguments || `${COMMANDES[c.commande]}${c.produit ? ` ${c.produit}` : ''}`;
+// Une commande porte le titre de son ticket, sinon le texte de la demande.
+export const nomCommande = (etat, c) => ticketDeCommande(etat, c)?.titre || texteCommande(c);
+export const prix = (d) => `${montant(d.usd)}${d.sans ? ' +' : ''}`;
+export const dureeActive = (secondes) => duree(secondes * 1000);
+
+// Délai d'un ticket fait : dans la file, travail de la factory, et le reste.
+export function delai(etat, c) {
+  const t = ticketDeCommande(etat, c);
+  if (!t?.pret || !t.pris || !t.fini) return null;
+  const secondes = (de, a) => Math.max(0, (Date.parse(a) - Date.parse(de)) / 1000);
+  const file = secondes(t.pret, t.pris);
+  const total = secondes(t.pret, t.fini);
+  return { file, travail: c.actif, reste: Math.max(0, total - file - c.actif), total };
+}
+
+// Un seul panneau à la fois : le suivant garde le bouton d'origine du précédent.
+let courant = null;
+function montrer(contenu) {
+  const origine = courant?.element.open ? courant.origine : undefined;
+  courant?.element.remove();
+  courant = panneau(contenu);
+  courant.ouvrir(origine);
+  return courant;
+}
+export const fermerPanneau = () => courant?.element.open && courant.fermer();
+
+// Un envoi à la fois ; l'erreur s'affiche dans le panneau, qui reste ouvert.
+const envoyer = (action) => async (evenement) => {
+  const p = courant;
+  const boutons = [...p.element.querySelectorAll('button:not(:disabled)')];
+  const repos = chargement(evenement.currentTarget);
+  for (const b of boutons) b.disabled = true;
+  p.signaler('');
+  try {
+    await action();
+    p.fermer();
+  } catch (erreur) {
+    p.signaler(erreur.message);
+  }
+  repos();
+  for (const b of boutons) b.disabled = false;
+};
+const envoi = (texte, action, principal = false) =>
+  bouton(texte, { action: envoyer(action), principal });
+
+const note = (texte) => h('p', { class: 'note' }, texte);
+const titre2 = (texte) => h('h2', null, texte);
+const bloque = (debut, cause) => (cause ? avis({ debut, texte: cause }) : null);
+
+const MODELES = [
+  ['demande', 'Demande', 'Ajouter, modifier ou corriger quelque chose.'],
+  ['revue', 'Revue', "Qualité, stabilité et sécurité. Le code n'est pas modifié."],
+  ['audit', 'Audit de sécurité', "Failles du code et des bibliothèques. Le code n'est pas modifié."],
+  ['livraison', 'Livraison', 'Taguer une version et la pousser. Déjà rempli.'],
+];
+const options = (liste, coche) =>
+  liste.map(([valeur, libelle, description]) => ({
+    valeur,
+    libelle,
+    description,
+    coche: valeur === coche,
+  }));
+
+export function ouvrirModele(etat, modele, avant) {
+  if (modele === 'livraison') ouvrirLivraison(etat, null, avant);
+  else if (modele === 'demande') ouvrirNouveau(etat);
+  else ouvrirRevue(etat, modele, null, avant);
+}
+
+// Le choix du modèle remplace le panneau : le focus reste sur l'option choisie.
+function modeles(etat, actuel) {
+  const groupe = choix({
+    legende: 'Modèle',
+    options: options(MODELES, actuel),
+    surChoix: (modele) => {
+      ouvrirModele(etat, modele);
+      // « Livraison » n'a pas de groupe « Modèle ».
+      courant.element.querySelector(`input[value="${modele}"]`)?.focus();
+    },
+  });
+  return groupe.element;
+}
+
+function ouLeMettre(etat, coche) {
+  const groupe = choix({
+    legende: 'Où le mettre ?',
+    options: options(
+      [
+        ['trier', 'À trier', 'Tu décideras plus tard.'],
+        ['bas', 'Prêt, en bas de la file', 'La factory le prendra à son tour.'],
+        ['tete', 'Prêt, en tête', 'Le prochain pris, après le ticket en cours.'],
+      ],
+      coche,
+    ),
+  });
+  return {
+    element: groupe.element,
+    place() {
+      const ou = groupe.valeur();
+      return {
+        statut: ou === 'trier' ? 'à-trier' : 'prêt',
+        avant: ou === 'tete' ? (colonneDe(etat, 'prêt')[0]?.id ?? null) : null,
+      };
+    },
+  };
+}
+
+const champTitre = (valeur) =>
+  champ({
+    libelle: 'Titre',
+    valeur,
+    max: 80,
+    exemple: "Trouvé d'après la demande si tu le laisses vide",
+  });
+const champDemande = (libelle, valeur, aide) =>
+  champ({
+    libelle,
+    variante: 'zone',
+    valeur,
+    aide,
+    max: 4000,
+    exemple: 'Une phrase suffit : la factory écrit la spec.',
+  });
+
+export function ouvrirNouveau(etat) {
+  const faites = demandesFaites(commandesDe(etat));
+  const habituel = faites.length
+    ? ` Une demande coûte en général ${montant(mediane(faites.map((c) => c.usd)))} et ${dureeActive(mediane(faites.map((c) => c.actif)))} de travail.`
+    : '';
+  const demande = champDemande(
+    'Que veux-tu ?',
+    '',
+    `Si l'écran change, tu approuveras les maquettes avant tout code.${habituel}`,
+  );
+  const titre = champTitre('');
+  const ou = ouLeMettre(etat, 'trier');
+  montrer({
+    titre: 'Nouveau ticket',
+    contenu: [modeles(etat, 'demande'), demande.element, titre.element, ou.element],
+    actions: [
+      envoi(
+        'Créer le ticket',
+        () =>
+          agir({
+            action: 'creer',
+            type: 'demande',
+            titre: titre.saisie.value,
+            texte: demande.saisie.value,
+            ...ou.place(),
+          }),
+        true,
+      ),
+    ],
+  });
+  demande.saisie.focus();
+}
+
+// `t` : le ticket existant ; `avant` : la place dans « Prêt » après un glisser-déposer.
+function ouvrirRevue(etat, type, t, avant) {
+  const commandes = commandesDe(etat);
+  const versions = [...new Set(commandes.map((c) => c.version).filter(Boolean))].reverse();
+  const actuel = t ? t.perimetre : type === 'audit' ? 'tout' : 'non-livré';
+  const depuisVersion = actuel.startsWith('v');
+  if (depuisVersion && !versions.includes(actuel)) versions.unshift(actuel);
+  const derniere = derniereVersion(commandes);
+  const relu = choix({
+    legende: 'Que faut-il relire ?',
+    options: options(
+      [
+        ['tout', 'Tout le projet', 'Plus long et plus cher.'],
+        [
+          'non-livré',
+          "Ce qui n'est pas encore livré",
+          derniere
+            ? `Le code changé depuis la ${derniere}. Rien de changé : tout le projet.`
+            : 'Le code changé depuis la dernière version.',
+        ],
+        versions.length
+          ? ['version', 'Depuis une version', 'Le code changé depuis celle que tu choisis.']
+          : null,
+      ].filter(Boolean),
+      depuisVersion ? 'version' : actuel,
+    ),
+  });
+  const liste = versions.length
+    ? champ({
+        libelle: 'Version',
+        libelleCache: true,
+        variante: 'liste',
+        options: versions,
+        valeur: depuisVersion ? actuel : versions[0],
+      })
+    : null;
+  liste?.saisie.addEventListener('change', () => relu.cocher('version'));
+  const lu = () => ({
+    perimetre: relu.valeur() === 'version' ? liste.saisie.value : relu.valeur(),
+  });
+  const pose = avant !== undefined;
+  const ou = t || pose ? null : ouLeMettre(etat, 'bas');
+  const modifier = () => agir({ action: 'modifier', id: t.id, ...lu() });
+  const creer = () =>
+    agir({ action: 'creer', type, ...lu(), ...(pose ? { statut: 'prêt', avant } : ou.place()) });
+  const passees = commandes.filter(
+    (c) => c.commande === (type === 'audit' ? 'security' : 'review') && c.statut === 'terminé',
+  );
+  montrer({
+    titre: t ? `${REVUES[type]} #${t.id}` : pose ? REVUES[type] : 'Nouveau ticket',
+    sousTitre: t ? etatDe(t) : "Le résultat est un rapport, dans l'onglet Revues.",
+    contenu: [
+      bloque('Bloqué.', t?.cause),
+      t || pose ? null : modeles(etat, type),
+      relu.element,
+      liste?.element,
+      type === 'audit' ? note('Les bibliothèques sont toujours vérifiées en entier.') : null,
+      ou?.element,
+    ],
+    actions: t
+      ? [
+          t.statut === 'à-trier' ? versPret(t, modifier) : null,
+          envoi('Enregistrer', modifier, t.statut === 'prêt'),
+          rangement(etat, t),
+        ]
+      : [envoi(pose ? 'Mettre dans Prêt' : 'Créer le ticket', creer, true)],
+    pied: [
+      passees.length
+        ? note(
+            `${type === 'audit' ? 'Un audit' : 'Une revue'} coûte en général ${montant(mediane(passees.map((c) => c.usd)))} et ${dureeActive(mediane(passees.map((c) => c.actif)))} (médiane sur ${passees.length}).`,
+          )
+        : null,
+      note(
+        'Verdict « à corriger avant livraison » : un ticket par constat à corriger est créé dans « À trier », et les livraisons de « Prêt » y reviennent juste après.',
+      ),
+    ],
+  });
+}
+
+// Ce qui partirait avec une livraison placée au rang `fin` de « Prêt ».
+function ceQuiPart(etat, fin) {
+  const nom = (statut) => (t) => [nomTicket(t), statut];
+  const demandes = (statut) => colonneDe(etat, statut).filter((t) => t.type === 'demande');
+  const pret = colonneDe(etat, 'prêt').slice(0, fin);
+  return [
+    ...demandesFaites(commandesDe(etat))
+      .filter((c) => !c.produit)
+      .map((c) => [nomCommande(etat, c), 'fait']),
+    ...demandes('en-cours').map(nom('en cours')),
+    ...pret.filter((t) => t.type === 'demande').map(nom('prêt')),
+  ];
+}
+
+function ouvrirLivraison(etat, t, avant) {
+  const derniere = derniereVersion(commandesDe(etat));
+  const pret = colonneDe(etat, 'prêt');
+  const rang = pret.findIndex((x) => x.id === (t?.statut === 'prêt' ? t.id : avant));
+  const part = ceQuiPart(etat, rang < 0 ? pret.length : rang);
+  const numero = choix({
+    legende: 'Numéro de version',
+    options: options(
+      [
+        [
+          'auto',
+          'Calculé par la factory',
+          `D'après ce qui a changé${derniere ? ` depuis la ${derniere}` : ''} : correction, nouveauté ou rupture.`,
+        ],
+        ['autre', 'Autre numéro', derniere ? `Plus grand que ${derniere}.` : 'Au format v1.2.0.'],
+      ],
+      t?.version ? 'autre' : 'auto',
+    ),
+  });
+  const saisie = champ({
+    libelle: 'Numéro de version',
+    libelleCache: true,
+    valeur: t?.version ?? '',
+    exemple: 'v1.2.0',
+  });
+  saisie.saisie.addEventListener('input', () => numero.cocher('autre'));
+  const pousser = choix({
+    type: 'checkbox',
+    options: [
+      {
+        valeur: 'pousser',
+        libelle: 'Pousser vers le dépôt distant',
+        description: 'Décoché : le tag reste sur ce poste.',
+        coche: !t?.local,
+      },
+    ],
+  });
+  const lu = () => {
+    const autre = numero.valeur() === 'autre';
+    const version = autre ? saisie.saisie.value.trim() : '';
+    if (autre && !version) throw new Error('Écris le numéro de version.');
+    return { version, local: !pousser.valeur() };
+  };
+  const enregistrer = async () => {
+    const valeurs = lu();
+    if (!t) {
+      return agir({ action: 'creer', type: 'livraison', ...valeurs, statut: 'prêt', avant });
+    }
+    await agir({ action: 'modifier', id: t.id, ...valeurs });
+    if (t.statut !== 'prêt') await agir({ action: 'deplacer', id: t.id, statut: 'prêt' });
+  };
+  montrer({
+    titre: `Livraison${t ? ` #${t.id}` : ''}`,
+    sousTitre:
+      t?.statut === 'prêt'
+        ? 'Dans « Prêt » : lancée quand elle arrive en tête.'
+        : "Rien n'est encore lancé.",
+    contenu: [
+      bloque(
+        /à corriger avant livraison/.test(t?.cause) ? 'Reportée.' : 'Bloquée.',
+        t?.cause,
+      ),
+      titre2('Ce qui part'),
+      part.length
+        ? lignes(part)
+        : h('p', { class: 'doux' }, "Rien de nouveau à livrer pour l'instant."),
+      numero.element,
+      saisie.element,
+      pousser.element,
+      note(
+        'Au moment de livrer : tout est commité, suite complète et lint verts, puis tag et push. Un échec arrête la livraison et ramène le ticket dans « À trier » avec la cause.',
+      ),
+    ],
+    actions: [
+      envoi(t?.statut === 'prêt' ? 'Enregistrer' : 'Mettre dans Prêt', enregistrer, true),
+      t ? rangement(etat, t) : null,
+    ],
+    pied: note(
+      'Mettre ce ticket dans « Prêt » autorise la livraison. La factory ne le fait jamais seule.',
+    ),
+  });
+}
+
+const etatDe = (t) => (t.statut === 'prêt' ? `Prêt depuis le ${quand(t.pret)}` : 'À trier');
+
+// « Mettre dans Prêt » enregistre d'abord ce qui vient d'être saisi.
+const versPret = (t, enregistrer) =>
+  envoi(
+    'Mettre dans Prêt',
+    async () => {
+      await enregistrer();
+      await agir({ action: 'deplacer', id: t.id, statut: 'prêt' });
+    },
+    true,
+  );
+
+// Déplacements au clavier ou au doigt, sans glisser-déposer.
+function rangement(etat, t) {
+  const liste = colonneDe(etat, t.statut);
+  const i = liste.findIndex((x) => x.id === t.id);
+  const vers = (texte, statut, avant) =>
+    envoi(texte, () => agir({ action: 'deplacer', id: t.id, statut, avant }));
+  const pret = t.statut === 'prêt';
+  const supprimer = envoyer(() => agir({ action: 'supprimer', id: t.id }));
+  return [
+    pret && i > 0 ? vers('Monter', 'prêt', liste[i - 1].id) : null,
+    pret && i < liste.length - 1 ? vers('Descendre', 'prêt', liste[i + 2]?.id ?? null) : null,
+    pret ? vers('Remettre à trier', 'à-trier', null) : null,
+    bouton('Supprimer', {
+      action: (e) => confirm(`Supprimer le ticket #${t.id} ?`) && supprimer(e),
+    }),
+  ];
+}
+
+function texteTicket(t) {
+  const titre = t.titre && t.titre !== t.texte && t.statut !== 'en-cours';
+  return [
+    titre ? titre2(t.titre) : null,
+    t.titre === t.texte ? null : h('p', { class: 'demande' }, t.texte || nomTicket(t)),
+  ];
+}
+
+const session = (t) =>
+  t.session
+    ? h(
+        'p',
+        { class: 'note' },
+        "Sa session, pour voir ce qui s'est passé : ",
+        h('code', null, `claude --resume ${t.session}`),
+      )
+    : null;
+
+export const rapportDe = (etat, t) => etat.revues?.find((r) => r.fichier === t.rapport);
+
+// Une revue faite se lit dans l'onglet Revues.
+function ouvrirRapport(etat, t) {
+  const rapport = rapportDe(etat, t);
+  if (rapport) {
+    location.hash = `#/revues/${encodeURIComponent(rapport.fichier)}`;
+    return;
+  }
+  const nom = t.rapport ? ` : ${t.rapport}` : '';
+  montrer({
+    titre: `Ticket #${t.id}`,
+    sousTitre: 'Fait',
+    contenu: h('p', null, `Son rapport n'est plus dans .kabiri/reviews/${nom}.`),
+  });
+}
+
+export function ouvrirTicket(etat, id) {
+  const t = ticketsDe(etat).find((x) => x.id === id);
+  if (!t) return;
+  const titre = `Ticket #${t.id}`;
+  if (t.statut === 'fait' && REVUES[t.type]) {
+    ouvrirRapport(etat, t);
+  } else if (t.statut === 'fait') {
+    const commande = commandeDe(etat, t);
+    if (commande) ouvrirBilan(etat, commande.id);
+    else montrer({ titre, sousTitre: 'Fait', contenu: texteTicket(t) });
+  } else if (t.statut === 'en-cours') {
+    ouvrirEnCours(etat, t);
+  } else if (etat.arrete) {
+    montrer({
+      titre,
+      sousTitre: t.statut === 'prêt' ? 'Prêt' : 'À trier',
+      contenu: [texteTicket(t), t.cause ? h('p', { class: 'doux' }, `Bloqué : ${t.cause}`) : null],
+    });
+  } else if (t.type === 'livraison') {
+    ouvrirLivraison(etat, t);
+  } else if (REVUES[t.type]) {
+    ouvrirRevue(etat, t.type, t);
+  } else {
+    ouvrirDemande(etat, t);
+  }
+}
+
+function ouvrirDemande(etat, t) {
+  const titre = champTitre(t.titre ?? '');
+  const demande = champDemande('Demande', t.texte);
+  const enregistrer = () =>
+    agir({ action: 'modifier', id: t.id, titre: titre.saisie.value, texte: demande.saisie.value });
+  montrer({
+    titre: `Ticket #${t.id}`,
+    sousTitre: `${etatDe(t)} · créé le ${quand(t.cree)}`,
+    contenu: [bloque('Bloqué.', t.cause), titre.element, demande.element],
+    actions: [
+      t.statut === 'à-trier' ? versPret(t, enregistrer) : null,
+      envoi('Enregistrer', enregistrer, t.statut === 'prêt'),
+      rangement(etat, t),
+    ],
+    pied: t.cause ? session(t) : null,
+  });
+}
+
+// Lecture seule : le suivi de sa commande, tant qu'elle avance.
+function ouvrirEnCours(etat, t) {
+  const { suivi } = etat;
+  const x = suivi && !suivi.fin && suivi.debut === t.commande ? suivi : null;
+  const long = nomTicket(t).length > 90;
+  const taches = (x?.taches ?? []).filter((q) => q.debut || q.statut !== 'fait');
+  const statut = (q) =>
+    q.statut === 'en-cours' && q.phase
+      ? q.phase
+      : { fait: 'faite', bloquée: 'bloquée', 'à-faire': 'à faire', 'en-cours': 'en cours' }[
+          q.statut
+        ];
+  const avancement = x
+    ? [
+        barre(x.progression, { libelle: `Progression du ticket #${t.id}`, jauge: true }),
+        chiffres([
+          x.cout
+            ? [
+                'Coût',
+                montant(x.cout.usd),
+                x.progression >= 10 && x.progression < 100
+                  ? `environ ${montant((x.cout.usd * 100) / x.progression)} à la fin`
+                  : 'à ce jour',
+              ]
+            : null,
+          ['Depuis', duree(Date.now() - Date.parse(x.debut)), 'réponses attendues comprises'],
+        ]),
+        t.type === 'demande' && taches.length
+          ? [
+              titre2('Tâches de la factory'),
+              lignes(taches.map((q) => [`${q.id} · ${q.titre}`, statut(q)])),
+            ]
+          : null,
+      ]
+    : h('p', { class: 'doux' }, 'Kabiri le reprendra en premier.');
+  montrer({
+    titre: long ? `Ticket #${t.id}` : nomTicket(t),
+    sousTitre: `Ticket #${t.id} · pris le ${quand(t.pris)}`,
+    contenu: [
+      t.titre || long ? texteTicket(t) : null,
+      avancement,
+      bloque('Interrompu.', t.cause),
+      session(t),
+    ],
+    actions: [
+      bouton('Voir la commande en cours', {
+        action: () => {
+          location.hash = '#/en-cours';
+        },
+      }),
+    ],
+  });
+}
+
+const ROLES = {
+  orchestrateur: 'Orchestrateur',
+  architect: 'Architecte',
+  'ux-designer': 'Designer UX/UI',
+  developer: 'Développeur',
+  reviewer: 'Relecteur',
+  'release-reviewer': 'Revue de projet',
+  'security-reviewer': 'Sécurité du code',
+  'vulnerability-analyst': 'Vulnérabilités',
+  'sous-agent': 'Autre agent',
+  inconnu: 'Non précisé',
+};
+const DELAIS = [
+  ['Dans la file', 'file'],
+  ['Travail de la factory', 'travail'],
+  ['Tes réponses et pauses', 'reste'],
+];
+
+export function ouvrirBilan(etat, id) {
+  const c = commandesDe(etat).find((x) => x.id === id);
+  if (!c) return;
+  const faites = demandesFaites(commandesDe(etat));
+  const rapport = (v, de) => {
+    const m = mediane(faites.map(de));
+    return m ? `${nombre(v / m, 1)} × la médiane` : '';
+  };
+  const t = ticketDeCommande(etat, c);
+  const attente = delai(etat, c);
+  const roles = new Map();
+  for (const a of c.agents) roles.set(a.agent, (roles.get(a.agent) ?? 0) + a.usd);
+  const nom = nomCommande(etat, c);
+  const corrections = (q) => (q.corrections ? `${q.corrections} corr. · ` : '');
+  montrer({
+    titre: nom.length > 90 ? `${nom.slice(0, 88)}…` : nom,
+    sousTitre: `${t ? `Ticket #${t.id} · ` : ''}${c.produit ? `livré dans la ${c.produit}` : 'pas encore livré'}`,
+    contenu: [
+      nom !== texteCommande(c) || nom.length > 90
+        ? h('p', { class: 'demande' }, texteCommande(c))
+        : null,
+      chiffres([
+        ['Coût', prix(c), rapport(c.usd, (x) => x.usd)],
+        ['Travail', dureeActive(c.actif), rapport(c.actif, (x) => x.actif)],
+        c.taches.length
+          ? [
+              'Corrections',
+              nombre(somme(c.taches, (q) => q.corrections)),
+              `sur ${pluriel(c.taches.length, 'tâche')}`,
+            ]
+          : null,
+        attente ? ['Délai', dureeActive(attente.total), 'de « Prêt » à « Fait »'] : null,
+      ]),
+      attente
+        ? [
+            titre2('Où passe le délai'),
+            repartition(
+              DELAIS.map(([nomDelai, cle]) => [nomDelai, attente[cle]]),
+              dureeActive,
+            ),
+          ]
+        : null,
+      roles.size
+        ? [
+            titre2('Où passe le coût'),
+            repartition(
+              [...roles].sort((a, b) => b[1] - a[1]).map(([a, usd]) => [ROLES[a] ?? a, usd]),
+              montant,
+            ),
+          ]
+        : null,
+      c.taches.length
+        ? [
+            titre2('Tâches'),
+            lignes(c.taches.map((q) => [`${q.id} · ${q.titre}`, `${corrections(q)}${prix(q)}`])),
+          ]
+        : null,
+    ],
+    actions: [
+      bouton('Voir tout le détail', {
+        action: () => {
+          location.hash = `#/d/${c.id}`;
+        },
+      }),
+    ],
+  });
+}
+
+export function ouvrirVersion(etat, version) {
+  const commandes = commandesDe(etat);
+  const livrees = demandesFaites(commandes).filter((c) => c.produit === version);
+  const livraison = commandes.find((c) => c.version === version);
+  montrer({
+    titre: version,
+    sousTitre: livraison ? `livrée le ${quand(livraison.fin)}` : null,
+    contenu: [
+      chiffres([
+        [
+          'Demandes',
+          nombre(livrees.length),
+          pluriel(
+            somme(livrees, (c) => c.taches.length),
+            'tâche',
+          ),
+        ],
+        ['Coût', montant(somme(livrees, (c) => c.usd)), 'hors livraison'],
+        ['Travail', dureeActive(somme(livrees, (c) => c.actif)), 'hors livraison'],
+      ]),
+      titre2('Demandes'),
+      lignes(
+        [...livrees]
+          .reverse()
+          .map((c) => [
+            h('a', { href: `#/d/${c.id}`, class: 'extrait' }, nomCommande(etat, c)),
+            prix(c),
+          ]),
+      ),
+    ],
+  });
+}

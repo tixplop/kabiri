@@ -1,15 +1,15 @@
 // V-006 — commande en cours : ce que la factory consigne dans suivi.json et tests.js.
 import { barre, etapes, h, pastille } from '../composants.js';
-import { dateHeure, duree, montant, nombre, pourcentage, tokens } from '../format.js';
+import {
+  COMMANDES,
+  dateHeure,
+  duree,
+  montant,
+  nombre,
+  pourcentage,
+  tokens,
+} from '../format.js';
 
-const COMMANDES = {
-  build: 'Construction',
-  ideate: 'Atelier',
-  improve: 'Évolution',
-  release: 'Livraison',
-  review: 'Revue',
-  security: 'Audit de sécurité',
-};
 const STATUTS = {
   'en-cours': ['En cours', 'information'],
   'en-attente': ['En attente de ta réponse', 'alerte'],
@@ -114,9 +114,12 @@ function informations(suivi) {
 function tacheActive(t) {
   const correction = t.phase === 'correction';
   const rang = correction ? 0 : PHASES.indexOf(t.phase);
+  const signale = (attention, texte) => h('span', { class: attention ? 'attention' : null }, texte);
   const compteurs = [
-    t.corrections ? `Corrections\u00a0: ${t.corrections}/2` : null,
-    t.relances ? `Relances\u00a0: ${t.relances}/1` : null,
+    t.corrections
+      ? signale(t.corrections >= 2, `Corrections\u00a0: ${t.corrections}/2`)
+      : null,
+    t.relances ? signale(true, `Relances\u00a0: ${t.relances}/1`) : null,
   ].filter(Boolean);
   return h(
     'div',
@@ -158,7 +161,13 @@ function tacheActive(t) {
         );
       }),
     ),
-    compteurs.length ? h('div', { class: 'compteurs-tache' }, compteurs.join(' · ')) : null,
+    compteurs.length
+      ? h(
+          'div',
+          { class: 'compteurs-tache' },
+          compteurs.map((c, i) => [i ? ' · ' : null, c]),
+        )
+      : null,
   );
 }
 

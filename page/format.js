@@ -32,3 +32,24 @@ export const dateHeure = (iso) =>
     hour: '2-digit',
     minute: '2-digit',
   });
+
+// « 12 décembre à 14:03 ».
+export const quand = (iso) =>
+  new Date(iso).toLocaleString('fr-FR', {
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+export const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+
+// Le nom d'une commande de la factory.
+export const COMMANDES = {
+  build: 'Construction',
+  ideate: 'Atelier',
+  improve: 'Évolution',
+  release: 'Livraison',
+  review: 'Revue',
+  security: 'Audit de sécurité',
+};

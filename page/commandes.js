@@ -1,0 +1,53 @@
+// Les commandes passées, lues de `historique.js` : une ligne `demande({…});` chacune.
+
+export const somme = (liste, de) => liste.reduce((total, x) => total + de(x), 0);
+
+export function mediane(valeurs) {
+  const triees = [...valeurs].sort((a, b) => a - b);
+  const n = triees.length;
+  if (!n) return 0;
+  return n % 2 ? triees[n >> 1] : (triees[n / 2 - 1] + triees[n / 2]) / 2;
+}
+
+// Le prix des appels d'une commande ou d'une tâche.
+const cout = (agents = []) => ({
+  usd: somme(agents, (a) => a.usd),
+  sans: somme(agents, (a) => a.sans_tarif),
+});
+
+// Dans l'ordre de leur début. `produit` : la version qui a livré la commande, sinon `null`.
+export function lireCommandes(texte) {
+  const lues = new Map();
+  for (const ligne of texte.split('\n')) {
+    const corps = ligne.match(/^demande\((.*)\);\s*$/)?.[1];
+    if (!corps) continue;
+    try {
+      const commande = JSON.parse(corps);
+      // Une commande récrite remplace sa ligne précédente.
+      lues.set(commande.debut, commande);
+    } catch {
+      // Ligne coupée : les autres se lisent quand même.
+    }
+  }
+  const commandes = [...lues.values()]
+    .map((c) => ({
+      ...c,
+      id: c.debut,
+      ...cout(c.agents),
+      agents: c.agents ?? [],
+      taches: (c.taches ?? []).map((t) => ({ ...t, ...cout(t.agents) })),
+    }))
+    .sort((a, b) => a.debut.localeCompare(b.debut));
+  for (const c of commandes) {
+    // Une évolution part avec la première version livrée après elle.
+    const livraison =
+      c.commande === 'improve' ? commandes.find((x) => x.version && x.fin >= c.fin) : null;
+    c.produit = c.version || livraison?.version || null;
+  }
+  return commandes;
+}
+
+export const estDemande = (c) => ['build', 'improve'].includes(c.commande);
+export const demandesFaites = (commandes) =>
+  commandes.filter((c) => estDemande(c) && c.statut === 'terminé');
+export const derniereVersion = (commandes) => commandes.findLast((c) => c.version)?.version ?? '';

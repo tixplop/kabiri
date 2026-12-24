@@ -172,7 +172,7 @@ a.rapport[aria-current] { border-color:var(--accent); background:var(--fond-atte
 .duo { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:var(--e-16); } .duo > section > h2 { margin-top:var(--e-32); }
 #bulle { position:fixed; pointer-events:none; z-index:var(--z-bulle); max-width:330px; background:var(--carte); border:1px solid var(--trait); border-radius:var(--r-s); padding:var(--e-8) var(--e-12); font-size:var(--t-s); box-shadow:var(--ombre); display:none; }
 #bulle b { font-variant-numeric:tabular-nums; }
-@media (max-width:640px) { .rep { grid-template-columns:1fr 64px 76px; } .rep .piste { display:none; } }
+@media (max-width:640px) { .rep { grid-template-columns:1fr 64px 76px; } .rep .piste { display:none; } .panneau .rep { grid-template-columns:1fr 76px; } }
 .saisie{font:inherit;width:100%;color:var(--texte);background:var(--carte);border:1px solid var(--neutre);border-radius:var(--r-s);padding:var(--e-12) var(--e-12)} textarea.saisie{min-height:96px;resize:vertical}
 .lib{font-weight:600;font-size:var(--t-m);margin-bottom:var(--e-8);display:block} .actions{display:flex;flex-wrap:wrap;gap:var(--e-12);margin-top:var(--e-20)}
 .erreur{color:var(--erreur);font-size:var(--t-m);margin:var(--e-12) 0 0} .erreur:empty{display:none}
@@ -205,3 +205,5 @@ textarea.saisie.courte { min-height:64px; }
 @media (prefers-reduced-motion:reduce) { .attente::before { animation:none; } }
 /* Option (C-003) : le contour de focus entoure toute la ligne. */
 .option:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; } .option input:focus-visible { outline:none; }
+/* Panneau d'un ticket (V-010) : les champs sont espacés comme les groupes de choix. */
+.panneau > div:not(.tete, .actions, .avis) { margin-top:var(--e-20); }

@@ -2,11 +2,13 @@
 import { avis, bouton, entete, h } from './composants.js';
 import { suivre } from './donnees.js';
 import { vueEnCours } from './vues/en-cours.js';
+import { enGlisse, outilsKanban, vueKanban } from './vues/kanban.js';
+import { fermerPanneau } from './vues/ticket.js';
 
 // Une vue rend ses blocs ; les onglets sans vue n'en ont pas encore.
 const VUES = {
   atelier: () => [],
-  kanban: () => [],
+  kanban: vueKanban,
   revues: () => [],
   statistiques: () => [],
   versions: () => [],
@@ -20,7 +22,8 @@ let tete;
 let etat;
 
 const onglet = () => {
-  const nom = location.hash.slice(2);
+  // `#/revues/<fichier>` est dans l'onglet Revues.
+  const [nom] = location.hash.slice(2).split('/');
   return Object.hasOwn(VUES, nom) ? nom : 'kanban';
 };
 const adresse = (nom) => (nom === 'kanban' ? '#/' : `#/${nom}`);
@@ -62,7 +65,7 @@ function lesAvis() {
     ? avis({
         debut: 'Kabiri est arrêté.',
         texte: [
-          'Dernier état connu, rien n’est modifiable. Relance ',
+          "Dernier état connu, rien n'est modifiable. Relance ",
           h('code', null, 'kabiri'),
           ' dans le dossier du projet\u00a0: la page repartira seule.',
         ],
@@ -74,19 +77,24 @@ function lesAvis() {
 // Remplace les seuls blocs qui changent : les autres gardent leur focus et leur sélection.
 function poser(blocs) {
   const focus = document.activeElement?.dataset.cle;
+  // Les colonnes défilent dans leur zone : un bloc remplacé garde sa place.
+  const defilement = contenu.querySelector('.tableau-k')?.scrollLeft;
   blocs.forEach((bloc, i) => {
     const ancien = contenu.children[i];
     if (!ancien) contenu.append(bloc);
     else if (!ancien.isEqualNode(bloc)) ancien.replaceWith(bloc);
   });
   while (contenu.children.length > blocs.length) contenu.lastElementChild.remove();
+  const zone = contenu.querySelector('.tableau-k');
+  if (zone && defilement) zone.scrollLeft = defilement;
   if (focus) {
     contenu.querySelector(`[data-cle="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
 }
 
 function dessiner() {
-  if (!etat) return;
+  // Redessiner pendant un glisser-déposer retirerait la carte glissée.
+  if (!etat || enGlisse()) return;
   const { nom, produit } = etat.projet;
   // Adresse nue : l'atelier tant qu'il n'y a pas de produit.
   if (!location.hash) history.replaceState(null, '', adresse(produit ? 'kanban' : 'atelier'));
@@ -103,12 +111,14 @@ function dessiner() {
   // Les styles de la commande en cours partent de `#direct`.
   contenu.id = actif === 'en-cours' ? 'direct' : '';
   document.title = `${etat.kanban?.questions?.length ? '⏸ ' : ''}${nom}`;
-  const outils =
-    actif === 'kanban' ? h('div', { class: 'outils' }, modifiante('Nouveau ticket')) : null;
+  const outils = actif === 'kanban' ? outilsKanban(etat) : null;
   poser([outils, ...lesAvis(), ...VUES[actif](etat, dessiner)].filter(Boolean));
 }
 
-addEventListener('hashchange', dessiner);
+addEventListener('hashchange', () => {
+  fermerPanneau();
+  dessiner();
+});
 suivre((recu) => {
   etat = recu;
   dessiner();

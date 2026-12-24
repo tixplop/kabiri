@@ -1,6 +1,4 @@
 // La page : onglets, thème, arrêt de Kabiri et commande en cours (V-006).
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { lancerKabiri } from './aides.js';
 
@@ -12,12 +10,7 @@ test.beforeEach(async () => {
 });
 test.afterEach(() => kabiri?.arreter());
 
-// Écrit un fichier de la mémoire du projet, comme les scripts de la factory.
-function ecrire(chemin, contenu) {
-  const fichier = join(kabiri.dossier, '.kabiri', chemin);
-  mkdirSync(dirname(fichier), { recursive: true });
-  writeFileSync(fichier, typeof contenu === 'string' ? contenu : JSON.stringify(contenu));
-}
+const ecrire = (chemin, contenu) => kabiri.ecrire(chemin, contenu);
 
 async function ouvert(page, nom) {
   const nav = page.getByRole('navigation', { name: 'Vues' });
@@ -77,8 +70,8 @@ const SUIVI = {
       statut: 'en-cours',
       phase: 'relecture',
       progression: 80,
-      corrections: 1,
-      relances: 0,
+      corrections: 2,
+      relances: 1,
       detail: 'reviewer',
       debut,
       fin: null,
@@ -194,6 +187,10 @@ test('REQ009 : la commande en cours montre le suivi du projet, et rien d’autre
     'Coûts',
   ]);
   await expect(page.getByText('T-001 — Socle')).toBeVisible();
+  await expect(page.locator('.compteurs-tache .attention')).toHaveText([
+    'Corrections : 2/2',
+    'Relances : 1/1',
+  ]);
   await expect(page.getByText('Dernière suite verte : 1 min')).toBeVisible();
   await expect(page.getByRole('cell', { name: 'tests::lent' })).toBeVisible();
   await expect(page.getByRole('row', { name: /Total de la commande/ })).toContainText('1,90 $');
@@ -243,7 +240,7 @@ test('REQ011_AC1_AC2_AC3 : Kabiri arrêté puis relancé sur le même port', asy
 
   await kabiri.couper();
   await expect(arret).toHaveText(
-    'Kabiri est arrêté. Dernier état connu, rien n’est modifiable. Relance kabiri dans le dossier du projet : la page repartira seule.',
+    "Kabiri est arrêté. Dernier état connu, rien n'est modifiable. Relance kabiri dans le dossier du projet : la page repartira seule.",
   );
   await expect(page.getByText('Quelle base ?')).toBeVisible();
   await expect(nouveau).toHaveAttribute('disabled', '');

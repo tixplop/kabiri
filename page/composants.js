@@ -102,8 +102,10 @@ export function champ({
   erreur,
   options = [],
   desactive = false,
+  max,
 }) {
   const communs = {
+    maxlength: max,
     id: identifiant('champ'),
     placeholder: exemple,
     disabled: desactive,
@@ -151,6 +153,42 @@ export function champ({
     signaler(message) {
       montrer(message);
       if (message) saisie.focus();
+    },
+  };
+}
+
+// Une ligne à cocher : toute la ligne est cliquable.
+const option = (saisie, { libelle, description, apercu }) =>
+  h(
+    'label',
+    { class: 'option' },
+    saisie,
+    h(
+      'span',
+      null,
+      h('b', null, libelle),
+      description ? h('span', null, description) : null,
+      apercu ? h('pre', null, apercu) : null,
+    ),
+  );
+
+// Choix d'un panneau (V-010) : `valeur()` rend celle de l'option cochée.
+export function choix({ legende, options, type = 'radio', surChoix }) {
+  const nom = identifiant('choix');
+  const cases = options.map((o) =>
+    h('input', { type, name: nom, value: o.valeur, checked: o.coche }),
+  );
+  const element = h(
+    'fieldset',
+    { on: { change: surChoix && ((e) => surChoix(e.target.value)) } },
+    legende ? h('legend', null, legende) : null,
+    options.map((o, i) => option(cases[i], o)),
+  );
+  return {
+    element,
+    valeur: () => cases.find((c) => c.checked)?.value,
+    cocher(valeur) {
+      cases.find((c) => c.value === valeur).checked = true;
     },
   };
 }
@@ -204,20 +242,7 @@ export function question({
     h('legend', null, sujet),
     h('p', null, texte),
     images.length ? maquettes(images) : null,
-    options.map((o, i) =>
-      h(
-        'label',
-        { class: 'option' },
-        cases[i],
-        h(
-          'span',
-          null,
-          h('b', null, o.libelle),
-          o.description ? h('span', null, o.description) : null,
-          o.apercu ? h('pre', null, o.apercu) : null,
-        ),
-      ),
-    ),
+    options.map((o, i) => option(cases[i], o)),
     reponseLibre,
     erreur,
   );
@@ -240,7 +265,7 @@ export function question({
   };
 }
 
-// C-004. `action` : un bouton, facultatif.
+// C-004. `action` : un bouton, facultatif ; `debut`, en gras, aussi.
 export const avis = ({ debut, texte, fichiers = [], action, echec = false }) =>
   h(
     'div',
@@ -248,8 +273,7 @@ export const avis = ({ debut, texte, fichiers = [], action, echec = false }) =>
     h(
       'span',
       null,
-      h('b', null, debut),
-      ' ',
+      debut ? [h('b', null, debut), ' '] : null,
       texte,
       fichiers.length
         ? h(
@@ -368,8 +392,81 @@ export function barre(
   );
 }
 
+// C-010. Une chaîne de `details` s'écrit en petit ; `alerte` est la pastille au-dessus du titre.
+export const ticket = ({ cle, titre, numero, alerte, details = [], classe, ...attributs }) =>
+  h(
+    'button',
+    {
+      type: 'button',
+      class: classe ? `ticket ${classe}` : 'ticket',
+      'data-cle': cle,
+      ...attributs,
+    },
+    alerte ? jeton(alerte) : null,
+    h('span', { class: 't' }, titre),
+    numero ? h('small', null, `#${numero}`) : null,
+    details.flat().map((d) => (typeof d === 'string' ? h('small', null, d) : d)),
+  );
+
+// C-011. `cibles` : les écouteurs d'une colonne qui reçoit un glisser-déposer.
+export const colonne = ({ cle, titre, nombre, sous, cibles }, ...contenu) =>
+  h(
+    'section',
+    { class: 'col-k', 'data-col': cle, 'aria-label': titre, on: cibles },
+    h('div', null, h('h2', null, `${titre} `, h('small', null, nombre)), h('p', null, sous)),
+    contenu,
+  );
+
+// C-013. Des triplets [libellé, valeur, précision] ; les absents sont ignorés.
+export const chiffres = (liste, { carte = false } = {}) =>
+  h(
+    'dl',
+    { class: carte ? 'chiffres carte' : 'chiffres' },
+    liste
+      .filter(Boolean)
+      .map(([libelle, valeur, precision]) =>
+        h(
+          'div',
+          null,
+          h('dt', null, libelle),
+          h('dd', null, valeur, precision ? h('small', null, precision) : null),
+        ),
+      ),
+  );
+
+// Listes d'un panneau : des paires [nom, valeur].
+export const lignes = (paires) =>
+  h(
+    'ul',
+    null,
+    paires.map(([nom, valeur]) => h('li', null, h('span', null, nom), h('span', null, valeur))),
+  );
+export function repartition(paires, ecrire) {
+  const max = Math.max(...paires.map(([, v]) => v), 0.001);
+  return h(
+    'div',
+    { class: 'rep' },
+    paires.map(([nom, valeur]) => {
+      const trace = h('div', { class: 'trace' });
+      trace.style.width = `${(valeur * 100) / max}%`;
+      return [
+        h('span', null, nom),
+        h('div', { class: 'piste' }, trace),
+        h('span', { class: 'n' }, ecrire(valeur)),
+      ];
+    }),
+  );
+}
+
 // C-009. Fermeture : « Fermer », Échap, clic sur le voile ; le focus revient à l'origine.
-export function panneau({ titre, sousTitre, contenu = [], actions = [], ample = false }) {
+export function panneau({
+  titre,
+  sousTitre,
+  contenu = [],
+  actions = [],
+  pied = [],
+  ample = false,
+}) {
   const idTitre = identifiant('panneau');
   const erreur = zoneErreur();
   let origine = null;
@@ -390,6 +487,7 @@ export function panneau({ titre, sousTitre, contenu = [], actions = [], ample = 
     contenu,
     erreur,
     actions.length ? h('div', { class: 'actions' }, actions) : null,
+    pied,
   );
   element.addEventListener('click', (e) => {
     // Un clic sur le voile vise le dialogue lui-même, à gauche de son bord.
@@ -397,13 +495,23 @@ export function panneau({ titre, sousTitre, contenu = [], actions = [], ample = 
   });
   element.addEventListener('close', () => {
     element.remove();
-    origine?.focus();
+    // La vue a pu redessiner le bouton d'origine depuis l'ouverture.
+    const cle = origine?.dataset.cle;
+    const retour =
+      !origine?.isConnected && cle
+        ? document.querySelector(`[data-cle="${CSS.escape(cle)}"]`)
+        : origine;
+    retour?.focus();
   });
   return {
     element,
-    ouvrir() {
+    get origine() {
+      return origine;
+    },
+    // `depuis` : le bouton d'origine, quand ce panneau en remplace un autre.
+    ouvrir(depuis) {
       if (element.open) return;
-      origine = document.activeElement;
+      origine = depuis ?? document.activeElement;
       erreur.textContent = '';
       document.body.append(element);
       element.showModal();
