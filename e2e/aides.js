@@ -89,7 +89,8 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
   const arreter = () => {
     for (const r of relais) r.kill();
     processus.kill();
-    rmSync(base, { recursive: true, force: true });
+    // Les processus qui s'arrêtent peuvent encore y écrire : l'effacement est alors réessayé.
+    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   };
   async function demarrer(saisie) {
     processus = saisie
