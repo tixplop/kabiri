@@ -6,10 +6,11 @@ mod commun;
 use std::fs::Permissions;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
 
 use commun::{
-    AUTRE, DEMARRE, FICHIER_KANBAN, Projet, Reponse, Terminal, adresses_du_poste, attendre_que,
-    ecrire, fixer,
+    AUTRE, Connexion, DEMARRE, FICHIER_KANBAN, Projet, Reponse, Terminal, adresses_du_poste,
+    attendre_que, ecrire, fixer,
 };
 
 const MOT_DE_PASSE: &str = "courgette farcie";
@@ -405,6 +406,57 @@ fn REQ021_AC3_essais_restants_puis_attente_d_une_minute() {
     assert_eq!(envoyer(&projet, MOT_DE_PASSE).statut, 429);
     // Les appareils déjà connectés ne sont pas gênés.
     assert!(est_le_projet(&accueil(&projet, &connu)));
+}
+
+#[test]
+fn REQ021_AC10_une_connexion_sans_requete_complete_est_fermee() {
+    let delai = Duration::from_millis(800);
+    let projet = Projet::nouveau();
+    let millisecondes = delai.as_millis().to_string();
+    let _kabiri = projet.lancer_avec(&[("KABIRI_DELAI_CONNEXION", &millisecondes)]);
+    let servie = || projet.requete("localhost", "/", &[]).statut;
+    let ouvrir = || Connexion::ouvrir(&projet, "localhost", projet.base);
+
+    let debut = Instant::now();
+    // Une requête complète et sa réponse, puis une deuxième sans fin.
+    let mut reprise = ouvrir();
+    reprise.demander("</html>");
+    assert!(reprise.envoyer("GET / HTTP/1.1\r\nHost: localhost\r\n"));
+    let muette = ouvrir();
+    let mut goutte = ouvrir();
+    assert!(goutte.envoyer("GET / HTTP/1.1\r\nHost: localhost\r\nX-Lent: "));
+    assert_eq!(servie(), 200, "pendant les connexions lentes");
+
+    let mut connexions = [muette, goutte, reprise];
+    let mut fermetures = [None; 3];
+    attendre_que("connexions lentes fermées", || {
+        // Les en-têtes continuent d'arriver, un caractère à la fois.
+        connexions[1].envoyer("a");
+        for (connexion, fermeture) in connexions.iter_mut().zip(&mut fermetures) {
+            if fermeture.is_none() && connexion.fermee() {
+                *fermeture = Some(debut.elapsed());
+            }
+        }
+        fermetures.iter().all(Option::is_some)
+    });
+    // Fermées par le délai, pas par un échec d'openssl ou un refus de la requête.
+    for (nom, fermeture) in ["muette", "goutte", "reprise"].iter().zip(fermetures) {
+        assert!(fermeture >= Some(delai), "{nom} : {fermeture:?}");
+    }
+    assert_eq!(servie(), 200, "après les fermetures");
+}
+
+#[test]
+fn REQ021_AC11_un_envoi_de_plus_de_4096_octets_est_refuse_sans_compter() {
+    let projet = Projet::nouveau();
+    let _kabiri = kabiri_protege(&projet);
+
+    let limite = envoyer(&projet, &"a".repeat(4096));
+    assert_eq!((limite.statut, limite.corps.as_str()), (401, "4"));
+    let trop_long = envoyer(&projet, &"a".repeat(4097));
+    assert_eq!(trop_long.statut, 413, "{}", trop_long.corps);
+    let suivant = envoyer(&projet, "mauvais mot");
+    assert_eq!((suivant.statut, suivant.corps.as_str()), (401, "3"));
 }
 
 #[test]

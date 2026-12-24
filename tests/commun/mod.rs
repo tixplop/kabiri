@@ -662,8 +662,21 @@ impl Connexion {
     /// Demande la page sur cette connexion ; la réponse, lue jusqu'à `fin`.
     pub fn demander(&mut self, fin: &str) -> String {
         let depuis = self.flux.octets.len();
-        write!(self.entree, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").expect("requête");
+        assert!(
+            self.envoyer("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+            "requête"
+        );
         self.flux.attendre(depuis, fin)
+    }
+
+    /// Envoie ce texte, même inachevé ; faux si la connexion ne l'accepte plus.
+    pub fn envoyer(&mut self, texte: &str) -> bool {
+        self.entree.write_all(texte.as_bytes()).is_ok()
+    }
+
+    /// Vrai une fois la connexion fermée par Kabiri : openssl s'arrête alors.
+    pub fn fermee(&mut self) -> bool {
+        self.processus.try_wait().expect("openssl").is_some()
     }
 }
 

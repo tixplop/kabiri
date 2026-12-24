@@ -8,7 +8,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/lib.rs — bibliothèque de Kabiri — VERSION
 - src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`), numéros de port et modes d'autorisation — lire(), port()
 - src/claude.rs — seul endroit qui lance `claude` : présent et connecté, sessions, leur consigne et leurs règles de refus, titres des tickets, lecture du budget (`/usage`), arrêt des processus — verifier(), Claude::session(), Claude::arreter()
-- src/budget.rs — REQ-026 : budget restant de Claude Code, lu au lancement puis toutes les 5 minutes, limites tirées du texte (sans celle de Fable), état en mémoire pour la page — Budget::suivre(), vue()
+- src/budget.rs — REQ-026 : budget restant de Claude Code, lu au lancement puis toutes les 5 minutes, limites tirées du texte (sans celle de Fable), état en mémoire pour la page ; durées réglables par les tests, partagées avec le serveur — Budget::suivre(), vue(), duree_reglee()
 - src/traitement.rs — traitement automatique de « Prêt » : délai, attentes, confirmation d'une livraison, session, relance, pause, reprise, « Terminer » — Traitement::traiter(), Etat::vue()
 - src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution) ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) — Activites::reserver(), commencer(), vue()
 - src/activites.rs, construction — dépôt créé, session `build`, construction interrompue (`factory/suivis/construction`) — Activites::construire(), construction_interrompue()
@@ -28,9 +28,9 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/commandes.rs — commande interne `kabiri kanban` des scripts et des sessions, lancée à la racine du projet — executer()
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause, « Terminer », « importer » ou « plus-tard »
 - src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
-- src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, page d'attente, arrêt sur signal — ouvrir(), servir(), demande_d_arret()
+- src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, connexions lentes fermées, page d'attente, arrêt sur signal (REQ-021) — ouvrir(), servir(), demande_d_arret()
 - src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes — routes(), statiques()
-- src/serveur/connexion.rs — page de connexion (saisie, ou renvoi au terminal sans mot de passe), envoi du mot de passe, échange du jeton de l'adresse, cookie (REQ-020) ; contrôle de toute requête (hôte, origine, connexion) et en-têtes de sécurité de toute réponse (REQ-021) ; fichiers servis sans connexion, dont l'icône (REQ-023) — proteger()
+- src/serveur/connexion.rs — page de connexion (saisie, ou renvoi au terminal sans mot de passe), envoi du mot de passe (4096 octets au plus), échange du jeton de l'adresse, cookie (REQ-020) ; contrôle de toute requête (hôte, origine, connexion) et en-têtes de sécurité de toute réponse (REQ-021) ; fichiers servis sans connexion, dont l'icône (REQ-023) — proteger()
 - src/serveur/tls.rs — certificat du projet (`certificat.pem`, `cle.pem`) et son empreinte SHA-256 — configuration()
 
 ## Page
@@ -81,7 +81,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-001 démarrer dans un projet → src/main.rs, src/memoire.rs, src/projet.rs, src/serveur/, src/claude.rs, tests/lancement.rs, tests/sessions.rs
 - REQ-002 choisir et retenir le port → src/main.rs, src/cli.rs, src/projet.rs, src/serveur/mod.rs, tests/lancement.rs
 - REQ-020 accès réseau selon le mot de passe → src/acces.rs, src/cli.rs, src/main.rs, src/serveur/mod.rs, src/serveur/connexion.rs, page/connexion.html, page/connexion.js, tests/acces.rs, tests/connexion.rs, e2e/connexion.spec.js
-- REQ-021 connexion d'un appareil → src/acces.rs, src/serveur/connexion.rs, page/connexion.js, tests/connexion.rs, e2e/connexion.spec.js
+- REQ-021 connexion d'un appareil → src/acces.rs, src/serveur/mod.rs, src/serveur/connexion.rs, page/connexion.js, tests/connexion.rs, e2e/connexion.spec.js
 - REQ-006 factory adaptée à `.kabiri/` → factory/plugin/scripts/, src/claude.rs, factory/tests/, tests/sessions.rs, tests/traitement.rs
 - REQ-013, REQ-014 traiter « Prêt », échec, pause et reprise → src/traitement.rs, src/tickets.rs, src/serveur/api.rs, tests/traitement.rs, page/avis.js, e2e/avis.spec.js
 - REQ-015 tickets en attente, raison affichée → src/traitement.rs, src/tickets.rs, src/serveur/api.rs, page/avis.js, tests/attente.rs, e2e/avis.spec.js

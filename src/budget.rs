@@ -52,8 +52,7 @@ impl Budget {
 
     /// Lit le budget jusqu'à l'arrêt de Kabiri, une lecture à la fois.
     pub(crate) async fn suivre(&self, claude: &Claude) {
-        let mut relecture =
-            tokio::time::interval(periode(std::env::var(REGLAGE_PERIODE).ok().as_deref()));
+        let mut relecture = tokio::time::interval(duree_reglee(REGLAGE_PERIODE, PERIODE));
         // Une lecture peut être longue : pas de rafale de relectures ensuite.
         relecture.set_missed_tick_behavior(MissedTickBehavior::Delay);
         while !claude.arrete() {
@@ -64,12 +63,17 @@ impl Budget {
     }
 }
 
-fn periode(reglage: Option<&str>) -> Duration {
+/// La durée `defaut`, que la variable d'environnement, en millisecondes, remplace dans les tests.
+pub(crate) fn duree_reglee(variable: &str, defaut: Duration) -> Duration {
+    duree(std::env::var(variable).ok().as_deref(), defaut)
+}
+
+fn duree(reglage: Option<&str>, defaut: Duration) -> Duration {
     reglage
         .and_then(|millisecondes| millisecondes.parse().ok())
         // Un intervalle nul est refusé par tokio.
         .filter(|&millisecondes| millisecondes > 0)
-        .map_or(PERIODE, Duration::from_millis)
+        .map_or(defaut, Duration::from_millis)
 }
 
 /// Une lecture : sans aucune limite, le budget est indisponible.
@@ -288,8 +292,12 @@ mod tests {
     #[test]
     fn REQ026_AC3_une_lecture_toutes_les_5_minutes() {
         for reglage in [None, Some(""), Some("0"), Some("-1"), Some("vite")] {
-            assert_eq!(periode(reglage), Duration::from_secs(300), "{reglage:?}");
+            assert_eq!(
+                duree(reglage, PERIODE),
+                Duration::from_secs(300),
+                "{reglage:?}"
+            );
         }
-        assert_eq!(periode(Some("200")), Duration::from_millis(200));
+        assert_eq!(duree(Some("200"), PERIODE), Duration::from_millis(200));
     }
 }

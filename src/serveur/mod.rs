@@ -21,7 +21,7 @@ use tokio::task::JoinSet;
 
 use crate::acces;
 use crate::activites::Activites;
-use crate::budget::Budget;
+use crate::budget::{Budget, duree_reglee};
 use crate::claude::Claude;
 use crate::memoire::Memoire;
 use crate::questions;
@@ -29,6 +29,10 @@ use crate::traitement::{Etat, Traitement};
 
 /// Intervalle de relecture du réglage d'accès.
 const RELECTURE: Duration = Duration::from_millis(200);
+/// Temps laissé à une connexion pour sa première requête, puis pour les en-têtes de chaque
+/// requête ; la variable d'environnement, en millisecondes, le remplace dans les tests.
+const DELAI_CONNEXION: Duration = Duration::from_secs(10);
+const REGLAGE_DELAI_CONNEXION: &str = "KABIRI_DELAI_CONNEXION";
 
 /// Ouvre le premier port libre à partir de `premier`.
 pub fn ouvrir(premier: u16, reseau: bool) -> Result<(u16, Vec<TcpListener>), String> {
@@ -152,6 +156,7 @@ pub async fn servir(
     let routes = connexion::proteger(routes, memoire.clone()).layer(
         middleware::from_fn_with_state(memoire.clone(), filtrer_le_reseau),
     );
+    let delai = duree_reglee(REGLAGE_DELAI_CONNEXION, DELAI_CONNEXION);
     // Une erreur sort de ce bloc, pas de la fonction : les sessions sont arrêtées dans tous les cas.
     let fin = async {
         let mut relecture = tokio::time::interval(RELECTURE);
@@ -160,7 +165,9 @@ pub async fn servir(
         loop {
             let mut serveurs = JoinSet::new();
             for ecoute in ecoutes {
-                let serveur = from_tcp_rustls(ecoute, tls.clone())?;
+                let mut serveur =
+                    from_tcp_rustls(ecoute, tls.clone())?.first_request_timeout(delai);
+                serveur.http_builder().http1().header_read_timeout(delai);
                 let service = routes
                     .clone()
                     .into_make_service_with_connect_info::<SocketAddr>();

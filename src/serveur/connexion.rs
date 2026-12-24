@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use axum::Router;
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE,
     X_CONTENT_TYPE_OPTIONS,
@@ -36,6 +36,8 @@ const SANS_MOT_DE_PASSE: [&str; 2] = [
      de nouveau.",
 ];
 const ENVOI: &str = "/connexion";
+/// La taille la plus grande, en octets, d'un mot de passe envoyé.
+const ENVOI_AU_PLUS: usize = 4096;
 /// Ce qu'il faut à la page de connexion : servi sans connexion.
 const FICHIERS: [Fichier; 5] = [
     (
@@ -83,6 +85,8 @@ pub(super) fn proteger(routes: Router, memoire: Arc<Memoire>) -> Router {
     });
     let saisie = Router::new()
         .route(ENVOI, post(envoyer))
+        // Au-delà : 413, sans vérifier le mot de passe ni compter un essai.
+        .layer(DefaultBodyLimit::max(ENVOI_AU_PLUS))
         .with_state(connexion.clone());
     routes
         .merge(statiques(&FICHIERS))
