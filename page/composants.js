@@ -51,7 +51,8 @@ export function chargement(element, texte = 'Envoi…') {
   };
 }
 
-const ICONES_THEME = {
+// Créées à la demande : le module se charge sans document.
+const iconesTheme = () => ({
   soleil: [
     svg('circle', { cx: 12, cy: 12, r: 4 }),
     svg('path', {
@@ -59,7 +60,7 @@ const ICONES_THEME = {
     }),
   ],
   lune: [svg('path', { d: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z' })],
-};
+});
 
 // Bouton de thème : `surTheme` reçoit 'jour' ou 'nuit' après chaque choix.
 export function boutonTheme(surTheme) {
@@ -67,7 +68,7 @@ export function boutonTheme(surTheme) {
   const element = h(
     'button',
     { type: 'button', class: 'theme' },
-    Object.entries(ICONES_THEME).map(([nom, traits]) =>
+    Object.entries(iconesTheme()).map(([nom, traits]) =>
       svg(
         'svg',
         { class: nom, viewBox: '0 0 24 24', 'aria-hidden': 'true' },

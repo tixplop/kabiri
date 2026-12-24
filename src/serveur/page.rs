@@ -24,11 +24,16 @@ const JSON: &str = "application/json";
 /// Chemin, type et contenu d'un fichier inclus dans le programme.
 pub(super) type Fichier = (&'static str, &'static str, &'static str);
 
-const PAGE: [Fichier; 13] = [
+const PAGE: [Fichier; 14] = [
     ("/", HTML, include_str!("../../page/index.html")),
     ("/app.js", JS, include_str!("../../page/app.js")),
     ("/avis.js", JS, include_str!("../../page/avis.js")),
     ("/donnees.js", JS, include_str!("../../page/donnees.js")),
+    (
+        "/notifications.js",
+        JS,
+        include_str!("../../page/notifications.js"),
+    ),
     ("/format.js", JS, include_str!("../../page/format.js")),
     ("/commandes.js", JS, include_str!("../../page/commandes.js")),
     (

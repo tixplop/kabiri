@@ -2,6 +2,7 @@
 import { lesAvis } from './avis.js';
 import { cacherBulle, entete, h } from './composants.js';
 import { suivre } from './donnees.js';
+import { demanderAccord, notifier } from './notifications.js';
 import { vueEnCours } from './vues/en-cours.js';
 import { enGlisse, outilsKanban, vueKanban } from './vues/kanban.js';
 import { suivreQuestion } from './vues/question.js';
@@ -110,7 +111,9 @@ addEventListener('hashchange', () => {
 });
 // Les graphiques prennent la largeur de la fenêtre.
 addEventListener('resize', dessiner);
+demanderAccord();
 suivre((recu) => {
   etat = recu;
+  notifier(recu);
   dessiner();
 });

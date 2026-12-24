@@ -38,31 +38,39 @@ function duTraitement(etat, texte, action, redessiner) {
   return element;
 }
 
+// « #7 te pose une question », sans son point.
+export function annonce({ ticket, activite, outil }) {
+  const de = ticket ? `#${ticket}` : DE[activite];
+  return `${de} ${outil === DEMANDER ? 'te pose une question' : 'demande une autorisation'}`;
+}
+
 function avisQuestion(etat, question) {
-  const de = question.ticket ? `#${question.ticket}` : DE[question.activite];
   const action = modifiante(etat, 'Répondre', () => ouvrirQuestion(etat, question));
   action.dataset.cle = `question-${question.id}`;
-  return avis({
-    debut: `${de} ${question.outil === DEMANDER ? 'te pose une question.' : 'demande une autorisation.'}`,
-    texte: resume(question),
-    action,
-  });
+  return avis({ debut: `${annonce(question)}.`, texte: resume(question), action });
 }
 
 const REPRISE = `Rien ne démarre avant que tu mettes un ticket dans ${PRET} ou que tu continues.`;
+// Pour chaque genre de pause : ce qui s'est passé, sans son point, puis la suite.
 const PAUSES = {
-  echec: (n, cause) =>
-    `#${n} n'a pas abouti\u00a0: ${cause}. Il est revenu dans «\u00a0À trier\u00a0». ${REPRISE}`,
-  coupure: (n, cause) =>
-    `La session de #${n} s'est coupée\u00a0: ${cause}. Il sera repris en premier quand tu continueras.`,
-  refus: (n) => `#${n} n'est pas livré, à ta demande. Il reste dans ${PRET}. ${REPRISE}`,
+  echec: [
+    (n, cause) => `#${n} n'a pas abouti\u00a0: ${cause}`,
+    `Il est revenu dans «\u00a0À trier\u00a0». ${REPRISE}`,
+  ],
+  coupure: [
+    (n, cause) => `La session de #${n} s'est coupée\u00a0: ${cause}`,
+    'Il sera repris en premier quand tu continueras.',
+  ],
+  refus: [(n) => `#${n} n'est pas livré, à ta demande`, `Il reste dans ${PRET}. ${REPRISE}`],
 };
 
-function avisPause(etat, { ticket, genre, cause }, redessiner) {
-  // La phrase ajoute son point.
+export const constatPause = ({ ticket, genre, cause }) =>
+  PAUSES[genre][0](ticket, cause.replace(/[.\s]+$/, ''));
+
+function avisPause(etat, pause, redessiner) {
   return avis({
     debut: 'En pause.',
-    texte: PAUSES[genre](ticket, cause.replace(/[.\s]+$/, '')),
+    texte: `${constatPause(pause)}. ${PAUSES[pause.genre][1]}`,
     action: duTraitement(etat, 'Continuer', 'continuer', redessiner),
   });
 }
