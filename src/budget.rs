@@ -88,7 +88,7 @@ async fn lire(claude: &Claude, limite: Duration) -> Vue {
 }
 
 /// Les limites des lignes `Current <limite>: <n>% used` : la session, la semaine tous modèles,
-/// puis celles d'un modèle dans l'ordre donné.
+/// puis celles d'un modèle hors Fable, dans l'ordre donné.
 fn limites(texte: &str) -> Vec<Limite> {
     let mut trouvees: Vec<(u8, Limite)> = texte.lines().filter_map(limite).collect();
     // Tri stable : les modèles gardent leur ordre.
@@ -104,7 +104,8 @@ fn limite(ligne: &str) -> Option<(u8, Limite)> {
         "week (all models)" => (1, "Semaine, tous les modèles".to_string()),
         _ => {
             let modele = quoi.strip_prefix("week (")?.strip_suffix(')')?;
-            if modele.is_empty() {
+            // La limite de Fable n'est pas montrée, avec ou sans version.
+            if modele.is_empty() || modele.split_whitespace().next() == Some("Fable") {
                 return None;
             }
             (2, format!("Semaine, {modele}"))
@@ -140,7 +141,7 @@ mod tests {
         let texte = "You are currently using your subscription.\n\n\
             Current session: 5% used · 28m of 5h · resets Dec 24, 8pm (Europe/Paris)\n\
             Current week (all models): 20% used · day 3 of 7 · resets Dec 28\n\
-            Current week (Fable): 0% used · resets Dec 28\n\n\
+            Current week (Opus): 0% used · resets Dec 28\n\n\
             What's contributing to your limits usage?\n  91% of your usage was at >150k context\n  \
             Current session: 99% used\n\
             Top skills: 40% used\n";
@@ -149,7 +150,7 @@ mod tests {
             [
                 lue("Session", 95),
                 lue("Semaine, tous les modèles", 80),
-                lue("Semaine, Fable", 100),
+                lue("Semaine, Opus", 100),
             ]
         );
     }
@@ -161,14 +162,14 @@ mod tests {
             [lue("Semaine, Opus 5", 90)]
         );
         assert_eq!(
-            limites("Current session: 10% used\nCurrent week (Fable): 1% used"),
-            [lue("Session", 90), lue("Semaine, Fable", 99)]
+            limites("Current session: 10% used\nCurrent week (Sonnet): 1% used"),
+            [lue("Session", 90), lue("Semaine, Sonnet", 99)]
         );
         for illisible in [
             "",
             "Current month: 3% used",
             "Current week (): 3% used",
-            "Current week (Fable: 3% used",
+            "Current week (Opus: 3% used",
             "Current session: beaucoup% used",
             "Current session: NaN% used",
             "Current session: 3% left",
@@ -180,15 +181,30 @@ mod tests {
 
     #[test]
     fn REQ026_AC8_ordre_et_part_arrondie_a_l_entier_inferieur() {
-        let texte = "Current week (Fable): 37.5% used\nCurrent week (Opus): 99.9% used\n\
+        let texte = "Current week (Sonnet): 37.5% used\nCurrent week (Opus): 99.9% used\n\
             Current week (all models): 120% used\nCurrent session: -5% used";
         assert_eq!(
             limites(texte),
             [
                 lue("Session", 100),
                 lue("Semaine, tous les modèles", 0),
-                lue("Semaine, Fable", 62),
+                lue("Semaine, Sonnet", 62),
                 lue("Semaine, Opus", 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn REQ026_AC12_la_limite_de_fable_n_est_jamais_montree() {
+        let texte = "Current week (Fable): 1% used\nCurrent week (Fable 5): 2% used\n\
+            Current week (Fabled): 3% used\nCurrent week (Opus): 4% used\n\
+            Current session: 5% used";
+        assert_eq!(
+            limites(texte),
+            [
+                lue("Session", 95),
+                lue("Semaine, Fabled", 97),
+                lue("Semaine, Opus", 96),
             ]
         );
     }
@@ -225,6 +241,10 @@ mod tests {
             (
                 "sans-limite",
                 r#"echo '{"is_error": false, "result": "clé API"}'"#.to_string(),
+            ),
+            (
+                "fable-seule",
+                r#"echo '{"result": "Current week (Fable): 12% used"}'"#.to_string(),
             ),
         ];
         for (nom, script) in cas {

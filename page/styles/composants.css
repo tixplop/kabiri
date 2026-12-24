@@ -17,6 +17,10 @@ nav.onglets a[aria-current] { color:var(--sur-plein); font-weight:600; backgroun
 /* C-020 : budget restant de Claude Code, sous l'en-tête. */
 .budget { display:flex; flex-wrap:wrap; gap:var(--e-4) var(--e-20); margin:var(--e-12) 0 var(--e-16); font-size:var(--t-s); color:var(--doux); }
 .budget ul { display:flex; flex-wrap:wrap; gap:var(--e-4) var(--e-20); margin:0; padding:0; list-style:none; } .budget b { color:var(--texte); font-weight:600; font-variant-numeric:tabular-nums; }
+.budget li { display:flex; align-items:center; gap:var(--e-8); } .budget li > :last-child { min-width:0; overflow-wrap:anywhere; }
+/* C-008, variante `reste` : la jauge d'une limite, rouge quand elle est presque épuisée. */
+.jauge.reste { width:80px; flex:none; border:1px solid var(--neutre); } .jauge.reste > i { border-radius:0; }
+.jauge.reste.bas { border-color:var(--erreur); } .jauge.reste.bas > i { background:var(--erreur); }
 /* L'écart avec le contenu est celui du budget, pas la marge de la vue. */
 .budget + .contenu, .budget + #direct { margin-top:0; }
 .carte { background:var(--carte); border:1px solid var(--bord); border-radius:var(--r-l); padding:var(--e-16); box-shadow:0 1px 0 var(--reflet) inset,var(--ombre); }

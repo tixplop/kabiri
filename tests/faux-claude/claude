@@ -3,7 +3,7 @@
 # FAUX_CLAUDE_DECONNECTE : répond comme un Claude Code non connecté.
 # FAUX_CLAUDE_TITRE : dossier d'un appel pour un titre ; il rend le fichier `titre` de ce dossier,
 # reste en cours si `attendre` y est, et échoue sinon.
-# /usage : la lecture du budget, trois limites ; avec FAUX_CLAUDE_BUDGET, de même que pour un
+# /usage : la lecture du budget, quatre limites ; avec FAUX_CLAUDE_BUDGET, de même que pour un
 # titre, le fichier `budget` de ce dossier.
 # .kabiri/faux/ dans le dossier courant : une session, en cours jusqu'à ce que le test y pose
 # `fin`, sa sortie JSON.
@@ -42,7 +42,7 @@ patienter() {
 # Avant les sessions : la lecture du budget n'en est jamais une.
 if [[ "$1" == -p && "$2" == /usage ]]; then
   if [[ -z "${FAUX_CLAUDE_BUDGET:-}" ]]; then
-    echo '{"is_error": false, "result": "Current session: 5% used\nCurrent week (all models): 38% used\nCurrent week (Fable): 12% used"}'
+    echo '{"is_error": false, "result": "Current session: 5% used\nCurrent week (all models): 38% used\nCurrent week (Fable): 12% used\nCurrent week (Opus): 12% used"}'
     exit
   fi
   noter "$FAUX_CLAUDE_BUDGET" "$@"

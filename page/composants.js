@@ -365,7 +365,18 @@ export function budget(lu) {
     h(
       'ul',
       { 'aria-labelledby': 'budget-titre' },
-      lu.limites.map(({ nom, reste }) => h('li', null, `${nom} `, h('b', null, `${reste}\u00a0%`))),
+      lu.limites.map(({ nom, reste }) => {
+        // La jauge ne passe pas par `barre()` : le texte voisin dit déjà le chiffre.
+        const rempli = h('i');
+        rempli.style.width = `${reste}%`;
+        const classe = reste < 20 ? 'jauge reste bas' : 'jauge reste';
+        return h(
+          'li',
+          null,
+          h('span', { class: classe, 'aria-hidden': 'true' }, rempli),
+          h('span', null, `${nom} `, h('b', null, `${reste}\u00a0%`)),
+        );
+      }),
     ),
   );
 }

@@ -484,7 +484,10 @@ fn REQ026_AC6_le_budget_seulement_pour_un_appareil_connecte() {
     let cookie = format!("Cookie: {}", connecter(&projet, MOT_DE_PASSE));
     let lire = || projet.requete("localhost", chemin, &["-H", &cookie]);
     // Une fois lu : les refus ne tiennent pas à un budget encore absent.
-    attendre_que("budget lu", || lire().corps.contains("Fable"));
+    attendre_que("budget lu", || lire().corps.contains("Opus"));
+    // La limite de Fable, donnée par Claude Code, n'est pas envoyée à la page.
+    let corps = lire().corps;
+    assert!(!corps.contains("Fable"), "{corps}");
 
     let distante = adresses_du_poste().remove(0);
     for hote in ["localhost", distante.as_str()] {
@@ -496,7 +499,7 @@ fn REQ026_AC6_le_budget_seulement_pour_un_appareil_connecte() {
         );
         let saisie = projet.requete(hote, "/", &[]);
         assert!(est_la_saisie(&saisie), "{}", saisie.corps);
-        for mot in ["Budget", "budget", "Fable"] {
+        for mot in ["Budget", "budget", "Opus"] {
             assert!(!saisie.corps.contains(mot), "{mot} : {}", saisie.corps);
         }
     }
