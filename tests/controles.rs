@@ -4,10 +4,9 @@
 mod commun;
 
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::Path;
 use std::process::Output;
 
-use commun::{Projet, fichiers};
+use commun::{Projet, factory_attendue, fichiers};
 
 fn assert_refus(sortie: &Output, code: i32, message: &str) {
     assert_eq!(sortie.status.code(), Some(code));
@@ -107,21 +106,10 @@ fn les_modes_possibles_sont_acceptes_et_ne_changent_pas_une_instance_lancee() {
 
 #[test]
 fn la_factory_jointe_est_recopiee_dans_le_cache_et_refaite_si_elle_differe() {
-    const MANIFESTE: &str = ".claude-plugin/plugin.json";
     let projet = Projet::nouveau();
     let version = env!("CARGO_PKG_VERSION");
     let copie = projet.cache.join("kabiri/factory").join(version);
-
-    let mut attendu = fichiers(&Path::new(env!("CARGO_MANIFEST_DIR")).join("factory/plugin"));
-    let manifeste = attendu.get_mut(MANIFESTE).expect("manifeste");
-    let texte = String::from_utf8(manifeste.0.clone()).expect("manifeste en UTF-8");
-    let avant = texte
-        .lines()
-        .find(|ligne| ligne.trim_start().starts_with("\"version\""))
-        .expect("version du plugin");
-    manifeste.0 = texte
-        .replace(avant, &format!("  \"version\": \"{version}\","))
-        .into_bytes();
+    let attendu = factory_attendue();
 
     drop(projet.lancer(&[]));
     assert_eq!(fichiers(&copie), attendu);

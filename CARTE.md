@@ -57,15 +57,16 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - factory/schemas/ — schémas JSON des fichiers de suivi
 
 ## Tests et outils
-- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs
+- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, installation.rs
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session et un titre
-- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet, Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer(), aides des tickets : page(), kanban(), ticket(), reussie(), refusee() ; atelier(), refus() ; produit livré : livrer(), version() ; Appel : ce qu'a noté le faux claude
+- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (dont lancer_installe()), Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer(), aides des tickets : page(), kanban(), ticket(), reussie(), refusee() ; atelier(), refus() ; produit livré : livrer(), version() ; factory_attendue() ; Appel : ce qu'a noté le faux claude
   - aides de la page et des sessions : donnees(), attente(), ecrire(), suivi_sh(), suivi(), depenser(), vit() ; Relais : `kabiri mcp` interrogé comme par Claude Code
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
 - e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, arrêt et relance, écriture dans `.kabiri/`, bouton par son nom — lancerKabiri(), bouton()
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017 ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
+- README.md — installation, prérequis, premier lancement, import, téléphone et WSL, limites connues
 - outils/installer.sh — installe nextest, les paquets npm, Chromium et les crates
 - outils/test-page.mjs — lance les tests de la page
 
@@ -90,3 +91,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-019 construire depuis la page, reprendre → src/activites.rs, src/tickets.rs, src/traitement.rs, src/serveur/api.rs, page/vues/atelier.js, page/avis.js, tests/construction.rs, e2e/construction.spec.js
 - REQ-010 notifications du navigateur → page/notifications.js, page/app.js, page/avis.js, page/notifications.test.mjs, e2e/notifications.spec.js
 - REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, page/vues/question.js, e2e/page.spec.js, e2e/question.spec.js
+- REQ-022 installer et utiliser → README.md, build.rs, src/factory.rs, tests/installation.rs

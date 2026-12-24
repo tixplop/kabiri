@@ -22,6 +22,15 @@ const PREMIER_PORT: &str = "KABIRI_PREMIER_PORT";
 /// Dossier du faux `claude` des tests.
 const FAUX_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/faux-claude");
 
+/// Le PATH des tests : le faux `claude`, puis `en_plus`, puis celui du poste.
+fn chemins(en_plus: &[&Path]) -> std::ffi::OsString {
+    let poste = std::env::var_os("PATH").unwrap_or_default();
+    let tous = std::iter::once(PathBuf::from(FAUX_CLAUDE))
+        .chain(en_plus.iter().map(|chemin| chemin.to_path_buf()))
+        .chain(split_paths(&poste));
+    join_paths(tous).expect("PATH des tests")
+}
+
 /// Dossier de projet vide, avec sa propre plage de ports ; effacé à la fin.
 pub struct Projet {
     pub dossier: PathBuf,
@@ -58,16 +67,21 @@ impl Projet {
     }
 
     fn preparer(&self, mut commande: Command) -> Command {
-        let chemins = std::env::var_os("PATH").unwrap_or_default();
-        let chemins = std::iter::once(PathBuf::from(FAUX_CLAUDE)).chain(split_paths(&chemins));
         commande
-            .env("PATH", join_paths(chemins).expect("PATH des tests"))
+            .env("PATH", chemins(&[]))
             .env("XDG_CACHE_HOME", &self.cache);
         commande
             .current_dir(&self.dossier)
             .env(PREMIER_PORT, self.base.to_string())
             .stdin(Stdio::null());
         commande
+    }
+
+    /// Comme `lancer`, le programme `kabiri` étant celui que le PATH trouve dans `programmes`.
+    pub fn lancer_installe(&self, programmes: &Path) -> Kabiri {
+        let mut commande = self.preparer(Command::new("kabiri"));
+        commande.env("PATH", chemins(&[programmes]));
+        Kabiri::attendre(commande)
     }
 
     /// Lance Kabiri sans rien attendre ; sa sortie est à lire par `lire_lignes`.
@@ -764,6 +778,24 @@ pub fn fichiers(racine: &Path) -> BTreeMap<String, (Vec<u8>, bool)> {
         }
     }
     trouves
+}
+
+/// Les fichiers que doit avoir la copie de la factory jointe : ceux du plugin, le manifeste à la
+/// version de Kabiri.
+pub fn factory_attendue() -> BTreeMap<String, (Vec<u8>, bool)> {
+    const MANIFESTE: &str = ".claude-plugin/plugin.json";
+    let mut attendu = fichiers(&Path::new(env!("CARGO_MANIFEST_DIR")).join("factory/plugin"));
+    let manifeste = attendu.get_mut(MANIFESTE).expect("manifeste");
+    let texte = String::from_utf8(manifeste.0.clone()).expect("manifeste en UTF-8");
+    let avant = texte
+        .lines()
+        .find(|ligne| ligne.trim_start().starts_with("\"version\""))
+        .expect("version du plugin");
+    let version = env!("CARGO_PKG_VERSION");
+    manifeste.0 = texte
+        .replace(avant, &format!("  \"version\": \"{version}\","))
+        .into_bytes();
+    attendu
 }
 
 /// Ce que la page lit de l'atelier.

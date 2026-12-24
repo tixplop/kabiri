@@ -1,0 +1,127 @@
+# Kabiri
+
+Kabiri pilote depuis une page web la construction et l'évolution d'un logiciel par Claude Code :
+atelier, kanban de tickets, revues, coûts. Il contient la factory (les skills, agents et scripts
+qui font le travail) : aucun plugin à installer.
+
+## Prérequis
+
+- Linux, ou Windows avec WSL 2.
+- Rust 1.89 ou plus récent, avec `cargo` (<https://rustup.rs>), et un compilateur C (`gcc`).
+- [Claude Code](https://claude.com/claude-code), installé et connecté : lance `claude` une fois
+  pour te connecter. Les sessions lancées par Kabiri consomment ton compte Claude.
+- `git`, `bash`, `awk` et les coreutils.
+- Selon le projet : `curl` et `jq` pour la revue de sécurité ; Node.js, Playwright et Chromium
+  (ou le MCP Playwright) pour les maquettes d'un produit avec interface.
+
+## Installation
+
+Dans le dépôt de Kabiri :
+
+```sh
+cargo install --path .
+```
+
+La commande `kabiri` est installée dans `~/.cargo/bin`, qui doit être dans ton `PATH`. Elle
+contient sa page et sa factory : elle n'a plus besoin du dépôt. Pour mettre à jour, récupère la
+nouvelle version du dépôt et relance la même commande.
+
+## Premier lancement
+
+Place-toi dans le dossier de ton projet, puis lance Kabiri :
+
+```sh
+mkdir mon-projet && cd mon-projet
+kabiri
+```
+
+Le terminal affiche `Kabiri tourne : https://localhost:8443`. Ouvre cette adresse, et accepte
+l'[avertissement du navigateur](#avertissement-du-navigateur). Sur un nouveau projet, la page
+s'ouvre sur l'atelier : écris ton idée, réponds aux questions, puis « Construire ».
+
+- Un nouveau projet est un dossier vide, ou qui ne contient qu'un README, une licence, un
+  `.gitignore` et `.git/`. Kabiri ne reprend pas un code existant, sauf un projet simple-factory
+  (voir ci-dessous).
+- Il garde tout dans `.kabiri/`, que git ignore.
+- Ctrl+C l'arrête, et la session Claude Code en cours avec lui.
+- `kabiri --port 9000` change de port ; le projet retient le sien.
+- `kabiri --mode acceptEdits` ou `--mode manual` change le mode d'autorisation des sessions
+  (`auto` par défaut).
+
+## Importer un projet simple-factory
+
+Lance `kabiri` dans le dossier du code, à côté de l'ancienne mémoire `../project/`. Kabiri propose
+l'import si la ligne `Produit:` de `../project/factory/plan.md` est le nom de ce dossier, et si
+`.kabiri/` n'a pas déjà un produit. La page montre la dernière version et le nombre d'exigences,
+de tickets et de rapports.
+
+- « Importer » copie la mémoire dans `.kabiri/`. Le code et l'ancien `project/` ne changent pas.
+- « Pas maintenant » ne copie rien ; l'import est proposé de nouveau au lancement suivant.
+
+## Accès depuis un téléphone
+
+Sans mot de passe, la page ne s'ouvre que sur le poste. Pour l'ouvrir au réseau local :
+
+```sh
+kabiri --mot-de-passe
+```
+
+Choisis un mot de passe de 8 caractères au moins (une saisie vide le retire). Au lancement, le
+terminal affiche alors `Depuis un autre appareil : https://<adresse>:<port>` : ouvre cette
+adresse sur le téléphone, connecté au même réseau, et saisis le mot de passe. Le mot de passe est
+propre au projet. N'ouvre pas ce port sur Internet.
+
+Si Kabiri tournait déjà, l'accès au réseau s'ouvre aussitôt ; arrête-le et relance-le pour voir
+l'adresse.
+
+### Avec WSL 2
+
+Les commandes PowerShell qui suivent se lancent sous Windows, en administrateur. Remplace `8443`
+par le port affiché par Kabiri. Choisis l'une des deux méthodes.
+
+**Réseau en miroir** (Windows 11 22H2 ou plus récent), le plus simple :
+
+1. Dans le fichier `%UserProfile%\.wslconfig`, ajoute :
+
+   ```ini
+   [wsl2]
+   networkingMode=mirrored
+   ```
+
+2. Redémarre WSL avec `wsl --shutdown`.
+3. Autorise le port dans le pare-feu de WSL :
+
+   ```powershell
+   New-NetFirewallHyperVRule -Name "Kabiri" -DisplayName "Kabiri" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 8443
+   ```
+
+**Réseau par défaut (NAT)** : l'adresse affichée par Kabiri est interne à WSL, le téléphone ne
+peut pas la joindre. Il faut faire suivre le port par Windows :
+
+1. Relève l'adresse de WSL (la première affichée) : `wsl hostname -I`.
+2. Fais suivre le port vers cette adresse, et autorise-le dans le pare-feu :
+
+   ```powershell
+   netsh interface portproxy add v4tov4 listenport=8443 listenaddress=0.0.0.0 connectport=8443 connectaddress=<adresse de WSL>
+   New-NetFirewallRule -DisplayName "Kabiri" -Direction Inbound -Protocol TCP -LocalPort 8443 -Action Allow
+   ```
+
+3. Sur le téléphone, ouvre `https://<adresse de Windows>:8443` ; `ipconfig` donne cette adresse
+   (« Adresse IPv4 » de la carte Wi-Fi ou Ethernet).
+
+L'adresse de WSL peut changer à son redémarrage : refais alors la redirection. Pour la retirer :
+`netsh interface portproxy delete v4tov4 listenport=8443 listenaddress=0.0.0.0`.
+
+## Avertissement du navigateur
+
+La page est servie en https avec un certificat que Kabiri crée lui-même pour le projet. Aucune
+autorité ne l'a signé : à la première visite, sur chaque appareil, le navigateur avertit que la
+connexion n'est pas privée. Vérifie que l'adresse est bien celle affichée par Kabiri, puis passe
+outre : en général « Paramètres avancés » (ou « Avancé », « Afficher les détails »), puis
+« Continuer vers le site » (ou « Accepter le risque »).
+
+## Limites connues
+
+- Pas de notifications sur Chrome Android ; tout reste affiché sur la page.
+- À la construction, un projet sans tag git dont les manifestes portent une version plus haute
+  (par exemple 2.3.0) est ramené à 0.1.0.
