@@ -49,7 +49,7 @@ test('REQ021_AC6_AC7 : mot de passe faux, puis juste, puis attente après 5 essa
   await page.unroute('**/connexion');
 
   await champ.press('Enter');
-  await expect(page.getByRole('heading', { name: 'Kabiri' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Vues' })).toBeVisible();
 
   await page.context().clearCookies();
   await page.reload();

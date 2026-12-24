@@ -2,6 +2,7 @@
 
 mod api;
 mod connexion;
+mod page;
 pub mod tls;
 
 use std::io;
@@ -10,12 +11,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use axum::Router;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::response::{IntoResponse, Response};
 use axum_server::tls_rustls::{RustlsConfig, from_tcp_rustls};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinSet;
@@ -26,8 +25,6 @@ use crate::memoire::Memoire;
 use crate::questions;
 use crate::traitement::Traitement;
 
-const PAGE: &str = "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\">\
-<title>Kabiri</title><h1>Kabiri</h1></html>";
 /// Intervalle de relecture du réglage d'accès.
 const RELECTURE: Duration = Duration::from_millis(200);
 
@@ -128,9 +125,7 @@ pub async fn servir(
     let traitement = Traitement::new(memoire.clone(), claude.clone(), pause.clone());
     tokio::spawn(traitement.traiter());
     tokio::pin!(arret);
-    let routes = Router::new()
-        .route("/", get(|| async { Html(PAGE) }))
-        .merge(api::routes(memoire.clone(), pause));
+    let routes = page::routes(memoire.clone()).merge(api::routes(memoire.clone(), pause));
     let routes = connexion::proteger(routes, memoire.clone()).layer(
         middleware::from_fn_with_state(memoire.clone(), filtrer_le_reseau),
     );

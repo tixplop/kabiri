@@ -21,6 +21,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/commandes.rs — commande interne `kabiri kanban` des scripts et des sessions, lancée à la racine du projet — executer()
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause — routes()
 - src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, page d'attente, arrêt sur signal — ouvrir(), servir(), demande_d_arret()
+- src/serveur/page.rs — la page incluse dans le programme et la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) — routes(), statiques()
 - src/serveur/connexion.rs — page de saisie, envoi du mot de passe, cookie ; contrôle de toute requête (hôte, origine, connexion) — proteger()
 - src/serveur/tls.rs — certificat du projet (`certificat.pem`, `cle.pem`) — configuration()
 
@@ -28,6 +29,10 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/ — page web (HTML, CSS, JS sans étape de construction) ; ses tests `*.test.mjs` sont à côté
 - page/styles/tokens.css — tokens du design system : thème sombre sur `:root`, clair sur `data-theme=jour` — tokens.test.mjs vérifie les contrastes
 - page/styles/composants.css — styles des composants C-001 à C-017 et des vues de simple-factory, repris des maquettes
+- page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis (arrêt, questions), vue de l'adresse — dessiner()
+- page/donnees.js — lecture toutes les secondes de `/donnees/…`, arrêt de Kabiri — suivre()
+- page/format.js — dates, durées, montants de toutes les vues — duree(), montant(), dateHeure()
+- page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, durée des tests, coûts — vueEnCours()
 - page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; inclus dans le programme
 - page/composants.js — composants du design system, en nœuds DOM sans HTML interprété — h(), bouton(), champ()
 
@@ -41,7 +46,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session et un titre
 - tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet, Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer(), aides des tickets : page(), kanban(), ticket(), reussie(), refusee() ; Appel : ce qu'a noté le faux claude
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
-- e2e/aides.js — lancement de Kabiri avec mot de passe pour Playwright — lancerKabiri()
+- e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, arrêt et relance — lancerKabiri()
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017 ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
@@ -60,3 +65,5 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-004 reconnaître le type de dossier → src/projet.rs, src/main.rs, tests/controles.rs
 - REQ-005 mode d'autorisation des sessions → src/cli.rs, src/main.rs, src/claude.rs, tests/controles.rs, tests/sessions.rs
 - REQ-007 questions et autorisations des sessions → src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, tests/sessions.rs
+- REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/format.js, src/serveur/page.rs, e2e/page.spec.js
+- REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, e2e/page.spec.js

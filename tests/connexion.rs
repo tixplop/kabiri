@@ -45,11 +45,11 @@ fn accueil(projet: &Projet, cookie: &str) -> Reponse {
 fn est_la_saisie(reponse: &Reponse) -> bool {
     reponse.statut == 200
         && reponse.corps.contains("<title>Connexion · ")
-        && !reponse.corps.contains("<h1>Kabiri</h1>")
+        && !reponse.corps.contains("<title>Kabiri</title>")
 }
 
 fn est_le_projet(reponse: &Reponse) -> bool {
-    reponse.statut == 200 && reponse.corps.contains("<h1>Kabiri</h1>")
+    reponse.statut == 200 && reponse.corps.contains("<title>Kabiri</title>")
 }
 
 #[test]

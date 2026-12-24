@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kabiri</title>
+<link rel="icon" href="data:,">
+<script>
+// Avant le premier affichage : le thème retenu par ce navigateur.
+try {
+  if (localStorage.getItem('theme') === 'jour') document.documentElement.dataset.theme = 'jour';
+} catch {
+  // Stockage refusé : thème sombre.
+}
+</script>
+<link rel="stylesheet" href="/styles/tokens.css">
+<link rel="stylesheet" href="/styles/composants.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<main></main>
+</body>
+</html>

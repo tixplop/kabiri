@@ -8,23 +8,22 @@ use std::time::Instant;
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST, ORIGIN, SET_COOKIE,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, COOKIE, HOST, ORIGIN, SET_COOKIE,
 };
 use axum::http::uri::Authority;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::post;
 
+use super::page::{CSS, Fichier, JS, statiques};
 use crate::acces::{Acces, Essais};
 use crate::memoire::Memoire;
 
 const PAGE: &str = include_str!("../../page/connexion.html");
 const ENVOI: &str = "/connexion";
-const JS: &str = "text/javascript; charset=utf-8";
-const CSS: &str = "text/css; charset=utf-8";
 /// Ce qu'il faut à la page de saisie : servi sans connexion.
-const FICHIERS: [(&str, &str, &str); 4] = [
+const FICHIERS: [Fichier; 4] = [
     ("/connexion.js", JS, include_str!("../../page/connexion.js")),
     (
         "/composants.js",
@@ -63,15 +62,12 @@ pub(super) fn proteger(routes: Router, memoire: Arc<Memoire>) -> Router {
         essais: Mutex::default(),
         memoire,
     });
-    let mut saisie = Router::new().route(ENVOI, post(envoyer));
-    for (chemin, genre, contenu) in FICHIERS {
-        saisie = saisie.route(
-            chemin,
-            get(move || async move { ([(CONTENT_TYPE, genre)], contenu) }),
-        );
-    }
+    let saisie = Router::new()
+        .route(ENVOI, post(envoyer))
+        .with_state(connexion.clone());
     routes
-        .merge(saisie.with_state(connexion.clone()))
+        .merge(statiques(&FICHIERS))
+        .merge(saisie)
         .layer(middleware::from_fn_with_state(connexion, controler))
 }
 
