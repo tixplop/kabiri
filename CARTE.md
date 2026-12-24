@@ -4,7 +4,7 @@ Une ligne par fichier ou dossier de code : chemin — rôle — 3 points d'entr�
 Une ligne par fonctionnalité : REQ → fichiers.
 
 ## Programme (Rust)
-- src/main.rs — commande `kabiri` : contrôles puis lancement pour le dossier courant, mise à jour par le script d'installation inclus, messages du terminal — main(), lancer(), mettre_a_jour()
+- src/main.rs — commande `kabiri` : contrôles, accord si le projet est inconnu, puis lancement pour le dossier courant, mise à jour par le script d'installation inclus, messages du terminal — main(), lancer(), mettre_a_jour()
 - src/lib.rs — bibliothèque de Kabiri — VERSION
 - src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`), numéros de port et modes d'autorisation — lire(), port()
 - src/claude.rs — seul endroit qui lance `claude` : présent et connecté, sessions et leur consigne, titres des tickets, lecture du budget (`/usage`), arrêt des processus — verifier(), Claude::session(), Claude::arreter()
@@ -14,12 +14,13 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/activites.rs, construction — dépôt créé, session `build`, construction interrompue (`factory/suivis/construction`) — Activites::construire(), construction_interrompue()
 - src/questions.rs — questions et autorisations des sessions, dans le kanban, et leurs réponses — poser(), repondre(), oublier()
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) — executer()
-- src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri — installer(), cache()
+- src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri ; choix d'un dossier XDG de l'utilisateur — installer(), cache(), dossier_xdg()
 - build.rs — inclut `factory/plugin/` dans le programme
 - installer-kabiri.sh — installe la dernière version publiée sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
 - .github/workflows/livraison.yml — à chaque envoi, tests et programme (musl, sans dépendance) ; seul un tag `v…` publie une release, marquée « Latest » (REQ-027) — tester, construire, publier
 - src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits — proposition(), possible(), importer()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, verrou — Memoire
+- src/connus.rs — REQ-028 : projets connus (`kabiri/projets` dans le dossier d'état), accord demandé dans `/dev/tty` avant d'ouvrir un `.kabiri/` inconnu, nettoyage à l'accord — Inscription::accueil(), preparer(), demander_accord()
 - src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, enregistrement, retrait, vérification et compte des essais — appliquer(), Acces, Essais
 - src/projet.rs — type de dossier, emplacement de la mémoire simple-factory, port retenu (`.kabiri/port`) et instance unique (`.kabiri/instance`) — verifier_dossier(), prendre_instance(), port_retenu()
 - src/tickets.rs — tickets (`kanban.json` et `kanban.js`) : contrôles, colonnes, verrou, prise, fait, bloqué, demande d'une évolution validée — modifier(), Kanban, prendre()
@@ -61,10 +62,11 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - factory/schemas/ — schémas JSON des fichiers de suivi
 
 ## Tests et outils
-- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, installation.rs, budget.rs
+- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, installation.rs, budget.rs, accord.rs
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session, un titre et la lecture du budget
-- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (dont lancer_installe()), Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer(), aides des tickets : page(), kanban(), ticket(), reussie(), refusee() ; atelier(), refus() ; produit livré : livrer(), version() ; factory_attendue() ; Appel : ce qu'a noté le faux claude
-  - aides de la page et des sessions : donnees(), attente(), ecrire(), suivi_sh(), suivi(), depenser(), vit() ; Relais : `kabiri mcp` interrogé comme par Claude Code
+- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (inscrit d'avance dans sa liste des projets connus ; lancer_installe(), oublier()), Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer(), aides des tickets : page(), kanban(), ticket(), reussie(), refusee()
+  - atelier et produit : atelier(), refus() ; produit livré : livrer(), version() ; factory_attendue() ; Appel : ce qu'a noté le faux claude
+  - aides de la page et des sessions : acces(), convient(), donnees(), attente(), ecrire(), suivi_sh(), suivi(), depenser(), vit() ; Relais : `kabiri mcp` interrogé comme par Claude Code
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
 - e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, arrêt et relance, écriture dans `.kabiri/`, bouton par son nom, contrôles du logo et du pied de page — lancerKabiri(), bouton(), verifierLogo(), verifierPied()
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017 ; essayée par composants.spec.js

@@ -11,12 +11,20 @@ const FICHIERS: &[(&str, &[u8], u32)] = include!(concat!(env!("OUT_DIR"), "/fact
 /// Il porte la version de Kabiri, que la vue Versions affiche.
 const MANIFESTE: &str = ".claude-plugin/plugin.json";
 
-/// Le cache de l'utilisateur : `$XDG_CACHE_HOME`, sinon `~/.cache`.
-pub fn cache(xdg: Option<OsString>, maison: Option<OsString>) -> Result<PathBuf, String> {
+/// Un dossier de l'utilisateur selon la norme XDG : `xdg`, sinon `defaut` dans sa maison.
+pub(crate) fn dossier_xdg(
+    xdg: Option<OsString>,
+    maison: Option<OsString>,
+    defaut: &str,
+) -> Option<PathBuf> {
     // La norme XDG fait ignorer un chemin relatif.
     let absolu = |valeur: Option<OsString>| valeur.map(PathBuf::from).filter(|c| c.is_absolute());
-    absolu(xdg)
-        .or_else(|| absolu(maison).map(|maison| maison.join(".cache")))
+    absolu(xdg).or_else(|| absolu(maison).map(|maison| maison.join(defaut)))
+}
+
+/// Le cache de l'utilisateur : `$XDG_CACHE_HOME`, sinon `~/.cache`.
+pub fn cache(xdg: Option<OsString>, maison: Option<OsString>) -> Result<PathBuf, String> {
+    dossier_xdg(xdg, maison, ".cache")
         .ok_or_else(|| "Aucun dossier de cache : définis la variable HOME.".to_string())
 }
 

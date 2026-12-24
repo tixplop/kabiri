@@ -245,6 +245,27 @@ pub fn lire(memoire: &Memoire) -> Result<Kanban, Erreur> {
     }
 }
 
+/// Ramène « Prêt » et « En cours » dans « À trier », sans changer l'ordre : aucun ne démarre seul.
+/// En cas d'échec, dit quel fichier est en faute.
+pub(crate) fn tout_remettre_a_trier(memoire: &Memoire) -> Result<(), String> {
+    let en_file = |t: &Ticket| matches!(t.statut, Statut::Pret | Statut::EnCours);
+    let kanban = lire(memoire).map_err(|_| "kanban.json est illisible".to_string())?;
+    // Rien à déplacer : rien n'est écrit.
+    if !kanban.tickets.iter().any(en_file) {
+        return Ok(());
+    }
+    modifier(memoire, |kanban| {
+        for ticket in kanban.tickets.iter_mut().filter(|t| en_file(t)) {
+            ticket.statut = Statut::ATrier;
+            ticket.pret = None;
+            ticket.pris = None;
+            ticket.commande = None;
+        }
+        Ok(())
+    })
+    .map_err(|e| format!("kanban.json ou kanban.js ne s'écrit pas ({e})"))
+}
+
 /// Lit, modifie et réécrit le kanban sous verrou ; une erreur de `action` n'écrit rien.
 pub fn modifier<T>(
     memoire: &Memoire,

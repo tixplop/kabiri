@@ -9,7 +9,7 @@ const MOT_DE_PASSE: &str = "courgette farcie";
 
 /// Un Kabiri protégé par `MOT_DE_PASSE`, qui tourne jusqu'à l'abandon du terminal.
 fn kabiri_protege(projet: &Projet) -> Terminal {
-    let mut terminal = projet.terminal();
+    let mut terminal = projet.terminal(&["--mot-de-passe"]);
     terminal.saisir(MOT_DE_PASSE);
     terminal.attendre(DEMARRE);
     terminal

@@ -36,11 +36,16 @@ pub fn saisir() -> Result<String, String> {
     Ok(saisie)
 }
 
+/// Retire le mot de passe et les appareils connectés.
+pub(crate) fn retirer(memoire: &Memoire) -> io::Result<()> {
+    memoire.supprimer(ACCES)
+}
+
 /// Enregistre le mot de passe, ou le retire s'il est vide ; rend la confirmation à afficher.
 pub fn appliquer(memoire: &Memoire, mot_de_passe: &str) -> Result<&'static str, String> {
     let erreur = |e: &dyn std::fmt::Display| format!("Impossible de changer le mot de passe : {e}");
     if mot_de_passe.is_empty() {
-        memoire.supprimer(ACCES).map_err(|e| erreur(&e))?;
+        retirer(memoire).map_err(|e| erreur(&e))?;
         return Ok("Mot de passe retiré. La page ne s'ouvre plus que sur ce poste.");
     }
     let empreinte = Argon2::default()

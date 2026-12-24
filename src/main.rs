@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use kabiri::claude::Claude;
 use kabiri::cli::{self, Demande};
+use kabiri::connus::{self, Accueil, Inscription};
 use kabiri::memoire::Memoire;
 use kabiri::projet::{self, Instance};
 use kabiri::serveur::{self, tls};
@@ -95,14 +96,31 @@ async fn lancer(
         std::env::current_dir().map_err(|e| format!("Impossible de lire ce dossier : {e}"))?;
     projet::verifier_dossier(&dossier)?;
     let factory = factory::preparer()?;
-    // Demandé avant de toucher au projet : un refus n'y change rien.
+    let inscription = Inscription::de(&dossier)?;
+    let accueil = inscription.accueil()?;
+    // Demandés avant de toucher au projet : un refus n'y change rien.
+    if accueil == Accueil::Inconnu {
+        connus::demander_accord()?;
+    }
     let mot_de_passe = saisie.then(acces::saisir).transpose()?;
+    // Avant la création de `.kabiri/` : un lancement simultané ne demande alors rien.
+    if accueil == Accueil::Nouveau {
+        inscription
+            .ajouter()
+            .map_err(|cause| format!("Impossible de retenir ce projet : {cause}."))?;
+    }
     let memoire =
         Memoire::ouvrir(&dossier).map_err(|e| format!("Impossible de préparer .kabiri/ : {e}"))?;
+    let instance = projet::prendre_instance(&memoire)?;
+    // Une instance qui tourne se sert de ce qui serait retiré : le nettoyage attend son arrêt.
+    if accueil == Accueil::Inconnu && matches!(instance, Instance::Seule(_)) {
+        inscription.preparer(&memoire)?;
+    }
+    // Après le nettoyage, qui l'effacerait.
     if let Some(mot_de_passe) = mot_de_passe {
         println!("{}", acces::appliquer(&memoire, &mot_de_passe)?);
     }
-    let mut verrou = match projet::prendre_instance(&memoire)? {
+    let mut verrou = match instance {
         Instance::Seule(verrou) => verrou,
         // L'instance qui tourne relit le mot de passe d'elle-même.
         Instance::DejaLancee(_) if saisie => return Ok(()),

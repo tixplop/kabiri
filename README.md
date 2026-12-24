@@ -72,6 +72,20 @@ s'ouvre sur l'atelier : écris ton idée, réponds aux questions, puis « Constr
 - `kabiri --mode acceptEdits` ou `--mode manual` change le mode d'autorisation des sessions
   (`auto` par défaut).
 
+### Un dossier que Kabiri ne connaît pas
+
+Si le dossier contient déjà un `.kabiri/` que Kabiri ne connaît pas sur ce poste, il demande ton
+accord dans le terminal avant de l'ouvrir : ce `.kabiri/`, venu d'un tiers, pourrait faire agir
+Claude Code à ta place. Ne réponds « oui » que si tu fais confiance à tout le projet. Toute autre
+réponse arrête Kabiri sans rien changer.
+
+Un « oui » retire le mot de passe et le certificat du projet (sans nouveau mot de passe, la page ne
+s'ouvre que sur ce poste) et ramène les tickets « Prêt » et « En cours » dans « À trier ». La
+question n'est ensuite plus posée. Un dossier déplacé ou renommé la repose.
+
+Les projets utilisés avec une version précédente la posent aussi une fois. Arrête d'abord l'ancien
+Kabiri (Ctrl+C) avant de lancer le nouveau : tant qu'il tourne, rien n'est retiré.
+
 ## Importer un projet simple-factory
 
 Lance `kabiri` dans le dossier du code, à côté de l'ancienne mémoire `../project/`. Kabiri propose

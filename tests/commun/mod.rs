@@ -7,6 +7,7 @@ use std::env::{join_paths, split_paths};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Output, Stdio};
@@ -15,6 +16,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use argon2::{Argon2, PasswordVerifier};
 use serde_json::{Value, json};
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -39,6 +41,8 @@ pub struct Projet {
     pub base: u16,
     /// Cache de l'utilisateur, à côté du projet qui doit rester vide.
     pub cache: PathBuf,
+    /// Dossier d'état de l'utilisateur : la liste des projets connus, où celui-ci est d'avance.
+    etat: PathBuf,
     /// Ce qui est effacé à la fin : le dossier du projet et ce qui l'entoure.
     racine: PathBuf,
 }
@@ -60,18 +64,43 @@ impl Projet {
         let _ = std::fs::remove_dir_all(&racine);
         let _ = std::fs::remove_dir_all(&cache);
         std::fs::create_dir_all(&dossier).expect("dossier du projet");
-        Self {
+        let etat = donnees.join(format!("etat-{}-{numero}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&etat);
+        let projet = Self {
             dossier,
             base: ports_libres(),
             cache,
+            etat,
             racine,
-        }
+        };
+        // Beaucoup de tests préparent `.kabiri/` avant le premier lancement.
+        let liste = projet.liste();
+        fs::create_dir_all(liste.parent().expect("parent")).expect("dossier d'état");
+        fs::write(&liste, projet.inscription()).expect("liste des projets connus");
+        projet
+    }
+
+    /// La liste des projets connus de ce test.
+    pub fn liste(&self) -> PathBuf {
+        self.etat.join("kabiri/projets")
+    }
+
+    /// Ce projet, tel que la liste le retient.
+    pub fn inscription(&self) -> Vec<u8> {
+        let reel = self.dossier.canonicalize().expect("chemin réel");
+        [reel.as_os_str().as_bytes(), b"\0"].concat()
+    }
+
+    /// Efface la liste : le `.kabiri/` de ce dossier n'est plus connu.
+    pub fn oublier(&self) {
+        fs::remove_file(self.liste()).expect("liste des projets connus");
     }
 
     fn preparer(&self, mut commande: Command) -> Command {
         commande
             .env("PATH", chemins(&[]))
-            .env("XDG_CACHE_HOME", &self.cache);
+            .env("XDG_CACHE_HOME", &self.cache)
+            .env("XDG_STATE_HOME", &self.etat);
         commande
             .current_dir(&self.dossier)
             .env(PREMIER_PORT, self.base.to_string())
@@ -135,13 +164,29 @@ impl Projet {
 
     /// Lance Kabiri sans aucun terminal, et attend sa fin.
     pub fn executer_detache(&self, args: &[&str]) -> Output {
-        let mut commande = self.preparer(Command::new("timeout"));
-        commande.args(["10", "setsid", "--wait", KABIRI]).args(args);
-        commande.output().expect("lancement de kabiri")
+        self.executer_detache_avec(args, b"")
     }
 
-    /// `kabiri --mot-de-passe` dans un pseudo-terminal ouvert par `script`.
-    pub fn terminal(&self) -> Terminal {
+    /// Comme `executer_detache`, avec `entree` envoyée par un tube.
+    pub fn executer_detache_avec(&self, args: &[&str], entree: &[u8]) -> Output {
+        let mut commande = self.preparer(Command::new("timeout"));
+        commande
+            .args(["10", "setsid", "--wait", KABIRI])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut processus = commande.spawn().expect("lancement de kabiri");
+        let mut tube = processus.stdin.take().expect("entrée de kabiri");
+        // Un Kabiri refusé peut finir sans lire son entrée.
+        let _ = tube.write_all(entree);
+        drop(tube);
+        processus.wait_with_output().expect("fin de kabiri")
+    }
+
+    /// `kabiri <args>` dans un pseudo-terminal ouvert par `script`. `args` passent par le shell :
+    /// une redirection y est permise.
+    pub fn terminal(&self, args: &[&str]) -> Terminal {
         static SUIVANT: AtomicU16 = AtomicU16::new(0);
         std::fs::create_dir_all(&self.cache).expect("cache");
         let pid = self
@@ -151,7 +196,7 @@ impl Projet {
         commande
             .args([
                 "-qefc",
-                "echo $$ > \"$PID\"; exec \"$KABIRI\" --mot-de-passe",
+                &format!("echo $$ > \"$PID\"; exec \"$KABIRI\" {}", args.join(" ")),
             ])
             .arg("/dev/null")
             .env("SHELL", "/bin/sh")
@@ -266,6 +311,7 @@ impl Drop for Projet {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.racine);
         let _ = std::fs::remove_dir_all(&self.cache);
+        let _ = std::fs::remove_dir_all(&self.etat);
     }
 }
 
@@ -382,9 +428,23 @@ pub fn adresses_du_poste() -> Vec<String> {
 
 /// `kabiri --mot-de-passe` jusqu'à sa fin : code de sortie et texte du terminal.
 pub fn fixer(projet: &Projet, mot_de_passe: &str) -> (Option<i32>, String) {
-    let mut terminal = projet.terminal();
+    let mut terminal = projet.terminal(&["--mot-de-passe"]);
     terminal.saisir(mot_de_passe);
     terminal.fin()
+}
+
+/// L'empreinte et le jeton enregistrés.
+pub fn acces(projet: &Projet) -> (String, String) {
+    let texte = std::fs::read_to_string(projet.memoire("acces")).expect("accès");
+    let mut lignes = texte.lines().map(String::from);
+    let empreinte = lignes.next().expect("empreinte");
+    (empreinte, lignes.next().expect("jeton"))
+}
+
+pub fn convient(mot_de_passe: &str, empreinte: &str) -> bool {
+    Argon2::default()
+        .verify_password(mot_de_passe.as_bytes(), empreinte)
+        .is_ok()
 }
 
 /// Attend qu'une condition devienne vraie, en 10 s au plus.
@@ -481,6 +541,17 @@ impl Terminal {
                 .any(|r| r == "-echo")
         });
         writeln!(self.entree, "{mot_de_passe}").expect("saisie");
+    }
+
+    /// Tape la réponse à la question d'accord, puis Entrée.
+    pub fn repondre(&mut self, reponse: &[u8]) {
+        self.taper(&[reponse, b"\n"].concat());
+    }
+
+    /// Tape ces octets, une fois la question d'accord posée.
+    pub fn taper(&mut self, octets: &[u8]) {
+        self.attendre("(oui/non) : ");
+        self.entree.write_all(octets).expect("réponse");
     }
 
     /// Attend la fin de Kabiri : son code de sortie et tout ce que le terminal a montré.

@@ -7,8 +7,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use argon2::{Argon2, PasswordVerifier};
-use commun::{Connexion, DEMARRE, Projet, USAGE, adresses_du_poste, attendre_que, fixer};
+use commun::{
+    Connexion, DEMARRE, Projet, USAGE, acces, adresses_du_poste, attendre_que, convient, fixer,
+};
 
 const TROP_COURT: &str = "Mot de passe trop court : 8 caractères au moins. Rien n'a changé.";
 const ENREGISTRE: &str = "Mot de passe enregistré. Les appareils connectés devront le saisir.";
@@ -67,20 +68,6 @@ fn adresse_annoncee(texte: &str, port: u16) -> String {
     adresse.to_string()
 }
 
-/// L'empreinte et le jeton enregistrés.
-fn acces(projet: &Projet) -> (String, String) {
-    let texte = std::fs::read_to_string(projet.memoire("acces")).expect("accès");
-    let mut lignes = texte.lines().map(String::from);
-    let empreinte = lignes.next().expect("empreinte");
-    (empreinte, lignes.next().expect("jeton"))
-}
-
-fn convient(mot_de_passe: &str, empreinte: &str) -> bool {
-    Argon2::default()
-        .verify_password(mot_de_passe.as_bytes(), empreinte)
-        .is_ok()
-}
-
 fn contient(dossier: &Path, secret: &[u8]) -> Option<String> {
     for entree in std::fs::read_dir(dossier).expect("dossier") {
         let chemin = entree.expect("entrée").path();
@@ -116,7 +103,7 @@ fn REQ020_AC1_sans_mot_de_passe_le_poste_seul_et_sans_rien_demander() {
 fn REQ020_AC2_AC6_AC7_saisie_cachee_puis_demarrage_ouvert_au_reseau() {
     let projet = Projet::nouveau();
     let secret = "Sésame-très-secret";
-    let mut terminal = projet.terminal();
+    let mut terminal = projet.terminal(&["--mot-de-passe"]);
 
     terminal.saisir(secret);
     terminal.attendre(DEMARRE);
@@ -218,7 +205,7 @@ fn REQ020_AC4_AC5_AC7_reseau_ouvert_puis_ferme_sans_relancer() {
 fn REQ020_AC4_adresse_reseau_prise_la_page_reste_servie_et_l_echec_est_dit() {
     let projet = Projet::nouveau();
     let port = projet.base;
-    let mut premier = projet.terminal();
+    let mut premier = projet.terminal(&["--mot-de-passe"]);
     premier.saisir("");
     premier.attendre(DEMARRE);
     let autre = TcpListener::bind((AUTRE, port)).expect("adresse à occuper");

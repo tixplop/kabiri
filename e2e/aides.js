@@ -123,6 +123,7 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
       KANBAN_TICKET: undefined,
       PATH: `${join(RACINE, 'tests', 'faux-claude')}${delimiter}${process.env.PATH}`,
       XDG_CACHE_HOME: join(base, 'cache'),
+      XDG_STATE_HOME: join(base, 'etat'),
       KABIRI_PREMIER_PORT: String(await portLibre()),
       SHELL: '/bin/sh',
       KABIRI_DELAI: String(delai),

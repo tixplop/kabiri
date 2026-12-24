@@ -20,6 +20,16 @@ pub async fn configuration(memoire: &Memoire) -> Result<RustlsConfig, String> {
         })
 }
 
+/// Retire la clé puis le certificat : ils seront recréés. En cas d'échec, dit lequel reste.
+pub(crate) fn retirer(memoire: &Memoire) -> Result<(), String> {
+    for nom in [CLE, CERTIFICAT] {
+        memoire
+            .supprimer(nom)
+            .map_err(|e| format!("{nom} ne se retire pas ({e})"))?;
+    }
+    Ok(())
+}
+
 /// Crée le certificat et sa clé s'il en manque un ; la clé reste réservée à l'utilisateur.
 fn preparer(memoire: &Memoire) -> Result<(), Box<dyn std::error::Error>> {
     if memoire.chemin(CERTIFICAT).try_exists()? && memoire.chemin(CLE).try_exists()? {
