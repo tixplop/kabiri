@@ -60,12 +60,14 @@ test('REQ014_AC5 : en pause, l’avis cite le ticket et sa cause, puis « Contin
   await page.route('**/donnees/traitement.json', (route) =>
     route.fulfill({ json: { pause: null, attente: null } }),
   );
+  kabiri.relire();
   await expect(page.getByRole('alert')).toHaveCount(0);
 
   // Une livraison refusée a aussi sa raison.
   await page.route('**/donnees/traitement.json', (route) =>
     route.fulfill({ json: { pause: { ticket: 3, genre: 'refus', cause: '' }, attente: null } }),
   );
+  kabiri.relire();
   await expect(texte(pause)).toHaveText(
     "En pause. #3 n'est pas livré, à ta demande. Il reste dans « Prêt ». Rien ne démarre avant que tu mettes un ticket dans « Prêt » ou que tu continues.",
   );

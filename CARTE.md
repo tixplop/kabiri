@@ -46,7 +46,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis, vue de l'adresse — dessiner()
 - page/avis.js — tous les avis : questions, pause, attentes des tickets, construction interrompue, arrêt de Kabiri — lesAvis()
 - page/notifications.js — notifications du navigateur : ce qui est arrivé entre deux lectures, accord au premier bouton — aAnnoncer(), notifier(), demanderAccord()
-- page/donnees.js — lecture toutes les secondes de `/donnees/…`, arrêt de Kabiri, envoi des actions sur les tickets — suivre(), agir()
+- page/donnees.js — lecture de `/donnees/…` à chaque changement annoncé par `/donnees/changements`, dessin chaque seconde, flux rouvert, arrêt de Kabiri, envoi des actions sur les tickets (REQ-011, REQ-032) — suivre(), agir()
 - page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane, noms des agents — lireCommandes(), demandesFaites(), grouper()
 - page/format.js — dates, durées, montants de toutes les vues — duree(), dureeActive(), montant()
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer — vueKanban(), outilsKanban()
@@ -76,7 +76,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
   - atelier et produit : atelier(), refus() ; produit livré : livrer(), version() ; factory_attendue() ; Appel : ce qu'a noté le faux claude
   - aides de la page et des sessions : acces(), convient(), donnees(), attente(), ecrire(), suivi_sh(), suivi(), depenser(), vit() ; Relais : `kabiri mcp` interrogé comme par Claude Code
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
-- e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, ouverture de l'adresse à jeton (connecter()), arrêt (le projet n'est effacé qu'une fois Kabiri fini) et relance, écriture dans `.kabiri/`, bouton par son nom, contrôles du logo et du pied de page — lancerKabiri(), bouton(), verifierLogo(), verifierPied()
+- e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, ouverture de l'adresse à jeton (connecter()), arrêt (le projet n'est effacé qu'une fois Kabiri fini) et relance, écriture dans `.kabiri/`, relecture provoquée, changement du mot de passe, bouton par son nom, contrôles du logo et du pied de page — lancerKabiri(), bouton(), verifierLogo(), verifierPied()
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017 ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
@@ -114,4 +114,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-029 empreinte du certificat au démarrage → src/serveur/tls.rs, src/main.rs, README.md, tests/acces.rs, tests/installation.rs
 - REQ-030 suivi des commandes tenu par Kabiri → src/suivi.rs, src/suivi/couts.rs, src/suivi/tests.rs, src/cli.rs, src/main.rs, src/tickets.rs, factory/plugin/scripts/suivi.sh, factory/tests/, tests/suivi.rs, tests/tickets.rs
 - REQ-031 historique des commandes tenu par Kabiri → src/suivi/historique.rs, src/suivi/reprise.rs, src/suivi.rs, src/tickets.rs, factory/tests/, src/suivi/tests.rs, tests/suivi.rs
-- REQ-032 mises à jour poussées vers la page (serveur) → src/serveur/changements.rs, src/serveur/mod.rs, src/serveur/connexion.rs, src/serveur/page.rs, tests/changements.rs
+- REQ-032 mises à jour poussées vers la page → src/serveur/changements.rs, src/serveur/mod.rs, src/serveur/connexion.rs, src/serveur/page.rs, page/donnees.js, tests/changements.rs, e2e/page.spec.js, e2e/connexion.spec.js

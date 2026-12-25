@@ -267,7 +267,79 @@ test('REQ009 : la commande en cours montre le suivi du projet, et rien d’autre
   }
 });
 
-test('REQ011_AC1_AC2_AC3 : Kabiri arrêté puis relancé sur le même port', async ({ page }) => {
+test('REQ032_AC1_AC2 : chaque changement paraît en moins de 2 secondes, et rien n’est redemandé entre deux', async ({
+  page,
+}) => {
+  ecrire('factory/plan.md', 'Produit: recettes\n');
+  await page.clock.install();
+  let demandes = [];
+  let derniere = Date.now();
+  page.on('request', (demande) => {
+    const { pathname } = new URL(demande.url());
+    if (!pathname.startsWith('/donnees/')) return;
+    demandes.push(pathname);
+    derniere = Date.now();
+  });
+  await page.goto(`${kabiri.adresse}/#/`);
+  await expect(page.getByRole('button', { name: 'Nouveau ticket' })).toBeVisible();
+  await page.evaluate(() => {
+    window.sansRechargement = true;
+  });
+  const vite = { timeout: 2000 };
+
+  // Un ticket ajouté par une session, puis une question.
+  kabiri.kanban(['soumettre', 'prêt'], 'Copier la liste');
+  await expect(page.getByRole('region', { name: 'Prêt', exact: true })).toContainText(
+    'Copier la liste',
+    vite,
+  );
+  ecrire('factory/suivis/kanban.json', {
+    questions: [
+      {
+        id: 'a',
+        ticket: 7,
+        date: debut,
+        outil: 'AskUserQuestion',
+        entree: { questions: [{ question: 'Quelle base ?' }] },
+      },
+    ],
+    tickets: [],
+  });
+  await expect(page.getByText('#7 te pose une question.')).toBeVisible(vite);
+  // L'avancement, le budget et un rapport, écrits comme par un script. Le budget, que Kabiri lit
+  // chez Claude, est donné à la page à sa place.
+  const limites = [{ nom: 'Session', reste: 41 }];
+  await page.route('**/donnees/budget.json', (route) =>
+    route.fulfill({ json: { etat: 'lu', limites } }),
+  );
+  ecrire('factory/suivis/suivi.json', SUIVI);
+  await expect(page.getByRole('list', { name: 'Budget Claude restant' })).toContainText('41', vite);
+  await page.getByRole('link', { name: 'Commande en cours' }).click();
+  await expect(page.getByRole('progressbar', { name: 'Progression de la commande' })).toHaveAttribute(
+    'aria-valuenow',
+    '15',
+    vite,
+  );
+  ecrire('factory/suivis/suivi.json', { ...SUIVI, progression: 60 });
+  await expect(page.getByRole('progressbar', { name: 'Progression de la commande' })).toHaveAttribute(
+    'aria-valuenow',
+    '60',
+    vite,
+  );
+  await page.getByRole('link', { name: 'Revues' }).click();
+  ecrire('reviews/2026-12-12-securite.md', '# Revue de sécurité\n\nDate: 2026-12-12\n');
+  await expect(page.getByRole('heading', { name: 'Revue de sécurité' })).toBeVisible(vite);
+  expect(await page.evaluate(() => window.sansRechargement)).toBe(true);
+
+  // Tout est lu : la page, calme, ne demande plus rien.
+  await expect.poll(() => Date.now() - derniere).toBeGreaterThan(500);
+  demandes = [];
+  await page.clock.runFor(5000);
+  await page.evaluate(() => fetch('/logo.svg'));
+  expect(demandes).toEqual([]);
+});
+
+test('REQ011_AC1_AC2_AC3 REQ032_AC3 : Kabiri arrêté puis relancé sur le même port', async ({ page }) => {
   const question = (id) => ({
     questions: [
       {
@@ -311,9 +383,16 @@ test('REQ011_AC1_AC2_AC3 : Kabiri arrêté puis relancé sur le même port', asy
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
   await page.getByRole('link', { name: 'Kanban' }).click();
 
+  // Changé pendant la coupure : la page reconnectée le montre.
+  ecrire('factory/suivis/suivi.json', { ...SUIVI, progression: 60 });
   await kabiri.relancer();
   await expect(arret).toHaveCount(0);
   await expect(nouveau).toBeEnabled();
+  await page.getByRole('link', { name: 'Commande en cours' }).click();
+  await expect(
+    page.getByRole('progressbar', { name: 'Progression de la commande' }),
+  ).toHaveAttribute('aria-valuenow', '60');
+  await page.getByRole('link', { name: 'Kanban' }).click();
   // La page relit la mémoire : une question posée après la relance s'y ajoute.
   ecrire('factory/suivis/kanban.json', question('b'));
   await expect(repondre).toBeEnabled();

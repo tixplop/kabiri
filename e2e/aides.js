@@ -8,6 +8,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
@@ -128,6 +129,8 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
       KABIRI_PREMIER_PORT: String(await portLibre()),
       SHELL: '/bin/sh',
       KABIRI_DELAI: String(delai),
+      // Un changement est annoncé sans attendre une seconde.
+      KABIRI_SURVEILLANCE: '100',
       KABIRI: join(RACINE, 'target', 'debug', 'kabiri'),
       PID: pid,
     },
@@ -155,25 +158,21 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
     }
     rmSync(base, { recursive: true, force: true });
   };
+  // Saisit le mot de passe que demande le Kabiri lancé par `script`.
+  const saisir = async (lance, motDePasse) => {
+    await expect.poll(() => saisieCachee(pid), { message: 'saisie du mot de passe' }).toBe(true);
+    lance.stdin.write(`${motDePasse}\n`);
+  };
+  const sousScript = () =>
+    spawn('script', ['-qefc', 'echo $$ > "$PID"; exec "$KABIRI" --mot-de-passe', '/dev/null'], options);
   async function demarrer(saisie) {
-    processus = saisie
-      ? spawn(
-          'script',
-          ['-qefc', 'echo $$ > "$PID"; exec "$KABIRI" --mot-de-passe', '/dev/null'],
-          options,
-        )
-      : spawn(options.env.KABIRI, [], options);
+    processus = saisie ? sousScript() : spawn(options.env.KABIRI, [], options);
     sortie = '';
     processus.stdout.on('data', (morceau) => {
       sortie += morceau;
     });
     try {
-      if (saisie) {
-        await expect
-          .poll(() => saisieCachee(pid), { message: 'saisie du mot de passe' })
-          .toBe(true);
-        processus.stdin.write(`${saisie}\n`);
-      }
+      if (saisie) await saisir(processus, saisie);
       await expect.poll(() => sortie, { message: 'démarrage' }).toContain("Ctrl+C pour l'arrêter.");
     } catch (erreur) {
       await arreter();
@@ -207,6 +206,30 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
     const fichier = join(dossier, '.kabiri', chemin);
     mkdirSync(dirname(fichier), { recursive: true });
     writeFileSync(fichier, typeof contenu === 'string' ? contenu : JSON.stringify(contenu));
+  };
+  // Fait relire les pages ouvertes : un suivi change de date, son contenu reste.
+  let touches = 0;
+  const relire = () => {
+    const fichier = join(dossier, '.kabiri/factory/suivis/tests.js');
+    // `null`, comme sans fichier.
+    if (!existsSync(fichier)) ecrire('factory/suivis/tests.js', 'testsRecus(null);\n');
+    touches += 1;
+    const date = new Date(Date.now() + touches);
+    utimesSync(fichier, date, date);
+  };
+  // `kabiri --mot-de-passe` pendant que Kabiri tourne : il fixe le mot de passe puis finit.
+  const changerMotDePasse = async (motDePasse) => {
+    // Le numéro du Kabiri qui tourne reste dans `pid` pour l'arrêt.
+    const tournant = readFileSync(pid, 'utf8');
+    rmSync(pid);
+    const lance = sousScript();
+    relais.push(lance);
+    const fin = once(lance, 'exit');
+    // La sortie est lue : un terminal plein bloquerait la commande.
+    lance.stdout.resume();
+    await saisir(lance, motDePasse);
+    expect((await fin)[0]).toBe(0);
+    writeFileSync(pid, tournant);
   };
   // `kabiri kanban …`, comme une session le lance.
   const kanban = (args, entree = '') =>
@@ -244,6 +267,8 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
     connecter,
     dossier,
     ecrire,
+    relire,
+    changerMotDePasse,
     kanban,
     demander,
     session,

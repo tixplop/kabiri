@@ -149,7 +149,36 @@ test('REQ020_AC1_AC9_AC10_AC12 : sans mot de passe, l\'adresse du terminal ouvre
 
     // L'onglet reste ouvert : sa lecture suivante est refusée.
     await page.context().clearCookies();
+    libre.relire();
     await pageDAide();
+  } finally {
+    await libre.arreter();
+  }
+});
+
+test('REQ032_AC4 : mot de passe changé, la page ouverte revient à la page de connexion', async ({
+  page,
+}) => {
+  const libre = await lancerKabiri({ motDePasse: MOT_DE_PASSE });
+  try {
+    await page.goto(libre.adresse);
+    const champ = page.getByLabel('Mot de passe');
+    await champ.fill(MOT_DE_PASSE);
+    await champ.press('Enter');
+    const vues = page.getByRole('navigation', { name: 'Vues' });
+    await expect(vues).toBeVisible();
+
+    await libre.changerMotDePasse('poireau vinaigrette');
+    await expect(
+      page.getByText('Saisis le mot de passe fixé sur ton poste. Cet appareil sera retenu.'),
+    ).toBeVisible();
+    await expect(champ).toBeVisible();
+    await expect(vues).toHaveCount(0);
+    // Ni données ni flux pour l'appareil qui n'est plus connecté.
+    for (const chemin of ['changements', 'projet.json']) {
+      const reponse = await page.request.get(`${libre.adresse}/donnees/${chemin}`);
+      expect(reponse.status(), chemin).toBe(401);
+    }
   } finally {
     await libre.arreter();
   }

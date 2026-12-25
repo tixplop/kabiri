@@ -50,33 +50,13 @@ test.afterEach(() => kabiri?.arreter());
 
 const lu = (chemin) => readFileSync(join(kabiri.dossier, '.kabiri', chemin), 'utf8');
 const questions = () => JSON.parse(lu('factory/suivis/kanban.json')).questions;
-// Deux lectures de l'atelier, sans attendre leur période : la page s'est redessinée avec ce qui
-// vient d'être écrit.
+// Deux lectures de l'atelier provoquées : la page s'est redessinée avec ce qui vient d'être écrit.
 async function relue(page) {
   for (let i = 0; i < 2; i++) {
-    let lue = false;
-    const reponse = page.waitForResponse(/donnees\/atelier\.json/).then(() => {
-      lue = true;
-    });
-    await expect
-      .poll(
-        async () => {
-          await page.clock.runFor(1000);
-          return lue;
-        },
-        { intervals: [20] },
-      )
-      .toBe(true);
+    const reponse = page.waitForResponse(/donnees\/atelier\.json/);
+    kabiri.relire();
     await reponse;
   }
-}
-
-// Avance l'horloge de la page jusqu'à ce que `cible` paraisse, sans attendre la période de lecture.
-async function paraitre(page, cible) {
-  await expect(async () => {
-    await page.clock.runFor(1000);
-    await expect(cible).toBeVisible({ timeout: 50 });
-  }).toPass({ intervals: [20], timeout: 5000 });
 }
 
 test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)', async ({ page, context }) => {
@@ -86,7 +66,6 @@ test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)'
   const image = join(kabiri.dossier, MAQUETTE);
   mkdirSync(dirname(image), { recursive: true });
   writeFileSync(image, Buffer.from(PNG, 'base64'));
-  await page.clock.install();
   await page.goto(kabiri.adresse);
   await expect(page).toHaveURL(/#\/atelier$/);
   await expect(page.getByRole('heading', { name: 'Que veux-tu construire ?' })).toBeVisible();
@@ -124,7 +103,7 @@ test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)'
     questions: [ECRANS],
   });
   const ecrans = page.getByRole('group', { name: 'Parcours 1' });
-  await paraitre(page, ecrans);
+  await expect(ecrans).toBeVisible();
   await expect(ecrans).toContainText(ECRANS.question);
   await expect(courante).toHaveText('5Interface');
   await expect(page.getByRole('heading', { name: 'Interface' })).toBeVisible();
@@ -162,7 +141,7 @@ test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)'
   });
 
   // Entre deux questions.
-  await paraitre(page, attente);
+  await expect(attente).toBeVisible();
   await expect(arreter).toBeEnabled();
 
   // Ailleurs, l'avis et « Répondre » mènent à l'onglet Atelier.
@@ -172,7 +151,7 @@ test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)'
     questions: DEUX,
   });
   const avis = page.getByRole('status').filter({ hasText: "L'atelier te pose une question." });
-  await paraitre(page, avis);
+  await expect(avis).toBeVisible();
   await avis.getByRole('button', { name: 'Répondre' }).click();
   await expect(page).toHaveURL(/#\/atelier$/);
   await expect(page.getByRole('group', { name: 'Photos' })).toBeVisible();
@@ -189,7 +168,7 @@ test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)'
 
   // La session coupée, puis arrêtée : la page propose de reprendre.
   kabiri.finir(1, '{"is_error": true, "result": "limite d\'usage atteinte."}');
-  await paraitre(page, page.getByRole('heading', { name: 'Atelier arrêté' }));
+  await expect(page.getByRole('heading', { name: 'Atelier arrêté' })).toBeVisible();
   await expect(page.getByText("La session s'est coupée : limite d'usage atteinte.")).toBeVisible();
   await expect(page.getByText('Phase 6 : Relecture')).toBeVisible();
   await expect(page.getByText(IDEE)).toBeVisible();
@@ -201,7 +180,7 @@ test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)'
   kabiri.ecrire('specs/produit.md', SPEC('terminé'));
   kabiri.finir(2, REUSSIE);
   const titre = page.getByRole('heading', { name: 'Spec validée' });
-  await paraitre(page, titre);
+  await expect(titre).toBeVisible();
   await expect(page.getByText('Prête à construire')).toBeVisible();
   await expect(page.getByText('puis livrera la première version.')).toBeVisible();
   await expect(
@@ -256,7 +235,6 @@ test('REQ017_AC5 : ticket #7 en cours, l’atelier attend et l’idée reste mod
   });
   kabiri.kanban(['soumettre', 'prêt'], 'Importer une recette');
   await kabiri.attendreSession(1);
-  await page.clock.install();
   await page.goto(`${kabiri.adresse}/#/atelier`);
 
   const commencer = bouton(page, "Commencer l'atelier");

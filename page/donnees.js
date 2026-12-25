@@ -1,10 +1,15 @@
-// Lecture à intervalle court de ce que Kabiri donne de la mémoire du projet, et envoi des actions
-// sur les tickets.
+// Lecture de ce que Kabiri donne de la mémoire du projet, quand il annonce un changement, et envoi
+// des actions sur les tickets.
 import { lireCommandes } from './commandes.js';
 
+// Entre deux dessins de la page, sans lecture : les durées affichées avancent.
 const PERIODE = 1000;
 // Au-delà, Kabiri est tenu pour arrêté.
 const DELAI = 5000;
+// Le flux envoie un signe de vie toutes les 2 secondes : muet aussi longtemps, il est perdu.
+const SILENCE = 10_000;
+// Avant de rouvrir un flux perdu.
+const REPRISE = 1000;
 const SOURCES = {
   projet: 'projet.json',
   kanban: 'kanban.json',
@@ -55,27 +60,73 @@ async function lire(nom) {
   }
 }
 
-// Appelle `surLecture` après chaque lecture avec le dernier état connu, toujours le même objet ;
-// `arrete` quand Kabiri ne répond plus.
+// Une seule lecture à la fois ; `demandee` en veut une autre à la fin de celle-ci.
+let enLecture = false;
+let demandee = false;
+
+function montrer() {
+  if (etat.projet) recevoir(etat);
+}
+
+async function relire() {
+  if (enLecture) {
+    demandee = true;
+    return;
+  }
+  enLecture = true;
+  demandee = false;
+  const avant = actions;
+  try {
+    const valeurs = await Promise.all(Object.values(SOURCES).map(lire));
+    Object.keys(SOURCES).forEach((cle, i) => {
+      const depassee = RENDUES.includes(cle) && actions !== avant;
+      if (valeurs[i] !== undefined && !depassee) etat[cle] = valeurs[i];
+    });
+    etat.arrete = false;
+  } catch {
+    etat.arrete = true;
+  }
+  enLecture = false;
+  // Dépassée par une action, qui ne rend pas tout : à refaire. Avant le dessin : une vue en
+  // erreur n'arrête pas la lecture.
+  if (demandee || actions !== avant) relire();
+  montrer();
+}
+
+// Le flux par lequel Kabiri annonce les changements, le premier dès son ouverture. Perdu ou
+// muet, il est rouvert ici : le navigateur abandonne après un refus.
+function ecouter() {
+  const flux = new EventSource('/donnees/changements');
+  let silence;
+  const perdu = () => {
+    clearTimeout(silence);
+    flux.close();
+    relire();
+    setTimeout(ecouter, REPRISE);
+  };
+  const entendu = () => {
+    clearTimeout(silence);
+    silence = setTimeout(perdu, SILENCE);
+  };
+  flux.onmessage = () => {
+    entendu();
+    relire();
+  };
+  flux.addEventListener('vie', () => {
+    entendu();
+    // Une lecture a échoué alors que le flux tient : sans changement, rien d'autre ne la refait.
+    if (etat.arrete) relire();
+  });
+  flux.onerror = perdu;
+  entendu();
+}
+
+// Appelle `surLecture` après chaque lecture, et chaque seconde, avec le dernier état connu,
+// toujours le même objet ; `arrete` quand Kabiri ne répond plus.
 export function suivre(surLecture) {
   recevoir = surLecture;
-  async function tour() {
-    const avant = actions;
-    try {
-      const valeurs = await Promise.all(Object.values(SOURCES).map(lire));
-      Object.keys(SOURCES).forEach((cle, i) => {
-        const depassee = RENDUES.includes(cle) && actions !== avant;
-        if (valeurs[i] !== undefined && !depassee) etat[cle] = valeurs[i];
-      });
-      etat.arrete = false;
-    } catch {
-      etat.arrete = true;
-    }
-    // Programmée avant : une vue en erreur n'arrête pas la lecture.
-    setTimeout(tour, PERIODE);
-    if (etat.projet) recevoir(etat);
-  }
-  tour();
+  ecouter();
+  setInterval(montrer, PERIODE);
 }
 
 // Une action sur les tickets ou leur traitement ; la page montre aussitôt l'état rendu.

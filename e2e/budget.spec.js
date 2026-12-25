@@ -31,12 +31,10 @@ const jauges = (page) => budget(page).locator('.jauge');
 async function simuler(page, premier) {
   let valeur = premier;
   await page.route('**/donnees/budget.json', (route) => route.fulfill({ json: valeur }));
-  await page.clock.install();
   await page.goto(`${kabiri.adresse}/#/`);
-  return async (suivante) => {
+  return (suivante) => {
     valeur = suivante;
-    // La page relit chaque seconde.
-    await page.clock.runFor(1000);
+    kabiri.relire();
   };
 }
 
