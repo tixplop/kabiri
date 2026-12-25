@@ -1,10 +1,9 @@
-// Ce qui est arrivé d'une lecture à l'autre : un toast et un son, et une notification du navigateur
-// quand la page est en arrière-plan ; l'accord est demandé au premier clic sur un bouton.
+// Ce qui est arrivé d'une lecture à l'autre : un son, et une notification du navigateur par
+// annonce ; l'accord est demandé au premier clic sur un bouton.
 import { annonce, constatPause } from './avis.js';
 import { demandesFaites } from './commandes.js';
 import { viseIci } from './donnees.js';
 import { jouer } from './son.js';
-import { toast } from './toasts.js';
 import { DEMANDER, ouvrirQuestion, resume } from './vues/question.js';
 import { commandeDe, fermerPanneau, nomTicket, reportee, ticketsDe } from './vues/ticket.js';
 
@@ -71,7 +70,7 @@ export function aAnnoncer(avant, apres, tu = () => false) {
 
 const attendEncore = (etat, { id }) => Boolean(etat.kanban?.questions?.some((q) => q.id === id));
 
-// Le clic sur un toast ou sur sa notification.
+// Le clic sur la notification d'une annonce.
 function suivreAnnonce(etat, question) {
   const panneau = document.querySelector('dialog[open]');
   if (!question || !attendEncore(etat, question)) {
@@ -91,7 +90,7 @@ function notifierLeNavigateur({ titre, texte }, action) {
   try {
     notification = new Notification(titre, { body: texte, icon: '/notification.png' });
   } catch {
-    // Des navigateurs de téléphone la refusent ici : la page dit tout.
+    // Des navigateurs de téléphone la refusent ici : restent le son et les avis de la page.
     return;
   }
   notification.onclick = () => {
@@ -99,33 +98,27 @@ function notifierLeNavigateur({ titre, texte }, action) {
     window.focus();
     action();
   };
+  return notification;
 }
 
-// De quoi retirer le toast de chaque question annoncée.
-const toastsDesQuestions = new Map();
+// La notification de chaque question annoncée, pour la fermer.
+const notificationsDesQuestions = new Map();
 let vu = {};
 export function notifier(etat) {
   const annonces = aAnnoncer(vu, etat, viseIci);
   const { projet, kanban, traitement, historique } = etat;
   vu = { projet, kanban, traitement, historique };
-  for (const [question, retirer] of toastsDesQuestions) {
+  for (const [question, notification] of notificationsDesQuestions) {
     if (attendEncore(etat, question)) continue;
-    retirer();
-    toastsDesQuestions.delete(question);
+    notification.close();
+    notificationsDesQuestions.delete(question);
   }
   if (!annonces.length) return;
   jouer();
-  const enFond = document.hidden || !document.hasFocus();
-  const permis = enFond && globalThis.Notification?.permission === 'granted';
+  if (globalThis.Notification?.permission !== 'granted') return;
   for (const a of annonces) {
-    const action = () => suivreAnnonce(etat, a.question);
-    const retirer = toast({ ...a, action });
-    if (a.question) toastsDesQuestions.set(a.question, retirer);
-    if (!permis) continue;
-    notifierLeNavigateur(a, () => {
-      retirer();
-      action();
-    });
+    const notification = notifierLeNavigateur(a, () => suivreAnnonce(etat, a.question));
+    if (a.question && notification) notificationsDesQuestions.set(a.question, notification);
   }
 }
 

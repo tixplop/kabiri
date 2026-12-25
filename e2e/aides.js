@@ -43,10 +43,6 @@ function saisieCachee(fichierPid) {
 // Le bouton de ce nom exact.
 export const bouton = (page, nom) => page.getByRole('button', { name: nom, exact: true });
 
-// Les boutons d'un panneau, sans les toasts (C-021) qu'il porte tant qu'il est ouvert.
-export const boutonsDe = (panneau) =>
-  panneau.getByRole('button').and(panneau.page().locator(':not(.toast)'));
-
 // Le texte du pied de page, d'après `kabiri --version`.
 export const textePied = () => {
   const annoncee = execFileSync(join(RACINE, 'target', 'debug', 'kabiri'), ['--version']);

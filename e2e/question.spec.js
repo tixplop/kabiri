@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { boutonsDe, lancerKabiri } from './aides.js';
+import { lancerKabiri } from './aides.js';
 
 const ONGLETS = ['Atelier', 'Kanban', 'Revues', 'Statistiques', 'Versions', 'Commande en cours'];
 const TITRE = 'Importer une recette depuis un lien';
@@ -245,7 +245,7 @@ test('REQ007_AC4_AC6_AC7_AC8_AC9 REQ011_AC3 : questions et autorisations sur ord
   });
   expect(ailleurs.ok()).toBe(true);
   await expect(panneau.getByText(PLUS_DE_REPONSE)).toBeVisible();
-  await expect(boutonsDe(panneau)).toHaveText(['Fermer']);
+  await expect(panneau.getByRole('button')).toHaveText(['Fermer']);
   await expect(panneau.getByRole('textbox')).toHaveCount(0);
   await expect(fermer).toBeFocused();
   await fermer.click();

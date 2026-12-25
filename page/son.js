@@ -1,4 +1,4 @@
-// REQ-033 — le son des toasts : deux notes qui montent, créées par la page (Web Audio).
+// REQ-033 — le son des annonces : deux notes qui montent, créées par la page (Web Audio).
 
 // Pour chaque note : sa fréquence, son début et sa fin, en secondes.
 const NOTES = [
@@ -40,6 +40,6 @@ export async function jouer() {
     clearTimeout(limite);
     if (contexte.state === 'running') programmer(contexte);
   } catch {
-    // Le toast dit tout.
+    // La notification et les avis de la page disent le reste.
   }
 }

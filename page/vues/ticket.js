@@ -13,9 +13,7 @@ import {
   lignes,
   panneau,
   pastille,
-  placerPile,
   repartition,
-  toastActif,
 } from '../composants.js';
 import { agir } from '../donnees.js';
 import {
@@ -67,13 +65,9 @@ export function delai(etat, c) {
 let courant = null;
 export function montrer(contenu) {
   const origine = courant?.element.open ? courant.origine : undefined;
-  // La pile des toasts sort de l'ancien panneau avant qu'il soit retiré.
-  const actif = toastActif();
-  placerPile(document.body);
   courant?.element.remove();
   courant = panneau(contenu);
   courant.ouvrir(origine);
-  actif?.focus();
   return courant;
 }
 export const fermerPanneau = () => courant?.element.open && courant.fermer();
@@ -81,7 +75,7 @@ export const fermerPanneau = () => courant?.element.open && courant.fermer();
 // Un envoi à la fois ; l'erreur s'affiche dans le panneau, qui reste ouvert.
 export const envoyerDepuis = (cible) => (action) => async (evenement) => {
   const p = cible();
-  const boutons = [...p.element.querySelectorAll('button:not(:disabled, .toast)')];
+  const boutons = [...p.element.querySelectorAll('button:not(:disabled)')];
   const repos = chargement(evenement.currentTarget);
   for (const b of boutons) b.disabled = true;
   p.signaler('');

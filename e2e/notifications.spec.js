@@ -1,4 +1,4 @@
-// REQ-010, REQ-033 — les toasts, les notifications du navigateur et le son.
+// REQ-010, REQ-033 — les notifications du navigateur et le son.
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -23,10 +23,16 @@ async function preparer(context) {
   await kabiri.attendreSession(1);
 }
 
-// Dans la page : note les notifications et les demandes d'accord, et laisse le test la mettre en
-// arrière-plan, ce qu'un navigateur sans fenêtre ne fait pas. `reglage` : `refusees`, `absentes`.
+// Dans la page : note les notifications, leurs fermetures, les retours à la page et les demandes
+// d'accord, et laisse le test la mettre en arrière-plan, ce qu'un navigateur sans fenêtre ne fait
+// pas. `reglage` : `refusees`, `absentes`, `interdites` (Chrome Android, qui refuse d'en créer).
 function espionner(reglage) {
   window.annonces = [];
+  window.fermees = [];
+  window.retours = 0;
+  window.focus = () => {
+    window.retours += 1;
+  };
   window.cachee = false;
   Object.defineProperty(document, 'hidden', { get: () => window.cachee });
   if (reglage === 'absentes') {
@@ -35,8 +41,13 @@ function espionner(reglage) {
   }
   window.Notification = class extends window.Notification {
     constructor(titre, options) {
+      if (reglage === 'interdites') throw new TypeError('Illegal constructor');
       super(titre, options);
       window.annonces.push(this);
+    }
+    close() {
+      window.fermees.push(this.title);
+      super.close();
     }
     // Sans réponse de l'humain : l'accord reste à demander.
     static requestPermission() {
@@ -108,8 +119,9 @@ const SON = [
   ['sine', 880, 0.12, 0.4],
 ];
 const sons = (page) => page.evaluate(() => window.sons);
-const toasts = (page) => page.locator('.toasts .toast');
-const unToast = (page, titre) => toasts(page).filter({ hasText: titre });
+const fermees = (page) => page.evaluate(() => window.fermees);
+// Le titre d'une annonce, écrit seul dans la page : les avis le font suivre d'un point.
+const titreEcrit = (page, titre) => page.getByText(titre, { exact: true });
 const annonces = (page) => page.evaluate(() => window.annonces.map((n) => [n.title, n.body]));
 const cacher = (page) =>
   page.evaluate(() => {
@@ -120,7 +132,7 @@ const cliquerAnnonce = (page, rang) =>
 const avis = (page, debut) => page.getByRole('status').filter({ hasText: debut });
 const theme = (page) => page.getByRole('button', { name: /thème/i });
 
-test('REQ010_AC1_AC4 : accord au premier bouton, question annoncée, un clic l’ouvre', async ({
+test('REQ010_AC1_AC4_AC17 : accord au premier bouton, question annoncée, un clic l’ouvre', async ({
   page,
   context,
 }) => {
@@ -138,26 +150,27 @@ test('REQ010_AC1_AC4 : accord au premier bouton, question annoncée, un clic l�
   expect(await demandes(page)).toBe(1);
 
   await context.grantPermissions(['notifications'], { origin: kabiri.adresse });
-  // Page au premier plan : l'avis suffit.
   kabiri.demander('1', 'Bash', { command: 'ls' });
   await expect(avis(page, '#1 demande une autorisation.')).toBeVisible();
-  await expect(unToast(page, '#1 demande une autorisation')).toBeVisible();
-  expect(await annonces(page)).toEqual([]);
+  await expect
+    .poll(async () => (await annonces(page)).map(([titre]) => titre))
+    .toEqual(['#1 demande une autorisation']);
+  await page.evaluate(() => window.annonces.splice(0));
 
-  await cacher(page);
-  kabiri.demander('1', 'AskUserQuestion', QUESTION);
-  const texte = 'Stack\u00a0: Quelle bibliothèque ?';
-  await expect.poll(() => annonces(page)).toEqual([['#1 te pose une question', texte]]);
   const revues = page.getByRole('link', { name: 'Revues' });
   await revues.click();
   // Un changement d'onglet ferme les panneaux : il est attendu avant d'en ouvrir un.
   await expect(revues).toHaveAttribute('aria-current', 'page');
+  // La notification arrive quel que soit l'onglet affiché.
+  kabiri.demander('1', 'AskUserQuestion', QUESTION);
+  const texte = 'Stack\u00a0: Quelle bibliothèque ?';
+  await expect.poll(() => annonces(page)).toEqual([['#1 te pose une question', texte]]);
   await cliquerAnnonce(page, 0);
   const panneau = page.getByRole('dialog', { name: 'Question' });
   await expect(panneau).toContainText(`Ticket #1 · ${TITRE}`);
   await expect(panneau).toContainText('Quelle bibliothèque ?');
-  // Le clic sur la notification a aussi fermé le toast ; déjà ouverte, la question garde sa saisie.
-  await expect(unToast(page, '#1 te pose une question')).toHaveCount(0);
+  // Le clic a fermé la notification ; déjà ouverte, la question garde sa saisie.
+  expect(await fermees(page)).toEqual(['#1 te pose une question']);
   const reponse = panneau.getByRole('textbox', { name: 'Autre réponse ou précisions' });
   await reponse.fill('serde');
   await cliquerAnnonce(page, 0);
@@ -199,11 +212,15 @@ test('REQ010_AC3 REQ033_AC4 : notifications ou son refusés ou absents, tout res
   context,
 }) => {
   await preparer(context);
+  await context.grantPermissions(['notifications'], { origin: kabiri.adresse });
   const erreurs = [];
   const pages = [];
   for (const [reglage, audio] of [
     ['refusees', 'bloque'],
     ['absentes', 'absent'],
+    ['interdites'],
+    // Accord donné, son bloqué : la notification part quand même.
+    ['acceptees', 'bloque'],
   ]) {
     const page = await context.newPage();
     page.on('pageerror', (e) => erreurs.push(`${reglage} : ${e.message}`));
@@ -215,9 +232,11 @@ test('REQ010_AC3 REQ033_AC4 : notifications ou son refusés ou absents, tout res
     await cacher(page);
     pages.push(page);
   }
+  const [refusee, absente, interdite, acceptee] = pages;
   kabiri.demander('1', 'AskUserQuestion', QUESTION);
   for (const page of pages) {
-    await expect(unToast(page, '#1 te pose une question')).toBeVisible();
+    // Un onglet de derrière dessine au ralenti : chaque clic l'attendrait.
+    await page.bringToFront();
     await avis(page, '#1 te pose une question.').getByRole('button', { name: 'Répondre' }).click();
     const panneau = page.getByRole('dialog', { name: 'Question' });
     await expect(panneau).toContainText('Quelle bibliothèque ?');
@@ -227,20 +246,27 @@ test('REQ010_AC3 REQ033_AC4 : notifications ou son refusés ou absents, tout res
   kabiri.finir(1, '{"is_error": false, "result": "bloqué"}');
   for (const page of pages) {
     await expect(avis(page, 'En pause.')).toContainText("#1 n'a pas abouti");
-    // La question n'attend plus : son toast part, même page masquée, décompte arrêté.
-    await expect(unToast(page, '#1 te pose une question')).toHaveCount(0);
+    await expect(bouton(page, 'Continuer')).toBeVisible();
     expect(await demandes(page)).toBe(0);
+  }
+  for (const page of [refusee, absente, interdite]) {
     expect(await annonces(page)).toEqual([]);
   }
+  await expect
+    .poll(async () => (await annonces(acceptee)).map(([titre]) => titre))
+    .toEqual(['#1 te pose une question', 'En pause']);
+  // Le son est demandé même sans notification.
+  expect(await sons(interdite)).toEqual([SON, SON]);
   // Le son bloqué est abandonné : débloqué après coup, rien n'est joué.
-  const [bloquee] = pages;
-  await expect.poll(() => bloquee.evaluate(() => window.fermes)).toBe(2);
-  await bloquee.evaluate(() => window.debloquer());
-  expect((await sons(bloquee)).flat()).toEqual([]);
+  for (const page of [refusee, acceptee]) {
+    await expect.poll(() => page.evaluate(() => window.fermes)).toBe(2);
+    await page.evaluate(() => window.debloquer());
+    expect(await sons(page)).toEqual([[], []]);
+  }
   expect(erreurs).toEqual([]);
 });
 
-test('REQ010_AC1_AC5_AC7_AC8_AC12_AC13 REQ033_AC1_AC2_AC3_AC5 : être prévenu pendant que Kabiri travaille', async ({
+test('REQ010_AC1_AC5_AC7_AC10_AC12_AC16 REQ033_AC1_AC2_AC3_AC5 : être prévenu pendant que Kabiri travaille', async ({
   page,
   context,
 }) => {
@@ -255,7 +281,8 @@ test('REQ010_AC1_AC5_AC7_AC8_AC12_AC13 REQ033_AC1_AC2_AC3_AC5 : être prévenu p
   await page.goto(kabiri.adresse);
   await expect(page.getByRole('region', { name: 'En cours', exact: true })).toContainText(TITRE);
 
-  // Une question pendant l'écriture d'un ticket : un son et un toast, la saisie continue.
+  // Page au premier plan, une question pendant l'écriture d'un ticket : une notification et un
+  // son, la saisie continue.
   await page.evaluate(() => scrollTo(0, 100));
   const nouveau = page.getByRole('dialog', { name: 'Nouveau ticket' });
   const demande = nouveau.getByRole('textbox', { name: 'Que veux-tu ?' });
@@ -263,27 +290,30 @@ test('REQ010_AC1_AC5_AC7_AC8_AC12_AC13 REQ033_AC1_AC2_AC3_AC5 : être prévenu p
   await demande.fill('Imprimer une recette');
   const defilement = () => page.evaluate(() => [scrollY, document.querySelector('dialog').scrollTop]);
   const avant = await defilement();
+  const adresse = page.url();
   kabiri.demander('1', 'AskUserQuestion', QUESTION);
-  const question = unToast(page, '#1 te pose une question');
-  await expect(question).toContainText('Stack : Quelle bibliothèque ?');
+  const question = ['#1 te pose une question', 'Stack\u00a0: Quelle bibliothèque ?'];
+  await expect.poll(() => annonces(page)).toEqual([question]);
   await expect(demande).toBeFocused();
   await expect(demande).toHaveValue('Imprimer une recette');
   expect(await defilement()).toEqual(avant);
+  expect(page.url()).toBe(adresse);
   expect(await sons(page)).toEqual([SON]);
-  expect(await annonces(page)).toEqual([]);
+  await expect(titreEcrit(page, question[0])).toHaveCount(0);
 
-  // Créer le ticket ne s'annonce pas ; le toast ouvre ensuite la question.
+  // Créer le ticket ne s'annonce pas ; la question répondue, sa notification se ferme.
   await nouveau.getByRole('button', { name: 'Créer le ticket' }).click();
   await expect(nouveau).toHaveCount(0);
-  await question.click();
+  await avis(page, '#1 te pose une question.').getByRole('button', { name: 'Répondre' }).click();
   const panneau = page.getByRole('dialog', { name: 'Question' });
   await expect(panneau).toContainText(`Ticket #1 · ${TITRE}`);
-  await expect(question).toHaveCount(0);
+  expect(await fermees(page)).toEqual([]);
   await panneau.getByRole('textbox', { name: 'Autre réponse ou précisions' }).fill('serde');
   await panneau.getByRole('button', { name: 'Envoyer la réponse' }).click();
   await expect(panneau).toHaveCount(0);
+  await expect.poll(() => fermees(page)).toEqual([question[0]]);
 
-  // Un ticket mis dans « Prêt » ici : la nouvelle arrive avant la réponse, sans toast.
+  // Un ticket mis dans « Prêt » ici : la nouvelle arrive avant la réponse, sans notification.
   let liberer;
   const retenue = new Promise((resoudre) => {
     liberer = resoudre;
@@ -301,10 +331,10 @@ test('REQ010_AC1_AC5_AC7_AC8_AC12_AC13 REQ033_AC1_AC2_AC3_AC5 : être prévenu p
   liberer();
   await expect(page.locator('dialog')).toHaveCount(0);
   await page.unroute('**/api/kanban');
-  await expect(toasts(page)).toHaveCount(0);
+  expect(await annonces(page)).toEqual([question]);
   expect(await sons(page)).toEqual([SON]);
 
-  // #1 finit et #2 démarre, lus ensemble : deux toasts, un seul son.
+  // #1 finit et #2 démarre, lus ensemble : deux notifications, un seul son.
   await bouton(page, 'Nouveau ticket').click();
   await demande.fill('Exporter en PDF');
   let ouvrir;
@@ -319,55 +349,54 @@ test('REQ010_AC1_AC5_AC7_AC8_AC12_AC13 REQ033_AC1_AC2_AC3_AC5 : être prévenu p
   kabiri.finir(1, '{"is_error": false, "result": "fait"}');
   await kabiri.attendreSession(2);
   ouvrir();
-  const fait = unToast(page, '#1 est fait');
-  const enCours = unToast(page, '#2 est en cours');
-  await expect(fait).toContainText(TITRE);
-  await expect(enCours).toContainText(SUIVANT);
-  await expect(toasts(page)).toHaveCount(2);
+  await expect.poll(async () => (await annonces(page)).length).toBe(3);
+  const titres = (await annonces(page)).map(([titre]) => titre);
+  expect((await annonces(page)).slice(1).sort()).toEqual([
+    ['#1 est fait', TITRE],
+    ['#2 est en cours', SUIVANT],
+  ]);
   expect(await sons(page)).toEqual([SON, SON]);
+  await expect(titreEcrit(page, '#1 est fait')).toHaveCount(0);
+  await expect(titreEcrit(page, '#2 est en cours')).toHaveCount(0);
   await page.unroute('**/donnees/kanban.json');
 
-  // Panneau ouvert : un clic entre les toasts le garde, un clic sur l'un d'eux aussi.
-  const [haut, bas] = [await toasts(page).nth(0).boundingBox(), await toasts(page).nth(1).boundingBox()];
-  await page.mouse.click(haut.x + 40, (haut.y + haut.height + bas.y) / 2);
+  // Panneau ouvert : un clic sur la notification la ferme, ramène à la page et garde la saisie.
+  await cliquerAnnonce(page, titres.indexOf('#1 est fait'));
+  expect(await fermees(page)).toEqual([question[0], '#1 est fait']);
+  expect(await page.evaluate(() => window.retours)).toBe(1);
   await expect(demande).toHaveValue('Exporter en PDF');
-  await fait.click();
-  await expect(fait).toHaveCount(0);
-  await expect(demande).toHaveValue('Exporter en PDF');
-  // Sans panneau, un toast de ticket affiche le Kanban.
+  // Sans panneau, la notification d'un ticket affiche le Kanban.
   await nouveau.getByRole('button', { name: 'Fermer' }).click();
   const revues = page.getByRole('link', { name: 'Revues' });
   await revues.click();
   await expect(revues).toHaveAttribute('aria-current', 'page');
-  await enCours.click();
+  await cliquerAnnonce(page, titres.indexOf('#2 est en cours'));
   await expect(page).toHaveURL(`${kabiri.adresse}/#/`);
-  await expect(toasts(page)).toHaveCount(0);
 
-  // En arrière-plan, #2 n'aboutit pas : la pause seule, en toast et en notification, avec un son.
+  // En arrière-plan, #2 n'aboutit pas : la pause part de la même façon, seule, avec un son.
   await bouton(page, 'Nouveau ticket').click();
   await demande.fill('Exporter en PDF');
   await cacher(page);
   kabiri.kanban(['bloqué', '2', 'tests rouges']);
   kabiri.finir(2, '{"is_error": false, "result": "bloqué"}');
   const texte = "#2 n'a pas abouti\u00a0: tests rouges";
-  await expect.poll(() => annonces(page)).toEqual([['En pause', texte]]);
-  await expect(toasts(page)).toHaveCount(1);
-  await expect(unToast(page, 'En pause')).toContainText(texte);
+  await expect.poll(async () => (await annonces(page)).slice(3)).toEqual([['En pause', texte]]);
+  await expect(titreEcrit(page, 'En pause')).toHaveCount(0);
   expect(await sons(page)).toEqual([SON, SON, SON]);
-  const icone = await page.evaluate(() => window.annonces[0].icon);
+  const icone = await page.evaluate(() => window.annonces[3].icon);
   expect(icone).toBe(`${kabiri.adresse}/notification.png`);
   const image = await context.request.get(icone);
   expect(image.headers()['content-type']).toBe('image/png');
   expect(await image.body()).toEqual(readFileSync('page/notification.png'));
 
-  // La notification agit comme le toast, et le ferme.
-  await cliquerAnnonce(page, 0);
-  await expect(toasts(page)).toHaveCount(0);
+  // La notification d'une pause garde aussi le panneau, ou affiche le Kanban.
+  await cliquerAnnonce(page, 3);
+  expect((await fermees(page)).at(-1)).toBe('En pause');
   await expect(demande).toHaveValue('Exporter en PDF');
   await nouveau.getByRole('button', { name: 'Fermer' }).click();
   await revues.click();
   await expect(revues).toHaveAttribute('aria-current', 'page');
-  await cliquerAnnonce(page, 0);
+  await cliquerAnnonce(page, 3);
   await expect(page).toHaveURL(`${kabiri.adresse}/#/`);
   await expect(avis(page, 'En pause.')).toContainText('tests rouges');
   await expect(bouton(page, 'Continuer')).toBeVisible();
@@ -376,6 +405,6 @@ test('REQ010_AC1_AC5_AC7_AC8_AC12_AC13 REQ033_AC1_AC2_AC3_AC5 : être prévenu p
   // Ce qui est déjà là à l'ouverture ne s'annonce pas.
   await page.reload();
   await expect(avis(page, 'En pause.')).toBeVisible();
-  await expect(toasts(page)).toHaveCount(0);
+  expect(await annonces(page)).toEqual([]);
   expect(await sons(page)).toEqual([]);
 });
