@@ -172,7 +172,7 @@ test('REQ009_AC1_AC5_AC7_AC10 REQ024_AC1_AC3_AC4_AC6 : six onglets, ouverture se
 
 const NOM_LONG = 'gestion-des-recettes-de-famille-et-des-listes-de-courses-partagees';
 
-test('REQ023_AC1_AC4_AC5_AC6_AC7_AC8_AC10 : le logo de l’en-tête, à côté de « Kabiri » et du nom du projet', async ({
+test('REQ023_AC1_AC4_AC5_AC6_AC7_AC8_AC10 REQ034_AC7 : le logo de l’en-tête, à côté de « Kabiri » et du nom du projet', async ({
   page,
 }) => {
   await page.goto(kabiri.adresse);
@@ -219,7 +219,7 @@ test('REQ023_AC1_AC4_AC5_AC6_AC7_AC8_AC10 : le logo de l’en-tête, à côté d
       return [texte.getClientRects().length, p.scrollWidth <= p.clientWidth];
     }),
   ).toEqual([1, true]);
-  // Les lignes du nom : plusieurs, à droite du logo, aucune sous le bouton de thème.
+  // Les lignes du nom : plusieurs, à droite du logo, aucune sous « ? » ni sous le thème.
   const lignes = await titre.evaluate((h1) => {
     const texte = document.createRange();
     texte.selectNodeContents(h1);
@@ -227,13 +227,15 @@ test('REQ023_AC1_AC4_AC5_AC6_AC7_AC8_AC10 : le logo de l’en-tête, à côté d
   });
   expect(lignes.length).toBeGreaterThan(1);
   const theme = await page.getByRole('button', { name: 'Passer au thème clair' }).boundingBox();
+  const aide = await page.getByRole('button', { name: "Ouvrir l'aide" }).boundingBox();
+  expect(aide.x + aide.width).toBeLessThanOrEqual(theme.x);
   // Le logo et le bouton restent à la hauteur des deux premières lignes.
   const haut = await produit.boundingBox();
   expect(etroit.y - haut.y).toBe(8);
   expect(theme.y - haut.y).toBe(4);
   for (const ligne of lignes) {
     expect(ligne.left).toBeGreaterThanOrEqual(etroit.x + etroit.width);
-    expect(ligne.right <= theme.x || ligne.top >= theme.y + theme.height).toBe(true);
+    expect(ligne.right <= aide.x || ligne.top >= aide.y + aide.height).toBe(true);
   }
 });
 

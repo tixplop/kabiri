@@ -11,7 +11,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => kabiri?.arreter());
 
-test('REQ021_AC6_AC7 REQ023_AC1_AC4_AC5_AC7_AC10 REQ024_AC7 REQ026_AC6 : mot de passe faux, puis juste, puis attente après 5 essais faux', async ({
+test('REQ021_AC6_AC7 REQ023_AC1_AC4_AC5_AC7_AC10 REQ024_AC7 REQ026_AC6 REQ034_AC9 : mot de passe faux, puis juste, puis attente après 5 essais faux', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -31,6 +31,7 @@ test('REQ021_AC6_AC7 REQ023_AC1_AC4_AC5_AC7_AC10 REQ024_AC7 REQ026_AC6 : mot de 
   await expect(champ).toHaveAttribute('autocomplete', 'current-password');
   await expect(page.locator('footer')).toHaveCount(0);
   await expect(page.locator('.budget')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: "Ouvrir l'aide" })).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText('Budget');
   await expect(page.locator('body')).not.toContainText(textePied().replace('Kabiri ', ''));
 

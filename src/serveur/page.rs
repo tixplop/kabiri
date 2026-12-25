@@ -29,7 +29,7 @@ pub(super) type Fichier = (&'static str, &'static str, &'static str);
 /// La page, servie à `/` avec la version du programme.
 const ACCUEIL: &str = include_str!("../../page/index.html");
 
-const PAGE: [Fichier; 16] = [
+const PAGE: [Fichier; 17] = [
     ("/app.js", JS, include_str!("../../page/app.js")),
     ("/avis.js", JS, include_str!("../../page/avis.js")),
     ("/son.js", JS, include_str!("../../page/son.js")),
@@ -41,6 +41,11 @@ const PAGE: [Fichier; 16] = [
     ),
     ("/format.js", JS, include_str!("../../page/format.js")),
     ("/commandes.js", JS, include_str!("../../page/commandes.js")),
+    (
+        "/vues/guide.js",
+        JS,
+        include_str!("../../page/vues/guide.js"),
+    ),
     (
         "/vues/atelier.js",
         JS,
@@ -88,8 +93,29 @@ const PAGE: [Fichier; 16] = [
     ),
 ];
 
-/// L'icône des notifications du navigateur.
-const ICONE: &[u8] = include_bytes!("../../page/notification.png");
+/// L'icône des notifications du navigateur et les captures du guide.
+const INCLUSES: [(&str, &[u8]); 5] = [
+    (
+        "/notification.png",
+        include_bytes!("../../page/notification.png"),
+    ),
+    (
+        "/captures/atelier.png",
+        include_bytes!("../../docs/captures/atelier.png"),
+    ),
+    (
+        "/captures/kanban.png",
+        include_bytes!("../../docs/captures/kanban.png"),
+    ),
+    (
+        "/captures/question.png",
+        include_bytes!("../../docs/captures/question.png"),
+    ),
+    (
+        "/captures/statistiques.png",
+        include_bytes!("../../docs/captures/statistiques.png"),
+    ),
+];
 
 /// Les seuls fichiers de `.kabiri/factory/suivis/` donnés à la page.
 pub(super) const SUIVIS: [(&str, &str); 5] = [
@@ -170,13 +196,15 @@ pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
             get(move || async move { ([(CONTENT_TYPE, HTML)], accueil) }),
         )
         .route(
-            "/notification.png",
-            get(|| async { ([(CONTENT_TYPE, "image/png")], ICONE) }),
-        )
-        .route(
             "/donnees/projet.json",
             get(move || async move { Json(projet(&lue, remis.load(Ordering::Relaxed))) }),
         );
+    for (chemin, image) in INCLUSES {
+        routes = routes.route(
+            chemin,
+            get(move || async move { ([(CONTENT_TYPE, "image/png")], image) }),
+        );
+    }
     let projet = memoire.clone();
     routes = routes.route(
         "/donnees/maquettes/{*chemin}",

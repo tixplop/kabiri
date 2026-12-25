@@ -5,6 +5,7 @@ import { suivre } from './donnees.js';
 import { demanderAccord, notifier } from './notifications.js';
 import { vueAtelier } from './vues/atelier.js';
 import { vueEnCours } from './vues/en-cours.js';
+import { ouvrirGuide } from './vues/guide.js';
 import { vueImport } from './vues/import.js';
 import { enGlisse, outilsKanban, vueKanban } from './vues/kanban.js';
 import { suivreQuestion } from './vues/question.js';
@@ -79,7 +80,7 @@ function poser(blocs) {
 // L'en-tête, refait quand ses onglets apparaissent ; une proposition d'import n'en a pas.
 function entetePour(nom, actif, onglets) {
   if (tete && Boolean(tete.querySelector('nav')) === onglets) return;
-  const neuve = entete(nom, actif, { surTheme: retenirTheme, onglets });
+  const neuve = entete(nom, actif, { surTheme: retenirTheme, surAide: ouvrirGuide, onglets });
   if (tete) tete.replaceWith(neuve);
   else main.append(neuve, contenu);
   tete = neuve;

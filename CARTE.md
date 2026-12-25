@@ -35,7 +35,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/serveur/changements.rs — `GET /donnees/changements` : flux qui prévient les pages ouvertes, fermé quand le réglage d'accès change ; surveillance unique qui compare ce qu'elles liraient, au repos sans page (REQ-032) — Changements, Sources, routes()
 - src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
 - src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, connexions lentes fermées, page d'attente, arrêt sur signal (REQ-021) — ouvrir(), servir(), demande_d_arret()
-- src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes — routes(), statiques()
+- src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes ; sert aussi l'icône des notifications et les captures du guide, incluses dans le programme (`/captures/<nom>.png`) — routes(), statiques()
 - src/serveur/connexion.rs — page de connexion (saisie, ou renvoi au terminal sans mot de passe), envoi du mot de passe (4096 octets au plus), échange du jeton de l'adresse, cookie (REQ-020) ; contrôle de toute requête (hôte, origine, connexion) et en-têtes de sécurité de toute réponse (REQ-021) ; fichiers servis sans connexion, dont l'icône (REQ-023) — proteger()
 - src/serveur/tls.rs — certificat du projet (`certificat.pem`, `cle.pem`) et son empreinte SHA-256 — configuration()
 
@@ -52,6 +52,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane, noms des agents — lireCommandes(), demandesFaites(), grouper()
 - page/format.js — dates, durées, montants de toutes les vues — duree(), dureeActive(), montant()
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer — vueKanban(), outilsKanban()
+- page/vues/guide.js — V-011 : le guide utilisateur (REQ-034), texte fixe et quatre captures, ouvert par le bouton « ? » de l'en-tête — ouvrirGuide()
 - page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, modifier, déplacer, supprimer, en cours), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
 - page/vues/import.js — V-002 : import d'un projet simple-factory, ses chiffres, la copie, « Pas maintenant » — vueImport()
 - page/vues/question.js — V-005 : panneau d'une question (maquettes citées comprises) ou d'une autorisation, et sa réponse ; celles de l'atelier vont dans son onglet — ouvrirQuestion(), contenuDe(), suivreQuestion()
@@ -84,7 +85,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
 - README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, import, téléphone et WSL, limites connues
-- docs/captures/ — captures de la page montrées par le README (atelier, kanban, statistiques), faites une fois sur un projet d'exemple ; à refaire sur demande
+- docs/captures/ — captures de la page faites une fois sur un projet d'exemple, à refaire sur demande : atelier, kanban et statistiques (README et guide), question (guide seul) ; incluses dans le programme
 - outils/installer.sh — installe nextest, les paquets npm, Chromium et les crates
 - outils/test-page.mjs — lance les tests de la page
 
@@ -119,4 +120,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-031 historique des commandes tenu par Kabiri → src/suivi/historique.rs, src/suivi/reprise.rs, src/suivi.rs, src/tickets.rs, factory/tests/, src/suivi/tests.rs, tests/suivi.rs
 - REQ-032 mises à jour poussées vers la page → src/serveur/changements.rs, src/serveur/mod.rs, src/serveur/connexion.rs, src/serveur/page.rs, page/donnees.js, tests/changements.rs, e2e/page.spec.js, e2e/connexion.spec.js
 - REQ-033 son des annonces → page/son.js, page/notifications.js, src/serveur/page.rs, e2e/notifications.spec.js
-- REQ-034 guide utilisateur (composants) → page/composants.js, page/styles/composants.css, e2e/composants.spec.js, e2e/galerie.html
+- REQ-034 guide utilisateur → page/vues/guide.js, page/app.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, docs/captures/, e2e/guide.spec.js, e2e/composants.spec.js, e2e/galerie.html

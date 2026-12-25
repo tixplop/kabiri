@@ -271,17 +271,66 @@ fn REQ022_AC4_AC5_le_readme_montre_trois_captures_legendees_de_la_page() {
             .and_then(|reste| reste.strip_suffix(&format!("]({chemin})")))
             .unwrap_or_else(|| panic!("image attendue : {chemin}, lu : {image}"));
         assert!(!alt.trim().is_empty(), "{chemin}");
-        let octets = std::fs::read(Path::new(DEPOT).join(&chemin)).expect("capture dans le dépôt");
-        assert!(octets.starts_with(b"\x89PNG\r\n\x1a\n"), "{chemin}");
-        // Lisible dans un README : au plus 1 200 px de page en double densité, et 300 Ko. Ce que
-        // montre l'image (cadrage, projet d'exemple, rien de personnel) se relit à l'œil.
-        let largeur = u32::from_be_bytes(octets[16..20].try_into().expect("largeur du PNG"));
-        assert!(largeur <= 2400, "{chemin} : {largeur} px");
-        assert!(
-            octets.len() <= 300 * 1024,
-            "{chemin} : {} octets",
-            octets.len()
-        );
+        verifier_capture(&chemin);
+    }
+}
+
+/// Lisible dans un README : un PNG d'au plus 1 200 px de page en double densité, et 300 Ko. Ce que
+/// montre l'image (cadrage, projet d'exemple, rien de personnel) se relit à l'œil.
+fn verifier_capture(chemin: &str) -> Vec<u8> {
+    let octets = std::fs::read(Path::new(DEPOT).join(chemin)).expect("capture dans le dépôt");
+    assert!(octets.starts_with(b"\x89PNG\r\n\x1a\n"), "{chemin}");
+    let largeur = u32::from_be_bytes(octets[16..20].try_into().expect("largeur du PNG"));
+    assert!(largeur <= 2400, "{chemin} : {largeur} px");
+    assert!(
+        octets.len() <= 300 * 1024,
+        "{chemin} : {} octets",
+        octets.len()
+    );
+    octets
+}
+
+#[test]
+fn REQ034_AC4_les_captures_du_guide_ne_portent_aucun_texte_cache() {
+    // Ce que montre l'image se relit à l'œil ; ici, ce que le fichier porte sans le montrer.
+    for nom in ["atelier", "kanban", "question", "statistiques"] {
+        let chemin = format!("docs/captures/{nom}.png");
+        let octets = verifier_capture(&chemin);
+        // Les blocs d'un PNG : longueur, type, données, contrôle.
+        let mut reste = &octets[8..];
+        while reste.len() >= 12 {
+            let longueur = u32::from_be_bytes(reste[..4].try_into().expect("longueur")) as usize;
+            let genre = &reste[4..8];
+            assert!(
+                ![b"tEXt", b"zTXt", b"iTXt", b"eXIf"]
+                    .iter()
+                    .any(|texte| genre == *texte),
+                "{chemin} : bloc {}",
+                String::from_utf8_lossy(genre)
+            );
+            reste = &reste[longueur + 12..];
+        }
+    }
+}
+
+#[test]
+fn REQ022_AC6_le_readme_presente_le_guide_et_son_bouton() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    // Les retours à la ligne du Markdown ne coupent pas une phrase.
+    let lancement = section(&readme, "Premier lancement")
+        .split("\n### ")
+        .next()
+        .expect("premier lancement")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for attendu in [
+        "guide utilisateur",
+        "bouton « ? »",
+        "en haut à droite de la page",
+        "juste avant celui du thème",
+    ] {
+        assert!(lancement.contains(attendu), "{attendu} : {lancement}");
     }
 }
 

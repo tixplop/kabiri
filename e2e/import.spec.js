@@ -72,7 +72,7 @@ const titre = (page, name) => page.getByRole('heading', { name });
 const vues = (page) => page.getByRole('navigation', { name: 'Vues' });
 const PROPOSITION = 'Importer ce projet de simple-factory\u00a0?';
 
-test('REQ008_AC2_AC7 REQ026_AC7 importer : sans onglets, copie en cours, Kanban puis les cinq vues', async ({
+test('REQ008_AC2_AC7 REQ026_AC7 REQ034_AC1 importer : sans onglets, copie en cours, Kanban puis les cinq vues', async ({
   page,
 }) => {
   ecrireAncien(MEMOIRE);
@@ -102,6 +102,14 @@ test('REQ008_AC2_AC7 REQ026_AC7 importer : sans onglets, copie en cours, Kanban 
   const copie =
     "Tout sera copié dans .kabiri/. Ton code et l'ancien dossier ne changent pas.";
   await expect(page.getByText(copie)).toBeVisible();
+
+  // Le guide s'ouvre et se ferme devant la proposition : rien n'est importé.
+  await bouton(page, "Ouvrir l'aide").click();
+  const guide = page.getByRole('dialog', { name: 'Guide de Kabiri' });
+  await bouton(guide, 'Fermer').click();
+  await expect(guide).toHaveCount(0);
+  await expect(titre(page, PROPOSITION)).toBeVisible();
+  expect(existsSync(join(kabiri.dossier, '.kabiri/factory/plan.md'))).toBe(false);
 
   await bouton(page, 'Importer').click();
   await expect(bouton(page, 'Import en cours…')).toBeDisabled();

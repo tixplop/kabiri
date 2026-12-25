@@ -93,6 +93,10 @@ dans le dossier du projet.
 - `kabiri --mode acceptEdits` ou `--mode manual` change le mode d'autorisation des sessions
   (`auto` par défaut).
 
+Le guide utilisateur explique, avec des captures, comment construire un projet, suivre ses tickets,
+répondre à Kabiri et reprendre après une pause. Ouvre-le avec le bouton « ? », en haut à droite de
+la page, juste avant celui du thème.
+
 ### Un dossier que Kabiri ne connaît pas
 
 Si le dossier contient déjà un `.kabiri/` que Kabiri ne connaît pas sur ce poste, il demande ton
