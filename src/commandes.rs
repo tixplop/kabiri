@@ -59,7 +59,7 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
         "rapport" => rapport(&memoire, argument(0))?,
         "fait" => {
             let id = numero()?;
-            tickets::faire(&memoire, &scripts()?, id)?;
+            tickets::faire(&memoire, id)?;
             println!("TICKET: #{id} · fait");
         }
         "bloqué" | "bloque" => {
@@ -68,7 +68,7 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
                 return Err(Erreur::refus("usage : kanban.sh bloqué <n> \"<cause>\""));
             }
             let id = numero()?;
-            tickets::bloquer(&memoire, &scripts()?, id, cause)?;
+            tickets::bloquer(&memoire, id, cause)?;
             println!("TICKET: #{id} · à-trier · bloqué : {cause}");
         }
         _ => return Err(Erreur::refus(USAGE)),

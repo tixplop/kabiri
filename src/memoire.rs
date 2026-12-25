@@ -35,15 +35,26 @@ impl Memoire {
     /// Ouvre la mémoire du projet, en la créant au besoin ; elle est réservée à l'utilisateur
     /// et s'ignore elle-même dans git.
     pub fn ouvrir(projet: &Path) -> io::Result<Self> {
-        let memoire = Self {
-            dossier: projet.join(DOSSIER),
-        };
-        fs::create_dir_all(&memoire.dossier)?;
-        fs::set_permissions(&memoire.dossier, Permissions::from_mode(0o700))?;
-        if !memoire.chemin(".gitignore").try_exists()? {
-            memoire.ecrire(".gitignore", "*\n", 0o644)?;
-        }
+        let memoire = Self::de(projet);
+        memoire.preparer()?;
         Ok(memoire)
+    }
+
+    /// La mémoire du projet, sans rien créer.
+    pub(crate) fn de(projet: &Path) -> Self {
+        Self {
+            dossier: projet.join(DOSSIER),
+        }
+    }
+
+    /// Crée la mémoire au besoin, comme à son ouverture.
+    pub(crate) fn preparer(&self) -> io::Result<()> {
+        fs::create_dir_all(&self.dossier)?;
+        fs::set_permissions(&self.dossier, Permissions::from_mode(0o700))?;
+        if !self.chemin(".gitignore").try_exists()? {
+            self.ecrire(".gitignore", "*\n", 0o644)?;
+        }
+        Ok(())
     }
 
     /// Le dossier du projet.

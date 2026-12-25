@@ -84,6 +84,32 @@ fn etapes_de(commande: &str) -> Option<Catalogue> {
     })
 }
 
+/// Ce que le suivi tient de son appelant.
+pub(crate) struct Contexte {
+    date: String,
+    source: String,
+    /// La session Claude Code qui demande ; vide, aucune.
+    pub(crate) session: String,
+    /// Le dossier de Claude Code, où sont ses transcriptions.
+    claude: String,
+}
+
+impl Contexte {
+    /// `SUIVI_MAINTENANT`, `SUIVI_SOURCE`, `CLAUDE_CODE_SESSION_ID`, et `CLAUDE_CONFIG_DIR`,
+    /// sinon `~/.claude`.
+    pub(crate) fn de_l_environnement() -> Self {
+        Self {
+            date: tickets::maintenant(),
+            source: propre(
+                &variable("SUIVI_SOURCE").unwrap_or_else(|| "orchestrateur".to_string()),
+            ),
+            session: variable("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
+            claude: variable("CLAUDE_CONFIG_DIR")
+                .unwrap_or_else(|| format!("{}/.claude", variable("HOME").unwrap_or_default())),
+        }
+    }
+}
+
 /// Une demande lue dans les arguments. Les textes libres n'ont plus de caractère de contrôle.
 enum Action {
     Resume,
@@ -863,7 +889,8 @@ impl Suivi {
         ))
     }
 
-    fn resumer(&self) {
+    fn resumer(&self) -> String {
+        let mut lignes = Vec::new();
         let ou = |texte: &str, defaut: &str| {
             if texte.is_empty() {
                 defaut.to_string()
@@ -878,26 +905,26 @@ impl Suivi {
                 format!(" · {texte}")
             }
         };
-        println!(
+        lignes.push(format!(
             "SUIVI: {} · {} · {} % · étape : {} · mis à jour {}",
             self.commande,
             self.statut,
             self.progression,
             ou(&self.etape_courante, "aucune"),
             self.mise_a_jour
-        );
+        ));
         for e in &self.etapes {
             let avancement = e.total.map_or_else(String::new, |total| {
                 let faits = e.faits.map(|f| f.to_string()).unwrap_or_default();
                 format!(" ({faits}/{total})")
             });
-            println!(
+            lignes.push(format!(
                 "ÉTAPE: {} {} {} %{avancement}{}",
                 e.id,
                 e.statut,
                 e.progression,
                 detail(&e.suivie.detail)
-            );
+            ));
         }
         for t in self.taches.iter().filter(|t| t.statut == "en-cours") {
             let corrections = if t.corrections > 0 {
@@ -905,23 +932,23 @@ impl Suivi {
             } else {
                 String::new()
             };
-            println!(
+            lignes.push(format!(
                 "TÂCHE: {} {} {} %{corrections}{}",
                 t.id,
                 t.phase,
                 t.progression,
                 detail(&t.suivie.detail)
-            );
+            ));
         }
         if !self.taches.is_empty() {
             let n = |statut| self.taches.iter().filter(|t| t.statut == statut).count();
-            println!(
+            lignes.push(format!(
                 "TÂCHES: {} faites · {} en cours · {} bloquées · {} à faire",
                 n("fait"),
                 n("en-cours"),
                 n("bloquée"),
                 n("à-faire")
-            );
+            ));
         }
         let cout = &self.cout;
         let jetons = cout.entree + cout.cache_ecriture + cout.cache_lecture + cout.sortie;
@@ -929,10 +956,10 @@ impl Suivi {
             0 => String::new(),
             n => format!(" · {n} sans tarif"),
         };
-        println!(
+        lignes.push(format!(
             "COÛT: {:.2} $ estimés · {jetons} tokens · {} appels{sans_tarif}",
             cout.usd, cout.appels
-        );
+        ));
         if !self.modeles.is_empty() {
             let modeles: Vec<String> = self
                 .modeles
@@ -946,21 +973,27 @@ impl Suivi {
                     format!("{} {montant} ({} appels)", m.modele, m.cout.appels)
                 })
                 .collect();
-            println!("MODÈLES: {}", modeles.join(" · "));
+            lignes.push(format!("MODÈLES: {}", modeles.join(" · ")));
         }
         let c = self.compteurs();
-        println!(
+        lignes.push(format!(
             "MESSAGES: {} info · {} alertes · {} erreurs",
             c.info, c.alerte, c.erreur
-        );
+        ));
         let graves: Vec<&Message> = self
             .derniers_messages()
             .iter()
             .filter(|m| m.niveau != "info")
             .collect();
         for m in &graves[graves.len().saturating_sub(5)..] {
-            println!("{}: {} {}", m.niveau.to_uppercase(), m.date, m.texte);
+            lignes.push(format!(
+                "{}: {} {}",
+                m.niveau.to_uppercase(),
+                m.date,
+                m.texte
+            ));
         }
+        lignes.iter().map(|ligne| format!("{ligne}\n")).collect()
     }
 }
 
@@ -996,15 +1029,13 @@ fn texte_lu(memoire: &Memoire, fichier: &str) -> io::Result<String> {
 
 /// Note la session Claude Code de la commande, une fois ; une nouvelle commande repart des siennes.
 /// Donne les sessions notées.
-fn noter_la_session(memoire: &Memoire, nouvelle: bool) -> io::Result<String> {
+fn noter_la_session(memoire: &Memoire, nouvelle: bool, session: &str) -> io::Result<String> {
     let sessions = nom(SESSIONS);
     if nouvelle {
         memoire.ecrire(&sessions, "", 0o644)?;
     }
     let mut notees = memoire.lire(&sessions)?.unwrap_or_default();
-    if let Some(session) = variable("CLAUDE_CODE_SESSION_ID")
-        && !notees.split('\n').any(|s| s == session)
-    {
+    if !session.is_empty() && !notees.split('\n').any(|s| s == session) {
         let ligne = format!("{session}\n");
         ajouter(memoire, SESSIONS, &ligne)?;
         notees.push_str(&ligne);
@@ -1025,10 +1056,33 @@ fn ecarter_l_usage(memoire: &Memoire, debut: &str) -> io::Result<()> {
 
 pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
     let racine = racine().map_err(panne)?;
-    let present = racine.join(memoire::DOSSIER).join(nom(FICHIER)).is_file();
+    let texte = tenir(
+        &Memoire::de(&racine),
+        &Contexte::de_l_environnement(),
+        arguments,
+    )?;
+    print!("{texte}");
+    Ok(())
+}
+
+/// Fait ce que demandent ces arguments au suivi de la mémoire ; rend le texte à afficher.
+pub(crate) fn tenir(
+    memoire: &Memoire,
+    contexte: &Contexte,
+    arguments: &[String],
+) -> Result<String, Erreur> {
+    let present = memoire.chemin(&nom(FICHIER)).is_file();
     let mut action = lire_action(arguments, present)?;
-    // Un refus ne crée rien : la mémoire ne s'ouvre qu'après la lecture de la demande.
-    let memoire = Memoire::ouvrir(&racine).map_err(panne)?;
+    // Un refus ne crée rien : la mémoire n'est créée qu'après la lecture de la demande.
+    memoire.preparer().map_err(panne)?;
+    let racine = memoire.projet();
+    let Contexte {
+        date,
+        source,
+        session,
+        claude,
+    } = contexte;
+    let mut texte = String::new();
     fs::create_dir_all(memoire.chemin(tickets::DOSSIER)).map_err(panne)?;
     let resume = matches!(action, Action::Resume);
     let _verrou = if resume {
@@ -1037,15 +1091,13 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
         Some(memoire.attendre_verrou(&nom(VERROU)).map_err(panne)?)
     };
 
-    let date = tickets::maintenant();
-    let source = propre(&variable("SUIVI_SOURCE").unwrap_or_else(|| "orchestrateur".to_string()));
     // Avant de regarder si la commande en reprend ou en remplace une autre.
     if matches!(action, Action::Debut { .. })
         && !memoire.chemin(&nom(historique::FICHIER)).is_file()
     {
-        reprise::importer(&memoire)?;
+        texte = reprise::importer(memoire, contexte)?;
     }
-    let lu = lire(&memoire);
+    let lu = lire(memoire);
     let mut suivi = match &mut action {
         Action::Debut {
             commande,
@@ -1062,7 +1114,7 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
                 let remplace = match lu {
                     Ok(None) => false,
                     Ok(Some(mut ancien)) => {
-                        historique::ranger_si_absente(&memoire, &mut ancien)?;
+                        historique::ranger_si_absente(memoire, &mut ancien)?;
                         true
                     }
                     Err(e) if e.kind() != io::ErrorKind::InvalidData => return Err(panne(e)),
@@ -1075,7 +1127,7 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
                     )
                     .map_err(panne)?;
                 }
-                Suivi::nouveau(commande, arguments, catalogue, &date)
+                Suivi::nouveau(commande, arguments, catalogue, date)
             }
         },
         _ => match lu {
@@ -1092,46 +1144,91 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
     };
 
     let nouvelle = matches!(action, Action::Debut { reprise: false, .. });
-    ajouter(&memoire, USAGE_LU, "").map_err(panne)?;
+    ajouter(memoire, USAGE_LU, "").map_err(panne)?;
     // Avant la demande : la session reste notée même si celle-ci est refusée.
     if !resume {
-        let sessions = noter_la_session(&memoire, nouvelle).map_err(panne)?;
-        couts::extraire(&memoire, &racine, &sessions).map_err(panne)?;
+        let sessions = noter_la_session(memoire, nouvelle, session).map_err(panne)?;
+        couts::extraire(memoire, racine, &sessions, claude).map_err(panne)?;
     }
-    let usage = texte_lu(&memoire, &nom(USAGE_LU)).map_err(panne)?;
+    let usage = texte_lu(memoire, &nom(USAGE_LU)).map_err(panne)?;
     let depuis = if nouvelle { date.as_str() } else { "" };
     let appels = couts::lire_l_usage(&usage, depuis);
-    let plan = texte_lu(&memoire, PLAN).map_err(panne)?;
-    suivi.appliquer(&action, &date, &source, &appels)?;
+    let plan = texte_lu(memoire, PLAN).map_err(panne)?;
+    suivi.appliquer(&action, date, source, &appels)?;
     if !suivi.factory.iter().any(|v| v == VERSION) {
         suivi.factory.push(VERSION.to_string());
     }
-    suivi.recompter(&plan, &action, &date)?;
+    suivi.recompter(&plan, &action, date)?;
     suivi.chiffrer(&appels);
     if resume {
-        suivi.resumer();
-        return Ok(());
+        return Ok(suivi.resumer());
     }
-    suivi.mise_a_jour.clone_from(&date);
+    suivi.mise_a_jour.clone_from(date);
 
     if nouvelle {
         memoire.ecrire(&nom(PHASES), "", 0o644).map_err(panne)?;
-        ecarter_l_usage(&memoire, &date).map_err(panne)?;
+        ecarter_l_usage(memoire, date).map_err(panne)?;
     }
     if let Action::Tache { id, phase, .. } = &action {
-        ajouter(&memoire, PHASES, &format!("{date}\t{id}\t{phase}\n")).map_err(panne)?;
+        ajouter(memoire, PHASES, &format!("{date}\t{id}\t{phase}\n")).map_err(panne)?;
     }
-    let texte = suivi.ecrit()?;
+    let fichier = suivi.ecrit()?;
     memoire
-        .ecrire(&nom(FICHIER), &texte, 0o644)
+        .ecrire(&nom(FICHIER), &fichier, 0o644)
         .map_err(panne)?;
-    let double = format!("suiviRecu({texte});\n");
+    let double = format!("suiviRecu({fichier});\n");
     memoire
         .ecrire(&nom(DOUBLE), &double, 0o644)
         .map_err(panne)?;
     if matches!(action, Action::Fin { .. }) {
-        historique::ranger(&memoire, &mut suivi)?;
+        historique::ranger(memoire, &mut suivi)?;
     }
-    println!("SUIVI: {} · {} %", suivi.statut, suivi.progression);
-    Ok(())
+    Ok(format!(
+        "{texte}SUIVI: {} · {} %\n",
+        suivi.statut, suivi.progression
+    ))
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn REQ030_AC12_tout_appel_de_l_aide_de_suivi_sh_reste_accepte() {
+        // L'aide d'usage de `suivi.sh` 0.3.4 : ces formes ne changent ni ne disparaissent.
+        let mut formes: Vec<Vec<&str>> = vec![
+            vec![],
+            vec!["étape", "boucle", "fait"],
+            vec!["avancement", "boucle", "1", "2"],
+            vec!["avancement", "boucle", "1", "2", "détail"],
+            vec!["attente", "question ?"],
+            vec!["activité", "relevé"],
+        ];
+        for commande in [
+            "build", "improve", "release", "review", "security", "ideate",
+        ] {
+            formes.push(vec!["début", commande]);
+            formes.push(vec!["début", commande, "des", "arguments"]);
+        }
+        for statut in ["en-cours", "fait", "ignorée", "bloquée", "échec"] {
+            formes.push(vec!["étape", "boucle", statut]);
+            formes.push(vec!["étape", "boucle", statut, "détail"]);
+        }
+        for phase in ["développement", "contrôles", "relecture", "correction"] {
+            formes.push(vec!["tâche", "T-001", phase]);
+            formes.push(vec!["tâche", "T-001", phase, "détail"]);
+        }
+        for niveau in ["info", "alerte", "erreur"] {
+            formes.push(vec!["message", niveau, "texte"]);
+        }
+        for statut in ["terminé", "échec", "arrêté"] {
+            formes.push(vec!["fin", statut]);
+            formes.push(vec!["fin", statut, "résumé"]);
+        }
+        for forme in formes {
+            let arguments: Vec<String> = forme.iter().map(|a| a.to_string()).collect();
+            assert!(lire_action(&arguments, true).is_ok(), "{forme:?}");
+        }
+    }
 }

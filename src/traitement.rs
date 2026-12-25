@@ -406,11 +406,9 @@ impl Traitement {
         };
         // Resté ouvert, le suivi de la session retiendrait les tickets.
         let memoire = self.memoire.clone();
-        let scripts = self.claude.scripts();
         let commande = Genre::Demande.commande();
-        let ferme = hors_des_requetes(move || {
-            tickets::fermer_commande_libre(&memoire, &scripts, commande, statut)
-        });
+        let ferme =
+            hors_des_requetes(move || tickets::fermer_commande_libre(&memoire, commande, statut));
         if let Err(e) = ferme.await {
             eprintln!("Impossible de fermer le suivi de l'évolution : {e}");
         }

@@ -12,11 +12,11 @@ use std::path::{Path, PathBuf};
 
 use time::OffsetDateTime;
 
-use super::couts::{self, agent, dossier_claude, entrees, usage_de};
+use super::couts::{self, agent, entrees, usage_de};
 use super::historique::{self, entete, instant, tache_du_sujet};
 use super::{
-    Etape, PHASES_DE_TACHE, PLAN, PRECEDENT, STATUTS_D_ETAPE, STATUTS_DE_FIN, Suivi, Suivie, Tache,
-    etapes_de, lire, nom, panne, propre, taches_du_plan, texte_lu, variable,
+    Contexte, Etape, PHASES_DE_TACHE, PLAN, PRECEDENT, STATUTS_D_ETAPE, STATUTS_DE_FIN, Suivi,
+    Suivie, Tache, etapes_de, lire, nom, panne, propre, taches_du_plan, texte_lu,
 };
 use crate::memoire::Memoire;
 use crate::tickets::{self, Erreur};
@@ -576,14 +576,18 @@ fn lire_le_produit(memoire: &Memoire) -> Result<Produit, Erreur> {
 }
 
 /// Les lignes `demande(…)` des commandes finies ou abandonnées.
-fn lignes(memoire: &Memoire, passees: &[Passee], appels: &[Usage]) -> Result<Vec<String>, Erreur> {
+fn lignes(
+    memoire: &Memoire,
+    passees: &[Passee],
+    appels: &[Usage],
+    courante: &str,
+) -> Result<Vec<String>, Erreur> {
     let produit = lire_le_produit(memoire)?;
     // La fin et le statut que les suivis encore là gardent d'une commande.
     let mut suivis: Vec<Suivi> = Vec::new();
     suivis.extend(lire(memoire).ok().flatten());
     let precedent = texte_lu(memoire, &nom(PRECEDENT)).map_err(panne)?;
     suivis.extend(serde_json::from_str::<Suivi>(&precedent).ok());
-    let courante = variable("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
     // « Encore active » se mesure à la vraie heure.
     let maintenant = OffsetDateTime::now_utc().unix_timestamp();
     let premiere = passees.first().map_or(0, |p| p.debut);
@@ -675,14 +679,14 @@ fn lignes(memoire: &Memoire, passees: &[Passee], appels: &[Usage]) -> Result<Vec
 }
 
 /// Les dossiers des transcriptions du projet, sous son chemin tel quel (`$PWD`) et réel.
-fn dossiers(racine: &Path) -> Vec<PathBuf> {
+fn dossiers(racine: &Path, claude: &str) -> Vec<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
 
     let reel = fs::canonicalize(racine).unwrap_or_else(|_| racine.to_path_buf());
     let tel_quel = std::env::var_os("PWD")
         .map(PathBuf::from)
         .filter(|p| fs::canonicalize(p).is_ok_and(|p| p == reel));
-    let claude = racine.join(format!("{}/projects", dossier_claude()));
+    let claude = racine.join(format!("{claude}/projects"));
     let mut dossiers: Vec<PathBuf> = Vec::new();
     for chemin in tel_quel.iter().chain([&reel]) {
         let nom: String = chemin
@@ -705,27 +709,28 @@ fn dossiers(racine: &Path) -> Vec<PathBuf> {
     dossiers
 }
 
-/// Écrit `historique.js` avec les commandes passées du projet, et dit combien.
-pub(super) fn importer(memoire: &Memoire) -> Result<(), Erreur> {
+/// Écrit `historique.js` avec les commandes passées du projet ; rend la ligne qui dit combien,
+/// vide s'il n'y en a pas.
+pub(super) fn importer(memoire: &Memoire, contexte: &Contexte) -> Result<String, Erreur> {
     let mut lecture = Lecture::default();
-    for dossier in dossiers(memoire.projet()) {
+    for dossier in dossiers(memoire.projet(), &contexte.claude) {
         lecture.parcourir(&dossier, None);
     }
     let appels = lecture.appels();
     let passees = commandes(lecture.evenements);
-    let lignes = lignes(memoire, &passees, &appels)?;
+    let lignes = lignes(memoire, &passees, &appels, &contexte.session)?;
     let suite: String = lignes.iter().map(|l| format!("{l}\n")).collect();
     let texte = format!("{}{suite}", entete(memoire)?);
     memoire
         .ecrire(&nom(historique::FICHIER), &texte, 0o644)
         .map_err(panne)?;
-    if !lignes.is_empty() {
-        println!(
-            "HISTORIQUE: {} commandes passées reprises des transcriptions de ce poste",
-            lignes.len()
-        );
+    if lignes.is_empty() {
+        return Ok(String::new());
     }
-    Ok(())
+    Ok(format!(
+        "HISTORIQUE: {} commandes passées reprises des transcriptions de ce poste\n",
+        lignes.len()
+    ))
 }
 
 #[cfg(test)]

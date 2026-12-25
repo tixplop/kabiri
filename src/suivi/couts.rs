@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::{POSITIONS, Suivi, USAGE_LU, ajouter, nom, propre, variable};
+use super::{POSITIONS, Suivi, USAGE_LU, ajouter, nom, propre};
 use crate::memoire::Memoire;
 
 const TARIFS: &str = include_str!("../../factory/plugin/scripts/prix.tsv");
@@ -209,19 +209,17 @@ pub(super) fn entrees(dossier: &Path) -> Vec<String> {
     noms
 }
 
-/// Le dossier de Claude Code : `CLAUDE_CONFIG_DIR`, sinon `~/.claude`.
-pub(super) fn dossier_claude() -> String {
-    variable("CLAUDE_CONFIG_DIR")
-        .unwrap_or_else(|| format!("{}/.claude", variable("HOME").unwrap_or_default()))
-}
-
 /// Ajoute à `.usage.tsv` l'usage que les transcriptions des sessions ont reçu depuis la
 /// dernière lecture, et note jusqu'où chacune est lue.
-pub(super) fn extraire(memoire: &Memoire, racine: &Path, sessions: &str) -> io::Result<()> {
+pub(super) fn extraire(
+    memoire: &Memoire,
+    racine: &Path,
+    sessions: &str,
+    claude: &str,
+) -> io::Result<()> {
     if sessions.is_empty() {
         return Ok(());
     }
-    let claude = dossier_claude();
     let notees = memoire.lire(&nom(POSITIONS))?.unwrap_or_default();
     let mut positions = String::new();
     // Les chemins notés sont ceux du script : un dossier relatif part de la racine.

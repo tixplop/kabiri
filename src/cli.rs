@@ -21,6 +21,8 @@ pub enum Demande {
     /// Commande interne sur les tickets, appelée par les scripts et les sessions.
     Kanban(Vec<String>),
     /// Commande interne sur le suivi de la commande en cours.
+    /// Après `kabiri --update`, une session ouverte garde ses anciens scripts mais appelle le
+    /// nouveau programme : ces arguments peuvent être étendus, jamais changés ni retirés.
     Suivi(Vec<String>),
     /// Commande interne lancée par Claude Code : le relais des questions d'une session.
     Mcp(Vec<String>),

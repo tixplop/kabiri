@@ -197,13 +197,7 @@ impl Activites {
             None => tickets::versions(projet)?.join(" "),
         };
         let session = memoire::uuid().map_err(|e| Erreur::Panne(e.to_string()))?;
-        tickets::ouvrir_commande(
-            &self.memoire,
-            &self.claude.scripts(),
-            BUILD,
-            &[],
-            Some(&session),
-        )?;
+        tickets::ouvrir_commande(&self.memoire, BUILD, &[], Some(&session))?;
         ecrire_construction(&self.memoire, &avant, "")?;
         tokio::spawn(self.clone().batir(reservation, session));
         Ok(())
@@ -314,7 +308,7 @@ impl Activites {
     }
 
     fn fermer_le_suivi(&self, commande: &str, statut: &str) -> Result<(), Erreur> {
-        tickets::fermer_commande_libre(&self.memoire, &self.claude.scripts(), commande, statut)
+        tickets::fermer_commande_libre(&self.memoire, commande, statut)
     }
 
     /// Ouvre le suivi et lance la session, sans l'attendre. `ecrite` : sa spec dit où reprendre ;
@@ -327,13 +321,7 @@ impl Activites {
     ) -> Result<(), Erreur> {
         let session = memoire::uuid().map_err(|e| Erreur::Panne(e.to_string()))?;
         let idee = Some(atelier.idee.clone()).filter(|idee| !idee.is_empty());
-        tickets::ouvrir_commande(
-            &self.memoire,
-            &self.claude.scripts(),
-            IDEATE,
-            idee.as_slice(),
-            Some(&session),
-        )?;
+        tickets::ouvrir_commande(&self.memoire, IDEATE, idee.as_slice(), Some(&session))?;
         atelier.debut = tickets::suivi(&self.memoire)["debut"]
             .as_str()
             .map(String::from);

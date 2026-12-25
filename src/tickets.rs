@@ -15,6 +15,7 @@ use time::OffsetDateTime;
 use crate::memoire::Memoire;
 use crate::questions::Question;
 use crate::rapports::{self, Forme, Rapport, Releve};
+use crate::suivi::{self, Contexte};
 
 pub(crate) const DOSSIER: &str = "factory/suivis";
 const FICHIER: &str = "factory/suivis/kanban.json";
@@ -959,7 +960,7 @@ pub fn prendre(
         }
         Ok(ticket.genre)
     })?;
-    let texte = ouvrir_commande(memoire, scripts, genre.commande(), &arguments, session)?;
+    let texte = ouvrir_commande(memoire, genre.commande(), &arguments, session)?;
     let debut = suivi(memoire)["debut"].as_str().map(String::from);
     modifier(memoire, |kanban| {
         kanban.trouver_mut(id)?.commande = debut;
@@ -969,30 +970,21 @@ pub fn prendre(
 }
 
 /// Démarre, ou reprend s'il est ouvert, le suivi d'une commande au compte de `session` ; rend ce
-/// que `suivi.sh` a écrit.
+/// que le suivi dit. Sans `session`, celle de l'environnement compte.
 pub(crate) fn ouvrir_commande(
     memoire: &Memoire,
-    scripts: &Path,
     commande: &str,
     arguments: &[String],
     session: Option<&str>,
 ) -> Result<String, Erreur> {
-    // Chaque argument passe tel quel, sans interpréteur : guillemets, `$` et `;` restent du texte.
-    let mut debut = script(scripts, memoire.projet(), "suivi.sh");
-    debut.args(["début", commande]).args(arguments);
+    let mut contexte = Contexte::de_l_environnement();
     if let Some(session) = session {
-        debut.env("CLAUDE_CODE_SESSION_ID", session);
+        contexte.session = session.to_string();
     }
-    let sortie = debut.output()?;
-    if !sortie.status.success() {
-        let erreurs =
-            String::from_utf8_lossy(&[sortie.stderr, sortie.stdout].concat()).into_owned();
-        return Err(Erreur::refus(format!(
-            "le suivi n'a pas démarré : {}",
-            erreurs.trim()
-        )));
-    }
-    Ok(String::from_utf8_lossy(&sortie.stdout).into_owned())
+    let debut = ["début", commande].map(String::from);
+    let demande = [debut.as_slice(), arguments].concat();
+    suivi::tenir(memoire, &contexte, &demande)
+        .map_err(|e| Erreur::refus(format!("le suivi n'a pas démarré : {e}")))
 }
 
 /// Le suivi d'une commande qui n'est pas finie.
@@ -1066,31 +1058,29 @@ pub(crate) fn commandes_passees(historique: &str) -> impl DoubleEndedIterator<It
 /// Ferme le suivi resté ouvert d'une commande `commande` qu'aucun ticket ne porte.
 pub(crate) fn fermer_commande_libre(
     memoire: &Memoire,
-    scripts: &Path,
     commande: &str,
     fin: &str,
 ) -> Result<(), Erreur> {
     if commande_libre(memoire)?.is_some_and(|suivi| suivi["commande"] == commande) {
-        clore(memoire, scripts, fin)?;
+        clore(memoire, fin);
     }
     Ok(())
 }
 
 /// Ferme le suivi resté ouvert après un verdict : il passerait pour une commande en cours.
-fn fermer(memoire: &Memoire, scripts: &Path, ticket: &Ticket, fin: &str) -> Result<(), Erreur> {
+fn fermer(memoire: &Memoire, ticket: &Ticket, fin: &str) -> Result<(), Erreur> {
     let debut = suivi_ouvert(memoire).map(|s| s["debut"].as_str().map(String::from));
     if debut.is_some_and(|debut| debut == ticket.commande) {
-        // Le verdict du ticket vaut même si le suivi ne se ferme pas.
-        clore(memoire, scripts, fin)?;
+        clore(memoire, fin);
     }
     Ok(())
 }
 
-fn clore(memoire: &Memoire, scripts: &Path, fin: &str) -> Result<(), Erreur> {
-    script(scripts, memoire.projet(), "suivi.sh")
-        .args(["fin", fin])
-        .output()?;
-    Ok(())
+/// Le verdict d'un ticket, ou la fin d'une session, vaut même si le suivi ne se ferme pas : son
+/// refus est ignoré. Appelé sous le verrou du kanban, que le suivi ne prend donc jamais.
+fn clore(memoire: &Memoire, fin: &str) {
+    let demande = ["fin", fin].map(String::from);
+    let _ = suivi::tenir(memoire, &Contexte::de_l_environnement(), &demande);
 }
 
 /// Les fichiers modifiés et non commités du projet ; sans dépôt à la racine, aucun.
@@ -1124,7 +1114,7 @@ pub(crate) fn non_commites(projet: &Path) -> Result<Vec<String>, Erreur> {
 }
 
 /// Passe le ticket en cours dans « Fait ».
-pub fn faire(memoire: &Memoire, scripts: &Path, id: u64) -> Result<(), Erreur> {
+pub fn faire(memoire: &Memoire, id: u64) -> Result<(), Erreur> {
     let projet = memoire.projet();
     if !non_commites(projet)?.is_empty() {
         return Err(Erreur::refus(format!(
@@ -1138,7 +1128,7 @@ pub fn faire(memoire: &Memoire, scripts: &Path, id: u64) -> Result<(), Erreur> {
                 "le ticket #{id} n'a pas de rapport : « kanban.sh rapport <chemin> » d'abord"
             )));
         }
-        fermer(memoire, scripts, ticket, "terminé")?;
+        fermer(memoire, ticket, "terminé")?;
         let ticket = kanban.trouver_mut(id)?;
         ticket.statut = Statut::Fait;
         ticket.fini = Some(maintenant());
@@ -1147,9 +1137,9 @@ pub fn faire(memoire: &Memoire, scripts: &Path, id: u64) -> Result<(), Erreur> {
 }
 
 /// Remet le ticket en cours en tête de « À trier », avec la cause.
-pub fn bloquer(memoire: &Memoire, scripts: &Path, id: u64, cause: &str) -> Result<(), Erreur> {
+pub fn bloquer(memoire: &Memoire, id: u64, cause: &str) -> Result<(), Erreur> {
     modifier(memoire, |kanban| {
-        fermer(memoire, scripts, kanban.en_cours(id)?, "échec")?;
+        fermer(memoire, kanban.en_cours(id)?, "échec")?;
         kanban.renvoyer(id, cause)
     })
 }
@@ -1238,5 +1228,58 @@ mod tests {
             modifier(Some(""), "autre chose"),
             (Some("Autre chose".to_string()), true)
         );
+    }
+
+    #[test]
+    fn REQ030_AC11_kabiri_ouvre_et_ferme_le_suivi_sans_les_scripts() {
+        let projet = std::env::temp_dir().join(format!("suivi-{}", std::process::id()));
+        let memoire = Memoire::ouvrir(&projet).expect("mémoire");
+        let lu = |nom: &str| {
+            let fichier = format!("{DOSSIER}/{nom}");
+            memoire.lire(&fichier).expect("lecture").unwrap_or_default()
+        };
+        let statut = || suivi(&memoire)["statut"].clone();
+
+        // Atelier, construction, évolution : une commande qu'aucun ticket ne porte.
+        for commande in ["ideate", "build", "improve"] {
+            let texte = ouvrir_commande(&memoire, commande, &[], Some("s-1")).expect("ouvert");
+            assert_eq!(texte, "SUIVI: en-cours · 0 %\n");
+            assert_eq!(suivi(&memoire)["commande"], commande);
+            assert_eq!(lu(".sessions"), "s-1\n");
+            fermer_commande_libre(&memoire, commande, "arrêté").expect("fermé");
+            assert_eq!(statut(), "arrêté");
+        }
+
+        // Un ticket ; les scripts ne sont nulle part.
+        let saisie = Saisie {
+            texte: Some("trier".to_string()),
+            statut: Some("prêt".to_string()),
+            ..Saisie::default()
+        };
+        for _ in 0..2 {
+            modifier(&memoire, |k| k.creer(&saisie, &projet)).expect("ticket");
+        }
+        let absent = Path::new("/nulle/part");
+        let (_, texte) = prendre(&memoire, absent, 1, Some("s-2")).expect("pris");
+        assert_eq!(texte, "SUIVI: en-cours · 0 %\n");
+        assert_eq!(suivi(&memoire)["arguments"], "trier");
+        bloquer(&memoire, 1, "cause").expect("bloqué");
+        assert_eq!(statut(), "échec");
+
+        // Le suivi qui ne se ferme pas n'empêche pas le verdict.
+        prendre(&memoire, absent, 2, None).expect("pris");
+        let verrou = memoire.chemin(&format!("{DOSSIER}/.lock"));
+        std::fs::remove_file(&verrou).expect("verrou");
+        std::fs::create_dir(&verrou).expect("verrou impossible");
+        bloquer(&memoire, 2, "cause").expect("verdict");
+        assert_eq!(statut(), "en-cours");
+        let refus = ouvrir_commande(&memoire, "build", &[], None).expect_err("refus");
+        assert!(
+            refus
+                .to_string()
+                .starts_with("le suivi n'a pas démarré : Impossible de tenir le suivi : "),
+            "{refus}"
+        );
+        std::fs::remove_dir_all(&projet).expect("ménage");
     }
 }
