@@ -200,7 +200,7 @@ arrête-le et relance-le pour la voir.
 
 ## Limites connues
 
-- Pas de notification sur Chrome Android, ni si tu les refuses ; le son et les avis de la page
+- Pas de notifications sur Chrome Android, ni si tu les refuses ; le son et les avis de la page
   restent.
 - Un navigateur peut bloquer le son avant le premier clic sur la page.
 - Un clic sur l'adresse à jeton dans le terminal peut la montrer un court instant
