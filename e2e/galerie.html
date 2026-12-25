@@ -9,10 +9,14 @@
 </head>
 <body>
 <main></main>
+<div class="toasts" role="status"></div>
 <script type="module">
-// Page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017, et le journal
+// Page réservée aux tests : des exemplaires de C-001 à C-009, C-012, C-017 et C-021, et le journal
 // de leurs actions.
 import * as C from '../page/composants.js';
+import { toast } from '../page/toasts.js';
+import { suivreQuestion } from '../page/vues/question.js';
+import { envoyer as envoyerDuPanneau, montrer } from '../page/vues/ticket.js';
 
 const journal = [];
 const noter = (quoi) => () => journal.push(quoi);
@@ -107,7 +111,8 @@ document.querySelector('main').append(...[
     ])),
 ].flat());
 
-window.galerie = { journal, titre, partage, usages, panneau, envoyer, chargement: C.chargement };
+window.galerie = { journal, titre, partage, usages, panneau, envoyer, chargement: C.chargement,
+  toast, montrer, envoyerDuPanneau, suivreQuestion, bouton: C.bouton, champ: C.champ };
 </script>
 </body>
 </html>

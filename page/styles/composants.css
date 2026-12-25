@@ -220,7 +220,7 @@ textarea.saisie.courte { min-height:64px; }
 /* Option (C-003) : le contour de focus entoure toute la ligne. */
 .option:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; } .option input:focus-visible { outline:none; }
 /* Panneau d'un ticket (V-010) : les champs sont espacés comme les groupes de choix. */
-.panneau > div:not(.tete, .actions, .avis) { margin-top:var(--e-20); }
+.panneau > div:not(.tete, .actions, .avis, .toasts) { margin-top:var(--e-20); }
 
 /* Statistiques, versions et revues */
 .graphiques { margin-top:var(--e-16); } .revues summary .doux { font-weight:400; }
@@ -240,3 +240,11 @@ tr.peu td { color:var(--doux); } tr.peu .trace { opacity:.4; } td.part-cout { wi
 .marque:has(> .logo) { display:flex; align-items:center; gap:var(--e-12); min-width:0; }
 .marque > h1 { min-width:0; overflow-wrap:anywhere; }
 .logo { width:var(--e-32); height:var(--e-32); flex:none; fill:var(--accent); }
+/* C-021 — Toasts */
+.toasts { position:fixed; left:var(--e-16); bottom:var(--e-16); z-index:var(--z-bulle); width:min(360px,calc(100vw - 2*var(--e-16))); display:flex; flex-direction:column; gap:var(--e-8); pointer-events:none; }
+.toast { pointer-events:auto; display:flex; align-items:flex-start; gap:var(--e-12); width:100%; min-height:var(--h-controle); padding:var(--e-12) var(--e-16); font:inherit; font-size:var(--t-m); text-align:left; color:var(--texte); background:var(--carte); border:1px solid var(--neutre); border-radius:var(--r-l); box-shadow:var(--ombre); cursor:pointer; animation:toast var(--duree-c) ease-out; }
+.toast:hover { background:var(--survol); } .toast:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.toast .logo { width:var(--e-24); height:var(--e-24); } .toast > span { min-width:0; flex:1; overflow-wrap:anywhere; } .toast b { display:block; font-weight:600; } .toast.attend b { color:var(--alerte-texte); }
+.toast .texte { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-size:var(--t-s); color:var(--doux); }
+@keyframes toast { from { opacity:0; } } @media (prefers-reduced-motion:reduce) { .toast { animation:none; } }
+@media (max-width:640px) { .toasts { top:var(--e-16); right:var(--e-16); bottom:auto; width:auto; } }

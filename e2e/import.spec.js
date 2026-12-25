@@ -109,7 +109,7 @@ test('REQ008_AC2_AC7 REQ026_AC7 importer : sans onglets, copie en cours, Kanban 
   await expect(bouton(page, 'Pas maintenant')).toBeDisabled();
   // Une copie de plus de 30 s n'est pas donnée pour un échec.
   await page.clock.fastForward(31_000);
-  await expect(page.getByRole('status')).toHaveText(
+  await expect(page.locator('main').getByRole('status')).toHaveText(
     'La copie dure plus que prévu. La page se mettra à jour toute seule.',
   );
   await expect(page.getByRole('alert')).toHaveCount(0);

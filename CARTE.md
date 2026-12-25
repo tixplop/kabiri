@@ -42,7 +42,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 ## Page
 - page/ — page web (HTML, CSS, JS sans étape de construction) ; ses tests `*.test.mjs` sont à côté
 - page/styles/tokens.css — tokens du design system : thème sombre sur `:root`, clair sur `data-theme=jour` — tokens.test.mjs vérifie les contrastes
-- page/styles/composants.css — styles des composants C-001 à C-020 (dont le pied de page, REQ-024, et le budget, REQ-026) et des vues de simple-factory, repris des maquettes
+- page/styles/composants.css — styles des composants C-001 à C-021 (dont le pied de page, REQ-024, et le budget, REQ-026) et des vues de simple-factory, repris des maquettes
 - page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis, vue de l'adresse — dessiner()
 - page/avis.js — tous les avis : questions, pause, attentes des tickets, construction interrompue, arrêt de Kabiri — lesAvis()
 - page/notifications.js — notifications du navigateur : ce qui est arrivé entre deux lectures, accord au premier bouton — aAnnoncer(), notifier(), demanderAccord()
@@ -60,7 +60,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/versions.js — V-009 : coût et temps par tâche, par version de la factory et modèles — vueVersions()
 - page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; sans mot de passe, le même gabarit renvoie à l'adresse du terminal (REQ-020) ; inclus dans le programme
 - page/logo.svg — REQ-023 : icône de l'onglet (C-018), couleurs fixes, servie sans connexion par src/serveur/connexion.rs
-- page/composants.js — composants du design system (dont tableau, graphique, texte de rapport), en nœuds DOM sans HTML interprété ; logo de l'en-tête et de la connexion (REQ-023) — h(), bouton(), marque()
+- page/composants.js — composants du design system (dont tableau, graphique, texte de rapport), en nœuds DOM sans HTML interprété ; logo de l'en-tête et de la connexion (REQ-023) ; panneau, qui emporte la pile des toasts — h(), bouton(), marque(), placerPile()
+- page/toasts.js — C-021 : pile de trois toasts au plus, décompte de 8 s, focus rendu ; ne connaît ni tickets ni questions (REQ-010) — toast()
 
 ## Factory jointe
 - factory/plugin/ — copie du plugin simple-factory 0.38.0, hors du lint : agents et skills adaptés à Kabiri (build, ideate, improve, release, review, security) ; scripts bash : mémoire dans `.kabiri/`, code à la racine ; suivi.sh et kanban.sh relaient vers `kabiri suivi` et `kabiri kanban` — scripts/lib.sh, scripts/suivi.sh
@@ -77,7 +78,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
   - aides de la page et des sessions : acces(), convient(), donnees(), attente(), ecrire(), suivi_sh(), suivi(), depenser(), vit() ; Relais : `kabiri mcp` interrogé comme par Claude Code
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
 - e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, ouverture de l'adresse à jeton (connecter()), arrêt (le projet n'est effacé qu'une fois Kabiri fini) et relance, écriture dans `.kabiri/`, relecture provoquée, changement du mot de passe, bouton par son nom, contrôles du logo et du pied de page — lancerKabiri(), bouton(), verifierLogo(), verifierPied()
-- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017 ; essayée par composants.spec.js
+- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012, C-017 et C-021 ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
 - README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, import, téléphone et WSL, limites connues
@@ -104,7 +105,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, src/serveur/page.rs, src/rapports.rs, e2e/page.spec.js, e2e/kanban.spec.js, e2e/vues.spec.js
 - REQ-018 atelier d'évolution et son ticket → src/activites.rs, src/tickets.rs, src/serveur/api.rs, page/vues/atelier.js, tests/evolution.rs, e2e/evolution.spec.js
 - REQ-019 construire depuis la page, reprendre → src/activites.rs, src/tickets.rs, src/traitement.rs, src/serveur/api.rs, page/vues/atelier.js, page/avis.js, tests/construction.rs, e2e/construction.spec.js
-- REQ-010 notifications du navigateur → page/notifications.js, page/app.js, page/avis.js, page/notifications.test.mjs, e2e/notifications.spec.js
+- REQ-010 toasts (C-021) et notifications du navigateur → page/toasts.js, page/composants.js, e2e/composants.spec.js, page/notifications.js, page/app.js, page/avis.js, page/notifications.test.mjs, e2e/notifications.spec.js
 - REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, page/vues/question.js, e2e/page.spec.js, e2e/question.spec.js
 - REQ-022 installer et utiliser → README.md, docs/captures/, page/logo.svg, installer-kabiri.sh, .github/workflows/livraison.yml, build.rs, src/factory.rs, tests/installation.rs
 - REQ-024 version de Kabiri en pied de page → page/index.html, src/serveur/page.rs, page/styles/composants.css, tests/version.rs, e2e/aides.js, e2e/page.spec.js, e2e/import.spec.js, e2e/kanban.spec.js, e2e/connexion.spec.js
