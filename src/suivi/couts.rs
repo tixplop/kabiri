@@ -62,7 +62,7 @@ pub(super) struct Appel {
     usd: Option<f64>,
 }
 
-/// Le prix en dollars ; `None` sans tarif. Calculs dans l'ordre du script, pour ses arrondis.
+/// Le prix en dollars ; `None` sans tarif. L'ordre des calculs fixe les arrondis.
 fn prix(modele: &str, vitesse: &str, jetons: [u64; 5]) -> Option<f64> {
     let tarif = TARIFS
         .lines()
@@ -85,7 +85,7 @@ pub(super) fn lire_l_usage(usage: &str, depuis: &str) -> Vec<Appel> {
     let mut lignes: Vec<&str> = Vec::new();
     let mut rangs: HashMap<String, usize> = HashMap::new();
     for (numero, ligne) in usage.lines().enumerate() {
-        // Les deux premiers mots, comme awk : la date et l'identifiant du message.
+        // Les deux premiers mots : la date et l'identifiant du message.
         let mut mots = ligne.split([' ', '\t']).filter(|m| !m.is_empty());
         if mots.next().unwrap_or_default() < depuis {
             continue;
@@ -222,7 +222,7 @@ pub(super) fn extraire(
     }
     let notees = memoire.lire(&nom(POSITIONS))?.unwrap_or_default();
     let mut positions = String::new();
-    // Les chemins notés sont ceux du script : un dossier relatif part de la racine.
+    // Un dossier relatif part de la racine, et reste relatif dans les chemins notés.
     for session in sessions.lines() {
         for projet in entrees(&racine.join(format!("{claude}/projects"))) {
             let base = format!("{claude}/projects/{projet}/{session}");

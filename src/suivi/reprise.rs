@@ -1,5 +1,5 @@
-//! La reprise de l'historique, comme l'ancien `importer-historique.sh` : au premier `début` d'un projet sans
-//! `historique.js`, ses commandes passées sont cherchées dans les transcriptions de Claude Code.
+//! La reprise de l'historique : au premier `début` d'un projet sans `historique.js`, ses commandes
+//! passées sont cherchées dans les transcriptions de Claude Code.
 //!
 //! Une commande passée est tapée par l'humain, lancée par l'agent (skill) ou enchaînée dans la même
 //! session (`suivi.sh début`). Ses étapes, phases, versions et sa fin sont lues dans les appels à
@@ -423,7 +423,7 @@ fn sans_suivi(passee: &Passee) -> bool {
     }
 }
 
-/// Les étapes telles que `suivi.sh` les aurait tenues à la fin `f`.
+/// Les étapes telles que le suivi les aurait tenues à la fin `f`.
 fn etapes(notees: &[(i64, String, String)], f: i64) -> Vec<Etape> {
     // Identifiant, début, fin.
     let mut tenues: Vec<(&str, Option<i64>, Option<i64>)> = Vec::new();
@@ -678,10 +678,22 @@ fn lignes(
     Ok(lignes)
 }
 
+/// Le nom sous lequel Claude Code range les transcriptions d'un dossier.
+pub(super) fn range_sous(dossier: &Path) -> String {
+    let octets = dossier.as_os_str().as_encoded_bytes().iter();
+    octets
+        .map(|&o| {
+            if o.is_ascii_alphanumeric() {
+                char::from(o)
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
 /// Les dossiers des transcriptions du projet, sous son chemin tel quel (`$PWD`) et réel.
 fn dossiers(racine: &Path, claude: &str) -> Vec<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-
     let reel = fs::canonicalize(racine).unwrap_or_else(|_| racine.to_path_buf());
     let tel_quel = std::env::var_os("PWD")
         .map(PathBuf::from)
@@ -689,19 +701,7 @@ fn dossiers(racine: &Path, claude: &str) -> Vec<PathBuf> {
     let claude = racine.join(format!("{claude}/projects"));
     let mut dossiers: Vec<PathBuf> = Vec::new();
     for chemin in tel_quel.iter().chain([&reel]) {
-        let nom: String = chemin
-            .as_os_str()
-            .as_bytes()
-            .iter()
-            .map(|&o| {
-                if o.is_ascii_alphanumeric() {
-                    char::from(o)
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        let dossier = claude.join(nom);
+        let dossier = claude.join(range_sous(chemin));
         if dossier.is_dir() && !dossiers.contains(&dossier) {
             dossiers.push(dossier);
         }

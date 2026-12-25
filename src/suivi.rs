@@ -267,7 +267,7 @@ mod nul {
     }
 }
 
-/// Le JSON sur une ligne, comme le script l'écrit : « : », « , » et montants à 4 décimales.
+/// Le JSON sur une ligne : « : », « , » et montants à 4 décimales.
 struct EnLigne;
 
 impl Formatter for EnLigne {
@@ -318,7 +318,7 @@ fn panne(e: io::Error) -> Erreur {
     Erreur::Panne(format!("Impossible de tenir le suivi : {e}"))
 }
 
-/// Un texte tel que le script le garde : chaque caractère de contrôle devient une espace.
+/// Un texte tel que le suivi le garde : chaque caractère de contrôle devient une espace.
 fn propre(texte: &str) -> String {
     texte
         .chars()
@@ -373,7 +373,7 @@ fn entier(texte: &str) -> Result<u64, Erreur> {
         .ok_or_else(|| Erreur::refus(format!("nombre attendu : {texte}")))
 }
 
-/// Lit la demande, dans l'ordre des contrôles du script : sauf `début` et une action inconnue,
+/// Lit la demande. L'ordre des contrôles fixe le refus donné : sauf `début` et une action inconnue,
 /// l'absence de suivi se dit avant tout.
 fn lire_action(arguments: &[String], suivi_present: bool) -> Result<Action, Erreur> {
     // L'argument de rang `i`, vide s'il manque.
@@ -528,7 +528,7 @@ fn taches_du_plan(plan: &str) -> Vec<Planifiee> {
             dans_une_tache = false;
         } else if dans_une_tache && let Some(tache) = taches.last_mut() {
             let (champ, valeur) = (mots.next(), mots.next().unwrap_or_default());
-            // « 1/2 » compte pour 1, comme pour awk.
+            // « 1/2 » compte pour 1.
             let nombre = || {
                 let fin = valeur.find(|c: char| !c.is_ascii_digit());
                 valeur[..fin.unwrap_or(valeur.len())].parse().unwrap_or(0)

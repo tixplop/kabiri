@@ -25,7 +25,7 @@ pub(super) fn ranger(memoire: &Memoire, suivi: &mut Suivi) -> Result<(), Erreur>
     ajouter(memoire, USAGE_LU, "").map_err(panne)?;
     ajouter(memoire, PHASES, "").map_err(panne)?;
     let usage = texte_lu(memoire, &nom(USAGE_LU)).map_err(panne)?;
-    // Trié par octets, comme le script : l'ordre des appels compte pour le temps de travail.
+    // Trié par octets : l'ordre des appels compte pour le temps de travail.
     let mut triees: Vec<&str> = usage.lines().collect();
     triees.sort_unstable();
     let appels = couts::lire_l_usage(&triees.join("\n"), "");

@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
@@ -119,13 +119,17 @@ impl Drop for Projet {
     }
 }
 
-/// Une ligne de transcription d'un appel d'Opus 5.5 qui n'a que des jetons d'entrée :
-/// 4 $ le million.
-fn entree(heure: &str, id: &str, jetons: u64) -> String {
+/// Une ligne de transcription d'un appel qui n'a que des jetons d'entrée.
+fn appel(heure: &str, id: &str, modele: &str, jetons: u64) -> String {
     format!(
-        r#"{{"message":{{"model":"claude-opus-5-5","id":"{id}","usage":{{"input_tokens":{jetons}}}}},"timestamp":"2026-01-01T{heure}Z"}}
+        r#"{{"message":{{"model":"{modele}","id":"{id}","usage":{{"input_tokens":{jetons}}}}},"timestamp":"2026-01-01T{heure}Z"}}
 "#
     )
+}
+
+/// Un appel d'Opus 5.5 : 4 $ le million.
+fn entree(heure: &str, id: &str, jetons: u64) -> String {
+    appel(heure, id, "claude-opus-5-5", jetons)
 }
 
 /// L'étape ou la tâche de cet identifiant.
@@ -741,4 +745,880 @@ fn REQ030_AC12_tout_appel_de_l_aide_de_suivi_sh_reste_accepte() {
         let arguments: Vec<String> = forme.iter().map(|a| a.to_string()).collect();
         assert!(lire_action(&arguments, true).is_ok(), "{forme:?}");
     }
+}
+
+// L'historique : `historique.js` et la reprise des commandes passées.
+
+/// Le plan des tests de l'historique : une tâche faite, deux à faire.
+const PLAN_A_TROIS_TACHES: &str = "Produit: demo
+
+## Tâches
+### T-001 — socle
+Statut: fait
+
+### T-002 — ajouter la recherche
+Statut: à-faire
+
+### T-003 — corriger le tri
+Statut: à-faire
+";
+
+/// La sortie d'un `début` qui n'a rien repris.
+const DEMARREE: &str = "SUIVI: en-cours · 0 %\n";
+
+/// Le dossier des transcriptions du projet, sous son chemin réel.
+fn range_sous(dossier: &Path) -> String {
+    reprise::range_sous(&fs::canonicalize(dossier).expect("chemin réel"))
+}
+
+impl Projet {
+    /// Comme `nouveau`, avec trois tâches au plan.
+    fn a_trois_taches() -> Self {
+        let projet = Self::nouveau();
+        projet.ecrire(PLAN, PLAN_A_TROIS_TACHES);
+        projet
+    }
+
+    /// Des commandes passées restent à reprendre.
+    fn sans_historique() -> Self {
+        let projet = Self::nouveau();
+        let historique = projet.memoire.chemin(&nom(historique::FICHIER));
+        fs::remove_file(historique).expect("historique");
+        projet
+    }
+
+    /// Ajoute à une transcription rangée sous le chemin du projet.
+    fn passe(&self, fichier: &str, suite: &str) {
+        let range = range_sous(&self.dossier);
+        self.transcrire(&format!("../{range}/{fichier}"), suite);
+    }
+
+    /// Fait du projet un dépôt git.
+    fn depot(&self) {
+        fs::remove_file(self.dossier.join(".git")).expect(".git");
+        self.git("09:00", &["init", "--quiet"]);
+    }
+
+    /// `git`, à cette heure du 1er janvier 2026 ; sa sortie sans fin de ligne.
+    fn git(&self, heure: &str, args: &[&str]) -> String {
+        let date = format!("2026-01-01T{heure}:00Z");
+        let sortie = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_DATE", &date)
+            .current_dir(&self.dossier)
+            .output()
+            .expect("git");
+        assert!(sortie.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&sortie.stdout).trim().to_string()
+    }
+
+    /// Un commit de ce message ; son nom court.
+    fn commiter(&self, heure: &str, message: &str) -> String {
+        self.git(
+            heure,
+            &["commit", "--quiet", "--allow-empty", "-m", message],
+        );
+        self.git(heure, &["log", "-1", "--format=%h"])
+    }
+
+    fn historique(&self) -> String {
+        self.lu(historique::FICHIER)
+    }
+
+    /// Les objets des lignes `demande(…)`, chacun avec les champs attendus.
+    fn demandes(&self) -> Vec<Value> {
+        let mut attendus = [
+            "debut",
+            "fin",
+            "commande",
+            "arguments",
+            "statut",
+            "factory",
+            "version",
+            "actif",
+            "agents",
+            "etapes",
+            "taches",
+        ];
+        attendus.sort_unstable();
+        self.historique()
+            .lines()
+            .filter_map(|l| l.strip_prefix("demande(")?.strip_suffix(");"))
+            .map(|l| {
+                let demande: Value = serde_json::from_str(l).expect("JSON");
+                let champs: Vec<&String> = demande.as_object().expect("objet").keys().collect();
+                assert_eq!(champs, attendus);
+                demande
+            })
+            .collect()
+    }
+
+    /// Modifie l'historique.
+    fn retoucher(&self, retouche: impl Fn(&str) -> String) {
+        let avant = self.historique();
+        let apres = retouche(&avant);
+        assert_ne!(apres, avant);
+        self.ecrire(&nom(historique::FICHIER), &apres);
+    }
+}
+
+/// Les valeurs de ce champ, une par commande de l'historique.
+fn champs(demandes: &[Value], nom: &str) -> Vec<Value> {
+    demandes.iter().map(|d| d[nom].clone()).collect()
+}
+
+/// Chaque commande de l'historique suit le schéma, vérifié si `jsonschema` est là.
+fn historique_valide(projet: &Projet) {
+    use std::process::{Command, Stdio};
+
+    let lignes: String = projet.demandes().iter().map(|d| format!("{d}\n")).collect();
+    let python = |script: &str| {
+        let mut processus = Command::new("python3")
+            .args(["-I", "-c", script])
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/factory/schemas/historique.schema.json"
+            ))
+            .stdin(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut entree = processus.stdin.take().expect("entrée de python");
+        let _ = entree.write_all(lignes.as_bytes());
+        drop(entree);
+        processus.wait()
+    };
+    if !python("import jsonschema").is_ok_and(|statut| statut.success()) {
+        return;
+    }
+    let valide = python(
+        "import json, jsonschema, sys
+v = jsonschema.Draft202012Validator(json.load(open(sys.argv[1])))
+for l in sys.stdin: v.validate(json.loads(l))",
+    );
+    assert!(valide.expect("python3").success(), "{lignes}");
+}
+
+/// L'usage d'un agent sur un modèle qui n'a que des jetons d'entrée, comme l'historique le note.
+fn usage(
+    agent: &str,
+    modele: &str,
+    appels: u64,
+    jetons: u64,
+    usd: &str,
+    sans_tarif: u64,
+) -> String {
+    format!(
+        r#"{{"agent": "{agent}", "modele": "{modele}", "appels": {appels}, "entree": {jetons}, "cache_ecriture": 0, "cache_lecture": 0, "sortie": 0, "usd": {usd}, "sans_tarif": {sans_tarif}}}"#
+    )
+}
+
+#[test]
+fn REQ031_AC1_AC3_REQ030_AC2_une_commande_finie_est_rangee() {
+    let projet = Projet::a_trois_taches();
+    projet.depot();
+    projet.commiter("09:00", "feat(T-002): avant la commande");
+    projet.a("10:00", &["début", "improve", "un \"export\""]);
+    projet.a("10:00", &["étape", "boucle", "en-cours"]);
+    projet.a("10:00", &["tâche", "T-002", "développement"]);
+    projet.transcrire(
+        "s1/subagents/agent-a.meta.json",
+        r#"{"agentType":"factory:developer","model":"m"}"#,
+    );
+    projet.transcrire(
+        "s1/subagents/agent-a.jsonl",
+        &appel("10:04:00", "h2", "claude-sonnet-5-6", 1_000_000),
+    );
+    projet.a("10:05", &["tâche", "T-002", "relecture"]);
+    for (date, id) in [("10:06:00", "h1"), ("10:36:00", "h3")] {
+        projet.transcrire("s1.jsonl", &appel(date, id, "claude-opus-5-6", 1_000_000));
+    }
+    let premier = projet.commiter("10:30", "feat(T-002): le premier");
+    projet.commiter("10:35", "fix(T-002): le second");
+    let fait = PLAN_A_TROIS_TACHES.replace("recherche\nStatut: à-faire", "recherche\nStatut: fait");
+    projet.ecrire(PLAN, &fait);
+    projet.a("10:40", &["fin", "terminé"]);
+
+    let developer = usage("developer", "claude-sonnet-5-6", 1, 1_000_000, "2.0000", 0);
+    let orchestrateur = usage(
+        "orchestrateur",
+        "claude-opus-5-6",
+        2,
+        2_000_000,
+        "8.0000",
+        0,
+    );
+    let agents = format!("[{developer}, {orchestrateur}]");
+    assert_eq!(
+        projet.historique(),
+        format!(
+            concat!(
+                r#"projet({{"$schema": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json", "format": 1, "produit": "demo"}});"#,
+                "\n",
+                r#"demande({{"debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:40:00Z", "commande": "improve", "arguments": "un \"export\"", "statut": "terminé", "factory": ["{version}"], "version": null, "actif": 600, "agents": {agents}, "etapes": [{{"id": "boucle", "actif": 600, "usd": 10.0000}}], "#,
+                r#""taches": [{{"id": "T-002", "titre": "ajouter la recherche", "statut": "fait", "corrections": 0, "relances": 0, "commit": "{premier}", "debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:40:00Z", "actif": 600, "agents": {agents}, "#,
+                r#""phases": [{{"phase": "développement", "duree": 300, "usd": 2.0000}}, {{"phase": "relecture", "duree": 2100, "usd": 8.0000}}]}}]}});"#,
+                "\n",
+            ),
+            version = VERSION,
+            agents = agents,
+            premier = premier,
+        )
+    );
+    assert!(
+        !noms(&projet).iter().any(|n| n.contains("tmp")),
+        "{:?}",
+        noms(&projet)
+    );
+    historique_valide(&projet);
+}
+
+#[test]
+fn REQ031_AC3_pauses_tache_sans_fin_etape_ignoree_et_modele_sans_tarif() {
+    let projet = Projet::a_trois_taches();
+    projet.pas(&["début", "build"]);
+    projet.pas(&["étape", "specifier", "en-cours"]);
+    projet.pas(&["étape", "design", "ignorée"]);
+    projet.pas(&["tâche", "T-003", "développement"]);
+    // 900 secondes après le début : comptées ; 901 après le dernier appel : non.
+    projet.transcrire("s1.jsonl", &entree("10:15:00", "m1", 1_000_000));
+    projet.transcrire("s1.jsonl", &entree("10:30:01", "m2", 1_000_000));
+    // Lu après la session, mais premier dans l'usage trié.
+    projet.transcrire(
+        "s1/subagents/agent-a.jsonl",
+        &appel("10:15:00", "a0", "modele-inconnu", 5),
+    );
+    projet.a("10:32", &["fin", "échec"]);
+
+    let demande = projet.demandes().remove(0);
+    assert_eq!(demande["statut"], "échec");
+    assert_eq!(demande["actif"], 900 + 119);
+    let agents: Value = serde_json::from_str(&format!(
+        "[{}, {}]",
+        usage("sous-agent", "modele-inconnu", 1, 5, "0.0000", 1),
+        usage(
+            "orchestrateur",
+            "claude-opus-5-5",
+            2,
+            2_000_000,
+            "8.0000",
+            0
+        )
+    ))
+    .expect("agents");
+    assert_eq!(demande["agents"], agents);
+    assert_eq!(
+        demande["etapes"],
+        json!([{"id": "specifier", "actif": 1019, "usd": 8.0}])
+    );
+    assert_eq!(demande["taches"].as_array().map(Vec::len), Some(1));
+    let tache = &demande["taches"][0];
+    assert_eq!(tache["id"], "T-003");
+    assert_eq!(tache["statut"], "en-cours");
+    assert_eq!(tache["commit"], Value::Null);
+    assert_eq!(tache["fin"], "2026-01-01T10:32:00Z");
+    assert_eq!(tache["actif"], 1019);
+    assert_eq!(
+        tache["phases"],
+        json!([{"phase": "développement", "duree": 1920, "usd": 8.0}])
+    );
+    historique_valide(&projet);
+}
+
+#[test]
+fn REQ031_AC2_AC3_une_commande_remplacee_est_rangee_comme_arretee() {
+    let projet = Projet::a_trois_taches();
+    let ancienne = r#"demande({"debut": "2025-12-01T00:00:00Z", "fin": "2025-12-01T01:00:00Z", "commande": "review"});"#;
+    projet.ecrire(
+        &nom(historique::FICHIER),
+        &format!("// à moi\nprojet({{\"produit\": \"vieux\"}});\n{ancienne}\n"),
+    );
+    projet.a("10:00", &["début", "improve", "un export"]);
+    projet.a("10:00", &["étape", "boucle", "en-cours"]);
+    projet.a("10:00", &["tâche", "T-002", "développement"]);
+    projet.transcrire("s1.jsonl", &entree("10:02:00", "m1", 1_000_000));
+    // Daté d'après la dernière écriture : hors de la commande.
+    projet.transcrire("s1.jsonl", &entree("10:07:00", "m2", 1_000_000));
+    projet.a("10:05", &["message", "info", "x"]);
+    // Le plan a changé depuis : la tâche reste telle que le suivi l'a laissée.
+    let plan = PLAN_A_TROIS_TACHES
+        .replace("Produit: demo", "Produit: autre")
+        .replace("recherche\nStatut: à-faire", "recherche\nStatut: fait");
+    projet.ecrire(PLAN, &plan);
+    projet.a("10:10", &["début", "review"]);
+
+    let historique = projet.historique();
+    let lignes: Vec<&str> = historique.lines().collect();
+    assert_eq!(lignes.len(), 3, "{historique}");
+    assert!(lignes[0].starts_with("projet({") && lignes[0].ends_with(r#""produit": "autre"});"#));
+    assert_eq!(lignes[1], ancienne);
+    let rangee: Value = serde_json::from_str(&lignes[2][8..lignes[2].len() - 2]).expect("JSON");
+    assert_eq!(rangee["commande"], "improve");
+    assert_eq!(rangee["arguments"], "un export");
+    assert_eq!(rangee["statut"], "arrêté");
+    assert_eq!(rangee["fin"], "2026-01-01T10:05:00Z");
+    assert_eq!(rangee["actif"], 300);
+    assert_eq!(
+        rangee["etapes"],
+        json!([{"id": "boucle", "actif": 300, "usd": 4.0}])
+    );
+    let tache = &rangee["taches"][0];
+    assert_eq!(tache["statut"], "en-cours");
+    assert_eq!(tache["fin"], "2026-01-01T10:05:00Z");
+    assert_eq!(
+        tache["phases"],
+        json!([{"phase": "développement", "duree": 300, "usd": 4.0}])
+    );
+
+    // Une reprise ne range rien.
+    projet.a("10:11", &["début", "review"]);
+    assert_eq!(projet.historique(), historique);
+}
+
+#[test]
+fn REQ031_AC2_une_commande_n_est_rangee_qu_une_fois() {
+    let projet = Projet::nouveau();
+    projet.a("10:00", &["début", "improve"]);
+    projet.a("10:40", &["fin", "terminé"]);
+    projet.a("10:41", &["message", "info", "après la fin"]);
+    projet.a("10:42", &["fin", "terminé"]);
+    assert_eq!(champs(&projet.demandes(), "fin"), ["2026-01-01T10:42:00Z"]);
+
+    // Déjà rangée : la remplacer ne touche pas à sa ligne.
+    projet.retoucher(|h| h.replace(r#""arguments": """#, r#""arguments": "retouchée""#));
+    projet.a("11:00", &["début", "release"]);
+    assert_eq!(champs(&projet.demandes(), "arguments"), ["retouchée"]);
+    projet.a("11:10", &["début", "review"]);
+    let demandes = projet.demandes();
+    assert_eq!(champs(&demandes, "commande"), ["improve", "release"]);
+    assert_eq!(champs(&demandes, "statut"), ["terminé", "arrêté"]);
+
+    // Importée : même fin, autre début.
+    projet.retoucher(|h| {
+        h.replace(
+            r#""debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:42:00Z""#,
+            r#""debut": "2026-01-01T09:59:00Z", "fin": "2026-01-01T11:20:00Z""#,
+        )
+    });
+    projet.a("11:20", &["fin", "terminé"]);
+    assert_eq!(projet.demandes().len(), 3);
+    projet.retoucher(|h| {
+        h.lines()
+            .filter(|l| !l.contains("T11:10:00Z"))
+            .map(|l| format!("{l}\n"))
+            .collect()
+    });
+    let avant = projet.historique();
+    projet.a("11:30", &["début", "improve"]);
+    assert_eq!(projet.historique(), avant);
+}
+
+#[test]
+fn REQ031_AC4_la_version_livree_est_celle_du_dernier_tag_pas_encore_note() {
+    let projet = Projet::nouveau();
+    projet.depot();
+    projet.commiter("09:00", "x");
+    for tag in ["v0.9.0", "v0.10.0", "v9"] {
+        projet.git("09:00", &["tag", tag]);
+    }
+    let derniere = || projet.demandes().pop().expect("demande")["version"].clone();
+    projet.a("10:00", &["début", "build"]);
+    projet.a("10:01", &["fin", "terminé"]);
+    assert_eq!(derniere(), "v0.10.0");
+    // Close de nouveau, elle garde la sienne.
+    projet.a("10:02", &["fin", "terminé"]);
+    assert_eq!(derniere(), "v0.10.0");
+    projet.a("10:03", &["début", "release"]);
+    projet.a("10:04", &["fin", "terminé"]);
+    assert_eq!(derniere(), Value::Null);
+
+    projet.git("10:04", &["tag", "v0.11.0"]);
+    for (heure, commande, statut) in [
+        ("10:05", "improve", "terminé"),
+        ("10:06", "build", "échec"),
+        ("10:07", "release", "arrêté"),
+    ] {
+        projet.a(heure, &["début", commande]);
+        projet.a(heure, &["fin", statut]);
+        assert_eq!(derniere(), Value::Null, "{commande} {statut}");
+    }
+    projet.a("10:08", &["début", "release"]);
+    projet.a("10:09", &["attente", "?"]);
+    projet.a("10:10", &["fin", "terminé"]);
+    assert_eq!(derniere(), "v0.11.0");
+}
+
+/// Un `historique.js` écrit par `suivi.sh` de la version 0.3.4 (factory 0.38.0).
+const HISTORIQUE_0_3_4: &str = r#"projet({"$schema": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json", "format": 1, "produit": "demo"});
+demande({"debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:10:00Z", "commande": "improve", "arguments": "un \"export\" \\ é", "statut": "terminé", "factory": ["0.38.0"], "version": null, "actif": 600, "agents": [{"agent": "orchestrateur", "modele": "claude-opus-5-5", "appels": 1, "entree": 1000000, "cache_ecriture": 0, "cache_lecture": 0, "sortie": 0, "usd": 4.0000, "sans_tarif": 0}], "etapes": [{"id": "boucle", "actif": 600, "usd": 4.0000}], "taches": [{"id": "T-002", "titre": "ajouter la recherche", "statut": "en-cours", "corrections": 0, "relances": 0, "commit": "93dbc12", "debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:10:00Z", "actif": 600, "agents": [{"agent": "orchestrateur", "modele": "claude-opus-5-5", "appels": 1, "entree": 1000000, "cache_ecriture": 0, "cache_lecture": 0, "sortie": 0, "usd": 4.0000, "sans_tarif": 0}], "phases": [{"phase": "développement", "duree": 300, "usd": 4.0000}, {"phase": "relecture", "duree": 300, "usd": 0.0000}]}]});
+demande({"debut": "2026-01-01T11:00:00Z", "fin": "2026-01-01T11:01:00Z", "commande": "release", "arguments": "", "statut": "terminé", "factory": ["0.38.0"], "version": "v0.1.0", "actif": 60, "agents": [], "etapes": [], "taches": []});
+"#;
+
+#[test]
+fn REQ031_AC5_un_historique_de_la_0_3_4_garde_ses_lignes() {
+    let projet = Projet::nouveau();
+    projet.ecrire(&nom(historique::FICHIER), HISTORIQUE_0_3_4);
+    for (heure, args) in [
+        ("12:00", &["début", "review"][..]),
+        ("12:01", &["fin", "terminé"]),
+        ("13:00", &["début", "security"]),
+        ("13:01", &["fin", "échec"]),
+    ] {
+        projet.a(heure, args);
+    }
+    let historique = projet.historique();
+    let ajoutees = historique
+        .strip_prefix(HISTORIQUE_0_3_4)
+        .expect("lignes gardées au même octet");
+    assert_eq!(ajoutees.lines().count(), 2, "{ajoutees}");
+    let demandes = projet.demandes();
+    assert_eq!(
+        champs(&demandes, "commande"),
+        ["improve", "release", "review", "security"]
+    );
+    assert_eq!(
+        champs(&demandes, "statut"),
+        ["terminé", "terminé", "terminé", "échec"]
+    );
+}
+
+/// Une heure du 1er janvier 2026.
+fn le(heure: &str) -> String {
+    format!("2026-01-01T{heure}")
+}
+
+/// Une commande tapée ; `arguments` est écrit tel qu'en JSON.
+fn tapee(date: &str, commande: &str, arguments: &str) -> String {
+    format!(
+        r#"{{"type":"user","message":{{"role":"user","content":"<command-message>x</command-message>\n<command-name>/factory:{commande}</command-name>\n<command-args>{arguments}</command-args>"}},"timestamp":"{date}.000Z"}}
+"#
+    )
+}
+
+/// Un appel d'Opus 5.6 qui lance un outil, avec ce nombre de jetons d'entrée.
+fn outil(date: &str, id: &str, nom: &str, entree: &str, jetons: u64) -> String {
+    format!(
+        r#"{{"type":"assistant","message":{{"model":"claude-opus-5-6","id":"{id}","content":[{{"type":"tool_use","id":"t","name":"{nom}","input":{{{entree}}}}}],"usage":{{"input_tokens":{jetons},"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}},"timestamp":"{date}.000Z"}}
+"#
+    )
+}
+
+fn bash(date: &str, id: &str, commande: &str) -> String {
+    let entree = format!(r#""command":"{commande}""#);
+    outil(date, id, "Bash", &entree, 1000)
+}
+
+fn skill(date: &str, id: &str, commande: &str, arguments: &str) -> String {
+    let entree = format!(r#""skill":"factory:{commande}","args":"{arguments}""#);
+    outil(date, id, "Skill", &entree, 1000)
+}
+
+/// La sortie d'un `début` qui a repris `n` commandes.
+fn reprises(n: usize) -> String {
+    format!("HISTORIQUE: {n} commandes passées reprises des transcriptions de ce poste\n{DEMARREE}")
+}
+
+/// Le `début` qui provoque la reprise, à la session donnée.
+fn demarrer(projet: &Projet, session: &str) -> String {
+    let sortie = projet.demander("12:00", session, &["début", "improve", "z"]);
+    sortie.unwrap_or_else(|e| panic!("début : {e}"))
+}
+
+#[test]
+fn REQ031_AC6_AC7_les_commandes_passees_sont_reprises_des_transcriptions() {
+    let projet = Projet::sans_historique();
+    projet.depot();
+    let commit = projet.commiter("09:10", r#"feat(T-001): Le "titre""#);
+    projet.git("09:12", &["tag", "-a", "v0.7.0", "-m", "v0.7.0"]);
+    let b = "S=/x/simple-factory/factory/0.30.0/scripts; bash $S/suivi.sh";
+    let a1 = [
+        tapee(&le("09:00:00"), "improve", r#"export \"csv\"\nen é"#),
+        outil(
+            &le("09:00:10"),
+            "r1",
+            "Bash",
+            &format!(
+                r#""command":"{b} début improve x; bash $S/suivi.sh étape specifier en-cours""#
+            ),
+            1_000_000,
+        ),
+        bash(
+            &le("09:05:00"),
+            "r2",
+            &format!(
+                "{b} étape specifier fait; bash $S/suivi.sh étape boucle en-cours; bash $S/suivi.sh tâche T-001 développement"
+            ),
+        ),
+        bash(&le("09:08:00"), "r3", &format!("{b} tâche T-001 relecture")),
+        bash(
+            &le("09:12:00"),
+            "r4",
+            &format!(r#"{b} fin terminé \"ok\"; bash $S/suivi.sh début release"#),
+        ),
+        bash(&le("09:13:00"), "r5", &format!("{b} fin terminé")),
+    ];
+    projet.passe("a1.jsonl", &a1.concat());
+    projet.passe(
+        "a1/subagents/agent-z.meta.json",
+        r#"{"agentType":"factory:developer"}"#,
+    );
+    projet.passe(
+        "a1/subagents/agent-z.jsonl",
+        &appel("09:06:00", "d1", "claude-sonnet-5-6", 1_000_000),
+    );
+    let b2 = [
+        tapee(&le("10:00:00"), "improve", "abandonnée"),
+        bash(&le("10:00:30"), "r6", &format!("{b} début improve y")),
+        tapee(&le("10:00:40"), "improve", "celle qui démarre"),
+        bash(&le("10:00:45"), "r7", &format!("{b} début improve z")),
+    ];
+    projet.passe("b2.jsonl", &b2.concat());
+
+    assert_eq!(demarrer(&projet, "b2"), reprises(3));
+
+    let demandes = projet.demandes();
+    assert_eq!(
+        champs(&demandes, "commande"),
+        ["improve", "release", "improve"]
+    );
+    assert_eq!(
+        champs(&demandes, "arguments"),
+        [r#"export "csv" en é"#, "", "abandonnée"]
+    );
+    assert_eq!(
+        champs(&demandes, "statut"),
+        ["terminé", "terminé", "arrêté"]
+    );
+    assert_eq!(champs(&demandes, "factory")[0], json!(["0.30.0"]));
+    assert_eq!(
+        champs(&demandes, "fin"),
+        [
+            "2026-01-01T09:12:01Z",
+            "2026-01-01T09:13:01Z",
+            "2026-01-01T10:00:31Z"
+        ]
+    );
+    assert_eq!(
+        champs(&demandes, "version"),
+        [Value::Null, json!("v0.7.0"), Value::Null]
+    );
+    let etapes: Vec<&Value> = demandes[0]["etapes"]
+        .as_array()
+        .expect("étapes")
+        .iter()
+        .map(|e| &e["id"])
+        .collect();
+    assert_eq!(etapes, ["specifier", "boucle"]);
+    let tache = &demandes[0]["taches"][0];
+    assert_eq!(tache["id"], "T-001");
+    assert_eq!(tache["titre"], r#"Le "titre""#);
+    assert_eq!(tache["statut"], "fait");
+    assert_eq!(tache["commit"], commit.as_str());
+    assert_eq!(tache["debut"], "2026-01-01T09:05:00Z");
+    assert_eq!(tache["fin"], "2026-01-01T09:10:00Z");
+    let agents = tache["agents"].as_array().expect("agents");
+    let agents: Vec<&Value> = agents.iter().map(|a| &a["agent"]).collect();
+    assert_eq!(agents, ["orchestrateur", "developer"]);
+    assert_eq!(
+        tache["phases"],
+        json!([{"phase": "développement", "duree": 180, "usd": 2.004}, {"phase": "relecture", "duree": 120, "usd": 0.004}])
+    );
+    historique_valide(&projet);
+}
+
+#[test]
+fn REQ031_AC7_skills_arguments_anciennes_versions_et_etapes_sans_git() {
+    let projet = Projet::sans_historique();
+    // Lancée par l'agent, puis une commande tapée et son skill, puis une autre 20 minutes après.
+    let arguments = r#"\"x\" c:\\tmp a\/b \u001b\r\n\tfin "#;
+    let c1 = [
+        skill(&le("06:00:00"), "s1a", "review", "tout"),
+        tapee(&le("07:00:00"), "build", arguments),
+        skill(&le("07:05:00"), "s1b", "build", arguments),
+        skill(&le("07:09:00"), "s1c", "build", ""),
+        skill(&le("07:20:00"), "s1d", "build", ""),
+    ];
+    projet.passe("c1.jsonl", &c1.concat());
+    let version = "ls /x/simple-factory/factory/0.18.2/scripts";
+    let c2 = [
+        skill(&le("07:30:00"), "s2a", "improve", "vieux"),
+        bash(&le("07:31:00"), "s2b", version),
+    ];
+    projet.passe("c2.jsonl", &c2.concat());
+    let c3 = [
+        tapee(&le("07:40:00"), "release", ""),
+        bash(&le("07:41:00"), "s3", "ls"),
+    ];
+    projet.passe("c3.jsonl", &c3.concat());
+    let s = "bash $S/suivi.sh";
+    let c4 = [
+        tapee(&le("07:50:00"), "improve", "étapes"),
+        bash(
+            &le("07:51:00"),
+            "s4a",
+            &format!("{s} etape verifications en-cours"),
+        ),
+        bash(
+            &le("07:52:00"),
+            "s4b",
+            &format!("{s} étape specifier en-cours && {s} étape design ignorée"),
+        ),
+        bash(
+            &le("07:53:00"),
+            "s4c",
+            &format!("{s} étape specifier fait; {s} étape boucle en-cours"),
+        ),
+        bash(&le("07:54:00"), "s4d", &format!("{s} fin échec")),
+        // Après la fin : cette version de la factory n'est pas celle de la commande.
+        bash(
+            &le("07:55:00"),
+            "s4e",
+            "ls /x/simple-factory/factory/0.40.0/scripts",
+        ),
+    ];
+    projet.passe("c4.jsonl", &c4.concat());
+
+    assert_eq!(demarrer(&projet, "s1"), reprises(6));
+
+    let demandes = projet.demandes();
+    assert_eq!(
+        champs(&demandes, "commande"),
+        ["review", "build", "build", "improve", "release", "improve"]
+    );
+    // `\u001b` reste tel quel dans le fichier : il se lit comme le caractère lui-même.
+    let saisis = "\"x\" c:\\tmp a/b \u{1b} fin";
+    assert_eq!(
+        champs(&demandes, "arguments"),
+        ["tout", saisis, "", "vieux", "", "étapes"]
+    );
+    assert!(projet.historique().contains(r#"a/b \u001b fin""#));
+    assert_eq!(
+        champs(&demandes, "statut"),
+        ["arrêté", "arrêté", "arrêté", "terminé", "terminé", "échec"]
+    );
+    assert_eq!(champs(&demandes, "factory")[3], json!(["0.18.2"]));
+    assert_eq!(champs(&demandes, "factory")[5], json!([]));
+    let etapes: Vec<(&Value, &Value)> = demandes[5]["etapes"]
+        .as_array()
+        .expect("étapes")
+        .iter()
+        .map(|e| (&e["id"], &e["actif"]))
+        .collect();
+    assert_eq!(
+        etapes,
+        [
+            (&json!("verifications"), &json!(60)),
+            (&json!("specifier"), &json!(60)),
+            (&json!("boucle"), &json!(61)),
+        ]
+    );
+    historique_valide(&projet);
+}
+
+#[test]
+fn REQ031_AC7_sessions_simultanees_commits_suivis_presents_et_versions_livrees() {
+    let projet = Projet::sans_historique();
+    projet.depot();
+    projet.commiter("09:05", "feat(T-001): ancien");
+    let recent = projet.commiter("09:06", "fix(T-001): récent");
+    let cite = projet.commiter("09:07", "feat(T-002): cité ailleurs");
+    projet.commiter("09:08", "feat(T-003): jamais cité");
+    projet.git("09:41", &["tag", "v0.9.0"]);
+    projet.commiter("09:41", "x");
+    projet.git("09:41", &["tag", "-a", "v0.10.0", "-m", "v"]);
+    let tache = |id: &str, corrections: u64| {
+        format!("### {id} — t\nStatut: fait\nCorrections: {corrections}\nRelances: 1\n")
+    };
+    projet.ecrire(
+        "factory/plan-archive.md",
+        &[tache("T-001", 5), tache("T-002", 3)].concat(),
+    );
+    projet.ecrire(PLAN, &format!("Produit: demo\n{}", tache("T-001", 2)));
+    let s = "bash $S/suivi.sh";
+    let d1 = [
+        tapee(&le("09:00:00"), "improve", "un"),
+        bash(
+            &le("09:02:00"),
+            "a",
+            &format!("{s} tâche T-001 développement"),
+        ),
+        // Le même message écrit deux fois : compté une fois, dans son dernier état.
+        outil(&le("09:20:00"), "b", "Bash", r#""command":"ls""#, 5),
+        bash(&le("09:20:00"), "b", "ls"),
+    ];
+    projet.passe("d1.jsonl", &d1.concat());
+    let d2 = [
+        tapee(&le("09:01:00"), "improve", "deux"),
+        bash(&le("09:03:00"), "c", "git log T-002"),
+        bash(&le("09:19:00"), "d", "ls"),
+    ];
+    projet.passe("d2.jsonl", &d2.concat());
+    // Sans fin dans la transcription : les suivis encore là donnent fin et statut.
+    let suivi = |commande: &str, statut: &str, fin: &str| {
+        format!(
+            "{{\n  \"commande\": \"{commande}\",\n  \"statut\": \"{statut}\",\n  \"debut\": \"2026-01-01T09:00:00Z\",\n  \"fin\": \"2026-01-01T{fin}Z\",\n  \"progression\": 0\n}}\n"
+        )
+    };
+    projet.ecrire(&nom(FICHIER), &suivi("release", "échec", "09:25:00"));
+    projet.ecrire(&nom(PRECEDENT), &suivi("review", "terminé", "09:35:00"));
+    for (session, heure, commande) in [("d3", "09:22", "release"), ("d4", "09:30", "review")] {
+        let lignes = [
+            tapee(&le(&format!("{heure}:00")), commande, ""),
+            bash(&le(&format!("{heure}:30")), session, "ls"),
+        ];
+        projet.passe(&format!("{session}.jsonl"), &lignes.concat());
+    }
+    for (session, heure) in [("d5", "09:40"), ("d6", "09:44")] {
+        let lignes = [
+            tapee(&le(&format!("{heure}:00")), "build", ""),
+            bash(
+                &le(&format!("{heure}:59")),
+                session,
+                &format!("{s} fin terminé"),
+            ),
+        ];
+        projet.passe(&format!("{session}.jsonl"), &lignes.concat());
+    }
+
+    assert_eq!(demarrer(&projet, "s1"), reprises(6));
+
+    let demandes = projet.demandes();
+    for (rang, id, commit, corrections) in [(0, "T-001", &recent, 2), (1, "T-002", &cite, 3)] {
+        let taches = demandes[rang]["taches"].as_array().expect("tâches");
+        assert_eq!(taches.len(), 1, "{taches:?}");
+        assert_eq!(taches[0]["id"], id);
+        assert_eq!(taches[0]["commit"], commit.as_str());
+        assert_eq!(taches[0]["corrections"], corrections);
+        assert_eq!(taches[0]["relances"], 1);
+    }
+    assert_eq!(demandes[0]["taches"][0]["titre"], "récent");
+    assert_eq!(demandes[0]["taches"][0]["fin"], "2026-01-01T09:06:00Z");
+    assert_eq!(
+        champs(&demandes, "commande"),
+        ["improve", "improve", "release", "review", "build", "build"]
+    );
+    assert_eq!(
+        champs(&demandes, "debut"),
+        ["09:00", "09:01", "09:22", "09:30", "09:40", "09:44"]
+            .map(|heure| format!("2026-01-01T{heure}:00Z"))
+    );
+    // Deux sessions à la fois : chacune n'a que ses appels, 120 s puis 1 s après la pause.
+    let orchestrateur = usage("orchestrateur", "claude-opus-5-6", 2, 2000, "0.0080", 0);
+    let agents: Value = serde_json::from_str(&format!("[{orchestrateur}]")).expect("agents");
+    for demande in &demandes[..2] {
+        assert_eq!(demande["actif"], 121);
+        assert_eq!(demande["agents"], agents);
+    }
+    // Début d'une tâche reprise : sa première phase, sans phase celui de la commande.
+    assert_eq!(demandes[0]["taches"][0]["debut"], "2026-01-01T09:02:00Z");
+    assert_eq!(demandes[1]["taches"][0]["debut"], "2026-01-01T09:01:00Z");
+    assert_eq!(demandes[2]["fin"], "2026-01-01T09:25:00Z");
+    assert_eq!(demandes[2]["statut"], "échec");
+    assert_eq!(demandes[3]["fin"], "2026-01-01T09:35:00Z");
+    assert_eq!(demandes[3]["statut"], "terminé");
+    assert_eq!(demandes[4]["version"], "v0.10.0");
+    assert_eq!(demandes[5]["version"], Value::Null);
+    historique_valide(&projet);
+}
+
+/// La date d'il y a ce nombre de secondes, à la vraie heure.
+fn il_y_a(secondes: i64) -> String {
+    let t = time::OffsetDateTime::now_utc() - time::Duration::seconds(secondes);
+    format!(
+        "{}T{:02}:{:02}:{:02}",
+        t.date(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
+}
+
+#[test]
+fn REQ031_AC6_AC8_ni_la_commande_qui_demarre_ni_une_active_et_une_seule_fois() {
+    let projet = Projet::sans_historique();
+    let commande = |age: i64, arguments: &str| {
+        [
+            tapee(&il_y_a(age), "improve", arguments),
+            bash(&il_y_a(age - 10), arguments, "ls"),
+        ]
+        .concat()
+    };
+    projet.passe("active.jsonl", &commande(100, "active ailleurs"));
+    projet.passe("finie.jsonl", &commande(2000, "inactive ailleurs"));
+    projet.passe(
+        "s1.jsonl",
+        &[commande(3000, "avant"), commande(2500, "celle qui démarre")].concat(),
+    );
+    assert_eq!(
+        projet.refus(&["début", "inconnue"]),
+        "commande inconnue : inconnue (build, improve, release, review, security, ideate)"
+    );
+    assert!(!projet.memoire.chemin(&nom(historique::FICHIER)).exists());
+
+    assert_eq!(demarrer(&projet, "s1"), reprises(2));
+    assert_eq!(
+        champs(&projet.demandes(), "arguments"),
+        ["avant", "inactive ailleurs"]
+    );
+
+    let avant = projet.historique();
+    projet.passe("autre.jsonl", &commande(4000, "arrivée après"));
+    assert_eq!(demarrer(&projet, "s1"), DEMARREE);
+    assert_eq!(projet.historique(), avant);
+}
+
+#[test]
+fn REQ031_AC8_un_historique_vide_reste_et_sans_transcription_il_n_a_que_le_projet() {
+    let vide = Projet::nouveau();
+    let passee = [
+        tapee(&le("09:00:00"), "improve", ""),
+        bash(&le("09:01:00"), "a", "ls"),
+    ];
+    vide.passe("a.jsonl", &passee.concat());
+    assert_eq!(demarrer(&vide, "s1"), DEMARREE);
+    assert_eq!(vide.historique(), "");
+
+    let sans = Projet::sans_historique();
+    assert_eq!(demarrer(&sans, "s1"), DEMARREE);
+    assert_eq!(
+        sans.historique(),
+        "projet({\"$schema\": \"https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json\", \"format\": 1, \"produit\": \"demo\"});\n"
+    );
+    assert_eq!(sans.json()["statut"], "en-cours");
+}
+
+#[test]
+fn REQ031_AC9_lignes_et_fichier_illisibles_sont_passes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let projet = Projet::sans_historique();
+    let claude = projet.dossier.join(CLAUDE).join("projects");
+    let dossier = claude.join(range_sous(&projet.dossier));
+    fs::create_dir_all(&dossier).expect("dossier");
+    let saine = tapee(&le("09:00:00"), "improve", "saine");
+    let abimee = tapee(&le("09:10:00"), "review", "abîmée");
+    let mut lignes = saine.into_bytes();
+    lignes.extend_from_slice(&abimee.as_bytes()[..abimee.len() - 5]);
+    lignes.extend_from_slice(b"\n\n");
+    lignes.extend_from_slice(abimee.replace("2026-01-01", "2026-99-99").as_bytes());
+    lignes.extend_from_slice(abimee.replace("abîmée", "a\0").as_bytes());
+    let mut mal_encodee = abimee.clone().into_bytes();
+    mal_encodee.insert(mal_encodee.len() - 3, 0xff);
+    lignes.extend(mal_encodee);
+    lignes.extend(bash(&le("09:20:00"), "a", "ls").into_bytes());
+    fs::write(dossier.join("a.jsonl"), lignes).expect("transcription");
+    let interdite = dossier.join("b.jsonl");
+    let contenu = [
+        tapee(&le("08:00:00"), "build", "interdite"),
+        bash(&le("08:01:00"), "b", "ls"),
+    ];
+    fs::write(&interdite, contenu.concat()).expect("transcription");
+    fs::set_permissions(&interdite, fs::Permissions::from_mode(0o000)).expect("droits");
+
+    assert_eq!(demarrer(&projet, "s1"), reprises(1));
+    let demandes = projet.demandes();
+    assert_eq!(champs(&demandes, "arguments"), ["saine"]);
+    assert_eq!(demandes[0]["fin"], "2026-01-01T09:20:01Z");
 }

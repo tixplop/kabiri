@@ -21,7 +21,7 @@ use argon2::{Argon2, PasswordVerifier};
 use serde_json::{Value, json};
 
 pub const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
-pub const SUIVI_SH: &str = concat!(
+const SUIVI_SH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/factory/plugin/scripts/suivi.sh"
 );
@@ -918,20 +918,9 @@ pub fn revue(projet: &Projet, fichier: &str, verdict: &str, critiques: &[&str], 
 
 /// `git` à la racine du projet, qui doit réussir.
 pub fn git(projet: &Projet, args: &[&str]) {
-    git_avec(projet, &[], args);
-}
-
-/// Comme `git`, à cette date d'auteur et de commit : les mêmes commits d'un projet à l'autre.
-pub fn git_date(projet: &Projet, date: &str, args: &[&str]) {
-    let dates = [("GIT_AUTHOR_DATE", date), ("GIT_COMMITTER_DATE", date)];
-    git_avec(projet, &dates, args);
-}
-
-fn git_avec(projet: &Projet, reglages: &[(&str, &str)], args: &[&str]) {
     let statut = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
         .args(args)
-        .envs(reglages.iter().copied())
         .current_dir(&projet.dossier)
         .status()
         .expect("git");
