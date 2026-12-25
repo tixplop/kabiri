@@ -322,13 +322,13 @@ export const logo = (attributs) =>
     svg('path', { d: 'M7 21l10-10-4-4 5.5-5.5L31 14l-5.5 5.5-4-4L16 21l9 9h-8L7 20z' }),
   );
 
-// Le logo, à gauche de ce titre, hors de lui.
+// Le logo, à gauche de « Kabiri » et de ce titre, qui lui sert de sous-titre.
 export const marque = (titre) =>
   h(
     'div',
     { class: 'marque' },
-    logo({ role: 'img', 'aria-label': 'Kabiri' }),
-    titre,
+    logo({ 'aria-hidden': 'true' }),
+    h('div', null, h('p', { class: 'produit' }, 'Kabiri'), titre),
   );
 
 // C-006

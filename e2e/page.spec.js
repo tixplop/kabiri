@@ -172,11 +172,11 @@ test('REQ009_AC1_AC5_AC7_AC10 REQ024_AC1_AC3_AC4_AC6 : six onglets, ouverture se
 
 const NOM_LONG = 'gestion-des-recettes-de-famille-et-des-listes-de-courses-partagees';
 
-test('REQ023_AC1_AC4_AC5_AC6_AC7_AC8 : le logo de l’en-tête, à côté du nom du projet', async ({
+test('REQ023_AC1_AC4_AC5_AC6_AC7_AC8_AC10 : le logo de l’en-tête, à côté de « Kabiri » et du nom du projet', async ({
   page,
 }) => {
   await page.goto(kabiri.adresse);
-  const { logo, titre } = await verifierLogo(page, 'recettes');
+  const { logo, produit, titre } = await verifierLogo(page, 'recettes');
 
   // Tab passe tout droit au premier onglet.
   await page.keyboard.press('Tab');
@@ -191,6 +191,16 @@ test('REQ023_AC1_AC4_AC5_AC6_AC7_AC8 : le logo de l’en-tête, à côté du nom
   await expect(logo).toHaveCSS('fill', 'rgb(92, 200, 255)');
   expect(await page.evaluate(() => window.sansRechargement)).toBe(true);
 
+  // Le même bloc dans tous les onglets.
+  const onglets = page.getByRole('navigation', { name: 'Vues' }).getByRole('link');
+  for (const onglet of await onglets.all()) {
+    await onglet.click();
+    await expect(onglet).toHaveAttribute('aria-current', 'page');
+    await expect(produit).toHaveText('Kabiri');
+    await expect(titre.first()).toHaveText('recettes');
+  }
+  await page.getByRole('link', { name: 'Kanban', exact: true }).click();
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/donnees/projet.json', async (route) => {
     const response = await route.fetch();
@@ -201,6 +211,14 @@ test('REQ023_AC1_AC4_AC5_AC6_AC7_AC8 : le logo de l’en-tête, à côté du nom
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const etroit = await logo.boundingBox();
   expect([etroit.width, etroit.height]).toEqual([32, 32]);
+  // « Kabiri » entier, sur une seule ligne.
+  expect(
+    await produit.evaluate((p) => {
+      const texte = document.createRange();
+      texte.selectNodeContents(p);
+      return [texte.getClientRects().length, p.scrollWidth <= p.clientWidth];
+    }),
+  ).toEqual([1, true]);
   // Les lignes du nom : plusieurs, à droite du logo, aucune sous le bouton de thème.
   const lignes = await titre.evaluate((h1) => {
     const texte = document.createRange();
@@ -209,6 +227,10 @@ test('REQ023_AC1_AC4_AC5_AC6_AC7_AC8 : le logo de l’en-tête, à côté du nom
   });
   expect(lignes.length).toBeGreaterThan(1);
   const theme = await page.getByRole('button', { name: 'Passer au thème clair' }).boundingBox();
+  // Le logo et le bouton restent à la hauteur des deux premières lignes.
+  const haut = await produit.boundingBox();
+  expect(etroit.y - haut.y).toBe(8);
+  expect(theme.y - haut.y).toBe(4);
   for (const ligne of lignes) {
     expect(ligne.left).toBeGreaterThanOrEqual(etroit.x + etroit.width);
     expect(ligne.right <= theme.x || ligne.top >= theme.y + theme.height).toBe(true);

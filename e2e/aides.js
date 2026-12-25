@@ -73,23 +73,35 @@ export async function verifierPied(page) {
   return pied;
 }
 
-// Le logo (C-018) à gauche du titre `nom`, hors de lui, ni lien ni bouton ; rend les deux.
+// Le logo (C-018) à gauche de « Kabiri » et du titre `nom` en sous-titre, ni lien ni bouton.
 export async function verifierLogo(page, nom) {
-  const logo = page.getByRole('img', { name: 'Kabiri', exact: true });
+  const logo = page.locator('.marque > svg.logo');
+  const produit = page.locator('.marque p');
   const titre = page.getByRole('heading', { level: 1 });
   await expect(titre).toHaveText(nom);
+  await expect(produit).toHaveText('Kabiri');
   await expect(logo).toBeVisible();
+  await expect(logo).toHaveAttribute('aria-hidden', 'true');
+  await expect(page.getByRole('img', { name: 'Kabiri' })).toHaveCount(0);
   await expect(titre.locator('svg')).toHaveCount(0);
-  expect(await logo.evaluate((e) => e.localName)).toBe('svg');
-  expect(await logo.evaluate((e) => e.closest('a, button, [tabindex]'))).toBeNull();
+  expect(await titre.evaluate((h1) => h1.previousElementSibling?.matches('p'))).toBe(true);
+  for (const element of [logo, produit, titre]) {
+    expect(await element.evaluate((e) => e.closest('a, button, [tabindex]'))).toBeNull();
+  }
   const dessin = await logo.boundingBox();
-  const texte = await titre.boundingBox();
+  const haut = await produit.boundingBox();
+  const bas = await titre.boundingBox();
   expect([dessin.width, dessin.height]).toEqual([32, 32]);
-  expect(dessin.x + dessin.width).toBeLessThanOrEqual(texte.x);
-  // Centrés l'un sur l'autre en hauteur.
-  expect(Math.abs(dessin.y + 16 - (texte.y + texte.height / 2))).toBeLessThanOrEqual(1);
+  expect(dessin.x + dessin.width).toBeLessThanOrEqual(haut.x);
+  expect(bas.x).toBe(haut.x);
+  // Centré en hauteur sur les deux lignes (nom de projet court).
+  expect(Math.abs(dessin.y + 16 - (haut.y + bas.y + bas.height) / 2)).toBeLessThanOrEqual(1.1);
   await expect(logo).toHaveCSS('fill', 'rgb(92, 200, 255)');
-  return { logo, titre };
+  await expect(produit).toHaveCSS('font-size', '22px');
+  await expect(produit).toHaveCSS('color', 'rgb(234, 240, 255)');
+  await expect(titre).toHaveCSS('font-size', '14px');
+  await expect(titre).toHaveCSS('color', 'rgb(160, 173, 208)');
+  return { logo, produit, titre };
 }
 
 // Une commande passée, et `historique.js` qui les garde.

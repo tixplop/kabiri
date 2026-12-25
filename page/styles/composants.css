@@ -179,7 +179,7 @@ a.rapport[aria-current] { border-color:var(--accent); background:var(--fond-atte
 .texte-md code, .constat code { font:var(--t-s)/1.45 var(--mono); background:var(--piste); border-radius:var(--r-s); padding:var(--e-2) var(--e-4); overflow-wrap:anywhere; } .texte-md, .constat { overflow-wrap:anywhere; } .texte-md { font-size:var(--t-m); } .texte-md ul, .texte-md ol { padding-left:var(--e-24); } .texte-md pre { overflow-x:auto; background:var(--fond); padding:var(--e-12); border-radius:var(--r-s); }
 .texte-md td, .texte-md th { text-align:left; white-space:normal; overflow-wrap:normal; min-width:80px; }
 .revues details { border-top:1px solid var(--trait); padding:var(--e-12) 0; font-size:var(--t-m); } .revues summary { cursor:pointer; font-weight:600; }
-.retour { display:none; } @media (max-width:640px) { nav.onglets { flex-wrap:wrap; margin-left:-6px; } .haut:has(.reglages) { position:relative; } .reglages .theme { position:absolute; right:0; top:-4px; } .haut:has(.reglages) h1 { padding-right:var(--e-48); } }
+.retour { display:none; } @media (max-width:640px) { nav.onglets { flex-wrap:wrap; margin-left:-6px; } .haut:has(.reglages) { position:relative; } .reglages .theme { position:absolute; right:0; top:var(--e-4); } .haut:has(.reglages) h1 { padding-right:var(--e-48); } }
 @media (max-width:800px) { .revues { grid-template-columns:minmax(0,1fr); } .revues.un > nav, .revues.liste > .carte { display:none; } .revues.un .retour { display:block; margin:0 0 var(--e-12); } .revues > .carte { padding:var(--e-16); } }
 .duo { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:var(--e-16); } .duo > section > h2 { margin-top:var(--e-32); }
 #bulle { position:fixed; pointer-events:none; z-index:var(--z-bulle); max-width:330px; background:var(--carte); border:1px solid var(--trait); border-radius:var(--r-s); padding:var(--e-8) var(--e-12); font-size:var(--t-s); box-shadow:var(--ombre); display:none; }
@@ -197,7 +197,7 @@ fieldset.q legend{float:left;width:100%;font-weight:600;font-size:var(--t-m);col
 .atelier .bord > h2 { margin:0; } .atelier pre { white-space:pre-wrap; overflow-wrap:anywhere; }
 .etroit{max-width:640px;margin:var(--e-48) auto 0} .connexion{max-width:400px;margin:var(--e-48) auto 0}
 .etroit .chiffres { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); }
-.connexion .marque:has(> .logo){margin-bottom:var(--e-8)} .connexion .doux{margin:0 0 var(--e-16)} .connexion .doux:last-child{margin-bottom:0} .connexion .actions .bouton{width:100%}
+.connexion .marque:has(> .logo){margin-bottom:var(--e-16)} .connexion .doux{margin:0 0 var(--e-16)} .connexion .doux:last-child{margin-bottom:0} .connexion .actions .bouton{width:100%}
 .etape:not(.fait):not(.en-cours):not(.bloquée):not(.échec) .icone{color:var(--doux)}
 ul.simple{margin:var(--e-8) 0 0;padding-left:var(--e-20)} ul.simple li{margin:var(--e-4) 0}
 @media(max-width:800px){.atelier{grid-template-columns:minmax(0,1fr)} .outils .petit{flex:1 1 100%}}
@@ -237,8 +237,11 @@ tr.peu td { color:var(--doux); } tr.peu .trace { opacity:.4; } td.part-cout { wi
 .tete-constats { align-items:center; margin:var(--e-20) 0 var(--e-12); } .tete-constats h3 { margin:0; }
 
 /* Logo (C-018) : `.marque` seule désigne aussi les signes des tâches de V-006. */
-.marque:has(> .logo) { display:flex; align-items:center; gap:var(--e-12); min-width:0; }
-.marque > h1 { min-width:0; overflow-wrap:anywhere; }
+.marque:has(> .logo) { display:flex; align-items:flex-start; gap:var(--e-12); min-width:0; }
+.marque:has(> .logo) > div { min-width:0; }
+.marque:has(> .logo) .produit { margin:0; font-size:var(--t-xl); font-weight:700; line-height:1.2; letter-spacing:-.02em; white-space:nowrap; color:var(--texte); }
+.marque:has(> .logo) h1 { font-size:var(--t-m); font-weight:400; line-height:1.4; letter-spacing:0; color:var(--doux); overflow-wrap:anywhere; }
+.marque:has(> .logo) > .logo { margin-top:var(--e-8); }
 .logo { width:var(--e-32); height:var(--e-32); flex:none; fill:var(--accent); }
 /* C-021 — Toasts */
 .toasts { position:fixed; left:var(--e-16); bottom:var(--e-16); z-index:var(--z-bulle); width:min(360px,calc(100vw - 2*var(--e-16))); display:flex; flex-direction:column; gap:var(--e-8); pointer-events:none; }
