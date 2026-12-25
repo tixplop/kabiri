@@ -848,7 +848,11 @@ pub(crate) fn maintenant() -> String {
 
 /// La date d'il y a ce nombre de secondes, comparable comme texte à celles des tickets.
 pub(crate) fn il_y_a(secondes: u64) -> String {
-    let t = OffsetDateTime::now_utc() - Duration::from_secs(secondes);
+    dater(OffsetDateTime::now_utc() - Duration::from_secs(secondes))
+}
+
+/// `AAAA-MM-JJTHH:MM:SSZ`, pour une date en temps universel.
+pub(crate) fn dater(t: OffsetDateTime) -> String {
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
         t.year(),

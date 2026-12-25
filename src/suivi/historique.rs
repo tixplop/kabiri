@@ -12,7 +12,7 @@ use super::{PHASES, PLAN, Suivi, USAGE_LU, ajouter, en_ligne, nom, panne, produi
 use crate::memoire::Memoire;
 use crate::tickets::{self, Erreur};
 
-const FICHIER: &str = "historique.js";
+pub(super) const FICHIER: &str = "historique.js";
 const SCHEMA: &str = "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json";
 /// Une pause plus longue entre deux appels n'est pas du travail, en secondes.
 const PAUSE: i64 = 900;
@@ -51,11 +51,7 @@ pub(super) fn ranger(memoire: &Memoire, suivi: &mut Suivi) -> Result<(), Erreur>
         &commits(memoire.projet(), &suivi.debut),
         livree.as_deref(),
     )?;
-    let plan = texte_lu(memoire, PLAN).map_err(panne)?;
-    let entete = format!(
-        "projet({{\"$schema\": \"{SCHEMA}\", \"format\": 1, \"produit\": \"{}\"}});\n",
-        produit(&plan).unwrap_or_default()
-    );
+    let entete = entete(memoire)?;
     let gardees: String = historique
         .lines()
         .filter(|l| l.starts_with("demande(") && !l.contains(&repere))
@@ -63,6 +59,15 @@ pub(super) fn ranger(memoire: &Memoire, suivi: &mut Suivi) -> Result<(), Erreur>
         .collect();
     let texte = format!("{entete}{gardees}{ligne}\n");
     memoire.ecrire(&nom(FICHIER), &texte, 0o644).map_err(panne)
+}
+
+/// La première ligne du fichier, `projet({…});`.
+pub(super) fn entete(memoire: &Memoire) -> Result<String, Erreur> {
+    let plan = texte_lu(memoire, PLAN).map_err(panne)?;
+    Ok(format!(
+        "projet({{\"$schema\": \"{SCHEMA}\", \"format\": 1, \"produit\": \"{}\"}});\n",
+        produit(&plan).unwrap_or_default()
+    ))
 }
 
 /// Range une commande qu'une autre remplace, sauf si elle l'est déjà : même début, ou même fin
@@ -105,14 +110,19 @@ fn commits(projet: &Path, debut: &str) -> HashMap<String, String> {
         .lines()
         .filter_map(|ligne| {
             let (commit, sujet) = ligne.split_once(' ')?;
-            let (genre, suite) = sujet.split_once('(')?;
-            let (tache, _) = suite.split_once(')')?;
-            let numero = tache.strip_prefix("T-")?;
-            (genre.bytes().all(|o| o.is_ascii_lowercase())
-                && numero.bytes().all(|o| o.is_ascii_digit()))
-            .then(|| (tache.to_string(), commit.to_string()))
+            let (tache, _) = tache_du_sujet(sujet)?;
+            Some((tache.to_string(), commit.to_string()))
         })
         .collect()
+}
+
+/// La tâche d'un sujet de commit « type(T-nnn) », et ce qui suit.
+pub(super) fn tache_du_sujet(sujet: &str) -> Option<(&str, &str)> {
+    let (genre, suite) = sujet.split_once('(')?;
+    let (tache, suite) = suite.split_once(')')?;
+    let numero = tache.strip_prefix("T-")?;
+    (genre.bytes().all(|o| o.is_ascii_lowercase()) && numero.bytes().all(|o| o.is_ascii_digit()))
+        .then_some((tache, suite))
 }
 
 #[derive(Serialize)]
@@ -155,7 +165,7 @@ struct Phase<'a> {
 /// La ligne `demande(…)` d'une commande, telle que le suivi la laisse ; sans fin, elle est
 /// « arrêtée » à sa dernière mise à jour. `arguments` est déjà écrit en JSON ; `appels` est trié ;
 /// `phases` est le texte de `.phases.tsv`.
-fn ligne(
+pub(super) fn ligne(
     suivi: &mut Suivi,
     arguments: &str,
     appels: &[Appel],
@@ -228,8 +238,8 @@ fn entre<'a>(appels: &'a [Appel], debut: &str, fin: &str) -> impl Iterator<Item 
         .filter(move |a| couts::dans(&a.date, debut, fin))
 }
 
-/// Les secondes depuis 1970 d'une date `AAAA-MM-JJTHH:MM:SSZ` ; 0 si elle est invalide.
-fn secondes(date: &str) -> i64 {
+/// Les secondes depuis 1970 d'une date `AAAA-MM-JJTHH:MM:SSZ` ; `None` si elle est invalide.
+pub(super) fn instant(date: &str) -> Option<i64> {
     let nombre = |de, a| date.get(de..a).and_then(|s: &str| s.parse::<u8>().ok());
     let lue = || {
         let annee = date.get(0..4)?.parse().ok()?;
@@ -240,7 +250,12 @@ fn secondes(date: &str) -> i64 {
             .ok()?;
         Some(heure.assume_utc().unix_timestamp())
     };
-    lue().unwrap_or(0)
+    lue()
+}
+
+/// Comme `instant`, 0 pour une date invalide.
+fn secondes(date: &str) -> i64 {
+    instant(date).unwrap_or(0)
 }
 
 /// Le temps de travail de la fenêtre, en secondes : sans les pauses trop longues.

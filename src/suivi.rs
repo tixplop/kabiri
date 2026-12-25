@@ -14,6 +14,7 @@ use crate::tickets::{self, Erreur, composer};
 
 mod couts;
 mod historique;
+mod reprise;
 
 use couts::{Appel, Cout, Modele};
 
@@ -30,6 +31,9 @@ const SCHEMA: &str =
     "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/suivi.schema.json";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MESSAGES_GARDES: usize = 1000;
+const STATUTS_D_ETAPE: [&str; 5] = ["en-cours", "fait", "ignorée", "bloquée", "échec"];
+const PHASES_DE_TACHE: [&str; 4] = ["développement", "contrôles", "relecture", "correction"];
+const STATUTS_DE_FIN: [&str; 3] = ["terminé", "échec", "arrêté"];
 
 /// Les étapes de chaque commande : identifiant, poids dans la progression, titre.
 type Catalogue = &'static [(&'static str, u64, &'static str)];
@@ -394,11 +398,7 @@ fn lire_action(arguments: &[String], suivi_present: bool) -> Result<Action, Erre
             }
             Action::Etape {
                 id: argument(1).to_string(),
-                statut: mot_cle(
-                    argument(2),
-                    "statut d'étape inconnu",
-                    &["en-cours", "fait", "ignorée", "bloquée", "échec"],
-                )?,
+                statut: mot_cle(argument(2), "statut d'étape inconnu", &STATUTS_D_ETAPE)?,
                 detail: texte(3),
             }
         }
@@ -424,11 +424,7 @@ fn lire_action(arguments: &[String], suivi_present: bool) -> Result<Action, Erre
             }
             Action::Tache {
                 id: id.to_string(),
-                phase: mot_cle(
-                    argument(2),
-                    "phase inconnue",
-                    &["développement", "contrôles", "relecture", "correction"],
-                )?,
+                phase: mot_cle(argument(2), "phase inconnue", &PHASES_DE_TACHE)?,
                 detail: texte(3),
             }
         }
@@ -457,11 +453,7 @@ fn lire_action(arguments: &[String], suivi_present: bool) -> Result<Action, Erre
         "fin" => {
             exiger_suivi()?;
             Action::Fin {
-                statut: mot_cle(
-                    argument(1),
-                    "statut de fin inconnu",
-                    &["terminé", "échec", "arrêté"],
-                )?,
+                statut: mot_cle(argument(1), "statut de fin inconnu", &STATUTS_DE_FIN)?,
                 resume: texte(2),
             }
         }
@@ -1047,6 +1039,12 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
 
     let date = tickets::maintenant();
     let source = propre(&variable("SUIVI_SOURCE").unwrap_or_else(|| "orchestrateur".to_string()));
+    // Avant de regarder si la commande en reprend ou en remplace une autre.
+    if matches!(action, Action::Debut { .. })
+        && !memoire.chemin(&nom(historique::FICHIER)).is_file()
+    {
+        reprise::importer(&memoire)?;
+    }
     let lu = lire(&memoire);
     let mut suivi = match &mut action {
         Action::Debut {

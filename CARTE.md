@@ -27,6 +27,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/suivi.rs — commande interne `kabiri suivi` : le suivi de la commande en cours comme `suivi.sh` (mêmes fichiers au même octet, hors version), racine retrouvée depuis un sous-dossier (REQ-030, REQ-031) — executer()
 - src/suivi/couts.rs — coûts du suivi comme `suivi.sh` : usage lu des transcriptions de Claude Code et de ses sous-agents (`.usage.tsv`, `.usage-offsets`), chiffré aux tarifs de `prix.tsv`, par commande, modèle, étape et tâche (REQ-030)
 - src/suivi/historique.rs — `historique.js` comme `suivi.sh` : range la commande finie ou remplacée (temps de travail, usage par agent, étapes, tâches, phases, commits, version livrée) (REQ-031) — ranger(), ranger_si_absente()
+- src/suivi/reprise.rs — reprise de l'historique comme `importer-historique.sh` : au premier `début` sans `historique.js`, commandes passées retrouvées dans les transcriptions (tapées, skill, enchaînées), leurs étapes, tâches, commits, usage et version livrée (REQ-031) — importer()
 - src/rapports.rs — rapports de `.kabiri/reviews/` : lecture, constats bloquants, demande d'un constat, `revues.json` et `revues.js` — rapport(), publier()
 - src/commandes.rs — commande interne `kabiri kanban` des scripts et des sessions, lancée à la racine du projet — executer()
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause, « Terminer », « importer » ou « plus-tard »
@@ -66,7 +67,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 
 ## Tests et outils
 - tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, installation.rs, budget.rs, accord.rs
-- tests/suivi.rs — `kabiri suivi` comparé à `suivi.sh` sur des copies d'un même projet : sortie, code et fichiers, historique compris (REQ-030, REQ-031)
+- tests/suivi.rs — `kabiri suivi` comparé à `suivi.sh` sur des copies d'un même projet : sortie, code et fichiers, historique et reprise des transcriptions compris (REQ-030, REQ-031)
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session, un titre et la lecture du budget
 - tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (inscrit d'avance dans sa liste des projets connus ; lancer_installe(), oublier()), Kabiri (abandonné, il attend que son port soit libre), Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer()
   - navigateur retenu (REQ-020) : requete_retenue(), jeton(), adresse_a_jeton() ; aides des tickets : page(), kanban(), ticket(), reussie(), refusee()
@@ -110,4 +111,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-027 une release GitHub par version → .github/workflows/livraison.yml, README.md, installer-kabiri.sh, tests/installation.rs
 - REQ-029 empreinte du certificat au démarrage → src/serveur/tls.rs, src/main.rs, README.md, tests/acces.rs, tests/installation.rs
 - REQ-030 suivi des commandes tenu par Kabiri → src/suivi.rs, src/suivi/couts.rs, src/cli.rs, src/main.rs, tests/suivi.rs
-- REQ-031 historique des commandes tenu par Kabiri → src/suivi/historique.rs, src/suivi.rs, src/tickets.rs, tests/suivi.rs
+- REQ-031 historique des commandes tenu par Kabiri → src/suivi/historique.rs, src/suivi/reprise.rs, src/suivi.rs, src/tickets.rs, tests/suivi.rs

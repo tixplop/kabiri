@@ -198,7 +198,7 @@ impl Suivi {
 }
 
 /// Les entrées d'un dossier, dans l'ordre des noms, sans les cachées ; aucune s'il manque.
-fn entrees(dossier: &Path) -> Vec<String> {
+pub(super) fn entrees(dossier: &Path) -> Vec<String> {
     let mut noms: Vec<String> = fs::read_dir(dossier)
         .into_iter()
         .flatten()
@@ -209,14 +209,19 @@ fn entrees(dossier: &Path) -> Vec<String> {
     noms
 }
 
+/// Le dossier de Claude Code : `CLAUDE_CONFIG_DIR`, sinon `~/.claude`.
+pub(super) fn dossier_claude() -> String {
+    variable("CLAUDE_CONFIG_DIR")
+        .unwrap_or_else(|| format!("{}/.claude", variable("HOME").unwrap_or_default()))
+}
+
 /// Ajoute à `.usage.tsv` l'usage que les transcriptions des sessions ont reçu depuis la
 /// dernière lecture, et note jusqu'où chacune est lue.
 pub(super) fn extraire(memoire: &Memoire, racine: &Path, sessions: &str) -> io::Result<()> {
     if sessions.is_empty() {
         return Ok(());
     }
-    let claude = variable("CLAUDE_CONFIG_DIR")
-        .unwrap_or_else(|| format!("{}/.claude", variable("HOME").unwrap_or_default()));
+    let claude = dossier_claude();
     let notees = memoire.lire(&nom(POSITIONS))?.unwrap_or_default();
     let mut positions = String::new();
     // Les chemins notés sont ceux du script : un dossier relatif part de la racine.
@@ -259,7 +264,7 @@ pub(super) fn extraire(memoire: &Memoire, racine: &Path, sessions: &str) -> io::
 }
 
 /// Le type du sous-agent, lu dans son fichier `.meta.json`.
-fn agent(meta: &Path) -> String {
+pub(super) fn agent(meta: &Path) -> String {
     let texte = fs::read_to_string(meta).unwrap_or_default();
     let type_lu = texte.lines().find_map(|ligne| {
         let (_, suite) = ligne.rsplit_once("\"agentType\":")?;
@@ -295,7 +300,7 @@ fn lire_la_suite(fichier: &Path, notee: u64, agent: &str) -> io::Result<(String,
 }
 
 /// La ligne de `.usage.tsv` d'une ligne de transcription qui rapporte un appel.
-fn usage_de(ligne: &str, agent: &str) -> Option<String> {
+pub(super) fn usage_de(ligne: &str, agent: &str) -> Option<String> {
     let debut_usage = ligne.find("\"usage\":{\"input_tokens\":")?;
     let debut_message = ligne.find("\"message\":{")?;
     let message = ligne.get(debut_message..debut_usage)?;
