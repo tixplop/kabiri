@@ -31,7 +31,7 @@ pub(super) struct Cout {
 }
 
 impl Cout {
-    fn ajouter(&mut self, appel: &Appel) {
+    pub(super) fn ajouter(&mut self, appel: &Appel) {
         let [entree, court, long, lecture, sortie] = appel.jetons;
         self.appels += 1;
         self.entree += entree;
@@ -53,8 +53,9 @@ pub(super) struct Modele {
 
 /// Un appel à l'API, tel que noté dans `.usage.tsv`.
 pub(super) struct Appel {
-    date: String,
-    modele: String,
+    pub(super) date: String,
+    pub(super) modele: String,
+    pub(super) agent: String,
     /// Entrée, cache 5 min, cache 1 h, lecture du cache, sortie.
     jetons: [u64; 5],
     /// Absent : le modèle n'a pas de tarif.
@@ -108,6 +109,7 @@ pub(super) fn lire_l_usage(usage: &str, depuis: &str) -> Vec<Appel> {
             Appel {
                 date: ligne.split_once('\t').map_or("", |(d, _)| d).to_string(),
                 modele: champ(2).to_string(),
+                agent: champ(9).to_string(),
                 jetons,
                 usd: prix(champ(2), champ(3), jetons),
             }
@@ -116,11 +118,11 @@ pub(super) fn lire_l_usage(usage: &str, depuis: &str) -> Vec<Appel> {
 }
 
 /// Dans la fenêtre `[debut, fin)` ; `fin` vide : encore ouverte.
-fn dans(date: &str, debut: &str, fin: &str) -> bool {
+pub(super) fn dans(date: &str, debut: &str, fin: &str) -> bool {
     date >= debut && (fin.is_empty() || date < fin)
 }
 
-fn cumuler(appels: &[Appel], debut: &str, fin: &str) -> Cout {
+pub(super) fn cumuler(appels: &[Appel], debut: &str, fin: &str) -> Cout {
     let mut cout = Cout::default();
     if !debut.is_empty() {
         for appel in appels.iter().filter(|a| dans(&a.date, debut, fin)) {
@@ -170,17 +172,16 @@ impl Suivi {
             .collect();
 
         // Un appel compte pour une seule étape : la plus récemment ouverte à son heure.
+        for etape in &mut self.etapes {
+            etape.suivie.cout = Cout::default();
+        }
         for appel in appels {
             let ouverte = self
                 .etapes
                 .iter_mut()
                 .filter(|e| {
                     let debut = &e.suivie.debut;
-                    let fin = if e.suivie.fin.is_empty() {
-                        &self.fin
-                    } else {
-                        &e.suivie.fin
-                    };
+                    let fin = e.suivie.fin_ou(&self.fin);
                     e.statut != "ignorée" && !debut.is_empty() && dans(&appel.date, debut, fin)
                 })
                 .max_by(|a, b| a.suivie.debut.cmp(&b.suivie.debut));
@@ -191,12 +192,7 @@ impl Suivi {
 
         for tache in &mut self.taches {
             let suivie = &mut tache.suivie;
-            let fin = if suivie.fin.is_empty() {
-                &self.fin
-            } else {
-                &suivie.fin
-            };
-            suivie.cout = cumuler(appels, &suivie.debut, fin);
+            suivie.cout = cumuler(appels, &suivie.debut, suivie.fin_ou(&self.fin));
         }
     }
 }

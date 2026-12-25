@@ -1,5 +1,5 @@
 //! La commande interne `kabiri suivi` : le suivi de la commande en cours, dans les mêmes
-//! fichiers que `suivi.sh` de la factory, au même octet près, hors historique.
+//! fichiers que `suivi.sh` de la factory, au même octet près.
 
 use std::collections::HashMap;
 use std::fs;
@@ -13,6 +13,7 @@ use crate::memoire::{self, Memoire};
 use crate::tickets::{self, Erreur, composer};
 
 mod couts;
+mod historique;
 
 use couts::{Appel, Cout, Modele};
 
@@ -24,6 +25,7 @@ const USAGE_LU: &str = ".usage.tsv";
 const POSITIONS: &str = ".usage-offsets";
 const SESSIONS: &str = ".sessions";
 const PHASES: &str = ".phases.tsv";
+const PLAN: &str = "factory/plan.md";
 const SCHEMA: &str =
     "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/suivi.schema.json";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -189,6 +191,17 @@ struct Suivie {
     cout: Cout,
 }
 
+impl Suivie {
+    /// Sa fin, ou `defaut` tant qu'elle est ouverte.
+    fn fin_ou<'a>(&'a self, defaut: &'a str) -> &'a str {
+        if self.fin.is_empty() {
+            defaut
+        } else {
+            &self.fin
+        }
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Message {
@@ -295,7 +308,7 @@ fn racine() -> io::Result<PathBuf> {
     let ici = std::env::current_dir()?;
     for dossier in ici.ancestors().filter(|d| d.parent().is_some()) {
         let memoire = dossier.join(memoire::DOSSIER);
-        if memoire.join("factory/plan.md").is_file() {
+        if memoire.join(PLAN).is_file() {
             return Ok(dossier.to_path_buf());
         }
         if dossier.join(".git").exists() || memoire.exists() {
@@ -557,6 +570,11 @@ impl Suivi {
                 .collect(),
             ..Self::default()
         }
+    }
+
+    /// Pas encore finie.
+    fn en_cours(&self) -> bool {
+        ["en-cours", "en-attente"].contains(&self.statut.as_str())
     }
 
     fn reprendre(&mut self) {
@@ -975,6 +993,15 @@ fn ajouter(memoire: &Memoire, fichier: &str, suite: &str) -> io::Result<()> {
         .write_all(suite.as_bytes())
 }
 
+/// Le texte d'un fichier, même mal encodé ; vide s'il manque.
+fn texte_lu(memoire: &Memoire, fichier: &str) -> io::Result<String> {
+    match fs::read(memoire.chemin(fichier)) {
+        Ok(octets) => Ok(String::from_utf8_lossy(&octets).into_owned()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Note la session Claude Code de la commande, une fois ; une nouvelle commande repart des siennes.
 /// Donne les sessions notées.
 fn noter_la_session(memoire: &Memoire, nouvelle: bool) -> io::Result<String> {
@@ -996,8 +1023,7 @@ fn noter_la_session(memoire: &Memoire, nouvelle: bool) -> io::Result<String> {
 /// Une nouvelle commande écarte l'usage antérieur à son début.
 fn ecarter_l_usage(memoire: &Memoire, debut: &str) -> io::Result<()> {
     let fichier = nom(USAGE_LU);
-    let octets = fs::read(memoire.chemin(&fichier))?;
-    let gardees: String = String::from_utf8_lossy(&octets)
+    let gardees: String = texte_lu(memoire, &fichier)?
         .lines()
         .filter(|l| l.split('\t').next().is_some_and(|date| date >= debut))
         .map(|l| format!("{l}\n"))
@@ -1029,23 +1055,27 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
             catalogue,
             reprise,
         } => match lu {
-            Ok(Some(suivi))
-                if suivi.commande == *commande
-                    && ["en-cours", "en-attente"].contains(&suivi.statut.as_str()) =>
-            {
+            Ok(Some(suivi)) if suivi.commande == *commande && suivi.en_cours() => {
                 *reprise = true;
                 suivi
             }
-            // Un suivi remplacé, même illisible, est gardé à part.
+            // Un suivi remplacé est rangé puis gardé à part ; illisible, seulement gardé.
             lu => {
-                match lu {
-                    Ok(None) => {}
+                let remplace = match lu {
+                    Ok(None) => false,
+                    Ok(Some(mut ancien)) => {
+                        historique::ranger_si_absente(&memoire, &mut ancien)?;
+                        true
+                    }
                     Err(e) if e.kind() != io::ErrorKind::InvalidData => return Err(panne(e)),
-                    _ => fs::rename(
+                    Err(_) => true,
+                };
+                if remplace {
+                    fs::rename(
                         memoire.chemin(&nom(FICHIER)),
                         memoire.chemin(&nom(PRECEDENT)),
                     )
-                    .map_err(panne)?,
+                    .map_err(panne)?;
                 }
                 Suivi::nouveau(commande, arguments, catalogue, &date)
             }
@@ -1070,21 +1100,15 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
         let sessions = noter_la_session(&memoire, nouvelle).map_err(panne)?;
         couts::extraire(&memoire, &racine, &sessions).map_err(panne)?;
     }
-    let usage = fs::read(memoire.chemin(&nom(USAGE_LU))).map_err(panne)?;
+    let usage = texte_lu(&memoire, &nom(USAGE_LU)).map_err(panne)?;
     let depuis = if nouvelle { date.as_str() } else { "" };
-    let appels = couts::lire_l_usage(&String::from_utf8_lossy(&usage), depuis);
-    let plan = fs::read(memoire.chemin("factory/plan.md")).or_else(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            Ok(Vec::new())
-        } else {
-            Err(panne(e))
-        }
-    })?;
+    let appels = couts::lire_l_usage(&usage, depuis);
+    let plan = texte_lu(&memoire, PLAN).map_err(panne)?;
     suivi.appliquer(&action, &date, &source, &appels)?;
     if !suivi.factory.iter().any(|v| v == VERSION) {
         suivi.factory.push(VERSION.to_string());
     }
-    suivi.recompter(&String::from_utf8_lossy(&plan), &action, &date)?;
+    suivi.recompter(&plan, &action, &date)?;
     suivi.chiffrer(&appels);
     if resume {
         suivi.resumer();
@@ -1107,9 +1131,8 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
     memoire
         .ecrire(&nom(DOUBLE), &double, 0o644)
         .map_err(panne)?;
-    // Le script le crée en rangeant la commande dans l'historique.
-    if matches!(action, Action::Fin { .. }) && !suivi.debut.is_empty() {
-        ajouter(&memoire, PHASES, "").map_err(panne)?;
+    if matches!(action, Action::Fin { .. }) {
+        historique::ranger(&memoire, &mut suivi)?;
     }
     println!("SUIVI: {} · {} %", suivi.statut, suivi.progression);
     Ok(())

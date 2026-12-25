@@ -9,11 +9,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use commun::{KABIRI, Projet, SUIVI_SH, ecrire, suivi as json_du_suivi};
+use commun::{KABIRI, Projet, SUIVI_SH, ecrire, git, git_date, suivi as json_du_suivi};
 use serde_json::{Value, json};
 
 const PLAN: &str = ".kabiri/factory/plan.md";
 const SUIVIS: &str = "factory/suivis";
+const HISTORIQUE: &str = ".kabiri/factory/suivis/historique.js";
 /// Le plan du faux projet de `factory/tests/run.sh`.
 const PLAN_INITIAL: &str = "Produit: demo
 
@@ -133,18 +134,27 @@ fn fichier(projet: &Projet, nom: &str) -> String {
     fs::read_to_string(projet.memoire(SUIVIS).join(nom)).expect(nom)
 }
 
-/// Tous les fichiers du suivi, sans l'historique ni la version de la factory.
+/// Une ligne d'historique sans les versions de la factory.
+fn sans_version(ligne: &str) -> String {
+    let Some((avant, suite)) = ligne.split_once("\"factory\": [") else {
+        return ligne.to_string();
+    };
+    let (_, apres) = suite.split_once(']').expect("factory");
+    format!("{avant}\"factory\": []{apres}")
+}
+
+/// Tous les fichiers du suivi, sans la version de la factory.
 fn fichiers(projet: &Projet) -> BTreeMap<String, String> {
     let Ok(entrees) = fs::read_dir(projet.memoire(SUIVIS)) else {
         return BTreeMap::new();
     };
     entrees
         .map(|e| e.expect("fichier").file_name().into_string().expect("nom"))
-        .filter(|nom| nom != "historique.js")
         .map(|nom| {
             let contenu = fichier(projet, &nom)
                 .split_inclusive('\n')
                 .filter(|l| !l.starts_with("  \"factory\": ["))
+                .map(sans_version)
                 .collect();
             (nom, contenu)
         })
@@ -221,6 +231,28 @@ impl Copies {
         let (code, sortie, erreur) = self.avec(&[("SUIVI_MAINTENANT", &date)], args);
         assert_eq!((code, erreur.as_str()), (Some(0), ""), "{args:?}");
         sortie
+    }
+
+    /// Les mêmes commandes git dans les trois copies, à la même date : mêmes commits.
+    fn git(&self, heure: &str, args: &[&str]) {
+        for projet in &self.projets {
+            git_date(projet, &format!("2026-01-01T{heure}:00Z"), args);
+        }
+    }
+
+    /// Modifie l'historique de chaque copie, qui garde sa version de la factory.
+    fn retoucher(&self, retouche: impl Fn(&str) -> String) {
+        for projet in &self.projets {
+            let avant = fichier(projet, "historique.js");
+            let apres = retouche(&avant);
+            assert_ne!(apres, avant);
+            ecrire(projet, HISTORIQUE, &apres);
+        }
+    }
+
+    /// Les commandes de l'historique que Kabiri seul tient.
+    fn demandes(&self) -> Vec<Value> {
+        demandes(&self.projets[1])
     }
 
     /// Le dossier de Claude Code des trois copies.
@@ -1103,4 +1135,391 @@ fn REQ030_AC1_une_panne_d_ecriture_ne_parle_pas_des_tickets() {
         erreur.starts_with("ERREUR: Impossible de tenir le suivi : "),
         "{erreur}"
     );
+}
+
+/// Les objets des lignes `demande(…)` de l'historique, chacun avec les champs attendus.
+fn demandes(projet: &Projet) -> Vec<Value> {
+    fichier(projet, "historique.js")
+        .lines()
+        .filter_map(|l| l.strip_prefix("demande(")?.strip_suffix(");"))
+        .map(|l| {
+            let demande: Value = serde_json::from_str(l).expect("JSON");
+            let champs: Vec<&String> = demande.as_object().expect("objet").keys().collect();
+            let mut attendus = [
+                "debut",
+                "fin",
+                "commande",
+                "arguments",
+                "statut",
+                "factory",
+                "version",
+                "actif",
+                "agents",
+                "etapes",
+                "taches",
+            ];
+            attendus.sort_unstable();
+            assert_eq!(champs, attendus);
+            demande
+        })
+        .collect()
+}
+
+/// Chaque commande de l'historique suit le schéma, vérifié si `jsonschema` est là.
+fn historique_valide(projet: &Projet) {
+    let lignes: String = demandes(projet).iter().map(|d| format!("{d}\n")).collect();
+    let python = |script: &str| {
+        let mut processus = Command::new("python3")
+            .args(["-I", "-c", script])
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/factory/schemas/historique.schema.json"
+            ))
+            .stdin(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut entree = processus.stdin.take().expect("entrée de python");
+        let _ = entree.write_all(lignes.as_bytes());
+        drop(entree);
+        processus.wait()
+    };
+    if !python("import jsonschema").is_ok_and(|statut| statut.success()) {
+        return;
+    }
+    let valide = python(
+        "import json, jsonschema, sys
+v = jsonschema.Draft202012Validator(json.load(open(sys.argv[1])))
+for l in sys.stdin: v.validate(json.loads(l))",
+    );
+    assert!(valide.expect("python3").success(), "{lignes}");
+}
+
+/// L'usage d'un agent sur un modèle qui n'a que des jetons d'entrée, comme l'historique le note.
+fn usage(
+    agent: &str,
+    modele: &str,
+    appels: u64,
+    jetons: u64,
+    usd: &str,
+    sans_tarif: u64,
+) -> String {
+    format!(
+        r#"{{"agent": "{agent}", "modele": "{modele}", "appels": {appels}, "entree": {jetons}, "cache_ecriture": 0, "cache_lecture": 0, "sortie": 0, "usd": {usd}, "sans_tarif": {sans_tarif}}}"#
+    )
+}
+
+#[test]
+fn REQ031_AC1_AC3_REQ030_AC2_une_commande_finie_est_rangee() {
+    let mut c = Copies::nouvelles(Script);
+    for projet in &c.projets {
+        git(projet, &["init", "--quiet"]);
+    }
+    let commit = ["commit", "--quiet", "--allow-empty", "-m"];
+    let commiter = |c: &Copies, heure, message| c.git(heure, &[&commit[..], &[message]].concat());
+    commiter(&c, "09:00", "feat(T-002): avant la commande");
+    c.a("10:00", &["début", "improve", "un \"export\""]);
+    c.a("10:00", &["étape", "boucle", "en-cours"]);
+    c.a("10:00", &["tâche", "T-002", "développement"]);
+    c.transcrire(
+        "s1/subagents/agent-a.meta.json",
+        r#"{"agentType":"factory:developer","model":"m"}"#,
+    );
+    let million = [1_000_000, 0, 0, 0, 0];
+    c.transcrire(
+        "s1/subagents/agent-a.jsonl",
+        &appel("10:04:00", "h2", "claude-sonnet-5-6", "standard", million),
+    );
+    c.a("10:05", &["tâche", "T-002", "relecture"]);
+    for (date, id) in [("10:06:00", "h1"), ("10:36:00", "h3")] {
+        c.transcrire(
+            "s1.jsonl",
+            &appel(date, id, "claude-opus-5-6", "standard", million),
+        );
+    }
+    commiter(&c, "10:30", "feat(T-002): le premier");
+    commiter(&c, "10:35", "fix(T-002): le second");
+    c.ecrire(
+        PLAN,
+        &PLAN_INITIAL.replace("recherche\nStatut: à-faire", "recherche\nStatut: fait"),
+    );
+    c.a("10:40", &["fin", "terminé"]);
+
+    let seul = &c.projets[1];
+    let premier = Command::new("git")
+        .args(["log", "--format=%h", "--grep=le premier"])
+        .current_dir(&seul.dossier)
+        .output()
+        .expect("git log");
+    let premier = texte(&premier.stdout).trim().to_string();
+    let developer = usage("developer", "claude-sonnet-5-6", 1, 1_000_000, "2.0000", 0);
+    let orchestrateur = usage(
+        "orchestrateur",
+        "claude-opus-5-6",
+        2,
+        2_000_000,
+        "8.0000",
+        0,
+    );
+    let agents = format!("[{developer}, {orchestrateur}]");
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        fichier(seul, "historique.js"),
+        format!(
+            concat!(
+                r#"projet({{"$schema": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json", "format": 1, "produit": "demo"}});"#,
+                "\n",
+                r#"demande({{"debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:40:00Z", "commande": "improve", "arguments": "un \"export\"", "statut": "terminé", "factory": ["{version}"], "version": null, "actif": 600, "agents": {agents}, "etapes": [{{"id": "boucle", "actif": 600, "usd": 10.0000}}], "#,
+                r#""taches": [{{"id": "T-002", "titre": "ajouter la recherche", "statut": "fait", "corrections": 0, "relances": 0, "commit": "{premier}", "debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:40:00Z", "actif": 600, "agents": {agents}, "#,
+                r#""phases": [{{"phase": "développement", "duree": 300, "usd": 2.0000}}, {{"phase": "relecture", "duree": 2100, "usd": 8.0000}}]}}]}});"#,
+                "\n",
+            ),
+            version = version,
+            agents = agents,
+            premier = premier,
+        )
+    );
+    historique_valide(seul);
+}
+
+#[test]
+fn REQ031_AC3_pauses_tache_sans_fin_etape_ignoree_et_modele_sans_tarif() {
+    let mut c = Copies::nouvelles(Kabiri);
+    c.a("10:00", &["début", "build"]);
+    c.a("10:00", &["étape", "specifier", "en-cours"]);
+    c.a("10:00", &["étape", "design", "ignorée"]);
+    c.a("10:00", &["tâche", "T-003", "développement"]);
+    // 900 secondes après le début : comptées ; 901 après le dernier appel : non.
+    c.transcrire("s1.jsonl", &entree("10:15:00", "m1", 1_000_000));
+    c.transcrire("s1.jsonl", &entree("10:30:01", "m2", 1_000_000));
+    // Lu après la session, mais premier dans l'usage trié.
+    c.transcrire(
+        "s1/subagents/agent-a.jsonl",
+        &appel(
+            "10:15:00",
+            "a0",
+            "modele-inconnu",
+            "standard",
+            [5, 0, 0, 0, 0],
+        ),
+    );
+    c.a("10:32", &["fin", "échec"]);
+
+    let demande = c.demandes().remove(0);
+    assert_eq!(demande["statut"], "échec");
+    assert_eq!(demande["actif"], 900 + 119);
+    let agents: Value = serde_json::from_str(&format!(
+        "[{}, {}]",
+        usage("sous-agent", "modele-inconnu", 1, 5, "0.0000", 1),
+        usage(
+            "orchestrateur",
+            "claude-opus-5-5",
+            2,
+            2_000_000,
+            "8.0000",
+            0
+        )
+    ))
+    .expect("agents");
+    assert_eq!(demande["agents"], agents);
+    assert_eq!(
+        demande["etapes"],
+        json!([{"id": "specifier", "actif": 1019, "usd": 8.0}])
+    );
+    assert_eq!(demande["taches"].as_array().map(Vec::len), Some(1));
+    let tache = &demande["taches"][0];
+    assert_eq!(tache["id"], "T-003");
+    assert_eq!(tache["statut"], "en-cours");
+    assert_eq!(tache["commit"], Value::Null);
+    assert_eq!(tache["fin"], "2026-01-01T10:32:00Z");
+    assert_eq!(tache["actif"], 1019);
+    assert_eq!(
+        tache["phases"],
+        json!([{"phase": "développement", "duree": 1920, "usd": 8.0}])
+    );
+    historique_valide(&c.projets[1]);
+}
+
+#[test]
+fn REQ031_AC2_AC3_une_commande_remplacee_est_rangee_comme_arretee() {
+    let mut c = Copies::nouvelles(Script);
+    let ancienne = r#"demande({"debut": "2025-12-01T00:00:00Z", "fin": "2025-12-01T01:00:00Z", "commande": "review"});"#;
+    c.ecrire(
+        HISTORIQUE,
+        &format!("// à moi\nprojet({{\"produit\": \"vieux\"}});\n{ancienne}\n"),
+    );
+    c.a("10:00", &["début", "improve", "un export"]);
+    c.a("10:00", &["étape", "boucle", "en-cours"]);
+    c.a("10:00", &["tâche", "T-002", "développement"]);
+    c.transcrire("s1.jsonl", &entree("10:02:00", "m1", 1_000_000));
+    // Daté d'après la dernière écriture : hors de la commande.
+    c.transcrire("s1.jsonl", &entree("10:07:00", "m2", 1_000_000));
+    c.a("10:05", &["message", "info", "x"]);
+    // Le plan a changé depuis : la tâche reste telle que le suivi l'a laissée.
+    let plan = PLAN_INITIAL
+        .replace("Produit: demo", "Produit: autre")
+        .replace("recherche\nStatut: à-faire", "recherche\nStatut: fait");
+    c.ecrire(PLAN, &plan);
+    c.a("10:10", &["début", "review"]);
+
+    let historique = fichier(&c.projets[1], "historique.js");
+    let lignes: Vec<&str> = historique.lines().collect();
+    assert_eq!(lignes.len(), 3, "{historique}");
+    assert!(lignes[0].starts_with("projet({") && lignes[0].ends_with(r#""produit": "autre"});"#));
+    assert_eq!(lignes[1], ancienne);
+    let rangee: Value = serde_json::from_str(&lignes[2][8..lignes[2].len() - 2]).expect("JSON");
+    assert_eq!(rangee["commande"], "improve");
+    assert_eq!(rangee["statut"], "arrêté");
+    assert_eq!(rangee["fin"], "2026-01-01T10:05:00Z");
+    assert_eq!(rangee["actif"], 300);
+    assert_eq!(
+        rangee["etapes"],
+        json!([{"id": "boucle", "actif": 300, "usd": 4.0}])
+    );
+    let tache = &rangee["taches"][0];
+    assert_eq!(tache["statut"], "en-cours");
+    assert_eq!(tache["fin"], "2026-01-01T10:05:00Z");
+    assert_eq!(
+        tache["phases"],
+        json!([{"phase": "développement", "duree": 300, "usd": 4.0}])
+    );
+
+    // Une reprise ne range rien.
+    c.a("10:11", &["début", "review"]);
+    assert_eq!(fichier(&c.projets[1], "historique.js"), historique);
+}
+
+#[test]
+fn REQ031_AC2_une_commande_n_est_rangee_qu_une_fois() {
+    let mut c = Copies::nouvelles(Kabiri);
+    c.a("10:00", &["début", "improve"]);
+    c.a("10:40", &["fin", "terminé"]);
+    c.a("10:41", &["message", "info", "après la fin"]);
+    c.a("10:42", &["fin", "terminé"]);
+    let fins = |c: &Copies| -> Vec<Value> {
+        let demandes = c.demandes();
+        demandes.iter().map(|d| d["fin"].clone()).collect()
+    };
+    assert_eq!(fins(&c), [json!("2026-01-01T10:42:00Z")]);
+
+    // Déjà rangée : la remplacer ne touche pas à sa ligne.
+    c.retoucher(|h| h.replace(r#""arguments": """#, r#""arguments": "retouchée""#));
+    c.a("11:00", &["début", "release"]);
+    assert_eq!(c.demandes()[0]["arguments"], "retouchée");
+    c.a("11:10", &["début", "review"]);
+    assert_eq!(c.demandes().len(), 2);
+    assert_eq!(c.demandes()[1]["statut"], "arrêté");
+
+    // Importée : même fin, autre début.
+    c.retoucher(|h| {
+        h.replace(
+            r#""debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:42:00Z""#,
+            r#""debut": "2026-01-01T09:59:00Z", "fin": "2026-01-01T11:20:00Z""#,
+        )
+    });
+    c.a("11:20", &["fin", "terminé"]);
+    assert_eq!(c.demandes().len(), 3);
+    c.retoucher(|h| {
+        h.lines()
+            .filter(|l| !l.contains("T11:10:00Z"))
+            .map(|l| format!("{l}\n"))
+            .collect()
+    });
+    c.a("11:30", &["début", "improve"]);
+    assert_eq!(c.demandes().len(), 2);
+}
+
+#[test]
+fn REQ031_AC4_la_version_livree_est_celle_du_dernier_tag_pas_encore_note() {
+    let mut c = Copies::nouvelles(Script);
+    for projet in &c.projets {
+        git(projet, &["init", "--quiet"]);
+    }
+    c.git("09:00", &["commit", "--quiet", "--allow-empty", "-m", "x"]);
+    for tag in ["v0.9.0", "v0.10.0", "v9"] {
+        c.git("09:00", &["tag", tag]);
+    }
+    let derniere = |c: &Copies| c.demandes().last().expect("demande")["version"].clone();
+    c.a("10:00", &["début", "build"]);
+    c.a("10:01", &["fin", "terminé"]);
+    assert_eq!(derniere(&c), "v0.10.0");
+    // Close de nouveau, elle garde la sienne.
+    c.a("10:02", &["fin", "terminé"]);
+    assert_eq!(derniere(&c), "v0.10.0");
+    c.a("10:03", &["début", "release"]);
+    c.a("10:04", &["fin", "terminé"]);
+    assert_eq!(derniere(&c), Value::Null);
+
+    c.git("10:04", &["tag", "v0.11.0"]);
+    for (heure, commande, statut) in [
+        ("10:05", "improve", "terminé"),
+        ("10:06", "build", "échec"),
+        ("10:07", "release", "arrêté"),
+    ] {
+        c.a(heure, &["début", commande]);
+        c.a(heure, &["fin", statut]);
+        assert_eq!(derniere(&c), Value::Null, "{commande} {statut}");
+    }
+    c.a("10:08", &["début", "release"]);
+    c.a("10:09", &["attente", "?"]);
+    c.a("10:10", &["fin", "terminé"]);
+    assert_eq!(derniere(&c), "v0.11.0");
+}
+
+#[test]
+fn REQ031_AC4_sans_programme_git_la_commande_est_rangee_sans_commit_ni_version() {
+    let projet = projet();
+    git(&projet, &["init", "--quiet"]);
+    git(&projet, &["commit", "--quiet", "--allow-empty", "-m", "x"]);
+    git(&projet, &["tag", "v0.1.0"]);
+    // Seul `timeout`, qui lance Kabiri, est trouvé.
+    let programmes = projet.cache.join("programmes");
+    fs::create_dir_all(&programmes).expect("programmes");
+    std::os::unix::fs::symlink("/usr/bin/timeout", programmes.join("timeout")).expect("timeout");
+    let programmes = programmes.display().to_string();
+    let sans_git = [("PATH", programmes.as_str())];
+    for args in [
+        &["début", "build"][..],
+        &["tâche", "T-002", "développement"],
+        &["fin", "terminé"],
+    ] {
+        let sortie = lancer(&projet, Kabiri, &sans_git, args);
+        assert!(sortie.status.success(), "{}", texte(&sortie.stderr));
+    }
+    let demande = demandes(&projet).remove(0);
+    assert_eq!(demande["version"], Value::Null);
+    assert_eq!(demande["taches"][0]["commit"], Value::Null);
+}
+
+#[test]
+fn REQ031_AC5_le_script_et_kabiri_tiennent_le_meme_historique() {
+    let historiques = [
+        [Script, Script],
+        [Kabiri, Kabiri],
+        [Script, Kabiri],
+        [Kabiri, Script],
+    ]
+    .map(|outils| {
+        let projet = projet();
+        for (outil, (heure, commande)) in
+            outils.into_iter().zip([("10", "build"), ("11", "review")])
+        {
+            for (minute, args) in [
+                ("00", &["début", commande][..]),
+                ("30", &["fin", "terminé"]),
+            ] {
+                let date = format!("2026-01-01T{heure}:{minute}:00Z");
+                let reglages = [("SUIVI_MAINTENANT", date.as_str())];
+                assert!(lancer(&projet, outil, &reglages, args).status.success());
+            }
+        }
+        sans_version_partout(&fichier(&projet, "historique.js"))
+    });
+    assert_eq!(historiques[0].matches("demande(").count(), 2);
+    for historique in &historiques[1..] {
+        assert_eq!(historique, &historiques[0]);
+    }
+}
+
+fn sans_version_partout(historique: &str) -> String {
+    historique.split_inclusive('\n').map(sans_version).collect()
 }

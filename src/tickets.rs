@@ -779,7 +779,7 @@ fn est_un_numero(version: &str) -> bool {
     })
 }
 
-fn git(projet: &Path, args: &[&str]) -> Result<Output, Erreur> {
+pub(crate) fn git(projet: &Path, args: &[&str]) -> Result<Output, Erreur> {
     Ok(Command::new("git")
         .arg("-C")
         .arg(projet)
@@ -812,6 +812,11 @@ pub(crate) fn versions(projet: &Path) -> Result<Vec<String>, Erreur> {
     if !a_un_depot(projet) {
         return Ok(Vec::new());
     }
+    tags_atteignables(projet)
+}
+
+/// Les mêmes, que le dépôt soit à la racine du projet ou au-dessus.
+pub(crate) fn tags_atteignables(projet: &Path) -> Result<Vec<String>, Erreur> {
     let sortie = git(projet, &["tag", "--merged", "HEAD", "--list", "v[0-9]*"])?;
     if !sortie.status.success() {
         return Ok(Vec::new());
