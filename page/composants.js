@@ -194,20 +194,28 @@ export function choix({ legende, options, type = 'radio', surChoix }) {
   };
 }
 
-// C-017
-export const maquettes = (images) =>
+// C-017. `capture` : la variante du guide, dont le lien dit quelle image il ouvre.
+export const maquettes = (images, { capture = false } = {}) =>
   h(
     'div',
-    { class: 'images' },
-    images.map(({ nom, url }) => {
-      const lien = (...contenu) =>
-        h('a', { href: url, target: '_blank', rel: 'noopener' }, ...contenu);
-      const image = h('img', { src: url, alt: `Maquette ${nom}` });
+    { class: capture ? 'images capture' : 'images' },
+    images.map(({ nom, url, alt = `Maquette ${nom}` }) => {
+      const lien = (contenu, nomAccessible) =>
+        h(
+          'a',
+          { href: url, target: '_blank', rel: 'noopener', 'aria-label': nomAccessible },
+          contenu,
+        );
+      const image = h('img', { src: url, alt });
       const figure = h(
         'figure',
         null,
         lien(image),
-        h('figcaption', { class: 'petit' }, lien('Ouvrir en grand')),
+        h(
+          'figcaption',
+          { class: 'petit' },
+          lien('Ouvrir en grand', capture ? `Ouvrir en grand : ${nom}` : null),
+        ),
       );
       image.addEventListener('error', () => {
         // Un lien retiré qui avait le focus le passe au message : la tabulation reprend là.
@@ -331,7 +339,23 @@ export const marque = (titre) =>
     h('div', null, h('p', { class: 'produit' }, 'Kabiri'), titre),
   );
 
-// C-006
+// C-001, variante aide. `data-cle` : le panneau retrouve le bouton si l'en-tête est refait.
+const boutonAide = (action) =>
+  h(
+    'button',
+    {
+      type: 'button',
+      class: 'ouvrir-aide',
+      'aria-label': "Ouvrir l'aide",
+      title: "Ouvrir l'aide",
+      'aria-haspopup': 'dialog',
+      'data-cle': 'aide',
+      on: { click: action },
+    },
+    '?',
+  );
+
+// C-006. `surAide` : ouvre le guide ; sans elle, pas de bouton d'aide.
 const ONGLETS = [
   ['atelier', '#/atelier', 'Atelier'],
   ['kanban', '#/', 'Kanban'],
@@ -340,7 +364,7 @@ const ONGLETS = [
   ['versions', '#/versions', 'Versions'],
   ['en-cours', '#/en-cours', 'Commande en cours'],
 ];
-export const entete = (projet, actif, { surTheme, onglets = true } = {}) =>
+export const entete = (projet, actif, { surTheme, surAide, onglets = true } = {}) =>
   h(
     'div',
     { class: 'haut' },
@@ -357,6 +381,7 @@ export const entete = (projet, actif, { surTheme, onglets = true } = {}) =>
             ),
           )
         : null,
+      surAide ? boutonAide(surAide) : null,
       boutonTheme(surTheme),
     ),
   );
@@ -768,13 +793,17 @@ export function panneau({
   actions = [],
   pied = [],
   ample = false,
+  guide = false,
 }) {
   const idTitre = identifiant('panneau');
   const erreur = zoneErreur();
   let origine = null;
   const element = h(
     'dialog',
-    { class: ample ? 'panneau ample' : 'panneau', 'aria-labelledby': idTitre },
+    {
+      class: ['panneau', ample && 'ample', guide && 'guide'].filter(Boolean).join(' '),
+      'aria-labelledby': idTitre,
+    },
     h(
       'div',
       { class: 'tete' },
@@ -818,7 +847,8 @@ export function panneau({
       !origine?.isConnected && cle
         ? document.querySelector(`[data-cle="${CSS.escape(cle)}"]`)
         : origine;
-    retour?.focus();
+    // Sans défiler : la page resterait sinon remontée jusqu'au bouton.
+    retour?.focus({ preventScroll: true });
   });
   return {
     element,

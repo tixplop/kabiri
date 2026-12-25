@@ -54,9 +54,26 @@ const panneau = C.panneau({
   actions: [C.bouton('Autoriser', { principal: true })],
 });
 const ample = C.panneau({ titre: 'Spec', ample: true });
+// Le guide : plus haut que la fenêtre, avec un lien au milieu et un à la fin.
+const paragraphes = () => Array.from({ length: 30 }, (_, i) => C.h('p', null, `Paragraphe ${i + 1}.`));
+const guide = C.panneau({
+  titre: 'Guide de Kabiri',
+  ample: true,
+  guide: true,
+  contenu: [C.h('div', { class: 'texte-md' },
+    paragraphes(),
+    C.h('p', null, C.h('a', { href: '#milieu' }, 'Lien du milieu')),
+    paragraphes(),
+    C.h('p', null, C.h('a', { href: '#fin' }, 'Lien de la fin')))],
+});
+const entete = () => C.entete('recettes', 'kanban', {
+  surTheme: (t) => journal.push(t),
+  surAide: () => guide.ouvrir(),
+});
+const refaireEntete = () => document.querySelector('.haut').replaceWith(entete());
 
 document.querySelector('main').append(...[
-  C.entete('recettes', 'kanban', { surTheme: (t) => journal.push(t) }),
+  entete(),
   section('boutons',
     continuer,
     C.indisponible(C.bouton('Construire', { action: noter('construire') }), 'Un atelier est en cours.'),
@@ -105,9 +122,13 @@ document.querySelector('main').append(...[
       { nom: 'recherche', url: 'maquette.svg' },
       { nom: 'absente', url: 'absente.png' },
     ])),
+  section('captures',
+    C.maquettes([{ nom: 'les colonnes du tableau', url: 'capture.svg', alt: 'Le tableau de recettes' }], { capture: true }),
+    C.maquettes([{ nom: 'les statistiques', url: 'absente.png', alt: 'Les statistiques' }], { capture: true }),
+    C.h('p', null, 'La suite du guide.')),
 ].flat());
 
-window.galerie = { journal, titre, partage, usages, panneau, envoyer, chargement: C.chargement };
+window.galerie = { journal, titre, partage, usages, panneau, envoyer, refaireEntete, chargement: C.chargement };
 </script>
 </body>
 </html>

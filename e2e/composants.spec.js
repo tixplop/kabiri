@@ -1,5 +1,5 @@
-// Composants C-001 à C-009, C-012 et C-017 du design system : états, clavier, accessibilité
-// et mise en page, sur e2e/galerie.html.
+// Composants C-001 à C-009, C-012 et C-017 du design system (et leurs variantes du guide,
+// REQ-034) : états, clavier, accessibilité et mise en page, sur e2e/galerie.html.
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
@@ -238,7 +238,7 @@ test('C-005 pastille : variantes claires, pleines et jeton', async ({ page }) =>
   );
 });
 
-test('C-006 en-tête : nom du projet, six onglets au clavier, onglet actif', async ({ page }) => {
+test('REQ034_AC9 C-006 en-tête : projet, six onglets au clavier, onglet actif, bouton d’aide', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'recettes' })).toBeVisible();
   const liens = page.getByRole('navigation', { name: 'Vues' }).getByRole('link');
   await expect(liens).toHaveText([
@@ -270,9 +270,43 @@ test('C-006 en-tête : nom du projet, six onglets au clavier, onglet actif', asy
   const sansOnglets = await page.evaluate(async () => {
     const { entete } = await import('/page/composants.js');
     const e = entete('recettes', null, { onglets: false });
-    return [e.querySelector('h1').textContent, !!e.querySelector('nav'), !!e.querySelector('.theme')];
+    const present = (selecteur) => !!e.querySelector(selecteur);
+    return [e.querySelector('h1').textContent, present('nav'), present('.theme'), present('.ouvrir-aide')];
   });
-  expect(sansOnglets).toEqual(['recettes', false, true]);
+  // Sans `surAide`, pas de bouton d'aide.
+  expect(sansOnglets).toEqual(['recettes', false, true, false]);
+
+  // Le bouton d'aide : juste avant le thème, avec ou sans onglets.
+  const aide = page.getByRole('button', { name: "Ouvrir l'aide" });
+  await expect(aide).toHaveText('?');
+  await expect(aide).toHaveAttribute('type', 'button');
+  await expect(aide).toHaveAttribute('title', "Ouvrir l'aide");
+  await expect(aide).toHaveAttribute('aria-haspopup', 'dialog');
+  await expect(aide).toHaveAttribute('data-cle', 'aide');
+  const finReglages = (reglages) => [...reglages.children].slice(-2).map((e) => e.className);
+  expect(await page.locator('.reglages').evaluate(finReglages)).toEqual(['ouvrir-aide', 'theme']);
+  expect(
+    await page.evaluate(async () => {
+      const { entete } = await import('/page/composants.js');
+      const e = entete('recettes', null, { onglets: false, surAide: () => {} });
+      return [...e.querySelector('.reglages').children].map((x) => x.className);
+    }),
+  ).toEqual(['ouvrir-aide', 'theme']);
+  await expect(aide).toHaveCSS('width', '38px');
+  await expect(aide).toHaveCSS('height', '38px');
+  await expect(aide).toHaveCSS('font-size', '15px');
+  await expect(aide).toHaveCSS('font-weight', '600');
+
+  // En 390px, les deux boutons restent en haut à droite, à côté du nom.
+  await page.setViewportSize({ width: 390, height: 800 });
+  const theme = await page.getByRole('button', { name: 'Passer au thème clair' }).boundingBox();
+  const { x, y, width } = await aide.boundingBox();
+  expect(theme.x - (x + width)).toBe(8);
+  expect(y).toBe(theme.y);
+  await expect(page.locator('.haut h1')).toHaveCSS('padding-right', '96px');
+
+  await aide.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Guide de Kabiri' })).toBeVisible();
 });
 
 test('C-007 étapes : listes ordonnées, étape en cours, signes lus, attente', async ({ page }) => {
@@ -318,7 +352,7 @@ test('C-008 barre : valeur, nom, pourcentage écrit, variantes', async ({ page }
   await expect(barres.getByText('20 %')).toHaveCount(0);
 });
 
-test('C-009 panneau : modal, fermeture, focus rendu, erreur au-dessus des boutons', async ({
+test('REQ034_AC11_AC13 C-009 panneau : modal, fermeture, focus rendu, erreur, variante guide', async ({
   page,
 }) => {
   const origine = page.getByRole('button', { name: 'Ouvrir le ticket' });
@@ -375,9 +409,69 @@ test('C-009 panneau : modal, fermeture, focus rendu, erreur au-dessus des bouton
   expect((await page.getByRole('dialog', { name: 'Spec' }).boundingBox()).width).toBe(900);
   await page.setViewportSize({ width: 390, height: 800 });
   expect((await page.getByRole('dialog', { name: 'Spec' }).boundingBox()).width).toBe(390);
+  await page.keyboard.press('Escape');
+
+  // Variante guide : chaque fermeture rend le focus à « ? » sans déplacer la page, même
+  // quand l'en-tête a été refait pendant la lecture.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const aide = page.getByRole('button', { name: "Ouvrir l'aide" });
+  const guide = page.getByRole('dialog', { name: 'Guide de Kabiri' });
+  const fermer = guide.getByRole('button', { name: 'Fermer' });
+  const fermetures = [
+    () => fermer.click(),
+    () => page.keyboard.press('Escape'),
+    () => page.mouse.click(20, 200),
+  ];
+  for (const fermeture of fermetures) {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await aide.press('Enter');
+    await expect(fermer).toBeFocused();
+    await page.evaluate(() => {
+      window.galerie.refaireEntete();
+      window.scrollTo(0, 400);
+    });
+    await fermeture();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(aide).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBe(400);
+  }
+
+  // Le titre et « Fermer » restent en haut quand le guide est défilé jusqu'en bas.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await aide.press('Enter');
+  const titre = guide.getByRole('heading', { name: 'Guide de Kabiri' });
+  const tete = guide.locator('.tete');
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 800],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const defile = await guide.evaluate((d) => {
+      d.scrollTop = d.scrollHeight;
+      return d.scrollTop;
+    });
+    expect(defile).toBeGreaterThan(height);
+    await expect(titre).toBeInViewport({ ratio: 1 });
+    await expect(fermer).toBeInViewport({ ratio: 1 });
+    expect((await tete.boundingBox()).y).toBe(0);
+    // Le texte passe dessous : au centre de « Fermer », c'est bien lui qu'on touche.
+    await fermer.click({ trial: true });
+  }
+
+  // Maj+Tab vers un lien caché sous la tête le ramène en dessous d'elle.
+  const milieu = guide.getByRole('link', { name: 'Lien du milieu' });
+  await guide.getByRole('link', { name: 'Lien de la fin' }).focus();
+  await milieu.evaluate((lien) => {
+    const d = lien.closest('dialog');
+    d.scrollTop += lien.getBoundingClientRect().top - 20;
+  });
+  await page.keyboard.press('Shift+Tab');
+  await expect(milieu).toBeFocused();
+  const basDeTete = await tete.boundingBox();
+  expect((await milieu.boundingBox()).y).toBeGreaterThanOrEqual(basDeTete.y + basDeTete.height);
 });
 
-test('C-017 maquettes : image et lien dans un nouvel onglet, image absente', async ({ page }) => {
+test('REQ034_AC14 C-017 maquettes et captures : lien dans un nouvel onglet, image absente', async ({ page }) => {
   const maquettes = zone(page, 'maquettes');
   const image = maquettes.getByRole('img', { name: 'Maquette recherche' });
   await expect(image).toBeVisible();
@@ -392,4 +486,22 @@ test('C-017 maquettes : image et lien dans un nouvel onglet, image absente', asy
   }
   await expect(maquettes.getByText('Image introuvable : absente')).toBeVisible();
   await expect(maquettes.getByRole('img')).toHaveCount(1);
+
+  // Variante capture : son texte de remplacement, et un lien qui nomme l'image.
+  const captures = zone(page, 'captures');
+  const capture = captures.getByRole('img', { name: 'Le tableau de recettes' });
+  await expect(capture).toBeVisible();
+  const enGrand = captures.getByRole('link', { name: 'Ouvrir en grand : les colonnes du tableau' });
+  await expect(enGrand).toHaveText('Ouvrir en grand');
+  for (const lien of [enGrand, captures.getByRole('link', { name: 'Le tableau de recettes' })]) {
+    await expect(lien).toHaveAttribute('href', 'capture.svg');
+    await expect(lien).toHaveAttribute('target', '_blank');
+    await expect(lien).toHaveAttribute('rel', 'noopener');
+  }
+  // Sur toute la largeur du contenu.
+  const bloc = captures.locator('.images.capture').first();
+  expect((await capture.boundingBox()).width).toBe((await bloc.boundingBox()).width);
+  await expect(captures.getByText('Image introuvable : les statistiques')).toBeVisible();
+  await expect(captures.getByText('La suite du guide.')).toBeVisible();
+  await expect(captures.getByRole('link')).toHaveCount(2);
 });

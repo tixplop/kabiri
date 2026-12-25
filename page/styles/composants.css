@@ -243,3 +243,16 @@ tr.peu td { color:var(--doux); } tr.peu .trace { opacity:.4; } td.part-cout { wi
 .marque:has(> .logo) h1 { font-size:var(--t-m); font-weight:400; line-height:1.4; letter-spacing:0; color:var(--doux); overflow-wrap:anywhere; }
 .marque:has(> .logo) > .logo { margin-top:var(--e-8); }
 .logo { width:var(--e-32); height:var(--e-32); flex:none; fill:var(--accent); }
+
+/* REQ-034 — bouton d'aide (C-001, variante aide). La règle de téléphone suit celle de
+   `.haut:has(.reglages) h1`, pour l'emporter. */
+.ouvrir-aide { width:38px; height:38px; flex:none; display:grid; place-items:center; padding:0; font:600 var(--t-base)/1 var(--texte-famille); color:var(--doux); background:none; border:1px solid var(--trait); border-radius:50%; cursor:pointer; }
+.ouvrir-aide:hover { color:var(--texte); border-color:var(--neutre); }
+@media (max-width:640px) { .reglages .ouvrir-aide { position:absolute; right:calc(38px + var(--e-8)); top:var(--e-4); } .haut:has(.ouvrir-aide) h1 { padding-right:calc(var(--e-48) * 2); } }
+/* REQ-034 — panneau du guide (C-009, variante guide) : la tête et « Fermer » restent visibles. */
+dialog.panneau.guide { scroll-padding-top:calc(var(--e-48) * 2); }
+.panneau.guide .tete { position:sticky; top:calc(-1 * var(--e-24)); z-index:var(--z-colle); align-items:center; margin:calc(-1 * var(--e-24)) calc(-1 * var(--e-24)) var(--e-20); padding:var(--e-16) var(--e-24); background:var(--carte); border-bottom:1px solid var(--trait); }
+.panneau.guide .texte-md p { max-width:75ch; margin:var(--e-8) 0 0; }
+.panneau.guide .texte-md h2 { margin:var(--e-32) 0 var(--e-8); } .panneau.guide .texte-md > h2:first-child { margin-top:0; }
+/* REQ-034 — capture (C-017, variante capture). */
+.images.capture { grid-template-columns:minmax(0,1fr); margin:var(--e-16) 0; } .images.capture img { display:block; width:100%; height:auto; border:1px solid var(--trait); border-radius:var(--r-s); } .images.capture figcaption { margin-top:var(--e-4); }
