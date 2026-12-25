@@ -1,4 +1,4 @@
-// REQ-010, REQ-033 — les notifications du navigateur et le son.
+// REQ-010, REQ-033 — les notifications du navigateur, les toasts sans accord et le son.
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -120,6 +120,14 @@ const SON = [
 ];
 const sons = (page) => page.evaluate(() => window.sons);
 const fermees = (page) => page.evaluate(() => window.fermees);
+const toast = (page, titre) => page.locator('.toast').filter({ hasText: titre });
+// Le titre et le texte de chaque toast.
+const toasts = (page) =>
+  page
+    .locator('.toast')
+    .evaluateAll((liste) =>
+      liste.map((t) => [t.querySelector('b').textContent, t.querySelector('.texte').textContent]),
+    );
 // Le titre d'une annonce, écrit seul dans la page : les avis le font suivre d'un point.
 const titreEcrit = (page, titre) => page.getByText(titre, { exact: true });
 const annonces = (page) => page.evaluate(() => window.annonces.map((n) => [n.title, n.body]));
@@ -208,7 +216,7 @@ test('REQ010_AC1_AC4_AC17 : accord au premier bouton, question annoncée, un cli
   await expect(page).toHaveURL(`${kabiri.adresse}/#/`);
 });
 
-test('REQ010_AC3 REQ033_AC4 : notifications ou son refusés ou absents, tout reste sur la page', async ({
+test('REQ010_AC3_AC18 REQ033_AC4 : notifications ou son refusés ou absents, tout reste sur la page', async ({
   context,
 }) => {
   await preparer(context);
@@ -233,7 +241,11 @@ test('REQ010_AC3 REQ033_AC4 : notifications ou son refusés ou absents, tout res
     pages.push(page);
   }
   const [refusee, absente, interdite, acceptee] = pages;
+  const sansAccord = [refusee, absente, interdite];
   kabiri.demander('1', 'AskUserQuestion', QUESTION);
+  const question = ['#1 te pose une question', 'Stack\u00a0: Quelle bibliothèque ?'];
+  await expect.poll(() => annonces(acceptee)).toEqual([question]);
+  for (const page of sansAccord) await expect.poll(() => toasts(page)).toEqual([question]);
   for (const page of pages) {
     // Un onglet de derrière dessine au ralenti : chaque clic l'attendrait.
     await page.bringToFront();
@@ -249,12 +261,17 @@ test('REQ010_AC3 REQ033_AC4 : notifications ou son refusés ou absents, tout res
     await expect(bouton(page, 'Continuer')).toBeVisible();
     expect(await demandes(page)).toBe(0);
   }
-  for (const page of [refusee, absente, interdite]) {
-    expect(await annonces(page)).toEqual([]);
-  }
   await expect
     .poll(async () => (await annonces(acceptee)).map(([titre]) => titre))
     .toEqual(['#1 te pose une question', 'En pause']);
+  const [, pause] = await annonces(acceptee);
+  // Le toast de la question a pu partir avec sa session : celui de la pause est le dernier.
+  for (const page of sansAccord) {
+    await expect.poll(async () => (await toasts(page)).at(-1)).toEqual(pause);
+    expect((await toasts(page)).filter(([titre]) => titre === 'En pause')).toEqual([pause]);
+    expect(await annonces(page)).toEqual([]);
+  }
+  await expect(acceptee.locator('.toast')).toHaveCount(0);
   // Le son est demandé même sans notification.
   expect(await sons(interdite)).toEqual([SON, SON]);
   // Le son bloqué est abandonné : débloqué après coup, rien n'est joué.
@@ -300,6 +317,7 @@ test('REQ010_AC1_AC5_AC7_AC10_AC12_AC16 REQ033_AC1_AC2_AC3_AC5 : être prévenu 
   expect(page.url()).toBe(adresse);
   expect(await sons(page)).toEqual([SON]);
   await expect(titreEcrit(page, question[0])).toHaveCount(0);
+  await expect(page.locator('.toast')).toHaveCount(0);
 
   // Créer le ticket ne s'annonce pas ; la question répondue, sa notification se ferme.
   await nouveau.getByRole('button', { name: 'Créer le ticket' }).click();
@@ -358,6 +376,7 @@ test('REQ010_AC1_AC5_AC7_AC10_AC12_AC16 REQ033_AC1_AC2_AC3_AC5 : être prévenu 
   expect(await sons(page)).toEqual([SON, SON]);
   await expect(titreEcrit(page, '#1 est fait')).toHaveCount(0);
   await expect(titreEcrit(page, '#2 est en cours')).toHaveCount(0);
+  await expect(page.locator('.toast')).toHaveCount(0);
   await page.unroute('**/donnees/kanban.json');
 
   // Panneau ouvert : un clic sur la notification la ferme, ramène à la page et garde la saisie.
@@ -382,6 +401,7 @@ test('REQ010_AC1_AC5_AC7_AC10_AC12_AC16 REQ033_AC1_AC2_AC3_AC5 : être prévenu 
   const texte = "#2 n'a pas abouti\u00a0: tests rouges";
   await expect.poll(async () => (await annonces(page)).slice(3)).toEqual([['En pause', texte]]);
   await expect(titreEcrit(page, 'En pause')).toHaveCount(0);
+  await expect(page.locator('.toast')).toHaveCount(0);
   expect(await sons(page)).toEqual([SON, SON, SON]);
   const icone = await page.evaluate(() => window.annonces[3].icon);
   expect(icone).toBe(`${kabiri.adresse}/notification.png`);
@@ -407,4 +427,111 @@ test('REQ010_AC1_AC5_AC7_AC10_AC12_AC16 REQ033_AC1_AC2_AC3_AC5 : être prévenu 
   await expect(avis(page, 'En pause.')).toBeVisible();
   expect(await annonces(page)).toEqual([]);
   expect(await sons(page)).toEqual([]);
+});
+
+test('REQ010_AC18_AC19_AC20_AC23 REQ033_AC1 : sans accord, chaque annonce est un toast dans la page', async ({
+  page,
+  context,
+}) => {
+  await preparer(context);
+  kabiri.kanban(['soumettre', 'prêt'], SUIVANT);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.addInitScript(espionner);
+  await page.addInitScript(ecouter);
+  await page.goto(kabiri.adresse);
+  await expect(page.getByRole('region', { name: 'En cours', exact: true })).toContainText(TITRE);
+  await page.evaluate(() => {
+    window.sansRechargement = true;
+  });
+
+  // Une question pendant l'écriture d'un ticket : un toast et un son, rien d'autre ne bouge.
+  const nouveau = page.getByRole('dialog', { name: 'Nouveau ticket' });
+  const demande = nouveau.getByRole('textbox', { name: 'Que veux-tu ?' });
+  await bouton(page, 'Nouveau ticket').click();
+  await demande.fill('Imprimer une recette');
+  const adresse = page.url();
+  kabiri.demander('1', 'AskUserQuestion', QUESTION);
+  const texte = 'Stack\u00a0: Quelle bibliothèque ?';
+  await expect.poll(() => toasts(page)).toEqual([['#1 te pose une question', texte]]);
+  await expect(demande).toBeFocused();
+  await expect(demande).toHaveValue('Imprimer une recette');
+  expect(page.url()).toBe(adresse);
+  expect(await sons(page)).toEqual([SON]);
+  // En bas à gauche, sans couvrir les onglets, l'avis ni le panneau.
+  const encart = await toast(page, '#1 te pose').boundingBox();
+  expect([encart.x, encart.y + encart.height]).toEqual([16, 720 - 16]);
+  expect(encart.x + encart.width).toBeLessThanOrEqual((await nouveau.boundingBox()).x);
+  for (const dessus of [page.locator('nav'), avis(page, '#1 te pose une question.')]) {
+    const boite = await dessus.boundingBox();
+    expect(boite.y + boite.height).toBeLessThanOrEqual(encart.y);
+  }
+
+  // Le clic sur le toast de la question l'ouvre à la place du panneau.
+  await toast(page, '#1 te pose').click();
+  const panneau = page.getByRole('dialog', { name: 'Question' });
+  await expect(panneau).toContainText(`Ticket #1 · ${TITRE}`);
+  await expect(nouveau).toHaveCount(0);
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await panneau.getByRole('textbox', { name: 'Autre réponse ou précisions' }).fill('serde');
+  await panneau.getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(panneau).toHaveCount(0);
+
+  // #1 finit et #2 démarre : deux toasts, un seul son.
+  await bouton(page, 'Nouveau ticket').click();
+  await demande.fill('Exporter en PDF');
+  let ouvrir;
+  const porte = new Promise((resoudre) => {
+    ouvrir = resoudre;
+  });
+  await page.route('**/donnees/kanban.json', async (route) => {
+    await porte;
+    await route.continue();
+  });
+  kabiri.kanban(['fait', '1']);
+  kabiri.finir(1, '{"is_error": false, "result": "fait"}');
+  await kabiri.attendreSession(2);
+  ouvrir();
+  await expect
+    .poll(async () => (await toasts(page)).sort())
+    .toEqual([
+      ['#1 est fait', TITRE],
+      ['#2 est en cours', SUIVANT],
+    ]);
+  expect(await sons(page)).toEqual([SON, SON]);
+  await page.unroute('**/donnees/kanban.json');
+
+  // Panneau ouvert, le clic sur le toast d'un ticket garde le panneau et sa saisie.
+  await toast(page, '#1 est fait').click();
+  await expect(toast(page, '#1 est fait')).toHaveCount(0);
+  await expect(demande).toHaveValue('Exporter en PDF');
+  expect(page.url()).toBe(adresse);
+  await nouveau.getByRole('button', { name: 'Fermer' }).click();
+
+  // Dans un autre onglet aussi. Page masquée, un toast ne part pas seul : son départ vient de la
+  // réponse.
+  const revues = page.getByRole('link', { name: 'Revues' });
+  await revues.click();
+  await expect(revues).toHaveAttribute('aria-current', 'page');
+  await cacher(page);
+  kabiri.demander('2', 'AskUserQuestion', QUESTION);
+  await expect(toast(page, '#2 te pose une question')).toBeVisible();
+  // Sur un téléphone : en haut, sans défilement horizontal de la page.
+  await page.setViewportSize({ width: 390, height: 800 });
+  expect(await page.locator('.toasts').boundingBox()).toMatchObject({ x: 16, y: 16, width: 358 });
+  const largeur = () => page.evaluate(() => document.documentElement.scrollWidth);
+  await expect.poll(largeur).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await avis(page, '#2 te pose une question.').getByRole('button', { name: 'Répondre' }).click();
+  await panneau.getByRole('textbox', { name: 'Autre réponse ou précisions' }).fill('tokio');
+  await expect(toast(page, '#2 te pose une question')).toBeVisible();
+  await panneau.getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(toast(page, '#2 te pose une question')).toHaveCount(0);
+  expect(await annonces(page)).toEqual([]);
+
+  // L'accord donné sans recharger vaut dès l'annonce suivante.
+  await context.grantPermissions(['notifications'], { origin: kabiri.adresse });
+  kabiri.demander('2', 'AskUserQuestion', QUESTION);
+  await expect.poll(() => annonces(page)).toEqual([['#2 te pose une question', texte]]);
+  await expect(toast(page, '#2 te pose une question')).toHaveCount(0);
+  expect(await page.evaluate(() => window.sansRechargement)).toBe(true);
 });

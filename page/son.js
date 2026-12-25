@@ -40,6 +40,6 @@ export async function jouer() {
     clearTimeout(limite);
     if (contexte.state === 'running') programmer(contexte);
   } catch {
-    // La notification et les avis de la page disent le reste.
+    // L'annonce et les avis de la page disent le reste.
   }
 }

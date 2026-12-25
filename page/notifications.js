@@ -1,9 +1,11 @@
-// Ce qui est arrivé d'une lecture à l'autre : un son, et une notification du navigateur par
-// annonce ; l'accord est demandé au premier clic sur un bouton.
+// Ce qui est arrivé d'une lecture à l'autre : un son, puis par annonce une notification du
+// navigateur, ou un toast dans la page sans accord ; l'accord est demandé au premier clic sur un
+// bouton.
 import { annonce, constatPause } from './avis.js';
 import { demandesFaites } from './commandes.js';
 import { viseIci } from './donnees.js';
 import { jouer } from './son.js';
+import { toast } from './toasts.js';
 import { DEMANDER, ouvrirQuestion, resume } from './vues/question.js';
 import { commandeDe, fermerPanneau, nomTicket, reportee, ticketsDe } from './vues/ticket.js';
 
@@ -70,7 +72,7 @@ export function aAnnoncer(avant, apres, tu = () => false) {
 
 const attendEncore = (etat, { id }) => Boolean(etat.kanban?.questions?.some((q) => q.id === id));
 
-// Le clic sur la notification d'une annonce.
+// Le clic sur la notification ou le toast d'une annonce.
 function suivreAnnonce(etat, question) {
   const panneau = document.querySelector('dialog[open]');
   if (!question || !attendEncore(etat, question)) {
@@ -85,12 +87,14 @@ function suivreAnnonce(etat, question) {
   ouvrirQuestion(etat, question);
 }
 
+// La notification du navigateur ; sans accord, ou quand il ne peut pas la créer, rien.
 function notifierLeNavigateur({ titre, texte }, action) {
+  if (globalThis.Notification?.permission !== 'granted') return;
   let notification;
   try {
     notification = new Notification(titre, { body: texte, icon: '/notification.png' });
   } catch {
-    // Des navigateurs de téléphone la refusent ici : restent le son et les avis de la page.
+    // Des navigateurs de téléphone la refusent ici.
     return;
   }
   notification.onclick = () => {
@@ -98,27 +102,27 @@ function notifierLeNavigateur({ titre, texte }, action) {
     window.focus();
     action();
   };
-  return notification;
+  return () => notification.close();
 }
 
-// La notification de chaque question annoncée, pour la fermer.
-const notificationsDesQuestions = new Map();
+// De quoi fermer l'annonce de chaque question, notification ou toast.
+const fermeturesDesQuestions = new Map();
 let vu = {};
 export function notifier(etat) {
   const annonces = aAnnoncer(vu, etat, viseIci);
   const { projet, kanban, traitement, historique } = etat;
   vu = { projet, kanban, traitement, historique };
-  for (const [question, notification] of notificationsDesQuestions) {
+  for (const [question, fermer] of fermeturesDesQuestions) {
     if (attendEncore(etat, question)) continue;
-    notification.close();
-    notificationsDesQuestions.delete(question);
+    fermer();
+    fermeturesDesQuestions.delete(question);
   }
   if (!annonces.length) return;
   jouer();
-  if (globalThis.Notification?.permission !== 'granted') return;
   for (const a of annonces) {
-    const notification = notifierLeNavigateur(a, () => suivreAnnonce(etat, a.question));
-    if (a.question && notification) notificationsDesQuestions.set(a.question, notification);
+    const action = () => suivreAnnonce(etat, a.question);
+    const fermer = notifierLeNavigateur(a, action) ?? toast({ ...a, action });
+    if (a.question) fermeturesDesQuestions.set(a.question, fermer);
   }
 }
 

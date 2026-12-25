@@ -204,8 +204,8 @@ arrête-le et relance-le pour la voir.
 
 ## Limites connues
 
-- Pas de notifications sur Chrome Android, ni si tu les refuses ; le son et les avis de la page
-  restent.
+- Pas de notifications sur Chrome Android, ni si tu les refuses : les annonces s'affichent alors
+  dans la page, avec le son.
 - Un navigateur peut bloquer le son avant le premier clic sur la page.
 - Un clic sur l'adresse à jeton dans le terminal peut la montrer un court instant
   aux autres comptes du poste, parmi les commandes en cours. En cas de doute,

@@ -547,15 +547,26 @@ test('REQ010_AC21 : un toast est un bouton à logo, titre et texte, `attend` à 
   await expect(leToast(page, '<b>7</b>').locator('.texte')).toHaveText('<img src=x>');
   await expect(pile(page).getByRole('img')).toHaveCount(0);
 
-  const couleurs = async (fond, titre, alerte, accent) => {
+  const couleurs = async (fond, survol, titre, alerte, accent) => {
+    await page.mouse.move(600, 10);
     await expect(information).toHaveCSS('background-color', fond);
+    await information.hover();
+    await expect(information).toHaveCSS('background-color', survol);
+    // Au clavier : le contour de focus.
+    await attend.focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(information).toBeFocused();
+    await expect(information).toHaveCSS('outline', `2px solid ${accent}`);
+    await expect(information).toHaveCSS('outline-offset', '2px');
     await expect(information.locator('b')).toHaveCSS('color', titre);
     await expect(attend.locator('b')).toHaveCSS('color', alerte);
     await expect(logo).toHaveCSS('fill', accent);
   };
-  await couleurs('rgb(23, 32, 58)', 'rgb(234, 240, 255)', 'rgb(255, 192, 92)', 'rgb(92, 200, 255)');
+  const sombre = ['rgb(23, 32, 58)', 'rgb(29, 40, 71)', 'rgb(234, 240, 255)'];
+  await couleurs(...sombre, 'rgb(255, 192, 92)', 'rgb(92, 200, 255)');
   await page.getByRole('button', { name: 'Passer au thème clair' }).click();
-  await couleurs('rgb(255, 255, 255)', 'rgb(18, 32, 63)', 'rgb(138, 78, 0)', 'rgb(10, 102, 204)');
+  const clair = ['rgb(255, 255, 255)', 'rgb(238, 244, 255)', 'rgb(18, 32, 63)'];
+  await couleurs(...clair, 'rgb(138, 78, 0)', 'rgb(10, 102, 204)');
 });
 
 test('REQ010_AC16 : un toast arrive sans toucher au focus, à la saisie, au panneau, à l’onglet ni au défilement', async ({
