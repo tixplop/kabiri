@@ -64,12 +64,12 @@ Une ligne par fonctionnalité : REQ → fichiers.
 ## Tests et outils
 - tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, installation.rs, budget.rs, accord.rs
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session, un titre et la lecture du budget
-- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (inscrit d'avance dans sa liste des projets connus ; lancer_installe(), oublier()), Kabiri, Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer()
+- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (inscrit d'avance dans sa liste des projets connus ; lancer_installe(), oublier()), Kabiri (abandonné, il attend que son port soit libre), Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer()
   - navigateur retenu (REQ-020) : requete_retenue(), jeton(), adresse_a_jeton() ; aides des tickets : page(), kanban(), ticket(), reussie(), refusee()
   - atelier et produit : atelier(), refus() ; produit livré : livrer(), version() ; factory_attendue() ; Appel : ce qu'a noté le faux claude
   - aides de la page et des sessions : acces(), convient(), donnees(), attente(), ecrire(), suivi_sh(), suivi(), depenser(), vit() ; Relais : `kabiri mcp` interrogé comme par Claude Code
 - e2e/ — tests Playwright ; e2e/reference/projet.html est la page de simple-factory, pour comparaison
-- e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, ouverture de l'adresse à jeton (connecter()), arrêt et relance, écriture dans `.kabiri/`, bouton par son nom, contrôles du logo et du pied de page — lancerKabiri(), bouton(), verifierLogo(), verifierPied()
+- e2e/aides.js — lancement de Kabiri pour Playwright, avec ou sans mot de passe, ouverture de l'adresse à jeton (connecter()), arrêt (le projet n'est effacé qu'une fois Kabiri fini) et relance, écriture dans `.kabiri/`, bouton par son nom, contrôles du logo et du pied de page — lancerKabiri(), bouton(), verifierLogo(), verifierPied()
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017 ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls

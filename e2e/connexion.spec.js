@@ -151,6 +151,6 @@ test('REQ020_AC1_AC9_AC10_AC12 : sans mot de passe, l\'adresse du terminal ouvre
     await page.context().clearCookies();
     await pageDAide();
   } finally {
-    libre.arreter();
+    await libre.arreter();
   }
 });

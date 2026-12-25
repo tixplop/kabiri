@@ -434,8 +434,21 @@ pub fn lire_lignes(processus: &mut Child) -> Receiver<String> {
 }
 
 impl Drop for Kabiri {
+    /// S'il tournait, attend aussi que son port soit libre (5 s au plus) : un enfant pas encore
+    /// passé par `exec` le garde un moment. Arrêté d'avance, son port a pu être repris par le test.
     fn drop(&mut self) {
+        let tournait = matches!(self.processus.try_wait(), Ok(None));
         arreter(&mut self.processus);
+        let servi = self.lignes.iter().find_map(|ligne| {
+            let (_, adresse) = ligne.split_once("https://localhost:")?;
+            adresse.split('/').next()?.parse().ok()
+        });
+        if let Some(port) = servi.filter(|_| tournait) {
+            let limite = Instant::now() + Duration::from_secs(5);
+            while !est_libre(port) && Instant::now() < limite {
+                sleep(Duration::from_millis(10));
+            }
+        }
     }
 }
 

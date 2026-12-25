@@ -6,6 +6,7 @@ mod commun;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Output};
+use std::thread::sleep;
 use std::time::Duration;
 
 use commun::{Projet, USAGE, est_libre, lire_lignes, occuper, ports_libres};
@@ -273,6 +274,23 @@ fn REQ002_AC2_port_retenu_occupe_prend_le_suivant_pour_cette_fois() {
 
     let kabiri = projet.lancer(&[]);
     assert_eq!(kabiri.lignes, annonce(&projet, retenu));
+}
+
+#[test]
+fn port_libre_des_qu_un_kabiri_qui_tournait_est_abandonne() {
+    let projet = Projet::nouveau();
+    // Chercher `claude` après 10 000 dossiers absents retarde son `exec`, avant lequel l'enfant garde le port.
+    let absents: String = (0..10_000).map(|n| format!("/nx{n}:")).collect();
+    let poste = std::env::var("PATH").expect("PATH du poste");
+    let faux = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/faux-claude");
+    let chemin = format!("{absents}{faux}:{poste}");
+    let kabiri = projet.lancer_avec(&[("PATH", &chemin)]);
+    // Le temps que Kabiri crée le processus de `claude -p /usage`.
+    sleep(Duration::from_millis(20));
+
+    drop(kabiri);
+
+    assert!(est_libre(projet.base), "le port {} reste pris", projet.base);
 }
 
 #[test]

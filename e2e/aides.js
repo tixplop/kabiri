@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:net';
 import { delimiter, dirname, join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { expect } from '@playwright/test';
 
@@ -134,11 +135,25 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
   let processus;
   let sortie;
   const relais = [];
-  const arreter = () => {
-    for (const r of relais) r.kill();
-    processus.kill();
-    // Les processus qui s'arrêtent peuvent encore y écrire : l'effacement est alors réessayé.
-    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  // Vrai tant que le Kabiri lancé par `script`, dont le numéro est dans `pid`, existe.
+  const kabiriSousScript = () =>
+    existsSync(pid) && existsSync(`/proc/${readFileSync(pid, 'utf8').trim()}`);
+  // N'efface le projet qu'une fois tout fini : un Kabiri qui s'arrête y écrit encore.
+  const arreter = async () => {
+    const limite = AbortSignal.timeout(10_000);
+    const fins = [...relais, processus].map(async (lance) => {
+      if (lance.exitCode !== null || lance.signalCode !== null) return;
+      const fin = once(lance, 'exit', { signal: limite });
+      lance.kill();
+      await fin;
+    });
+    await Promise.all(fins);
+    // Avec un mot de passe, `processus` est `script` : Kabiri peut lui survivre.
+    while (kabiriSousScript()) {
+      limite.throwIfAborted();
+      await setTimeout(10);
+    }
+    rmSync(base, { recursive: true, force: true });
   };
   async function demarrer(saisie) {
     processus = saisie
@@ -161,7 +176,7 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
       }
       await expect.poll(() => sortie, { message: 'démarrage' }).toContain("Ctrl+C pour l'arrêter.");
     } catch (erreur) {
-      arreter();
+      await arreter();
       throw erreur;
     }
   }
