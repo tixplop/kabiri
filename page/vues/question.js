@@ -144,7 +144,8 @@ export function suivreQuestion(etat) {
   // Traitée ailleurs, ou session finie : seul « Fermer » reste.
   delete panneau.dataset.question;
   const [tete, ...reste] = panneau.children;
-  for (const element of reste) element.remove();
+  // La pile des toasts (C-021) reste.
+  for (const element of reste) if (!element.matches('.toasts')) element.remove();
   panneau.append(h('p', { role: 'status' }, "Cette question n'attend plus de réponse."));
   tete.querySelector('button').focus();
 }

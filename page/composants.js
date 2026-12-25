@@ -322,7 +322,7 @@ export function pastille(texte, { variante = 'neutre', pleine = false } = {}) {
 export const jeton = (texte) => h('span', { class: 'jeton' }, texte);
 
 // C-018 : le dessin du logo.
-const logo = (attributs) =>
+export const logo = (attributs) =>
   svg(
     'svg',
     { class: 'logo', viewBox: '0 0 32 32', ...attributs },
@@ -785,6 +785,29 @@ export function repartition(paires, ecrire) {
   );
 }
 
+// Rend le focus à `origine`, ou à l'élément qui l'a remplacée si la vue l'a redessinée.
+export function rendreFocus(origine) {
+  const cle = origine?.dataset.cle;
+  const retour =
+    !origine?.isConnected && cle
+      ? document.querySelector(`[data-cle="${CSS.escape(cle)}"]`)
+      : origine;
+  // Sans défiler : la page resterait sinon remontée jusqu'au bouton.
+  retour?.focus({ preventScroll: true });
+}
+
+// Le toast (C-021) qui a le focus.
+export const toastActif = () => document.activeElement?.closest('.toast');
+
+// Un panneau modal rend inerte le reste de la page : la pile des toasts le suit. `actif`, le toast
+// qui avait le focus, le reprend.
+export function placerPile(parent, actif = toastActif()) {
+  const pile = document.querySelector('.toasts');
+  if (!pile) return;
+  parent.append(pile);
+  actif?.focus({ preventScroll: true });
+}
+
 // C-009. Fermeture : « Fermer », Échap, clic sur le voile ; le focus revient à l'origine.
 export function panneau({
   titre,
@@ -821,8 +844,17 @@ export function panneau({
     pied,
   );
   element.addEventListener('click', (e) => {
-    // Un clic sur le voile vise le dialogue lui-même, à gauche de son bord.
-    if (e.target === element && e.offsetX < 0) element.close();
+    // Un clic sur le voile vise le dialogue lui-même, à gauche de son bord. Un clic entre deux
+    // toasts aussi : la pile n'est pas le voile.
+    if (e.target !== element || e.offsetX >= 0) return;
+    const pile = element.querySelector('.toasts')?.getBoundingClientRect();
+    const surLaPile =
+      pile &&
+      e.clientX >= pile.left &&
+      e.clientX <= pile.right &&
+      e.clientY >= pile.top &&
+      e.clientY <= pile.bottom;
+    if (!surLaPile) element.close();
   });
   // Tab et Maj+Tab tournent dans le panneau : sinon le focus part vers le navigateur.
   element.addEventListener('keydown', (e) => {
@@ -837,18 +869,18 @@ export function panneau({
       autre.focus();
     }
   });
+  // La fermeture déplace le focus : le toast qui l'avait est retenu avant.
+  let garde = null;
+  element.addEventListener('beforetoggle', (e) => {
+    if (e.newState === 'closed') garde = toastActif();
+  });
   element.addEventListener('close', () => {
     // L'événement arrive en différé : le panneau a pu être rouvert depuis.
     if (element.open) return;
+    // La pile a pu passer entre-temps dans un autre panneau : elle y reste.
+    if (element.querySelector('.toasts')) placerPile(document.body, garde);
     element.remove();
-    // La vue a pu redessiner le bouton d'origine depuis l'ouverture.
-    const cle = origine?.dataset.cle;
-    const retour =
-      !origine?.isConnected && cle
-        ? document.querySelector(`[data-cle="${CSS.escape(cle)}"]`)
-        : origine;
-    // Sans défiler : la page resterait sinon remontée jusqu'au bouton.
-    retour?.focus({ preventScroll: true });
+    if (!garde?.isConnected) rendreFocus(origine);
   });
   return {
     element,
@@ -858,10 +890,13 @@ export function panneau({
     // `depuis` : le bouton d'origine, quand ce panneau en remplace un autre.
     ouvrir(depuis) {
       if (element.open) return;
-      origine = depuis ?? document.activeElement;
+      const actif = toastActif();
+      // Un toast s'en va : l'origine est ce qui avait le focus avant la pile.
+      origine = depuis ?? actif?.avantLaPile ?? document.activeElement;
       erreur.textContent = '';
       document.body.append(element);
       element.showModal();
+      placerPile(element, actif);
     },
     fermer: () => element.close(),
     signaler(message) {

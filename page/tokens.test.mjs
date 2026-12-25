@@ -54,11 +54,14 @@ const PAIRES = [
   ['accent', 'fond-attente', 6.78, 4.65, 3],
   ['accent', 'fond-alerte', 7.62, 4.93, 3],
   ['accent', 'piste', 9.34, 4.63, 3],
+  // C-021, toasts.
   ['alerte-texte', 'carte', 9.93, 6.62, 4.5],
   ['texte', 'survol', 12.72, 14.58, 4.5],
   ['alerte-texte', 'survol', 8.95, 6.0, 4.5],
   ['doux', 'survol', 6.49, 5.93, 4.5],
+  ['accent', 'survol', 7.71, 5.02, 3],
   ['neutre', 'fond', 4.87, 4.39, 3],
+  ['neutre', 'survol', 3.73, 4.31, 3],
 ];
 
 const sombre = variables(':root');
