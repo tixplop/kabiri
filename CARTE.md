@@ -24,7 +24,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, retrait, vérification ; essais comptés par adresse (256 retenues) et plafond commun (REQ-021) ; jeton de l'adresse sans mot de passe (`.kabiri/jeton`, REQ-020) et adresse du terminal — appliquer(), tirer_jeton(), adresse(), Acces, EssaisParAdresse
 - src/projet.rs — type de dossier, emplacement de la mémoire simple-factory, port retenu (`.kabiri/port`) et instance unique (`.kabiri/instance`) — verifier_dossier(), prendre_instance(), port_retenu()
 - src/tickets.rs — tickets (`kanban.json` et `kanban.js`) : contrôles, colonnes, verrou, prise, fait, bloqué, demande d'une évolution validée — modifier(), Kanban, prendre()
-- src/suivi.rs — commande interne `kabiri suivi` : le suivi de la commande en cours comme `suivi.sh` (mêmes fichiers au même octet, hors version ; sans historique, coûts à zéro), racine retrouvée depuis un sous-dossier (REQ-030) — executer()
+- src/suivi.rs — commande interne `kabiri suivi` : le suivi de la commande en cours comme `suivi.sh` (mêmes fichiers au même octet, hors version ; sans historique), racine retrouvée depuis un sous-dossier (REQ-030) — executer()
+- src/suivi/couts.rs — coûts du suivi comme `suivi.sh` : usage lu des transcriptions de Claude Code et de ses sous-agents (`.usage.tsv`, `.usage-offsets`), chiffré aux tarifs de `prix.tsv`, par commande, modèle, étape et tâche (REQ-030)
 - src/rapports.rs — rapports de `.kabiri/reviews/` : lecture, constats bloquants, demande d'un constat, `revues.json` et `revues.js` — rapport(), publier()
 - src/commandes.rs — commande interne `kabiri kanban` des scripts et des sessions, lancée à la racine du projet — executer()
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause, « Terminer », « importer » ou « plus-tard »
@@ -107,4 +108,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-026 budget restant de Claude Code → src/budget.rs, src/claude.rs, src/serveur/api.rs, src/serveur/mod.rs, page/composants.js, page/styles/composants.css, page/donnees.js, page/app.js, tests/budget.rs, tests/connexion.rs, e2e/budget.spec.js, e2e/connexion.spec.js, e2e/import.spec.js
 - REQ-027 une release GitHub par version → .github/workflows/livraison.yml, README.md, installer-kabiri.sh, tests/installation.rs
 - REQ-029 empreinte du certificat au démarrage → src/serveur/tls.rs, src/main.rs, README.md, tests/acces.rs, tests/installation.rs
-- REQ-030 suivi des commandes tenu par Kabiri → src/suivi.rs, src/cli.rs, src/main.rs, tests/suivi.rs
+- REQ-030 suivi des commandes tenu par Kabiri → src/suivi.rs, src/suivi/couts.rs, src/cli.rs, src/main.rs, tests/suivi.rs

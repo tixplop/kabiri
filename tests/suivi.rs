@@ -5,6 +5,8 @@ mod commun;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use commun::{KABIRI, Projet, SUIVI_SH, ecrire, suivi as json_du_suivi};
@@ -80,6 +82,53 @@ fn resultat(sortie: &Output) -> (Option<i32>, String, String) {
     )
 }
 
+fn transcrire(claude: &Path, nom: &str, suite: &str) -> PathBuf {
+    let chemin = claude.join("projects/-p").join(nom);
+    fs::create_dir_all(chemin.parent().expect("dossier")).expect("dossier des transcriptions");
+    let mut fichier = fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&chemin)
+        .expect("transcription");
+    fichier.write_all(suite.as_bytes()).expect("transcription");
+    chemin
+}
+
+/// Une ligne de transcription. `jetons` : entrée, cache 5 min, cache 1 h, lecture, sortie.
+fn appel(date: &str, id: &str, modele: &str, vitesse: &str, jetons: [u64; 5]) -> String {
+    let [entree, court, long, lecture, sortie] = jetons;
+    let ecriture = court + long;
+    format!(
+        r#"{{"parentUuid":"p","type":"assistant","message":{{"model":"{modele}","id":"{id}","type":"message","role":"assistant","content":[{{"type":"tool_use","id":"toolu_1","name":"Bash","input":{{"command":"echo \"usage\""}}}}],"usage":{{"input_tokens":{entree},"cache_creation_input_tokens":{ecriture},"cache_read_input_tokens":{lecture},"output_tokens":{sortie},"cache_creation":{{"ephemeral_1h_input_tokens":{long},"ephemeral_5m_input_tokens":{court}}},"iterations":[{{"input_tokens":9,"output_tokens":9}}],"speed":"{vitesse}"}}}},"timestamp":"2026-01-01T{date}Z","uuid":"u"}}
+"#
+    )
+}
+
+/// Un appel d'Opus 5.5 qui n'a que des jetons d'entrée : 4 $ le million.
+fn entree(date: &str, id: &str, jetons: u64) -> String {
+    appel(
+        date,
+        id,
+        "claude-opus-5-5",
+        "standard",
+        [jetons, 0, 0, 0, 0],
+    )
+}
+
+/// L'étape ou la tâche de cet identifiant.
+fn ligne<'a>(json: &'a Value, liste: &str, id: &str) -> &'a Value {
+    let elements = json[liste].as_array().expect(liste);
+    elements.iter().find(|e| e["id"] == id).expect(id)
+}
+
+/// Les appels et le montant d'un coût.
+fn montant(cout: &Value) -> (u64, f64) {
+    (
+        cout["appels"].as_u64().expect("appels"),
+        cout["usd"].as_f64().expect("usd"),
+    )
+}
+
 fn fichier(projet: &Projet, nom: &str) -> String {
     fs::read_to_string(projet.memoire(SUIVIS).join(nom)).expect(nom)
 }
@@ -140,6 +189,9 @@ impl Copies {
             ("SUIVI_MAINTENANT", heure.as_str()),
             ("CLAUDE_CODE_SESSION_ID", "s1"),
         ];
+        // Les mêmes transcriptions pour les trois copies : mêmes chemins dans `.usage-offsets`.
+        let claude = self.claude().display().to_string();
+        tous.push(("CLAUDE_CONFIG_DIR", claude.as_str()));
         tous.extend(reglages);
         let [script, seul, mele] = &self.projets;
         let attendu = resultat(&lancer(script, Script, &tous, args));
@@ -161,6 +213,24 @@ impl Copies {
         let (code, sortie, erreur) = self.avec(&[], args);
         assert_eq!((code, erreur.as_str()), (Some(0), ""), "{args:?}");
         sortie
+    }
+
+    /// Comme `pas`, à cette heure du 1er janvier 2026.
+    fn a(&mut self, heure: &str, args: &[&str]) -> String {
+        let date = format!("2026-01-01T{heure}:00Z");
+        let (code, sortie, erreur) = self.avec(&[("SUIVI_MAINTENANT", &date)], args);
+        assert_eq!((code, erreur.as_str()), (Some(0), ""), "{args:?}");
+        sortie
+    }
+
+    /// Le dossier de Claude Code des trois copies.
+    fn claude(&self) -> PathBuf {
+        self.projets[0].cache.join("claude")
+    }
+
+    /// Ajoute à une transcription de `projects/-p`, comme Claude Code au fil de la session.
+    fn transcrire(&self, nom: &str, suite: &str) -> PathBuf {
+        transcrire(&self.claude(), nom, suite)
     }
 
     fn refus(&mut self, args: &[&str], message: &str) {
@@ -344,13 +414,7 @@ fn REQ030_AC1_AC2_AC3_reprises_fins_et_actions_sans_accents() {
 
     // Un terminal peut décomposer les accents.
     let projet = &c.projets[1];
-    for args in [
-        &["de\u{301}but", "build"][..],
-        &["e\u{301}tape", "stack", "ignore\u{301}e"],
-        &["ta\u{302}che", "T-002", "de\u{301}veloppement"],
-        &["activite\u{301}", "x"],
-        &["fin", "termine\u{301}"],
-    ] {
+    let suivi = |args: &[&str]| {
         let sortie = kabiri(projet, args);
         assert_eq!(
             sortie.status.code(),
@@ -358,7 +422,19 @@ fn REQ030_AC1_AC2_AC3_reprises_fins_et_actions_sans_accents() {
             "{args:?} {}",
             texte(&sortie.stderr)
         );
-    }
+        json_du_suivi(projet)
+    };
+    let json = suivi(&["de\u{301}but", "build"]);
+    assert_eq!(json["commande"], "build");
+    assert_eq!(json["statut"], "en-cours");
+    let json = suivi(&["e\u{301}tape", "stack", "ignore\u{301}e"]);
+    assert_eq!(ligne(&json, "etapes", "stack")["statut"], "ignorée");
+    let json = suivi(&["ta\u{302}che", "T-002", "de\u{301}veloppement"]);
+    assert_eq!(ligne(&json, "taches", "T-002")["phase"], "développement");
+    let json = suivi(&["activite\u{301}", "x"]);
+    assert_eq!(json["activite"]["texte"], "x");
+    let json = suivi(&["fin", "termine\u{301}"]);
+    assert_eq!(json["statut"], "terminé");
 }
 
 #[test]
@@ -423,8 +499,17 @@ fn REQ030_AC4_les_ecritures_simultanees_sont_toutes_gardees() {
 #[test]
 fn REQ030_AC6_les_variables_ont_le_meme_effet_que_pour_le_script() {
     let mut c = Copies::nouvelles(Script);
+    // La même session a des transcriptions dans le dossier habituel et dans un autre.
+    let maison = c.projets[0].cache.join("maison");
+    let dossier = c.projets[0].cache.join("ailleurs");
+    let habituelle = transcrire(
+        &maison.join(".claude"),
+        "s1.jsonl",
+        &entree("09:00:00", "maison", 1),
+    );
+    let autre_part = transcrire(&dossier, "s2.jsonl", &entree("10:00:30", "ailleurs", 1));
     c.pas(&["début", "build"]);
-    let ailleurs = c.projets[0].cache.join("ailleurs").display().to_string();
+    let ailleurs = dossier.display().to_string();
     let reglages = [
         ("SUIVI_SOURCE", "commit-\"tache\""),
         ("CLAUDE_CODE_SESSION_ID", "s2"),
@@ -434,8 +519,21 @@ fn REQ030_AC6_les_variables_ont_le_meme_effet_que_pour_le_script() {
     assert_eq!(c.avec(&reglages, &["message", "info", "b"]).0, Some(0));
     assert_eq!(c.json()["messages"][1]["source"], "commit-\"tache\"");
     assert_eq!(fichier(&c.projets[1], ".sessions"), "s1\ns2\n");
+    let lus = fichier(&c.projets[1], ".usage.tsv");
+    assert!(lus.contains("\tailleurs\t"), "{lus}");
+    let position = |chemin: &Path| {
+        let taille = fs::metadata(chemin).expect("transcription").len();
+        format!("{}\t{taille}\n", chemin.display())
+    };
+    assert_eq!(
+        fichier(&c.projets[1], ".usage-offsets"),
+        position(&autre_part)
+    );
 
+    // Vide, le dossier de Claude Code est celui de la maison.
+    let maison = maison.display().to_string();
     let vides = [
+        ("HOME", maison.as_str()),
         ("SUIVI_SOURCE", ""),
         ("CLAUDE_CODE_SESSION_ID", ""),
         ("CLAUDE_CONFIG_DIR", ""),
@@ -443,6 +541,28 @@ fn REQ030_AC6_les_variables_ont_le_meme_effet_que_pour_le_script() {
     assert_eq!(c.avec(&vides, &["message", "info", "c"]).0, Some(0));
     assert_eq!(c.json()["messages"][3]["source"], "orchestrateur");
     assert_eq!(fichier(&c.projets[1], ".sessions"), "s1\ns2\n");
+    assert_eq!(
+        fichier(&c.projets[1], ".usage-offsets"),
+        position(&habituelle)
+    );
+
+    // Un dossier relatif part de la racine du projet.
+    for projet in &c.projets {
+        transcrire(
+            &projet.dossier.join("conf"),
+            "s2.jsonl",
+            &entree("10:00:40", "relatif", 1),
+        );
+    }
+    let relatif = [("CLAUDE_CONFIG_DIR", "conf")];
+    assert_eq!(c.avec(&relatif, &["message", "info", "d"]).0, Some(0));
+    let positions = fichier(&c.projets[1], ".usage-offsets");
+    assert!(
+        positions.starts_with("conf/projects/-p/s2.jsonl\t"),
+        "{positions}"
+    );
+    let lus = fichier(&c.projets[1], ".usage.tsv");
+    assert!(lus.contains("\trelatif\t"), "{lus}");
 
     // La session est notée même quand l'action est refusée.
     let autre = [("CLAUDE_CODE_SESSION_ID", "s3")];
@@ -508,7 +628,7 @@ fn REQ030_AC1_AC2_depuis_un_sous_dossier_la_racine_du_projet_est_retrouvee() {
 
 #[test]
 fn REQ030_AC2_une_nouvelle_commande_ecarte_l_usage_anterieur() {
-    // Kabiri ne compte pas encore les coûts : seul le fichier d'usage se compare au script.
+    // Sans session : l'usage noté d'avance, à des dates choisies, reste seul.
     let restes = [Script, Kabiri].map(|outil| {
         let projet = projet();
         let heure = [("SUIVI_MAINTENANT", "2026-01-01T10:00:00Z")];
@@ -546,9 +666,7 @@ fn REQ030_AC2_un_nombre_a_zeros_devant_reste_un_json_valide() {
     assert_eq!(json_du_suivi(&projet)["etapes"][3]["total"], 10);
 }
 
-#[test]
-fn REQ030_AC7_un_ancien_suivi_se_lit_se_poursuit_et_se_complete() {
-    let ancien = r#"{
+const ANCIEN: &str = r#"{
   "$schema": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/suivi.schema.json",
   "format": 1,
   "commande": "build",
@@ -571,8 +689,11 @@ fn REQ030_AC7_un_ancien_suivi_se_lit_se_poursuit_et_se_complete() {
   ]
 }
 "#;
+
+#[test]
+fn REQ030_AC7_un_ancien_suivi_se_lit_se_poursuit_et_se_complete() {
     let mut c = Copies::nouvelles(Kabiri);
-    c.ecrire(".kabiri/factory/suivis/suivi.json", ancien);
+    c.ecrire(".kabiri/factory/suivis/suivi.json", ANCIEN);
     c.pas(&[]);
     c.pas(&["étape", "boucle", "en-cours"]);
     let json = c.json();
@@ -587,15 +708,350 @@ fn REQ030_AC7_un_ancien_suivi_se_lit_se_poursuit_et_se_complete() {
 #[test]
 fn REQ030_AC8_la_version_est_celle_de_kabiri_et_les_tarifs_sont_inclus() {
     let projet = projet();
-    assert!(kabiri(&projet, &["début", "build"]).status.success());
-    assert!(kabiri(&projet, &["message", "info", "x"]).status.success());
+    let session = [
+        ("CLAUDE_CODE_SESSION_ID", "s1"),
+        ("SUIVI_MAINTENANT", "2026-01-01T10:00:00Z"),
+    ];
+    let suivi = |args: &[&str]| {
+        let sortie = lancer(&projet, Kabiri, &session, args);
+        assert!(sortie.status.success(), "{}", texte(&sortie.stderr));
+    };
+    suivi(&["début", "build"]);
+    transcrire(
+        &projet.cache.join("claude"),
+        "s1.jsonl",
+        &entree("10:00:30", "m1", 1_000_000),
+    );
+    suivi(&["message", "info", "x"]);
     let json = json_du_suivi(&projet);
+    assert_eq!(montant(&json["cout"]), (1, 4.0));
     assert_eq!(json["factory"], json!([env!("CARGO_PKG_VERSION")]));
     let prix = include_str!("../factory/plugin/scripts/prix.tsv");
     let releve = prix.lines().find_map(|l| l.strip_prefix("Relevé: "));
     assert_eq!(json["tarifs"].as_str(), releve);
     // La factory n'est pas extraite dans le cache : la commande s'en passe.
     assert!(!projet.cache.join("kabiri").exists());
+}
+
+#[test]
+fn REQ030_AC2_AC3_AC5_les_couts_sont_ceux_du_script() {
+    let mut c = Copies::nouvelles(Script);
+    let session = |suite: &str| c.transcrire("s1.jsonl", suite);
+    let agent = |suite: &str| c.transcrire("s1/subagents/agent-a.jsonl", suite);
+    // Avant la commande : ignoré.
+    let t1 = session(&entree("09:59:00.100", "m0", 1_000_000));
+    let t2 = agent("");
+    c.a("10:00", &["début", "build"]);
+    assert_eq!(montant(&c.json()["cout"]), (0, 0.0));
+    c.a("10:00", &["étape", "specifier", "en-cours"]);
+    // Le même message, dans son dernier état : 4 + 2 $.
+    c.transcrire("s1.jsonl", &entree("10:00:30.500", "m1", 1_000_000));
+    let dernier = [1_000_000, 0, 0, 0, 100_000];
+    c.transcrire(
+        "s1.jsonl",
+        &appel("10:00:31.000", "m1", "claude-opus-5-5", "standard", dernier),
+    );
+    c.a("10:01", &["étape", "specifier", "fait"]);
+    let json = c.json();
+    assert_eq!(montant(&json["cout"]), (1, 6.0));
+    assert_eq!(json["cout"]["sortie"], 100_000);
+    assert_eq!(
+        montant(&ligne(&json, "etapes", "specifier")["cout"]),
+        (1, 6.0)
+    );
+
+    c.a("10:01", &["étape", "stack", "en-cours"]);
+    // Mode rapide, seuil de prompt, caches 5 min et 1 h, modèle sans tarif.
+    for (date, id, modele, vitesse, jetons) in [
+        (
+            "10:01:10.000",
+            "m2",
+            "claude-opus-5-5",
+            "fast",
+            [0, 0, 0, 0, 1_000_000],
+        ),
+        (
+            "10:01:20.000",
+            "m3",
+            "claude-haiku-5-5",
+            "standard",
+            [200_000, 0, 0, 0, 0],
+        ),
+        (
+            "10:01:30.000",
+            "m4",
+            "claude-sonnet-5-5",
+            "standard",
+            [0, 1_000_000, 1_000_000, 1_000_000, 0],
+        ),
+        (
+            "10:01:40.000",
+            "m5",
+            "modele-inconnu",
+            "standard",
+            [5, 0, 0, 0, 5],
+        ),
+    ] {
+        c.transcrire(
+            "s1/subagents/agent-a.jsonl",
+            &appel(date, id, modele, vitesse, jetons),
+        );
+    }
+    // Une ligne en cours d'écriture attend sa fin.
+    c.transcrire(
+        "s1/subagents/agent-a.jsonl",
+        r#"{"type":"assistant","message":{"model":"claude-opus-5-5","id":"m6""#,
+    );
+    let lue = fs::metadata(&t2).expect("sous-agent").len();
+    c.a("10:02", &["étape", "stack", "fait"]);
+    assert_eq!(
+        ligne(&c.json(), "etapes", "stack")["cout"],
+        json!({"appels": 4, "entree": 200_005, "cache_ecriture": 2_000_000, "cache_lecture": 1_000_000, "sortie": 1_000_005, "usd": 46.7, "sans_tarif": 1})
+    );
+    // Les positions : la session puis son sous-agent, sans la ligne incomplète.
+    let complete =
+        lue - r#"{"type":"assistant","message":{"model":"claude-opus-5-5","id":"m6""#.len() as u64;
+    assert_eq!(
+        fichier(&c.projets[1], ".usage-offsets"),
+        format!(
+            "{}\t{}\n{}\t{complete}\n",
+            t1.display(),
+            fs::metadata(&t1).expect("session").len(),
+            t2.display()
+        )
+    );
+
+    c.transcrire(
+        "s1/subagents/agent-a.jsonl",
+        concat!(
+            r#","type":"message","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":50000},"speed":"standard"},"timestamp":"2026-01-01T10:02:30.000Z"}"#,
+            "\n"
+        ),
+    );
+    c.a(
+        "10:02",
+        &["étape", "boucle", "en-cours", "developer · T-002"],
+    );
+    c.a("10:02", &["tâche", "T-002", "développement", "developer"]);
+    c.a("10:03", &["message", "info", "tâche finie"]);
+    let json = c.json();
+    assert_eq!(montant(&ligne(&json, "etapes", "boucle")["cout"]), (1, 1.0));
+    assert_eq!(ligne(&json, "etapes", "boucle")["cout"]["sortie"], 50_000);
+    assert_eq!(montant(&ligne(&json, "taches", "T-002")["cout"]), (1, 1.0));
+    assert_eq!(montant(&ligne(&json, "taches", "T-003")["cout"]), (0, 0.0));
+    let usage = fichier(&c.projets[1], ".usage.tsv");
+    assert_eq!(usage.matches("\tm6\t").count(), 1, "{usage}");
+    assert_eq!(montant(&json["cout"]), (6, 53.7));
+    assert_eq!(json["cout"]["sans_tarif"], 1);
+    let resume = c.a("10:04", &[]);
+    assert!(
+        resume.contains("\nCOÛT: 53.70 $ estimés · 5350010 tokens · 6 appels · 1 sans tarif\n"),
+        "{resume}"
+    );
+
+    // Une nouvelle commande repart de zéro et écarte l'usage antérieur.
+    c.a("10:05", &["début", "improve", "export"]);
+    assert_eq!(montant(&c.json()["cout"]), (0, 0.0));
+    assert_eq!(fichier(&c.projets[1], ".usage.tsv"), "");
+    let vide = c.projets[0].cache.join("vide").display().to_string();
+    let sans_session = [("CLAUDE_CODE_SESSION_ID", ""), ("CLAUDE_CONFIG_DIR", &vide)];
+    assert_eq!(
+        c.avec(&sans_session, &["message", "info", "sans session"])
+            .0,
+        Some(0)
+    );
+    assert_eq!(montant(&c.json()["cout"]), (0, 0.0));
+
+    // Design s'ouvre pendant specifier, qui reprend après lui : aucun appel compté deux fois.
+    c.a("10:05", &["étape", "specifier", "en-cours"]);
+    c.transcrire("s1.jsonl", &entree("10:05:30.000", "m7", 1_000_000));
+    c.a("10:06", &["étape", "design", "en-cours"]);
+    c.transcrire("s1.jsonl", &entree("10:06:30.000", "m8", 500_000));
+    c.a("10:07", &["étape", "design", "fait"]);
+    c.transcrire("s1.jsonl", &entree("10:07:30.000", "m9", 250_000));
+    c.a("10:08", &["étape", "specifier", "fait"]);
+    let json = c.json();
+    assert_eq!(
+        montant(&ligne(&json, "etapes", "specifier")["cout"]),
+        (2, 5.0)
+    );
+    assert_eq!(montant(&ligne(&json, "etapes", "design")["cout"]), (1, 2.0));
+    assert_eq!(montant(&json["cout"]), (3, 7.0));
+    assert_eq!(json["modeles"][0]["modele"], "claude-opus-5-5");
+    assert_eq!(montant(&json["modeles"][0]["cout"]), (3, 7.0));
+
+    // Deux modèles tarifés ; le message local de Claude Code n'est pas un appel.
+    c.a("10:10", &["début", "improve", "modèles"]);
+    c.a("10:10", &["début", "release"]);
+    let un_million = [1_000_000; 5];
+    c.transcrire(
+        "s1.jsonl",
+        &appel("10:10:10.000", "n1", "claude-opus-5-6", "fast", un_million),
+    );
+    c.transcrire(
+        "s1/subagents/agent-a.jsonl",
+        &appel(
+            "10:10:11.000",
+            "n2",
+            "claude-sonnet-5-6",
+            "standard",
+            un_million,
+        ),
+    );
+    c.transcrire(
+        "s1.jsonl",
+        &appel("10:10:12.000", "n3", "<synthetic>", "standard", [0; 5]),
+    );
+    c.a("10:11", &["message", "info", "x"]);
+    let json = c.json();
+    assert_eq!(montant(&json["cout"]), (2, 93.0));
+    assert_eq!(json["cout"]["sans_tarif"], 0);
+    let modeles: Vec<_> = json["modeles"]
+        .as_array()
+        .expect("modèles")
+        .iter()
+        .map(|m| (m["modele"].as_str().expect("nom"), montant(&m["cout"])))
+        .collect();
+    assert_eq!(
+        modeles,
+        [
+            ("claude-opus-5-6", (1, 74.4)),
+            ("claude-sonnet-5-6", (1, 18.6))
+        ]
+    );
+    let resume = c.a("10:11", &[]);
+    assert!(
+        resume.contains(
+            "\nMODÈLES: claude-opus-5-6 74.40 $ (1 appels) · claude-sonnet-5-6 18.60 $ (1 appels)\n"
+        ),
+        "{resume}"
+    );
+    c.a("10:12", &["fin", "terminé", "ok"]);
+    let incomplet = |json: &Value| {
+        let messages = json["messages"].as_array().expect("messages");
+        messages
+            .iter()
+            .filter(|m| {
+                m["texte"]
+                    .as_str()
+                    .expect("texte")
+                    .starts_with("Coût incomplet")
+            })
+            .map(|m| (m["niveau"].clone(), m["texte"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(incomplet(&c.json()), []);
+
+    // Modèle sans tarif : alerte à la fin.
+    c.a("10:13", &["début", "improve", "y"]);
+    for (date, id) in [("10:13:10.000", "n4"), ("10:13:11.000", "n5")] {
+        c.transcrire(
+            "s1.jsonl",
+            &appel(date, id, "claude-opus-9", "standard", [5, 0, 0, 0, 5]),
+        );
+    }
+    c.a("10:14", &["fin", "terminé", "ok"]);
+    assert_eq!(
+        incomplet(&c.json()),
+        [(
+            json!("alerte"),
+            json!("Coût incomplet : modèle sans tarif dans prix.tsv : claude-opus-9 (2 appels)")
+        )]
+    );
+    let resume = c.a("10:15", &[]);
+    assert!(
+        resume.contains("\nMODÈLES: claude-opus-9 sans tarif (2 appels)\n"),
+        "{resume}"
+    );
+}
+
+#[test]
+fn REQ030_AC2_AC3_AC5_sous_agents_reecriture_refus_et_reprises() {
+    let mut c = Copies::nouvelles(Kabiri);
+    c.a("10:00", &["début", "build"]);
+    let session = c.transcrire("s1.jsonl", &entree("10:00:10", "m1", 1_000_000));
+    // Le type de l'agent, avec ou sans « factory: », et les deux cas où il manque.
+    for (nom, meta) in [
+        ("d", Some(r#"{"model":"m"}"#)),
+        ("b", Some(r#"{"agentType": "relecteur"}"#)),
+        (
+            "a",
+            Some(r#"{"agentType":"factory:developer","model":"m"}"#),
+        ),
+        ("c", None),
+    ] {
+        c.transcrire(
+            &format!("s1/subagents/agent-{nom}.jsonl"),
+            &entree("10:00:20", &format!("m-{nom}"), 1),
+        );
+        if let Some(meta) = meta {
+            c.transcrire(&format!("s1/subagents/agent-{nom}.meta.json"), meta);
+        }
+    }
+    c.a("10:01", &["message", "info", "x"]);
+    let agents: Vec<(String, String)> = fichier(&c.projets[1], ".usage.tsv")
+        .lines()
+        .map(|l| {
+            let champs: Vec<&str> = l.split('\t').collect();
+            (champs[1].to_string(), champs[9].to_string())
+        })
+        .collect();
+    let attendus = [
+        ("m1", "orchestrateur"),
+        ("m-a", "developer"),
+        ("m-b", "relecteur"),
+        ("m-c", "sous-agent"),
+        ("m-d", "sous-agent"),
+    ]
+    .map(|(id, agent)| (id.to_string(), agent.to_string()));
+    assert_eq!(agents, attendus);
+
+    // Réécrite plus courte, la transcription est relue depuis le début.
+    let avant = fs::metadata(&session).expect("session").len();
+    let court = r#"{"message":{"model":"claude-opus-5-5","id":"m2","usage":{"input_tokens":1000000}},"timestamp":"2026-01-01T10:01:30Z"}
+"#;
+    assert!((court.len() as u64) < avant);
+    fs::write(&session, court).expect("réécriture");
+    c.a("10:02", &["message", "info", "y"]);
+    assert_eq!(montant(&c.json()["cout"]).0, 6);
+    let positions = fichier(&c.projets[1], ".usage-offsets");
+    let notee = format!("{}\t{}\n", session.display(), court.len());
+    assert!(positions.starts_with(&notee), "{positions}");
+
+    // Une action refusée a quand même lu les transcriptions.
+    for (id, refus) in [
+        ("r1", &["étape", "inconnue", "fait"][..]),
+        ("r2", &["tâche", "T-999", "relecture"]),
+    ] {
+        c.transcrire("s1.jsonl", &entree("10:02:30", id, 1));
+        assert_eq!(c.avec(&[], refus).0, Some(2));
+        let usage = fichier(&c.projets[1], ".usage.tsv");
+        assert!(usage.contains(&format!("\t{id}\t")), "{usage}");
+        let lue = fs::metadata(&session).expect("session").len();
+        let positions = fichier(&c.projets[1], ".usage-offsets");
+        let notee = format!("{}\t{lue}\n", session.display());
+        assert!(positions.starts_with(&notee), "{positions}");
+    }
+
+    // La reprise d'une commande garde ses coûts.
+    c.a("10:03", &["début", "build", "encore"]);
+    let json = c.json();
+    assert_eq!(json["debut"], "2026-01-01T10:00:00Z");
+    assert_eq!(montant(&json["cout"]).0, 8);
+
+    // Un ancien suivi se poursuit avec l'usage déjà noté.
+    c.ecrire(".kabiri/factory/suivis/suivi.json", ANCIEN);
+    c.ecrire(
+        ".kabiri/factory/suivis/.usage.tsv",
+        "2026-01-01T09:10:00Z\tv1\tclaude-opus-5-5\tstandard\t1000000\t0\t0\t0\t0\torchestrateur\n",
+    );
+    c.a("10:04", &["message", "info", "z"]);
+    let json = c.json();
+    assert_eq!(
+        montant(&ligne(&json, "etapes", "specifier")["cout"]),
+        (1, 4.0)
+    );
+    assert_eq!(montant(&json["cout"]).0, 1);
 }
 
 #[test]

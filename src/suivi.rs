@@ -12,6 +12,10 @@ use serde_json::ser::{Formatter, Serializer};
 use crate::memoire::{self, Memoire};
 use crate::tickets::{self, Erreur, composer};
 
+mod couts;
+
+use couts::{Appel, Cout, Modele};
+
 const FICHIER: &str = "suivi.json";
 const DOUBLE: &str = "suivi.js";
 const PRECEDENT: &str = "suivi-precedent.json";
@@ -22,7 +26,6 @@ const SESSIONS: &str = ".sessions";
 const PHASES: &str = ".phases.tsv";
 const SCHEMA: &str =
     "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/suivi.schema.json";
-const TARIFS: &str = include_str!("../factory/plugin/scripts/prix.tsv");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MESSAGES_GARDES: usize = 1000;
 
@@ -129,6 +132,10 @@ struct Suivi {
     #[serde(with = "nul")]
     etape_courante: String,
     activite: Option<Activite>,
+    #[serde(skip)]
+    cout: Cout,
+    #[serde(skip)]
+    modeles: Vec<Modele>,
     etapes: Vec<Etape>,
     taches: Vec<Tache>,
     messages: Vec<Message>,
@@ -191,18 +198,6 @@ struct Message {
     etape: String,
     source: String,
     texte: String,
-}
-
-/// Les coûts ne sont pas encore calculés : ils valent zéro.
-#[derive(Default, Serialize)]
-struct Cout {
-    appels: u64,
-    entree: u64,
-    cache_ecriture: u64,
-    cache_lecture: u64,
-    sortie: u64,
-    usd: f64,
-    sans_tarif: u64,
 }
 
 #[derive(Serialize)]
@@ -582,7 +577,13 @@ impl Suivi {
     }
 
     /// Applique la demande, à cette date, au nom de cette source.
-    fn appliquer(&mut self, action: &Action, date: &str, source: &str) -> Result<(), Erreur> {
+    fn appliquer(
+        &mut self,
+        action: &Action,
+        date: &str,
+        source: &str,
+        appels: &[Appel],
+    ) -> Result<(), Erreur> {
         match action {
             Action::Resume => {}
             // `nouveau` a déjà fait le reste d'un début.
@@ -681,6 +682,12 @@ impl Suivi {
                 }
                 self.statut.clone_from(statut);
                 self.fin = date.to_string();
+                let inconnus = couts::sans_tarif(appels, &self.debut);
+                if !inconnus.is_empty() {
+                    let alerte =
+                        format!("Coût incomplet : modèle sans tarif dans prix.tsv : {inconnus}");
+                    self.noter(date, source, "alerte", propre(&alerte));
+                }
                 let niveau = match statut.as_str() {
                     "terminé" => "info",
                     "échec" => "erreur",
@@ -812,7 +819,6 @@ impl Suivi {
 
     /// Le fichier : un champ par ligne, puis un élément de liste par ligne.
     fn ecrit(&self) -> Result<String, Erreur> {
-        let releve = TARIFS.lines().find_map(|l| l.strip_prefix("Relevé: "));
         let champs = [
             ("$schema", en_ligne(&SCHEMA)?),
             ("format", "1".to_string()),
@@ -831,9 +837,9 @@ impl Suivi {
             ),
             ("activite", en_ligne(&self.activite)?),
             ("compteurs", en_ligne(&self.compteurs())?),
-            ("cout", en_ligne(&Cout::default())?),
-            ("tarifs", en_ligne(&releve.unwrap_or_default())?),
-            ("modeles", "[]".to_string()),
+            ("cout", en_ligne(&self.cout)?),
+            ("tarifs", en_ligne(&couts::releve())?),
+            ("modeles", en_ligne(&self.modeles)?),
         ];
         let tete: String = champs
             .iter()
@@ -907,7 +913,31 @@ impl Suivi {
                 n("à-faire")
             );
         }
-        println!("COÛT: 0.00 $ estimés · 0 tokens · 0 appels");
+        let cout = &self.cout;
+        let jetons = cout.entree + cout.cache_ecriture + cout.cache_lecture + cout.sortie;
+        let sans_tarif = match cout.sans_tarif {
+            0 => String::new(),
+            n => format!(" · {n} sans tarif"),
+        };
+        println!(
+            "COÛT: {:.2} $ estimés · {jetons} tokens · {} appels{sans_tarif}",
+            cout.usd, cout.appels
+        );
+        if !self.modeles.is_empty() {
+            let modeles: Vec<String> = self
+                .modeles
+                .iter()
+                .map(|m| {
+                    let montant = if m.cout.sans_tarif > 0 {
+                        "sans tarif".to_string()
+                    } else {
+                        format!("{:.2} $", m.cout.usd)
+                    };
+                    format!("{} {montant} ({} appels)", m.modele, m.cout.appels)
+                })
+                .collect();
+            println!("MODÈLES: {}", modeles.join(" · "));
+        }
         let c = self.compteurs();
         println!(
             "MESSAGES: {} info · {} alertes · {} erreurs",
@@ -946,7 +976,8 @@ fn ajouter(memoire: &Memoire, fichier: &str, suite: &str) -> io::Result<()> {
 }
 
 /// Note la session Claude Code de la commande, une fois ; une nouvelle commande repart des siennes.
-fn noter_la_session(memoire: &Memoire, nouvelle: bool) -> io::Result<()> {
+/// Donne les sessions notées.
+fn noter_la_session(memoire: &Memoire, nouvelle: bool) -> io::Result<String> {
     let sessions = nom(SESSIONS);
     if nouvelle {
         memoire.ecrire(&sessions, "", 0o644)?;
@@ -959,10 +990,7 @@ fn noter_la_session(memoire: &Memoire, nouvelle: bool) -> io::Result<()> {
         ajouter(memoire, SESSIONS, &ligne)?;
         notees.push_str(&ligne);
     }
-    if !notees.is_empty() {
-        ajouter(memoire, POSITIONS, "")?;
-    }
-    Ok(())
+    Ok(notees)
 }
 
 /// Une nouvelle commande écarte l'usage antérieur à son début.
@@ -1039,8 +1067,12 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
     ajouter(&memoire, USAGE_LU, "").map_err(panne)?;
     // Avant la demande : la session reste notée même si celle-ci est refusée.
     if !resume {
-        noter_la_session(&memoire, nouvelle).map_err(panne)?;
+        let sessions = noter_la_session(&memoire, nouvelle).map_err(panne)?;
+        couts::extraire(&memoire, &racine, &sessions).map_err(panne)?;
     }
+    let usage = fs::read(memoire.chemin(&nom(USAGE_LU))).map_err(panne)?;
+    let depuis = if nouvelle { date.as_str() } else { "" };
+    let appels = couts::lire_l_usage(&String::from_utf8_lossy(&usage), depuis);
     let plan = fs::read(memoire.chemin("factory/plan.md")).or_else(|e| {
         if e.kind() == io::ErrorKind::NotFound {
             Ok(Vec::new())
@@ -1048,11 +1080,12 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
             Err(panne(e))
         }
     })?;
-    suivi.appliquer(&action, &date, &source)?;
+    suivi.appliquer(&action, &date, &source, &appels)?;
     if !suivi.factory.iter().any(|v| v == VERSION) {
         suivi.factory.push(VERSION.to_string());
     }
     suivi.recompter(&String::from_utf8_lossy(&plan), &action, &date)?;
+    suivi.chiffrer(&appels);
     if resume {
         suivi.resumer();
         return Ok(());
