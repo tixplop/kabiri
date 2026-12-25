@@ -10,9 +10,9 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, Kabiri, PLAN_FAIT, Projet, REUSSIE, atelier, attendre_que, attente, aucune_session,
-    demande, depenser, ecrire, git, lancer, livrer, page, pas_de_session, projet, reussie, session,
-    suivi, suivi_sh, ticket, version,
+    Appel, KABIRI, Kabiri, PLAN_FAIT, Projet, REUSSIE, atelier, attendre_que, attente,
+    aucune_session, demande, depenser, ecrire, git, lancer, livrer, page, pas_de_session, projet,
+    reussie, session, suivi, suivi_sh, ticket, version,
 };
 
 const SPEC: &str = "# Recettes\n\n## But\n";
@@ -50,7 +50,9 @@ fn phase_de_la_factory(projet: &Projet) -> String {
         "/factory/plugin/scripts/etat.sh"
     );
     let mut etat = Command::new("bash");
-    etat.arg(script).current_dir(&projet.dossier);
+    etat.arg(script)
+        .current_dir(&projet.dossier)
+        .env("KABIRI_PROGRAMME", KABIRI);
     let sortie = reussie(etat.output().expect("etat.sh"));
     let phase = sortie.lines().find_map(|l| l.strip_prefix("PHASE: "));
     phase.expect("phase").to_string()

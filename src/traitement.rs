@@ -419,10 +419,11 @@ impl Traitement {
         let session = memoire::uuid().map_err(|e| Erreur::Panne(e.to_string()))?;
         let memoire = self.memoire.clone();
         let scripts = self.claude.scripts();
+        let kabiri = self.claude.kabiri().to_path_buf();
         hors_des_requetes(move || {
-            let (kanban, _) = tickets::prendre(&memoire, &scripts, id, Some(&session))?;
+            let (kanban, _) = tickets::prendre(&memoire, &scripts, &kabiri, id, Some(&session))?;
             let ticket = kanban.trouver(id)?;
-            let texte = tickets::demande_de_session(ticket, &scripts, memoire.projet())?;
+            let texte = tickets::demande_de_session(ticket, &scripts, &kabiri, memoire.projet())?;
             Ok((session, ticket.genre, texte))
         })
         .await

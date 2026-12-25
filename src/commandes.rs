@@ -52,7 +52,9 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
         "prendre" => {
             let id = numero()?;
             let session = Some(argument(1)).filter(|s| !s.is_empty());
-            let (kanban, suivi) = tickets::prendre(&memoire, &scripts()?, id, session)?;
+            let kabiri = std::env::current_exe()
+                .map_err(|e| Erreur::Panne(format!("Impossible de trouver kabiri : {e}")))?;
+            let (kanban, suivi) = tickets::prendre(&memoire, &scripts()?, &kabiri, id, session)?;
             decrire(&kanban, kanban.trouver(id)?, "en cours");
             print!("{suivi}");
         }

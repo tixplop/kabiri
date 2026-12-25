@@ -35,6 +35,7 @@ const suivi = (...args) =>
     env: {
       ...process.env,
       CLAUDE_CONFIG_DIR: join(kabiri.dossier, '.kabiri/claude'),
+      KABIRI_PROGRAMME: join(import.meta.dirname, '../target/debug/kabiri'),
     },
   });
 

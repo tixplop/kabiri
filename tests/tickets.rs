@@ -5,7 +5,10 @@ mod commun;
 
 use std::fs;
 
-use commun::{FICHIER_KANBAN, Projet, git, kanban, page, refusee, reussie, texte, ticket};
+use commun::{
+    FICHIER_KANBAN, Projet, attendre_que, git, kanban, page, refusee, reussie, suivi, suivi_sh,
+    texte, ticket,
+};
 use serde_json::{Value, json};
 
 /// Un projet qui a une mémoire, un plan et un dépôt avec la version v0.1.0.
@@ -23,12 +26,7 @@ fn projet() -> Projet {
     projet
 }
 
-/// La commande que le suivi a démarrée, avec ses arguments et son début.
-fn suivi(projet: &Projet) -> Value {
-    let texte = fs::read_to_string(projet.memoire("factory/suivis/suivi.json")).expect("suivi");
-    serde_json::from_str(&texte).expect("suivi lisible")
-}
-
+/// La commande que le suivi a démarrée et ses arguments.
 fn lance(projet: &Projet) -> (Value, Value) {
     let suivi = suivi(projet);
     (suivi["commande"].clone(), suivi["arguments"].clone())
@@ -482,4 +480,45 @@ fn REQ012_AC4_page_et_sessions_ensemble_aucun_ticket_perdu() {
     numeros.sort_unstable();
     assert_eq!(numeros, (1..=12).collect::<Vec<u64>>());
     assert_eq!(kanban["suivant"], 13);
+}
+
+#[test]
+fn REQ030_AC14_l_erreur_du_perimetre_est_notee_dans_le_suivi_en_cours() {
+    let projet = Projet::nouveau();
+    let erreurs = || {
+        let suivi = suivi(&projet);
+        let messages = suivi["messages"].as_array().expect("messages").clone();
+        let du_perimetre: Vec<&Value> = messages
+            .iter()
+            .filter(|m| m["source"] == "perimetre-review")
+            .collect();
+        for message in &du_perimetre {
+            assert_eq!(message["niveau"], "erreur");
+            let texte = message["texte"].as_str().expect("texte");
+            assert!(texte.contains("pas de .kabiri/factory/plan.md"), "{texte}");
+        }
+        du_perimetre.len()
+    };
+    suivi_sh(&projet, &["début", "improve"], None);
+    // Sans plan, le périmètre « non-livré » d'une revue ne se résout pas.
+    reussie(projet.kanban(&["soumettre", "revue"], ""));
+    let faux = ("KABIRI_PROGRAMME", "/nulle/part/kabiri");
+
+    // Par `kabiri kanban`.
+    refusee(projet.kanban_avec(&[faux], &["prendre", "1"], ""));
+    assert_eq!(erreurs(), 1);
+
+    // Par le traitement de « Prêt », une fois la commande close.
+    suivi_sh(&projet, &["fin", "terminé"], None);
+    let claude = projet.cache.join("claude");
+    let _kabiri = projet.lancer_avec(&[
+        faux,
+        ("KABIRI_DELAI", "0"),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().expect("chemin")),
+        ("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR")),
+    ]);
+    attendre_que("revue écartée", || {
+        ticket(&projet, 1)["statut"] == "à-trier"
+    });
+    assert_eq!(erreurs(), 2);
 }

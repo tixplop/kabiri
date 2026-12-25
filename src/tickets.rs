@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 
+use crate::claude::PROGRAMME;
 use crate::memoire::Memoire;
 use crate::questions::Question;
 use crate::rapports::{self, Forme, Rapport, Releve};
@@ -872,14 +873,22 @@ pub fn arguments_de_livraison(ticket: &Ticket) -> Vec<String> {
 }
 
 /// Un script de la factory, lancé depuis la racine du projet.
-fn script(scripts: &Path, projet: &Path, nom: &str) -> Command {
+fn script(scripts: &Path, kabiri: &Path, projet: &Path, nom: &str) -> Command {
     let mut commande = Command::new("bash");
-    commande.arg(scripts.join(nom)).current_dir(projet);
+    commande
+        .arg(scripts.join(nom))
+        .current_dir(projet)
+        .env(PROGRAMME, kabiri);
     commande
 }
 
 /// Les arguments de la commande qui traite ce ticket ; « non-livré » se résout au lancement.
-fn arguments(ticket: &Ticket, scripts: &Path, projet: &Path) -> Result<Vec<String>, Erreur> {
+fn arguments(
+    ticket: &Ticket,
+    scripts: &Path,
+    kabiri: &Path,
+    projet: &Path,
+) -> Result<Vec<String>, Erreur> {
     let perimetre = ticket.perimetre.as_deref().unwrap_or_default();
     Ok(match ticket.genre {
         Genre::Demande => vec![ticket.texte.clone()],
@@ -887,7 +896,7 @@ fn arguments(ticket: &Ticket, scripts: &Path, projet: &Path) -> Result<Vec<Strin
         _ if perimetre == "tout" => vec!["dépôt entier".to_string()],
         _ if perimetre != "non-livré" => vec![perimetre.to_string()],
         _ => {
-            let sortie = script(scripts, projet, "perimetre-review.sh").output()?;
+            let sortie = script(scripts, kabiri, projet, "perimetre-review.sh").output()?;
             let texte = String::from_utf8_lossy(&sortie.stdout);
             let trouve = texte.lines().find_map(|l| l.strip_prefix("PÉRIMÈTRE: "));
             let refus = || {
@@ -908,10 +917,11 @@ fn arguments(ticket: &Ticket, scripts: &Path, projet: &Path) -> Result<Vec<Strin
 pub(crate) fn demande_de_session(
     ticket: &Ticket,
     scripts: &Path,
+    kabiri: &Path,
     projet: &Path,
 ) -> Result<String, Erreur> {
     let commande = format!("/factory:{}", ticket.genre.commande());
-    let mots = [vec![commande], arguments(ticket, scripts, projet)?].concat();
+    let mots = [vec![commande], arguments(ticket, scripts, kabiri, projet)?].concat();
     Ok(mots.join(" "))
 }
 
@@ -927,11 +937,12 @@ pub(crate) fn suivi(memoire: &Memoire) -> Value {
 pub fn prendre(
     memoire: &Memoire,
     scripts: &Path,
+    kabiri: &Path,
     id: u64,
     session: Option<&str>,
 ) -> Result<(Kanban, String), Erreur> {
     let projet = memoire.projet();
-    let arguments = arguments(lire(memoire)?.trouver(id)?, scripts, projet)?;
+    let arguments = arguments(lire(memoire)?.trouver(id)?, scripts, kabiri, projet)?;
     let genre = modifier(memoire, |kanban| {
         kanban.trouver(id)?;
         if let Some(autre) = kanban.premier(Statut::EnCours).filter(|t| t.id != id) {
@@ -1233,6 +1244,9 @@ mod tests {
     #[test]
     fn REQ030_AC11_kabiri_ouvre_et_ferme_le_suivi_sans_les_scripts() {
         let projet = std::env::temp_dir().join(format!("suivi-{}", std::process::id()));
+        // Ni les transcriptions ni les sessions de ce poste.
+        // SAFETY: nextest lance chaque test dans son propre processus, et aucun fil ne tourne ici.
+        unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", projet.join("claude")) };
         let memoire = Memoire::ouvrir(&projet).expect("mémoire");
         let lu = |nom: &str| {
             let fichier = format!("{DOSSIER}/{nom}");
@@ -1260,14 +1274,14 @@ mod tests {
             modifier(&memoire, |k| k.creer(&saisie, &projet)).expect("ticket");
         }
         let absent = Path::new("/nulle/part");
-        let (_, texte) = prendre(&memoire, absent, 1, Some("s-2")).expect("pris");
+        let (_, texte) = prendre(&memoire, absent, absent, 1, Some("s-2")).expect("pris");
         assert_eq!(texte, "SUIVI: en-cours · 0 %\n");
         assert_eq!(suivi(&memoire)["arguments"], "trier");
         bloquer(&memoire, 1, "cause").expect("bloqué");
         assert_eq!(statut(), "échec");
 
         // Le suivi qui ne se ferme pas n'empêche pas le verdict.
-        prendre(&memoire, absent, 2, None).expect("pris");
+        prendre(&memoire, absent, absent, 2, None).expect("pris");
         let verrou = memoire.chemin(&format!("{DOSSIER}/.lock"));
         std::fs::remove_file(&verrou).expect("verrou");
         std::fs::create_dir(&verrou).expect("verrou impossible");

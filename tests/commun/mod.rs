@@ -252,6 +252,7 @@ impl Projet {
             .env_remove("KANBAN_TICKET")
             .env_remove("SUIVI_SOURCE")
             .env("CLAUDE_CONFIG_DIR", self.cache.join("claude"))
+            .env("KABIRI_PROGRAMME", KABIRI)
             .env("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR"))
             .envs(reglages.iter().copied());
         commande
@@ -841,12 +842,15 @@ pub fn ecrire(projet: &Projet, nom: &str, contenu: &str) {
 
 /// `suivi.sh …` de la factory, comme un script d'une session le lance.
 pub fn suivi_sh(projet: &Projet, arguments: &[&str], session: Option<&str>) {
+    // Sans mémoire, le script remonterait jusqu'à celle du dépôt de Kabiri.
+    fs::create_dir_all(projet.memoire("factory")).expect("mémoire");
     let mut commande = Command::new("bash");
     commande
         .arg(SUIVI_SH)
         .args(arguments)
         .current_dir(&projet.dossier)
-        .env("CLAUDE_CONFIG_DIR", projet.cache.join("claude"));
+        .env("CLAUDE_CONFIG_DIR", projet.cache.join("claude"))
+        .env("KABIRI_PROGRAMME", KABIRI);
     if let Some(session) = session {
         commande.env("CLAUDE_CODE_SESSION_ID", session);
     }

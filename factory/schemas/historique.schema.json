@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json",
   "title": "Une commande terminée de la factory",
-  "description": "project/factory/suivis/historique.js : après une ligne projet({…}) ($schema, format 1, produit), une ligne demande({…}) par commande terminée ; ce schéma décrit l'objet passé à demande(). Écrit par plugin/scripts/suivi.sh à la fin de la commande, lu par projet.html. Aucun total n'y figure : le coût d'une commande ou d'une tâche est la somme de ses agents.",
+  "description": "project/factory/suivis/historique.js : après une ligne projet({…}) ($schema, format 1, produit), une ligne demande({…}) par commande terminée ; ce schéma décrit l'objet passé à demande(). Écrit par Kabiri (« kabiri suivi », que plugin/scripts/suivi.sh relaie) à la fin de la commande, lu par projet.html. Aucun total n'y figure : le coût d'une commande ou d'une tâche est la somme de ses agents.",
   "type": "object",
   "additionalProperties": false,
   "required": [

@@ -1,4 +1,4 @@
-//! La reprise de l'historique, comme `importer-historique.sh` : au premier `début` d'un projet sans
+//! La reprise de l'historique, comme l'ancien `importer-historique.sh` : au premier `début` d'un projet sans
 //! `historique.js`, ses commandes passées sont cherchées dans les transcriptions de Claude Code.
 //!
 //! Une commande passée est tapée par l'humain, lancée par l'agent (skill) ou enchaînée dans la même

@@ -7,6 +7,13 @@
 R=$(cd "$(dirname "$0")/.." && pwd)
 X=$R/plugin/scripts
 ok=0 ko=0
+# Les scripts appellent le Kabiri testé, jamais le KABIRI_PROGRAMME reçu : celui de scripts.rs (KABIRI_TESTE),
+# sinon compilé ici, une fois pour tous les blocs.
+if [ -z "${KABIRI_TESTE:-}" ]; then
+  (cd "$R/.." && cargo build --quiet) || exit 1
+  KABIRI_TESTE=$R/../target/debug/kabiri
+fi
+export KABIRI_TESTE KABIRI_PROGRAMME="$KABIRI_TESTE"
 
 if [ $# = 0 ]; then
   S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
@@ -747,7 +754,7 @@ if t historique; then projet hi
   ligne() { printf '{"type":"assistant","message":{"model":"%s","id":"%s","usage":{"input_tokens":%s,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}},"timestamp":"%s"}\n' "$2" "$1" "$3" "$4"; }
   s() { h=$1; shift; env CLAUDE_CONFIG_DIR="$CCD" CLAUDE_CODE_SESSION_ID=s1 SUIVI_MAINTENANT="2026-01-01T$h:00Z" "$X/suivi.sh" "$@" >/dev/null; }
   s 10:00 début improve 'un "export"'
-  verifier "commande en cours : pas dans l'historique, version de la factory dans le suivi, aucune page posée" '! grep -q "^demande(" $HI && grep -q "^  \"factory\": \[\"$(sed -n "s/.*\"version\": \"\(.*\)\".*/\1/p" "$R/plugin/.claude-plugin/plugin.json")\"\],$" .kabiri/factory/suivis/suivi.json && [ ! -e projet.html ] && valide'
+  verifier "commande en cours : pas dans l'historique, version de la factory dans le suivi, aucune page posée" '! grep -q "^demande(" $HI && grep -q "^  \"factory\": \[\"$("$KABIRI_PROGRAMME" --version | cut -d" " -f2)\"\],$" .kabiri/factory/suivis/suivi.json && [ ! -e projet.html ] && valide'
   s 10:00 étape boucle en-cours; s 10:00 tâche T-002 développement
   ligne h2 claude-sonnet-5-6 1000000 2026-01-01T10:04:00.000Z >"$T2"    # developer : 2 $
   s 10:05 tâche T-002 relecture

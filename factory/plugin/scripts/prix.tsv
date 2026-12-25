@@ -1,5 +1,5 @@
 # Tarifs publics de l'API Anthropic, en $ par million de tokens, relevés le 2026-12-22 (à mettre à jour à chaque
-# changement de tarif : la ligne Relevé: est reprise dans le suivi). Lu par suivi.sh pour estimer le coût d'une commande.
+# changement de tarif : la ligne Relevé: est reprise dans le suivi). Lu par Kabiri pour estimer le coût d'une commande.
 # Colonnes (tabulations) : modèle, entrée, écriture cache 5 min, écriture cache 1 h, lecture cache, sortie,
 # facteur du mode rapide (speed: fast), seuil de prompt en tokens (0 : aucun) et facteur appliqué au-delà.
 Relevé: 2026-12-22

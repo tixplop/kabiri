@@ -1,6 +1,7 @@
 //! Tests des scripts bash de la factory : un test par bloc de `run.sh`, sur un faux projet
 //! dont le code est à la racine, à côté de `.kabiri/`.
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -18,6 +19,9 @@ fn bloc(nom: &str) {
         // Ni la session ni les transcriptions de Claude Code de ce poste.
         .env("CLAUDE_CONFIG_DIR", tmp.join("claude"))
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        // Le programme tout juste compilé ; le Kabiri d'une session, lui, ne doit pas servir.
+        .env("KABIRI_TESTE", env!("CARGO_BIN_EXE_kabiri"))
+        .env("KABIRI_PROGRAMME", "/nulle/part/kabiri")
         .output()
         .expect("lancement de run.sh");
     let texte = String::from_utf8_lossy(&sortie.stdout);
@@ -66,10 +70,10 @@ blocs! {
     req006_ac3_version => "version",
     req006_ac3_version_avance => "version-avance",
     req006_ac3_surveillance => "surveillance",
-    req006_ac3_suivi => "suivi",
-    req006_ac3_couts => "couts",
-    req006_ac3_historique => "historique",
-    req006_ac3_reprise => "reprise",
+    req006_ac3_req030_ac1_ac2_ac4_ac13_suivi => "suivi",
+    req006_ac3_req030_ac5_couts => "couts",
+    req006_ac3_req030_ac8_req031_ac1_historique => "historique",
+    req006_ac3_req031_ac6_reprise => "reprise",
     req006_ac3_contrastes => "contrastes",
     req006_ac3_maquette => "maquette",
 }
@@ -195,4 +199,70 @@ fn req006_ac1_consignes_pour_kabiri() {
             "le skill {retire} existe encore"
         );
     }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ030_AC10_suivi_sh_relaie_vers_kabiri_suivi_depuis_un_sous_dossier() {
+    let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("factory/plugin/scripts");
+    let projet = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-data/scripts/relais");
+    let sous_dossier = projet.join("src/loin");
+    std::fs::create_dir_all(&sous_dossier).expect("sous-dossier");
+    std::fs::create_dir_all(projet.join(".kabiri/factory")).expect("mémoire");
+    std::fs::write(projet.join(".kabiri/factory/plan.md"), "Produit: demo\n").expect("plan");
+    // Un faux Kabiri : son dossier, puis chaque argument reçu entre crochets.
+    let faux = projet.join("faux-kabiri");
+    std::fs::write(
+        &faux,
+        "#!/bin/sh\npwd -P\nprintf '[%s]\\n' \"$@\"\necho 'ERREUR: non' >&2\nexit 7\n",
+    )
+    .expect("faux Kabiri");
+    std::fs::set_permissions(&faux, std::fs::Permissions::from_mode(0o755)).expect("droits");
+    let lancer = |programme: Option<&Path>, arguments: &[&str]| {
+        let mut commande = Command::new(scripts.join("suivi.sh"));
+        commande.args(arguments).current_dir(&sous_dossier);
+        match programme {
+            Some(programme) => commande.env("KABIRI_PROGRAMME", programme),
+            None => commande.env_remove("KABIRI_PROGRAMME"),
+        };
+        commande.output().expect("suivi.sh, exécutable")
+    };
+
+    let arguments = [
+        "message",
+        "info",
+        "a \"b\" 'c' $HOME * \\d",
+        "",
+        "deux\nlignes",
+    ];
+    let sortie = lancer(Some(&faux), &arguments);
+    let racine = projet.canonicalize().expect("racine");
+    let recus: String = ["suivi"]
+        .iter()
+        .chain(&arguments)
+        .map(|a| format!("[{a}]\n"))
+        .collect();
+    assert_eq!(
+        String::from_utf8_lossy(&sortie.stdout),
+        format!("{}\n{recus}", racine.display())
+    );
+    assert_eq!(String::from_utf8_lossy(&sortie.stderr), "ERREUR: non\n");
+    assert_eq!(sortie.status.code(), Some(7));
+
+    // Hors d'une session de Kabiri : il s'arrête et le dit.
+    let sortie = lancer(None, &["début", "build"]);
+    assert!(!sortie.status.success());
+    let erreur = String::from_utf8_lossy(&sortie.stderr);
+    assert!(
+        erreur.contains("suivi.sh se lance depuis une session de Kabiri"),
+        "{erreur}"
+    );
+
+    let relais = std::fs::read_to_string(scripts.join("suivi.sh")).expect("suivi.sh");
+    assert!(
+        relais.contains("# Usage : suivi.sh début <build|"),
+        "{relais}"
+    );
+    assert!(!relais.contains("awk"), "{relais}");
+    assert!(!scripts.join("importer-historique.sh").exists());
 }
