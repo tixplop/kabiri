@@ -42,8 +42,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 ## Page
 - page/ — page web (HTML, CSS, JS sans étape de construction) ; ses tests `*.test.mjs` sont à côté
 - page/styles/tokens.css — tokens du design system : thème sombre sur `:root`, clair sur `data-theme=jour` — tokens.test.mjs vérifie les contrastes
-- page/styles/composants.css — styles des composants C-001 à C-020 (dont le pied de page, REQ-024, et le budget, REQ-026) et des vues de simple-factory, repris des maquettes
-- page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis, vue de l'adresse — dessiner()
+- page/styles/composants.css — styles des composants C-001 à C-020 (dont le pied de page, REQ-024, et le budget, REQ-026) et des vues de simple-factory, repris des maquettes ; kanban ajusté à la fenêtre dès 801 px, chaque colonne défile seule (REQ-009)
+- page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis, vue de l'adresse ; un bloc redessiné garde focus et défilements (colonnes du kanban comprises) — dessiner()
 - page/avis.js — tous les avis : questions, pause, attentes des tickets, construction interrompue, arrêt de Kabiri — lesAvis()
 - page/notifications.js — ce qui est arrivé entre deux lectures (questions, colonnes des tickets, pause) : son, notifications du navigateur, clic sur une annonce, accord au premier bouton (REQ-010, REQ-033) — aAnnoncer(), notifier(), demanderAccord()
 - page/son.js — REQ-033 : le son des annonces, deux notes en Web Audio, abandonné s'il est bloqué — jouer()
@@ -105,7 +105,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-008 importer un projet simple-factory → src/import.rs, src/projet.rs, src/traitement.rs, src/serveur/api.rs, src/serveur/page.rs, page/vues/import.js, page/app.js, tests/import.rs, e2e/import.spec.js
 - REQ-007 questions et autorisations des sessions → src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, tests/sessions.rs
 - REQ-007 sur la page → page/vues/question.js, page/avis.js, src/serveur/page.rs, tests/maquettes.rs, e2e/question.spec.js
-- REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, src/serveur/page.rs, src/rapports.rs, e2e/page.spec.js, e2e/kanban.spec.js, e2e/vues.spec.js
+- REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, src/rapports.rs, e2e/page.spec.js, e2e/kanban.spec.js, e2e/vues.spec.js
 - REQ-018 atelier d'évolution et son ticket → src/activites.rs, src/tickets.rs, src/serveur/api.rs, page/vues/atelier.js, tests/evolution.rs, e2e/evolution.spec.js
 - REQ-019 construire depuis la page, reprendre → src/activites.rs, src/tickets.rs, src/traitement.rs, src/serveur/api.rs, page/vues/atelier.js, page/avis.js, tests/construction.rs, e2e/construction.spec.js
 - REQ-010 notifications du navigateur → page/notifications.js, page/app.js, page/donnees.js, page/notification.png, page/avis.js, page/vues/ticket.js, src/serveur/page.rs, page/notifications.test.mjs, e2e/notifications.spec.js

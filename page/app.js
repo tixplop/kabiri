@@ -53,8 +53,13 @@ function retenirTheme(theme) {
 // Remplace les seuls blocs qui changent : les autres gardent leur focus et leur sélection.
 function poser(blocs) {
   const focus = document.activeElement?.dataset.cle;
-  // Les colonnes défilent dans leur zone : un bloc remplacé garde sa place.
+  // Les colonnes défilent de côté dans leur zone, et chacune de haut en bas dans sa liste : un bloc
+  // remplacé garde sa place.
   const defilement = contenu.querySelector('.tableau-k')?.scrollLeft;
+  const hauts = [...contenu.querySelectorAll('.col-k')].map((c) => [
+    c.dataset.col,
+    c.querySelector('.liste').scrollTop,
+  ]);
   // Un bloc qu'une vue garde d'une lecture à l'autre n'est pas déplacé : il y perdrait le focus.
   const gardes = new Set(blocs);
   blocs.forEach((bloc, i) => {
@@ -72,6 +77,10 @@ function poser(blocs) {
   while (contenu.children.length > blocs.length) contenu.lastElementChild.remove();
   const zone = contenu.querySelector('.tableau-k');
   if (zone && defilement) zone.scrollLeft = defilement;
+  for (const [col, haut] of hauts) {
+    const liste = contenu.querySelector(`.col-k[data-col="${col}"] .liste`);
+    if (liste) liste.scrollTop = haut;
+  }
   if (focus) {
     contenu.querySelector(`[data-cle="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }

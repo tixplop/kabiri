@@ -144,10 +144,25 @@ tr.total td { font-weight:650; border-top:2px solid var(--trait); }
 .bouton:hover { border-color:var(--neutre); } .bouton:disabled { opacity:.5; cursor:default; } .bouton.fort { background:var(--accent); border-color:var(--accent); color:var(--sur-plein); } .bouton.fort:hover { background:color-mix(in srgb,var(--accent) 86%,var(--texte)); }
 .avis { background:var(--fond-alerte); border-radius:var(--r-l); padding:var(--e-12) var(--e-16); margin:0 0 var(--e-16); font-size:var(--t-m); overflow-wrap:anywhere; } .avis b { color:var(--alerte-texte); }
 .tableau-k { display:flex; gap:var(--e-12); overflow-x:auto; margin-top:var(--e-16); padding-bottom:var(--e-4); }
-.col-k { --c:var(--neutre); flex:1 0 214px; min-width:0; background:color-mix(in srgb,var(--c) 9%,var(--col)); border:1px solid color-mix(in srgb,var(--c) 24%,transparent); border-radius:var(--r-xl); padding:var(--e-16); display:flex; flex-direction:column; gap:var(--e-12); }
+.col-k { --c:var(--neutre); flex:1 0 214px; min-width:0; background:color-mix(in srgb,var(--c) 9%,var(--col)); border:1px solid color-mix(in srgb,var(--c) 24%,transparent); border-radius:var(--r-xl); padding:var(--e-16); display:flex; flex-direction:column; }
 .col-k.vise { outline:2px solid var(--accent); outline-offset:-2px; }
 .col-k[data-col="prêt"] { --c:var(--accent); } .col-k[data-col="en-cours"] { --c:var(--alerte); } .col-k[data-col="fait"] { --c:var(--ok); } .col-k[data-col="livré"] { --c:var(--livre); }
-.col-k h2 { font-size:var(--t-base); margin:0; display:flex; align-items:center; gap:var(--e-8); } .col-k h2::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--c); } .col-k h2 small { font-size:var(--t-xs); font-weight:600; border-radius:var(--r-plein); padding:var(--e-2) var(--e-8); background:color-mix(in srgb,var(--c) 24%,transparent); } .col-k > div > p { margin:0; min-height:39px; font-size:var(--t-s); color:var(--doux); }
+.col-k h2 { font-size:var(--t-base); margin:0; display:flex; align-items:center; gap:var(--e-8); } .col-k h2::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--c); } .col-k h2 small { font-size:var(--t-xs); font-weight:600; border-radius:var(--r-plein); padding:var(--e-2) var(--e-8); background:color-mix(in srgb,var(--c) 24%,transparent); }
+.col-k .liste { display:flex; flex-direction:column; gap:var(--e-12); } .col-k .liste > * { flex:none; } .col-k .liste > p { margin:0; min-height:39px; font-size:var(--t-s); color:var(--doux); }
+/* REQ-009 — dès 801 px, le kanban tient dans la fenêtre et chaque colonne défile seule. Trop petite,
+   les colonnes gardent 240 px et la page défile. */
+@media (min-width:801px) {
+  main:has(.tableau-k) { display:flex; flex-direction:column; padding-bottom:var(--e-12); }
+  .contenu:has(.tableau-k) { flex:1 0 auto; min-width:0; display:flex; flex-direction:column; gap:var(--e-12); }
+  .contenu:has(.tableau-k) > * { margin:0; }
+  .tableau-k { flex:1 0 240px; padding-bottom:0; }
+  .col-k { padding:var(--e-12) 0 0; overflow:hidden; }
+  .col-k h2 { flex:none; padding:0 var(--e-16) var(--e-8); }
+  .col-k .liste { flex:1 1 0; min-height:0; overflow-y:auto; padding:var(--e-4) var(--e-16) var(--e-16); scroll-padding:var(--e-8); scrollbar-width:thin; scrollbar-color:var(--neutre) transparent; }
+  .col-k .liste > p { min-height:0; }
+  .contenu:has(.tableau-k) > .chiffres > div { padding:var(--e-8) var(--e-12); }
+  .contenu:has(.tableau-k) > .chiffres dd { font-size:var(--t-xl); }
+}
 .ticket { font:inherit; text-align:left; width:100%; color:var(--texte); background:var(--carte); border:1px solid var(--bord); border-radius:var(--r-l); padding:var(--e-12); display:flex; flex-direction:column; gap:var(--e-8); cursor:pointer; overflow-wrap:anywhere; box-shadow:0 1px 0 var(--reflet) inset,var(--ombre); transition:transform var(--duree-c),border-color var(--duree-c); }
 .ticket:hover { border-color:var(--neutre); transform:translateY(-2px); } @media (prefers-reduced-motion:reduce) { .ticket { transition:none; } .ticket:hover { transform:none; } } .ticket[draggable=true] { cursor:grab; } .ticket.actif { border-color:var(--accent); } .ticket.glisse { opacity:.4; } .ticket.avant { box-shadow:0 -4px 0 -1px var(--accent); }
 .ticket .t { font-size:var(--t-m); font-weight:600; line-height:1.4; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; } .ticket small { font-size:var(--t-s); color:var(--doux); }

@@ -92,7 +92,7 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15 : le guid
   await kabiri.attendreSession(1);
   const demandes = [];
   context.on('request', (demande) => demandes.push(demande));
-  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.setViewportSize({ width: 1280, height: 500 });
   await page.goto(`${kabiri.adresse}/#/`);
   kabiri.demander('7', 'AskUserQuestion', { questions: [{ question: 'Quelle base ?' }] });
   const question = page.getByText('#7 te pose une question.');

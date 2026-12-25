@@ -501,8 +501,8 @@ export const colonne = ({ cle, titre, nombre, sous, cibles }, ...contenu) =>
   h(
     'section',
     { class: 'col-k', 'data-col': cle, 'aria-label': titre, on: cibles },
-    h('div', null, h('h2', null, `${titre} `, h('small', null, nombre)), h('p', null, sous)),
-    contenu,
+    h('h2', null, `${titre} `, h('small', null, nombre)),
+    h('div', { class: 'liste' }, h('p', null, sous), contenu),
   );
 
 // C-013. Des triplets [libellé, valeur, précision] ; les absents sont ignorés.

@@ -391,7 +391,10 @@ const lireKanban = (page) =>
     return {
       chiffres: document.querySelector('.chiffres')?.innerText.replace(/\s+/g, ''),
       colonnes: [...document.querySelectorAll('.col-k')].map((c) => ({
-        titre: c.firstElementChild.textContent.replace(/\s+/g, ''),
+        titre: [c.querySelector('h2'), c.querySelector('p')]
+          .map((e) => e.textContent)
+          .join('')
+          .replace(/\s+/g, ''),
         cartes: [...c.querySelectorAll('.ticket')].map(fragments),
       })),
     };

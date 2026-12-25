@@ -144,7 +144,8 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
   expect(lireKanban().map((t) => `${t.id} ${t.statut}`)).toEqual(['1 prêt', '2 à-trier']);
 
   // Un ticket, une question et l'avancement écrits ailleurs apparaissent ; la saisie, le focus et
-  // le défilement ne bougent pas.
+  // le défilement ne bougent pas. La fenêtre est plus basse : à 500 px, la page ne défile plus assez.
+  await page.setViewportSize({ width: 1280, height: 400 });
   await page.evaluate(() => window.scrollTo(0, 60));
   await nouveau.evaluate((e) => e.click());
   const saisie = panneau(page).getByLabel('Que veux-tu ?');
@@ -256,7 +257,7 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
   await expect(panneau(page).getByRole('button')).toHaveText(['Fermer']);
 });
 
-test('REQ009_AC11 REQ024_AC3_AC5 : en 390 px, le kanban défile dans sa zone et « Prêt » se range aux boutons', async ({
+test('REQ009_AC11_AC18 REQ024_AC3_AC5 : en 390 px, le kanban défile dans sa zone et « Prêt » se range aux boutons', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -278,6 +279,11 @@ test('REQ009_AC11 REQ024_AC3_AC5 : en 390 px, le kanban défile dans sa zone et 
     });
   expect((await largeurs()).page).toBe(390);
   expect((await largeurs()).zone).toBeGreaterThan(0);
+  // Chaque colonne a la hauteur de ses tickets : aucune ne défile de haut en bas.
+  const depassements = await page
+    .locator('.col-k .liste')
+    .evaluateAll((listes) => listes.map((liste) => liste.scrollHeight - liste.clientHeight));
+  expect(depassements).toEqual([0, 0, 0, 0, 0]);
   // Contenu long : la version suit le contenu, et n'est vue qu'en bas de la page.
   const pied = await verifierPied(page);
   await expect(pied).not.toBeInViewport();
@@ -354,4 +360,159 @@ test('REQ009_AC11 REQ024_AC3_AC5 : en 390 px, le kanban défile dans sa zone et 
     );
   // Trois délais et un rôle.
   expect(decalages).toEqual([0, 0, 0, 0]);
+});
+
+test('REQ009_AC12_AC13_AC14_AC15_AC16_AC17 : le kanban tient dans la fenêtre, chaque colonne défile seule', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  kabiri.ecrire('factory/suivis/historique.js', HISTORIQUE);
+  // La session du ticket #1 reste en cours : les tickets de « Prêt » ne sont pas pris.
+  kabiri.ecrire('faux/garder', '');
+  const nommes = (debut, nombre, statut) =>
+    Array.from({ length: nombre }, (_, i) => ticket(debut + i, `Recette ${debut + i}`, statut));
+  ecrireKanban([
+    { ...ticket(1, 'Importer une recette', 'prêt'), pret: '2026-01-02T11:00:00Z' },
+    ...nommes(2, 20, 'prêt'),
+    ...nommes(22, 3, 'à-trier'),
+    {
+      ...ticket(25, 'Trier par durée', 'fait'),
+      commande: '2026-01-03T10:00:00Z',
+      pret: '2026-01-03T09:00:00Z',
+      pris: '2026-01-03T10:00:00Z',
+      fini: '2026-01-03T11:00:00Z',
+    },
+  ]);
+  await expect.poll(() => lireKanban().find((t) => t.id === 1).commande).toBeTruthy();
+  const question = {
+    id: 'a',
+    ticket: 1,
+    date: '2026-01-02T12:00:00Z',
+    outil: 'AskUserQuestion',
+    entree: { questions: [{ question: 'Quelle base ?' }] },
+  };
+  ecrireKanban(lireKanban(), [question]);
+  await page.goto(kabiri.adresse);
+  await expect(titres(page, 'Prêt')).toHaveCount(20);
+  await expect(page.locator('.budget')).toContainText('Budget Claude restant');
+  await expect(page.locator('.chiffres dt')).toHaveCount(5);
+  const avis = page.locator('.avis');
+  await expect(avis).toContainText('#1 te pose une question.');
+  expect((await avis.locator('span').boundingBox()).height).toBeLessThan(30);
+
+  const hauteurs = () =>
+    page
+      .locator('.col-k')
+      .evaluateAll((colonnes) => colonnes.map((c) => c.getBoundingClientRect().height));
+  // Ce qui doit tenir : combien de chaque, et s'il est en entier dans la fenêtre.
+  const fenetre = () =>
+    page.evaluate(() => {
+      const racine = document.documentElement;
+      const dedans = (e) => {
+        const b = e.getBoundingClientRect();
+        return (
+          b.height > 0 &&
+          b.top >= 0 &&
+          b.left >= 0 &&
+          b.right <= racine.clientWidth &&
+          b.bottom <= racine.clientHeight
+        );
+      };
+      const blocs = ['.haut', '.budget', '.outils button', '.avis', '.chiffres', '.col-k', '.pied'];
+      return {
+        depasse: [
+          racine.scrollWidth - racine.clientWidth,
+          racine.scrollHeight - racine.clientHeight,
+        ],
+        blocs: blocs.map((bloc) => {
+          const trouves = [...document.querySelectorAll(bloc)];
+          return `${bloc} ${trouves.filter(dedans).length}/${trouves.length}`;
+        }),
+      };
+    });
+  const attendu = (avisVus) => ({
+    depasse: [0, 0],
+    blocs: [
+      '.haut 1/1',
+      '.budget 1/1',
+      '.outils button 1/1',
+      `.avis ${avisVus}/${avisVus}`,
+      '.chiffres 1/1',
+      '.col-k 5/5',
+      '.pied 1/1',
+    ],
+  });
+  expect(await fenetre()).toEqual(attendu(1));
+  for (const hauteur of await hauteurs()) expect(hauteur).toBeGreaterThanOrEqual(240);
+  // Libellé, valeur et précision de chaque chiffre : rien n'est coupé.
+  const coupes = await page.locator('.chiffres > div').evaluateAll((cartes) =>
+    cartes.flatMap((carte) => {
+      const cadre = carte.getBoundingClientRect();
+      return [...carte.querySelectorAll('dt, dd, small')]
+        .filter((e) => {
+          const b = e.getBoundingClientRect();
+          return (
+            !b.height || e.scrollWidth > e.clientWidth || b.bottom > cadre.bottom || b.right > cadre.right
+          );
+        })
+        .map((e) => e.textContent);
+    }),
+  );
+  expect(coupes).toEqual([]);
+  await expect(page.locator('.chiffres small')).toHaveCount(5);
+  ecrireKanban(lireKanban());
+  await expect(avis).toHaveCount(0);
+  expect(await fenetre()).toEqual(attendu(0));
+
+  // « Prêt » défile seule à la molette jusqu'au dernier ticket, sous son titre et son nombre.
+  const liste = (nom) => colonne(page, nom).locator('.liste');
+  const hautDe = (nom) => liste(nom).evaluate((e) => e.scrollTop);
+  // Vrai quand la carte, contour du focus compris, est dans la partie visible de sa colonne.
+  const visible = (cartes) =>
+    cartes.evaluate((e) => {
+      const b = e.getBoundingClientRect();
+      const cadre = e.closest('.liste').getBoundingClientRect();
+      return b.top - 4 >= cadre.top && b.bottom + 4 <= cadre.bottom;
+    });
+  const derniere = carte(page, 'Recette 21');
+  expect(await visible(derniere)).toBe(false);
+  await liste('Prêt').hover();
+  await page.mouse.wheel(0, 5000);
+  await expect.poll(() => visible(derniere)).toBe(true);
+  const titre = colonne(page, 'Prêt').getByRole('heading');
+  await expect(titre).toHaveText('Prêt 20');
+  await expect(titre).toBeInViewport({ ratio: 1 });
+  expect([await hautDe('À trier'), await page.evaluate(() => scrollY)]).toEqual([0, 0]);
+  await derniere.click();
+  await expect(panneau(page).getByLabel('Titre')).toHaveValue('Recette 21');
+  await cliquer(page, 'Fermer');
+
+  // À la touche Tab, chaque ticket de « Prêt » vient en entier dans la partie visible.
+  await liste('Prêt').evaluate((e) => e.scrollTo(0, 0));
+  await colonne(page, 'À trier').locator('.ticket').last().focus();
+  for (let id = 2; id <= 21; id += 1) {
+    await page.keyboard.press('Tab');
+    const prise = page.locator(`.ticket[data-id="${id}"]`);
+    await expect(prise).toBeFocused();
+    expect(await visible(prise), `#${id}`).toBe(true);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  }
+
+  // Une mise à jour reçue ne change pas le défilement des colonnes.
+  await liste('Prêt').evaluate((e) => e.scrollTo(0, 300));
+  await liste('À trier').evaluate((e) => e.scrollTo(0, 100));
+  expect([await hautDe('Prêt'), await hautDe('À trier')]).toEqual([300, 100]);
+  ecrireKanban([...lireKanban(), ticket(26, 'Partager')]);
+  await expect(carte(page, 'Partager')).toBeAttached();
+  expect([await hautDe('Prêt'), await hautDe('À trier')]).toEqual([300, 100]);
+
+  // Fenêtre trop basse : les colonnes gardent leur hauteur, la page défile jusqu'à la version.
+  await page.setViewportSize({ width: 1280, height: 500 });
+  for (const hauteur of await hauteurs()) expect(hauteur).toBeGreaterThanOrEqual(240);
+  const pied = await verifierPied(page);
+  await expect(pied).not.toBeInViewport();
+  await page.mouse.move(8, 250);
+  await page.mouse.wheel(0, 5000);
+  await expect(pied).toBeInViewport({ ratio: 0.95 });
 });
