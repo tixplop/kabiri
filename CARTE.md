@@ -73,7 +73,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012 et C-017 ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
-- README.md — installation, prérequis, premier lancement, import, téléphone et WSL, limites connues
+- README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, import, téléphone et WSL, limites connues
+- docs/captures/ — captures de la page montrées par le README (atelier, kanban, statistiques), faites une fois sur un projet d'exemple ; à refaire sur demande
 - outils/installer.sh — installe nextest, les paquets npm, Chromium et les crates
 - outils/test-page.mjs — lance les tests de la page
 
@@ -98,7 +99,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-019 construire depuis la page, reprendre → src/activites.rs, src/tickets.rs, src/traitement.rs, src/serveur/api.rs, page/vues/atelier.js, page/avis.js, tests/construction.rs, e2e/construction.spec.js
 - REQ-010 notifications du navigateur → page/notifications.js, page/app.js, page/avis.js, page/notifications.test.mjs, e2e/notifications.spec.js
 - REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, page/vues/question.js, e2e/page.spec.js, e2e/question.spec.js
-- REQ-022 installer et utiliser → README.md, installer-kabiri.sh, .github/workflows/livraison.yml, build.rs, src/factory.rs, tests/installation.rs
+- REQ-022 installer et utiliser → README.md, docs/captures/, page/logo.svg, installer-kabiri.sh, .github/workflows/livraison.yml, build.rs, src/factory.rs, tests/installation.rs
 - REQ-024 version de Kabiri en pied de page → page/index.html, src/serveur/page.rs, page/styles/composants.css, tests/version.rs, e2e/aides.js, e2e/page.spec.js, e2e/import.spec.js, e2e/kanban.spec.js, e2e/connexion.spec.js
 - REQ-025 mise à jour par `kabiri --update` → src/cli.rs, src/main.rs, installer-kabiri.sh, README.md, tests/installation.rs, tests/version.rs
 - REQ-026 budget restant de Claude Code → src/budget.rs, src/claude.rs, src/serveur/api.rs, src/serveur/mod.rs, page/composants.js, page/styles/composants.css, page/donnees.js, page/app.js, tests/budget.rs, tests/connexion.rs, e2e/budget.spec.js, e2e/connexion.spec.js, e2e/import.spec.js

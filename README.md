@@ -1,8 +1,24 @@
 # Kabiri
 
+<img src="page/logo.svg" alt="Logo de Kabiri" width="96">
+
 Kabiri pilote depuis une page web la construction et l'évolution d'un logiciel par Claude Code :
 atelier, kanban de tickets, revues, coûts. Il contient la factory (les skills, agents et scripts
 qui font le travail) : aucun plugin à installer.
+
+## Aperçu
+
+L'atelier construit la spécification avec toi, une question à la fois.
+
+![Une question de l'atelier et ses trois choix, à côté de la liste des phases](docs/captures/atelier.png)
+
+Le kanban suit chaque demande, de l'idée à la version livrée.
+
+![Les cinq colonnes du kanban, avec un ticket en cours et sa barre d'avancement](docs/captures/kanban.png)
+
+Les statistiques montrent ce que coûte chaque demande.
+
+![Les chiffres des statistiques et le graphique du coût par demande](docs/captures/statistiques.png)
 
 ## Prérequis
 

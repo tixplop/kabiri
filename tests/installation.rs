@@ -225,6 +225,66 @@ fn REQ025_AC5_le_readme_donne_la_commande_de_mise_a_jour() {
     assert!(!installation.contains("relance la même commande"));
 }
 
+#[test]
+fn REQ022_AC3_la_presentation_montre_le_logo_avec_un_texte_de_remplacement() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    let presentation = readme.split("\n## ").next().expect("présentation");
+    let logo = presentation
+        .split("<img ")
+        .skip(1)
+        .filter_map(|balise| balise.split('>').next())
+        .find(|balise| balise.contains("src=\"page/logo.svg\""))
+        .expect("logo dans la présentation");
+    let alt = logo
+        .split_once("alt=\"")
+        .and_then(|(_, reste)| reste.split('"').next())
+        .expect("texte de remplacement");
+    assert!(!alt.trim().is_empty());
+    assert!(Path::new(DEPOT).join("page/logo.svg").is_file());
+}
+
+#[test]
+fn REQ022_AC4_AC5_le_readme_montre_trois_captures_legendees_de_la_page() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    // Entre la présentation et les prérequis.
+    let titres: Vec<&str> = readme
+        .lines()
+        .filter(|ligne| ligne.starts_with("## "))
+        .collect();
+    assert_eq!(titres[..2], ["## Aperçu", "## Prérequis"]);
+    // Chaque capture : sa légende, puis son image.
+    let blocs: Vec<&str> = section(&readme, "Aperçu")
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|bloc| !bloc.is_empty())
+        .collect();
+    assert_eq!(blocs.len(), 6, "{blocs:?}");
+    for (paire, nom) in blocs.chunks(2).zip(["atelier", "kanban", "statistiques"]) {
+        let (legende, image) = (paire[0], paire[1]);
+        assert!(
+            !legende.starts_with('!') && legende.ends_with('.'),
+            "{legende}"
+        );
+        let chemin = format!("docs/captures/{nom}.png");
+        let alt = image
+            .strip_prefix("![")
+            .and_then(|reste| reste.strip_suffix(&format!("]({chemin})")))
+            .unwrap_or_else(|| panic!("image attendue : {chemin}, lu : {image}"));
+        assert!(!alt.trim().is_empty(), "{chemin}");
+        let octets = std::fs::read(Path::new(DEPOT).join(&chemin)).expect("capture dans le dépôt");
+        assert!(octets.starts_with(b"\x89PNG\r\n\x1a\n"), "{chemin}");
+        // Lisible dans un README : au plus 1 200 px de page en double densité, et 300 Ko. Ce que
+        // montre l'image (cadrage, projet d'exemple, rien de personnel) se relit à l'œil.
+        let largeur = u32::from_be_bytes(octets[16..20].try_into().expect("largeur du PNG"));
+        assert!(largeur <= 2400, "{chemin} : {largeur} px");
+        assert!(
+            octets.len() <= 300 * 1024,
+            "{chemin} : {} octets",
+            octets.len()
+        );
+    }
+}
+
 /// Le texte d'une section `## <titre>` du README, sous-sections comprises.
 fn section<'a>(readme: &'a str, titre: &str) -> &'a str {
     readme
