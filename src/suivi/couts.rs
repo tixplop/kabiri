@@ -1,5 +1,5 @@
-//! Les coûts du suivi, comme `suivi.sh` : l'usage de chaque appel lu des transcriptions de
-//! Claude Code, puis chiffré aux tarifs de `prix.tsv`.
+//! Les coûts du suivi : l'usage de chaque appel lu des transcriptions de Claude Code, puis
+//! chiffré aux tarifs de `prix.tsv`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;

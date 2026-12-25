@@ -1,5 +1,5 @@
-//! La commande interne `kabiri suivi` : le suivi de la commande en cours, dans les mêmes
-//! fichiers que `suivi.sh` de la factory, au même octet près.
+//! La commande interne `kabiri suivi` : le suivi de la commande en cours, tenu dans les
+//! fichiers de `.kabiri/factory/suivis/`.
 
 use std::collections::HashMap;
 use std::fs;
@@ -1190,45 +1190,4 @@ pub(crate) fn tenir(
 }
 
 #[cfg(test)]
-#[allow(non_snake_case)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn REQ030_AC12_tout_appel_de_l_aide_de_suivi_sh_reste_accepte() {
-        // L'aide d'usage de `suivi.sh` 0.3.4 : ces formes ne changent ni ne disparaissent.
-        let mut formes: Vec<Vec<&str>> = vec![
-            vec![],
-            vec!["étape", "boucle", "fait"],
-            vec!["avancement", "boucle", "1", "2"],
-            vec!["avancement", "boucle", "1", "2", "détail"],
-            vec!["attente", "question ?"],
-            vec!["activité", "relevé"],
-        ];
-        for commande in [
-            "build", "improve", "release", "review", "security", "ideate",
-        ] {
-            formes.push(vec!["début", commande]);
-            formes.push(vec!["début", commande, "des", "arguments"]);
-        }
-        for statut in ["en-cours", "fait", "ignorée", "bloquée", "échec"] {
-            formes.push(vec!["étape", "boucle", statut]);
-            formes.push(vec!["étape", "boucle", statut, "détail"]);
-        }
-        for phase in ["développement", "contrôles", "relecture", "correction"] {
-            formes.push(vec!["tâche", "T-001", phase]);
-            formes.push(vec!["tâche", "T-001", phase, "détail"]);
-        }
-        for niveau in ["info", "alerte", "erreur"] {
-            formes.push(vec!["message", niveau, "texte"]);
-        }
-        for statut in ["terminé", "échec", "arrêté"] {
-            formes.push(vec!["fin", statut]);
-            formes.push(vec!["fin", statut, "résumé"]);
-        }
-        for forme in formes {
-            let arguments: Vec<String> = forme.iter().map(|a| a.to_string()).collect();
-            assert!(lire_action(&arguments, true).is_ok(), "{forme:?}");
-        }
-    }
-}
+mod tests;

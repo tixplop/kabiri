@@ -1,4 +1,5 @@
-//! `kabiri suivi`, comparé à `suivi.sh` de la factory sur des copies d'un même projet.
+//! `kabiri suivi` avec ce qui exige un vrai processus (environnement, dossier courant), et son
+//! historique comparé à `suivi.sh` de la factory sur des copies d'un même projet.
 #![allow(non_snake_case)]
 
 mod commun;
@@ -116,20 +117,6 @@ fn entree(date: &str, id: &str, jetons: u64) -> String {
     )
 }
 
-/// L'étape ou la tâche de cet identifiant.
-fn ligne<'a>(json: &'a Value, liste: &str, id: &str) -> &'a Value {
-    let elements = json[liste].as_array().expect(liste);
-    elements.iter().find(|e| e["id"] == id).expect(id)
-}
-
-/// Les appels et le montant d'un coût.
-fn montant(cout: &Value) -> (u64, f64) {
-    (
-        cout["appels"].as_u64().expect("appels"),
-        cout["usd"].as_f64().expect("usd"),
-    )
-}
-
 fn fichier(projet: &Projet, nom: &str) -> String {
     fs::read_to_string(projet.memoire(SUIVIS).join(nom)).expect(nom)
 }
@@ -219,13 +206,7 @@ impl Copies {
         attendu
     }
 
-    fn pas(&mut self, args: &[&str]) -> String {
-        let (code, sortie, erreur) = self.avec(&[], args);
-        assert_eq!((code, erreur.as_str()), (Some(0), ""), "{args:?}");
-        sortie
-    }
-
-    /// Comme `pas`, à cette heure du 1er janvier 2026.
+    /// Une demande réussie à cette heure du 1er janvier 2026 ; sa sortie.
     fn a(&mut self, heure: &str, args: &[&str]) -> String {
         let date = format!("2026-01-01T{heure}:00Z");
         let (code, sortie, erreur) = self.avec(&[("SUIVI_MAINTENANT", &date)], args);
@@ -281,860 +262,94 @@ impl Copies {
 }
 
 #[test]
-fn REQ030_AC1_AC2_AC3_une_construction_du_debut_a_la_fin() {
-    let mut c = Copies::nouvelles(Script);
-    c.pas(&["début", "build", "specs", "\"a\" \\ b\tc\nd"]);
-    c.pas(&[
-        "étape",
-        "specifier",
-        "en-cours",
-        "architect · \"x\"\ty\r\n\\z",
-    ]);
-    c.pas(&["message", "info", "une \"page\" \\ 1\n2"]);
-    c.pas(&["étape", "specifier", "fait"]);
-    c.pas(&["étape", "design", "ignorée"]);
-    c.pas(&["attente", "quelle \"stack\" ?"]);
-    c.pas(&["étape", "boucle", "en-cours", "developer · T-002"]);
-    c.pas(&["tâche", "T-002", "développement", "developer"]);
-    c.pas(&["activité", "ACTIF : 3 \"fichiers\""]);
-    c.pas(&["avancement", "plan", "1", "3", "en route"]);
-    c.pas(&["tâche", "T-002", "contrôles"]);
-    let resume = c.pas(&[]);
-    assert!(resume.contains("TÂCHE: T-002 contrôles 60 %\n"), "{resume}");
-    assert!(resume.contains("TÂCHES: 1 faites · 1 en cours · 0 bloquées · 1 à faire\n"));
-
-    // L'orchestrateur change les statuts du plan entre deux pas.
-    let plan = PLAN_INITIAL
-        .replace("recherche\nStatut: à-faire", "recherche\nStatut: fait")
-        .replace(
-            "tri\nStatut: à-faire",
-            "tri\nStatut: à-faire\nCorrections: 1/2\nRelances: 2",
-        );
-    c.ecrire(PLAN, &plan);
-    c.pas(&["tâche", "T-003", "correction", "correction 1/2"]);
-    let resume = c.pas(&[]);
-    assert!(resume.contains("TÂCHE: T-003 correction 40 % · corrections 1 · correction 1/2\n"));
-    c.ecrire(
-        PLAN,
-        &plan.replace("tri\nStatut: à-faire", "tri\nStatut: bloquée"),
-    );
-    c.pas(&["étape", "boucle", "bloquée", "le tri \\ ne passe pas"]);
-    c.pas(&["étape", "suite", "échec"]);
-    c.pas(&["message", "erreur", "rouge"]);
-    c.pas(&["message", "alerte", "lent"]);
-    let fin = c.pas(&["fin", "terminé", "v0.1.0"]);
-    assert_eq!(fin, "SUIVI: terminé · 100 %\n");
-    let resume = c.pas(&[]);
-    assert!(resume.contains("\nERREUR: "), "{resume}");
-    assert!(resume.contains("\nALERTE: "), "{resume}");
-}
-
-#[test]
-fn REQ030_AC1_AC2_AC3_les_refus_sont_ceux_du_script() {
-    let mut c = Copies::nouvelles(Kabiri);
-    let absent = "pas de suivi en cours (.kabiri/factory/suivis/suivi.json) : lance d'abord suivi.sh début <commande>";
-    for args in [
-        &[][..],
-        &["étape", "specifier", "fait"],
-        &["avancement", "plan", "x", "1"],
-        &["tâche", "T-002", "relecture"],
-        &["message", "grave", "x"],
-        &["attente", "?"],
-        &["activité", "x"],
-        &["fin", "terminé"],
-    ] {
-        c.refus(args, absent);
-    }
-    let commandes = "(build, improve, release, review, security, ideate)";
-    c.refus(&["début"], &format!("commande inconnue : rien {commandes}"));
-    c.refus(
-        &["début", "danser"],
-        &format!("commande inconnue : danser {commandes}"),
-    );
-    let actions = "(début, étape, tâche, avancement, message, attente, activité, fin)";
-    c.refus(&["suivi"], &format!("action inconnue : suivi {actions}"));
-
-    c.pas(&["début", "build"]);
-    c.refus(
-        &["étape"],
-        "usage : suivi.sh étape <id> <statut> [\"<détail>\"]",
-    );
-    let statuts = "(en-cours, fait, ignorée, bloquée, échec)";
-    c.refus(
-        &["étape", "specifier"],
-        &format!("statut d'étape inconnu : rien {statuts}"),
-    );
-    c.refus(
-        &["étape", "specifier", "fini"],
-        &format!("statut d'étape inconnu : fini {statuts}"),
-    );
-    let etapes = "(étapes : specifier, stack, design, plan, boucle, suite, livraison)";
-    c.refus(
-        &["étape", "inconnue", "fait"],
-        &format!("étape inconnue : inconnue {etapes}"),
-    );
-    c.refus(
-        &["avancement", "inconnue", "1", "2"],
-        &format!("étape inconnue : inconnue {etapes}"),
-    );
-    c.refus(&["avancement"], "nombre attendu : ");
-    c.refus(&["avancement", "plan", "-1", "2"], "nombre attendu : -1");
-    c.refus(&["avancement", "plan", "1", "+2"], "nombre attendu : +2");
-    let usage = "usage : suivi.sh tâche T-nnn <phase> [\"<détail>\"]";
-    c.refus(&["tâche"], usage);
-    c.refus(&["tâche", "T-x", "relecture"], usage);
-    let phases = "(développement, contrôles, relecture, correction)";
-    c.refus(
-        &["tâche", "T-002", "sieste"],
-        &format!("phase inconnue : sieste {phases}"),
-    );
-    c.refus(
-        &["tâche", "T-002"],
-        &format!("phase inconnue : rien {phases}"),
-    );
-    c.refus(
-        &["tâche", "T-999", "relecture"],
-        "tâche T-999 absente de plan.md",
-    );
-    let niveaux = "(info, alerte, erreur)";
-    c.refus(
-        &["message", "grave", "x"],
-        &format!("niveau inconnu : grave {niveaux}"),
-    );
-    c.refus(&["message"], &format!("niveau inconnu : rien {niveaux}"));
-    c.refus(&["message", "info", ""], "texte du message manquant");
-    c.refus(&["attente"], "question manquante");
-    let fins = "(terminé, échec, arrêté)";
-    c.refus(&["fin"], &format!("statut de fin inconnu : rien {fins}"));
-    c.refus(
-        &["fin", "fini"],
-        &format!("statut de fin inconnu : fini {fins}"),
-    );
-}
-
-#[test]
-fn REQ030_AC1_AC2_AC3_reprises_fins_et_actions_sans_accents() {
-    let mut c = Copies::nouvelles(Script);
-    c.pas(&["debut", "improve", "ajouter un export"]);
-    c.pas(&["etape", "specifier", "en-cours"]);
-    c.pas(&["attente", "laquelle ?"]);
-    c.pas(&["debut", "improve", "la suite"]);
-    assert_eq!(c.json()["statut"], "en-cours");
-    c.pas(&["activite"]);
-    c.pas(&["tache", "T-002", "relecture", "relecteur"]);
-    c.pas(&["début", "improve"]);
-    c.pas(&["fin", "échec", "rouge"]);
-    c.pas(&["message", "info", "après la fin"]);
-    c.pas(&["avancement", "boucle", "0", "0"]);
-    assert_eq!(c.json()["statut"], "en-cours");
-    c.pas(&["étape", "design", "fait"]);
-    c.pas(&["étape", "design", "ignorée"]);
-    c.pas(&["étape", "validation", "en-cours"]);
-    c.pas(&["fin", "arrêté"]);
-    c.pas(&[]);
-    c.pas(&["début", "improve", "de nouveau"]);
-    assert!(
-        c.projets[1]
-            .memoire(SUIVIS)
-            .join("suivi-precedent.json")
-            .is_file()
-    );
-    for commande in ["release", "review", "security", "ideate"] {
-        c.pas(&["début", commande]);
-        c.pas(&["fin", "terminé"]);
-    }
-
-    // Un terminal peut décomposer les accents.
-    let projet = &c.projets[1];
-    let suivi = |args: &[&str]| {
-        let sortie = kabiri(projet, args);
-        assert_eq!(
-            sortie.status.code(),
-            Some(0),
-            "{args:?} {}",
-            texte(&sortie.stderr)
-        );
-        json_du_suivi(projet)
-    };
-    let json = suivi(&["de\u{301}but", "build"]);
-    assert_eq!(json["commande"], "build");
-    assert_eq!(json["statut"], "en-cours");
-    let json = suivi(&["e\u{301}tape", "stack", "ignore\u{301}e"]);
-    assert_eq!(ligne(&json, "etapes", "stack")["statut"], "ignorée");
-    let json = suivi(&["ta\u{302}che", "T-002", "de\u{301}veloppement"]);
-    assert_eq!(ligne(&json, "taches", "T-002")["phase"], "développement");
-    let json = suivi(&["activite\u{301}", "x"]);
-    assert_eq!(json["activite"]["texte"], "x");
-    let json = suivi(&["fin", "termine\u{301}"]);
-    assert_eq!(json["statut"], "terminé");
-}
-
-#[test]
-fn REQ030_AC1_AC2_AC3_seuls_les_mille_derniers_messages_restent() {
-    let mut c = Copies::nouvelles(Kabiri);
-    c.pas(&["début", "build"]);
-    let message = |n: usize| {
-        let niveau = if n.is_multiple_of(100) {
-            "alerte"
-        } else {
-            "info"
-        };
-        format!(
-            "\n    {{\"date\": \"2026-01-01T09:00:00Z\", \"niveau\": \"{niveau}\", \"etape\": null, \"source\": \"test\", \"texte\": \"m{n}\"}}"
-        )
-    };
-    let messages: Vec<String> = (0..1002).map(message).collect();
-    let depart = fichier(&c.projets[0], "suivi.json");
-    let (tete, _) = depart.split_once("  \"messages\": [").expect("messages");
-    c.ecrire(
-        ".kabiri/factory/suivis/suivi.json",
-        &format!("{tete}  \"messages\": [{}\n  ]\n}}\n", messages.join(",")),
-    );
-    let resume = c.pas(&[]);
-    assert!(
-        resume.contains("MESSAGES: 990 info · 10 alertes · 0 erreurs\n"),
-        "{resume}"
-    );
-    c.pas(&["message", "info", "dernier"]);
-    let gardes = c.json()["messages"].as_array().expect("messages").clone();
-    assert_eq!(gardes.len(), 1000);
-    assert_eq!(gardes[0]["texte"], "m3");
-    assert_eq!(gardes[999]["texte"], "dernier");
-}
-
-#[test]
-fn REQ030_AC4_les_ecritures_simultanees_sont_toutes_gardees() {
+fn REQ030_AC6_les_variables_d_environnement_gardent_leur_effet() {
     let projet = projet();
-    assert!(kabiri(&projet, &["début", "build"]).status.success());
-    let lances: Vec<_> = (0..16_u32)
-        .map(|n| {
-            let outil = if n.is_multiple_of(2) { Script } else { Kabiri };
-            let nom = format!("m{n}");
-            commande(&projet, outil, &[], &["message", "info", &nom])
-                .stdout(Stdio::null())
-                .spawn()
-                .expect("lancement du suivi")
-        })
-        .collect();
-    for mut processus in lances {
-        assert!(processus.wait().expect("fin du suivi").success());
-    }
-    let json = json_du_suivi(&projet);
-    let messages = json["messages"].as_array().expect("messages");
-    for n in 0..16 {
-        let nom = format!("m{n}");
-        assert!(messages.iter().any(|m| m["texte"] == nom.as_str()), "{nom}");
-    }
-    assert_eq!(messages.len(), 17);
-}
-
-#[test]
-fn REQ030_AC6_les_variables_ont_le_meme_effet_que_pour_le_script() {
-    let mut c = Copies::nouvelles(Script);
     // La même session a des transcriptions dans le dossier habituel et dans un autre.
-    let maison = c.projets[0].cache.join("maison");
-    let dossier = c.projets[0].cache.join("ailleurs");
+    let maison = projet.cache.join("maison");
+    let ailleurs = projet.cache.join("ailleurs");
     let habituelle = transcrire(
         &maison.join(".claude"),
         "s1.jsonl",
         &entree("09:00:00", "maison", 1),
     );
-    let autre_part = transcrire(&dossier, "s2.jsonl", &entree("10:00:30", "ailleurs", 1));
-    c.pas(&["début", "build"]);
-    let ailleurs = dossier.display().to_string();
-    let reglages = [
-        ("SUIVI_SOURCE", "commit-\"tache\""),
-        ("CLAUDE_CODE_SESSION_ID", "s2"),
-        ("CLAUDE_CONFIG_DIR", ailleurs.as_str()),
-    ];
-    assert_eq!(c.avec(&reglages, &["message", "info", "a"]).0, Some(0));
-    assert_eq!(c.avec(&reglages, &["message", "info", "b"]).0, Some(0));
-    assert_eq!(c.json()["messages"][1]["source"], "commit-\"tache\"");
-    assert_eq!(fichier(&c.projets[1], ".sessions"), "s1\ns2\n");
-    let lus = fichier(&c.projets[1], ".usage.tsv");
-    assert!(lus.contains("\tailleurs\t"), "{lus}");
+    let autre_part = transcrire(&ailleurs, "s2.jsonl", &entree("10:00:30", "ailleurs", 1));
+    let suivi = |reglages: &[(&str, &str)], args: &[&str]| {
+        let sortie = lancer(&projet, Kabiri, reglages, args);
+        assert!(sortie.status.success(), "{}", texte(&sortie.stderr));
+        json_du_suivi(&projet)
+    };
     let position = |chemin: &Path| {
         let taille = fs::metadata(chemin).expect("transcription").len();
         format!("{}\t{taille}\n", chemin.display())
     };
-    assert_eq!(
-        fichier(&c.projets[1], ".usage-offsets"),
-        position(&autre_part)
+
+    let ailleurs = ailleurs.display().to_string();
+    let reglages = [
+        ("SUIVI_MAINTENANT", "2026-01-01T10:00:00Z"),
+        ("SUIVI_SOURCE", "commit-\"tache\""),
+        ("CLAUDE_CODE_SESSION_ID", "s2"),
+        ("CLAUDE_CONFIG_DIR", ailleurs.as_str()),
+    ];
+    let json = suivi(&reglages, &["début", "build"]);
+    assert_eq!(json["messages"][0]["date"], "2026-01-01T10:00:00Z");
+    assert_eq!(json["messages"][0]["source"], "commit-\"tache\"");
+    assert_eq!(fichier(&projet, ".sessions"), "s2\n");
+    assert!(fichier(&projet, ".usage.tsv").contains("\tailleurs\t"));
+    assert_eq!(fichier(&projet, ".usage-offsets"), position(&autre_part));
+
+    // Vides : l'heure courante, l'orchestrateur, aucune session de plus.
+    let vides = [
+        ("SUIVI_MAINTENANT", ""),
+        ("SUIVI_SOURCE", ""),
+        ("CLAUDE_CODE_SESSION_ID", ""),
+    ];
+    let json = suivi(&vides, &["message", "info", "a"]);
+    let date = json["messages"][1]["date"].as_str().expect("date");
+    assert!(
+        date.len() == 20 && date.ends_with('Z') && date > "2026-10",
+        "{date}"
     );
+    assert_eq!(json["messages"][1]["source"], "orchestrateur");
+    assert_eq!(fichier(&projet, ".sessions"), "s2\n");
 
     // Vide, le dossier de Claude Code est celui de la maison.
     let maison = maison.display().to_string();
-    let vides = [
+    let reglages = [
         ("HOME", maison.as_str()),
-        ("SUIVI_SOURCE", ""),
-        ("CLAUDE_CODE_SESSION_ID", ""),
+        ("CLAUDE_CODE_SESSION_ID", "s1"),
         ("CLAUDE_CONFIG_DIR", ""),
     ];
-    assert_eq!(c.avec(&vides, &["message", "info", "c"]).0, Some(0));
-    assert_eq!(c.json()["messages"][3]["source"], "orchestrateur");
-    assert_eq!(fichier(&c.projets[1], ".sessions"), "s1\ns2\n");
-    assert_eq!(
-        fichier(&c.projets[1], ".usage-offsets"),
-        position(&habituelle)
-    );
-
-    // Un dossier relatif part de la racine du projet.
-    for projet in &c.projets {
-        transcrire(
-            &projet.dossier.join("conf"),
-            "s2.jsonl",
-            &entree("10:00:40", "relatif", 1),
-        );
-    }
-    let relatif = [("CLAUDE_CONFIG_DIR", "conf")];
-    assert_eq!(c.avec(&relatif, &["message", "info", "d"]).0, Some(0));
-    let positions = fichier(&c.projets[1], ".usage-offsets");
-    assert!(
-        positions.starts_with("conf/projects/-p/s2.jsonl\t"),
-        "{positions}"
-    );
-    let lus = fichier(&c.projets[1], ".usage.tsv");
-    assert!(lus.contains("\trelatif\t"), "{lus}");
-
-    // La session est notée même quand l'action est refusée.
-    let autre = [("CLAUDE_CODE_SESSION_ID", "s3")];
-    assert_eq!(c.avec(&autre, &["étape", "inconnue", "fait"]).0, Some(2));
-    assert_eq!(
-        c.avec(
-            &[("CLAUDE_CODE_SESSION_ID", "s4")],
-            &["tâche", "T-9", "relecture"]
-        )
-        .0,
-        Some(2)
-    );
-    assert_eq!(fichier(&c.projets[1], ".sessions"), "s1\ns2\ns3\ns4\n");
-
-    // Une heure vide vaut l'heure courante.
-    let projet = &c.projets[1];
-    let sortie = lancer(
-        projet,
-        Kabiri,
-        &[("SUIVI_MAINTENANT", "")],
-        &["activité", "x"],
-    );
-    assert!(sortie.status.success());
-    let date = json_du_suivi(projet)["mise_a_jour"]
-        .as_str()
-        .expect("date")
-        .to_string();
-    assert!(
-        date.len() == 20 && date.ends_with('Z') && date.as_str() > "2026-10",
-        "{date}"
-    );
+    suivi(&reglages, &["message", "info", "b"]);
+    assert_eq!(fichier(&projet, ".sessions"), "s2\ns1\n");
+    assert_eq!(fichier(&projet, ".usage-offsets"), position(&habituelle));
 }
 
 #[test]
 fn REQ030_AC1_AC2_depuis_un_sous_dossier_la_racine_du_projet_est_retrouvee() {
-    let projets = [projet(), projet()];
-    let mut obtenus = Vec::new();
-    for (projet, outil) in projets.iter().zip([Script, Kabiri]) {
-        let heure = [("SUIVI_MAINTENANT", "2026-01-01T10:00:00Z")];
-        let sous_dossier = projet.dossier.join("src/fond");
-        fs::create_dir_all(&sous_dossier).expect("sous-dossier");
-        let depuis = |dossier: &std::path::Path, args: &[&str]| {
-            let mut lancement = commande(projet, outil, &heure, args);
-            resultat(
-                &lancement
-                    .current_dir(dossier)
-                    .output()
-                    .expect("lancement du suivi"),
-            )
-        };
-        assert_eq!(depuis(&sous_dossier, &["début", "build"]).0, Some(0));
-        assert!(!sous_dossier.join(".kabiri").exists());
-        // Un autre projet, dans celui-ci : son `.git` arrête la remontée.
-        let voisin = projet.dossier.join("voisin");
-        fs::create_dir_all(voisin.join(".git")).expect("voisin");
-        let refus = depuis(&voisin, &["message", "info", "x"]);
-        assert_eq!(refus.0, Some(2), "{refus:?}");
-        assert!(!voisin.join(".kabiri").exists(), "un refus ne crée rien");
-        obtenus.push((fichiers(projet), refus));
-    }
-    assert_eq!(obtenus[0], obtenus[1]);
-}
-
-#[test]
-fn REQ030_AC2_une_nouvelle_commande_ecarte_l_usage_anterieur() {
-    // Sans session : l'usage noté d'avance, à des dates choisies, reste seul.
-    let restes = [Script, Kabiri].map(|outil| {
-        let projet = projet();
-        let heure = [("SUIVI_MAINTENANT", "2026-01-01T10:00:00Z")];
-        assert!(
-            lancer(&projet, outil, &heure, &["début", "build"])
-                .status
-                .success()
-        );
-        ecrire(
-            &projet,
-            ".kabiri/factory/suivis/.usage.tsv",
-            "2026-01-01T09:00:00Z\tm1\n2026-01-02T00:00:00Z\tm2\n",
-        );
-        assert!(
-            lancer(&projet, outil, &heure, &["début", "improve"])
-                .status
-                .success()
-        );
-        fichier(&projet, ".usage.tsv")
-    });
-    assert_eq!(restes[1], "2026-01-02T00:00:00Z\tm2\n");
-    assert_eq!(restes[0], restes[1]);
-}
-
-#[test]
-fn REQ030_AC2_un_nombre_a_zeros_devant_reste_un_json_valide() {
     let projet = projet();
-    assert!(kabiri(&projet, &["début", "build"]).status.success());
-    assert!(
-        kabiri(&projet, &["avancement", "plan", "007", "010"])
-            .status
-            .success()
-    );
-    assert_eq!(json_du_suivi(&projet)["etapes"][3]["faits"], 7);
-    assert_eq!(json_du_suivi(&projet)["etapes"][3]["total"], 10);
-}
-
-const ANCIEN: &str = r#"{
-  "$schema": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/suivi.schema.json",
-  "format": 1,
-  "commande": "build",
-  "arguments": "specs",
-  "produit": "demo",
-  "statut": "en-cours",
-  "debut": "2026-01-01T09:00:00Z",
-  "mise_a_jour": "2026-01-01T09:30:00Z",
-  "fin": null,
-  "progression": 15,
-  "etape_courante": "specifier",
-  "activite": null,
-  "compteurs": {"info": 1, "alerte": 0, "erreur": 0},
-  "etapes": [
-    {"id": "specifier", "titre": "Spécifier", "poids": 15, "statut": "fait", "progression": 100, "faits": null, "total": null, "detail": "", "debut": "2026-01-01T09:00:00Z", "fin": "2026-01-01T09:30:00Z"},
-    {"id": "boucle", "titre": "Réalisation", "poids": 45, "statut": "à-faire", "progression": 0, "faits": null, "total": null, "detail": "", "debut": null, "fin": null}
-  ],
-  "messages": [
-    {"date": "2026-01-01T09:00:00Z", "niveau": "info", "etape": null, "source": "orchestrateur", "texte": "Début de build specs"}
-  ]
-}
-"#;
-
-#[test]
-fn REQ030_AC7_un_ancien_suivi_se_lit_se_poursuit_et_se_complete() {
-    let mut c = Copies::nouvelles(Kabiri);
-    c.ecrire(".kabiri/factory/suivis/suivi.json", ANCIEN);
-    c.pas(&[]);
-    c.pas(&["étape", "boucle", "en-cours"]);
-    let json = c.json();
-    assert_eq!(json["cout"]["appels"], 0);
-    assert_eq!(json["modeles"], json!([]));
-    assert_eq!(json["etapes"][0]["cout"]["appels"], 0);
-    assert_eq!(json["taches"].as_array().map(Vec::len), Some(3));
-    assert_eq!(json["factory"], json!([env!("CARGO_PKG_VERSION")]));
-    assert_eq!(json["messages"].as_array().map(Vec::len), Some(1));
-}
-
-#[test]
-fn REQ030_AC8_la_version_est_celle_de_kabiri_et_les_tarifs_sont_inclus() {
-    let projet = projet();
-    let session = [
-        ("CLAUDE_CODE_SESSION_ID", "s1"),
-        ("SUIVI_MAINTENANT", "2026-01-01T10:00:00Z"),
-    ];
-    let suivi = |args: &[&str]| {
-        let sortie = lancer(&projet, Kabiri, &session, args);
-        assert!(sortie.status.success(), "{}", texte(&sortie.stderr));
+    let sous_dossier = projet.dossier.join("src/fond");
+    fs::create_dir_all(&sous_dossier).expect("sous-dossier");
+    let depuis = |dossier: &Path, args: &[&str]| {
+        let mut lancement = commande(&projet, Kabiri, &[], args);
+        let sortie = lancement.current_dir(dossier).output();
+        resultat(&sortie.expect("lancement du suivi"))
     };
-    suivi(&["début", "build"]);
-    transcrire(
-        &projet.cache.join("claude"),
-        "s1.jsonl",
-        &entree("10:00:30", "m1", 1_000_000),
-    );
-    suivi(&["message", "info", "x"]);
-    let json = json_du_suivi(&projet);
-    assert_eq!(montant(&json["cout"]), (1, 4.0));
-    assert_eq!(json["factory"], json!([env!("CARGO_PKG_VERSION")]));
-    let prix = include_str!("../factory/plugin/scripts/prix.tsv");
-    let releve = prix.lines().find_map(|l| l.strip_prefix("Relevé: "));
-    assert_eq!(json["tarifs"].as_str(), releve);
-    // La factory n'est pas extraite dans le cache : la commande s'en passe.
-    assert!(!projet.cache.join("kabiri").exists());
-}
-
-#[test]
-fn REQ030_AC2_AC3_AC5_les_couts_sont_ceux_du_script() {
-    let mut c = Copies::nouvelles(Script);
-    let session = |suite: &str| c.transcrire("s1.jsonl", suite);
-    let agent = |suite: &str| c.transcrire("s1/subagents/agent-a.jsonl", suite);
-    // Avant la commande : ignoré.
-    let t1 = session(&entree("09:59:00.100", "m0", 1_000_000));
-    let t2 = agent("");
-    c.a("10:00", &["début", "build"]);
-    assert_eq!(montant(&c.json()["cout"]), (0, 0.0));
-    c.a("10:00", &["étape", "specifier", "en-cours"]);
-    // Le même message, dans son dernier état : 4 + 2 $.
-    c.transcrire("s1.jsonl", &entree("10:00:30.500", "m1", 1_000_000));
-    let dernier = [1_000_000, 0, 0, 0, 100_000];
-    c.transcrire(
-        "s1.jsonl",
-        &appel("10:00:31.000", "m1", "claude-opus-5-5", "standard", dernier),
-    );
-    c.a("10:01", &["étape", "specifier", "fait"]);
-    let json = c.json();
-    assert_eq!(montant(&json["cout"]), (1, 6.0));
-    assert_eq!(json["cout"]["sortie"], 100_000);
+    let (code, sortie, erreur) = depuis(&sous_dossier, &["début", "build"]);
     assert_eq!(
-        montant(&ligne(&json, "etapes", "specifier")["cout"]),
-        (1, 6.0)
+        (code, sortie.as_str(), erreur.as_str()),
+        (Some(0), "SUIVI: en-cours · 0 %\n", "")
     );
-
-    c.a("10:01", &["étape", "stack", "en-cours"]);
-    // Mode rapide, seuil de prompt, caches 5 min et 1 h, modèle sans tarif.
-    for (date, id, modele, vitesse, jetons) in [
-        (
-            "10:01:10.000",
-            "m2",
-            "claude-opus-5-5",
-            "fast",
-            [0, 0, 0, 0, 1_000_000],
-        ),
-        (
-            "10:01:20.000",
-            "m3",
-            "claude-haiku-5-5",
-            "standard",
-            [200_000, 0, 0, 0, 0],
-        ),
-        (
-            "10:01:30.000",
-            "m4",
-            "claude-sonnet-5-5",
-            "standard",
-            [0, 1_000_000, 1_000_000, 1_000_000, 0],
-        ),
-        (
-            "10:01:40.000",
-            "m5",
-            "modele-inconnu",
-            "standard",
-            [5, 0, 0, 0, 5],
-        ),
-    ] {
-        c.transcrire(
-            "s1/subagents/agent-a.jsonl",
-            &appel(date, id, modele, vitesse, jetons),
-        );
-    }
-    // Une ligne en cours d'écriture attend sa fin.
-    c.transcrire(
-        "s1/subagents/agent-a.jsonl",
-        r#"{"type":"assistant","message":{"model":"claude-opus-5-5","id":"m6""#,
-    );
-    let lue = fs::metadata(&t2).expect("sous-agent").len();
-    c.a("10:02", &["étape", "stack", "fait"]);
+    assert!(!sous_dossier.join(".kabiri").exists());
+    assert_eq!(json_du_suivi(&projet)["commande"], "build");
+    // Un autre projet, dans celui-ci : son `.git` arrête la remontée.
+    let voisin = projet.dossier.join("voisin");
+    fs::create_dir_all(voisin.join(".git")).expect("voisin");
+    let refus = "ERREUR: pas de suivi en cours (.kabiri/factory/suivis/suivi.json) : lance d'abord suivi.sh début <commande>\n";
     assert_eq!(
-        ligne(&c.json(), "etapes", "stack")["cout"],
-        json!({"appels": 4, "entree": 200_005, "cache_ecriture": 2_000_000, "cache_lecture": 1_000_000, "sortie": 1_000_005, "usd": 46.7, "sans_tarif": 1})
+        depuis(&voisin, &["message", "info", "x"]),
+        (Some(2), String::new(), refus.to_string())
     );
-    // Les positions : la session puis son sous-agent, sans la ligne incomplète.
-    let complete =
-        lue - r#"{"type":"assistant","message":{"model":"claude-opus-5-5","id":"m6""#.len() as u64;
-    assert_eq!(
-        fichier(&c.projets[1], ".usage-offsets"),
-        format!(
-            "{}\t{}\n{}\t{complete}\n",
-            t1.display(),
-            fs::metadata(&t1).expect("session").len(),
-            t2.display()
-        )
-    );
-
-    c.transcrire(
-        "s1/subagents/agent-a.jsonl",
-        concat!(
-            r#","type":"message","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":50000},"speed":"standard"},"timestamp":"2026-01-01T10:02:30.000Z"}"#,
-            "\n"
-        ),
-    );
-    c.a(
-        "10:02",
-        &["étape", "boucle", "en-cours", "developer · T-002"],
-    );
-    c.a("10:02", &["tâche", "T-002", "développement", "developer"]);
-    c.a("10:03", &["message", "info", "tâche finie"]);
-    let json = c.json();
-    assert_eq!(montant(&ligne(&json, "etapes", "boucle")["cout"]), (1, 1.0));
-    assert_eq!(ligne(&json, "etapes", "boucle")["cout"]["sortie"], 50_000);
-    assert_eq!(montant(&ligne(&json, "taches", "T-002")["cout"]), (1, 1.0));
-    assert_eq!(montant(&ligne(&json, "taches", "T-003")["cout"]), (0, 0.0));
-    let usage = fichier(&c.projets[1], ".usage.tsv");
-    assert_eq!(usage.matches("\tm6\t").count(), 1, "{usage}");
-    assert_eq!(montant(&json["cout"]), (6, 53.7));
-    assert_eq!(json["cout"]["sans_tarif"], 1);
-    let resume = c.a("10:04", &[]);
-    assert!(
-        resume.contains("\nCOÛT: 53.70 $ estimés · 5350010 tokens · 6 appels · 1 sans tarif\n"),
-        "{resume}"
-    );
-
-    // Une nouvelle commande repart de zéro et écarte l'usage antérieur.
-    c.a("10:05", &["début", "improve", "export"]);
-    assert_eq!(montant(&c.json()["cout"]), (0, 0.0));
-    assert_eq!(fichier(&c.projets[1], ".usage.tsv"), "");
-    let vide = c.projets[0].cache.join("vide").display().to_string();
-    let sans_session = [("CLAUDE_CODE_SESSION_ID", ""), ("CLAUDE_CONFIG_DIR", &vide)];
-    assert_eq!(
-        c.avec(&sans_session, &["message", "info", "sans session"])
-            .0,
-        Some(0)
-    );
-    assert_eq!(montant(&c.json()["cout"]), (0, 0.0));
-
-    // Design s'ouvre pendant specifier, qui reprend après lui : aucun appel compté deux fois.
-    c.a("10:05", &["étape", "specifier", "en-cours"]);
-    c.transcrire("s1.jsonl", &entree("10:05:30.000", "m7", 1_000_000));
-    c.a("10:06", &["étape", "design", "en-cours"]);
-    c.transcrire("s1.jsonl", &entree("10:06:30.000", "m8", 500_000));
-    c.a("10:07", &["étape", "design", "fait"]);
-    c.transcrire("s1.jsonl", &entree("10:07:30.000", "m9", 250_000));
-    c.a("10:08", &["étape", "specifier", "fait"]);
-    let json = c.json();
-    assert_eq!(
-        montant(&ligne(&json, "etapes", "specifier")["cout"]),
-        (2, 5.0)
-    );
-    assert_eq!(montant(&ligne(&json, "etapes", "design")["cout"]), (1, 2.0));
-    assert_eq!(montant(&json["cout"]), (3, 7.0));
-    assert_eq!(json["modeles"][0]["modele"], "claude-opus-5-5");
-    assert_eq!(montant(&json["modeles"][0]["cout"]), (3, 7.0));
-
-    // Deux modèles tarifés ; le message local de Claude Code n'est pas un appel.
-    c.a("10:10", &["début", "improve", "modèles"]);
-    c.a("10:10", &["début", "release"]);
-    let un_million = [1_000_000; 5];
-    c.transcrire(
-        "s1.jsonl",
-        &appel("10:10:10.000", "n1", "claude-opus-5-6", "fast", un_million),
-    );
-    c.transcrire(
-        "s1/subagents/agent-a.jsonl",
-        &appel(
-            "10:10:11.000",
-            "n2",
-            "claude-sonnet-5-6",
-            "standard",
-            un_million,
-        ),
-    );
-    c.transcrire(
-        "s1.jsonl",
-        &appel("10:10:12.000", "n3", "<synthetic>", "standard", [0; 5]),
-    );
-    c.a("10:11", &["message", "info", "x"]);
-    let json = c.json();
-    assert_eq!(montant(&json["cout"]), (2, 93.0));
-    assert_eq!(json["cout"]["sans_tarif"], 0);
-    let modeles: Vec<_> = json["modeles"]
-        .as_array()
-        .expect("modèles")
-        .iter()
-        .map(|m| (m["modele"].as_str().expect("nom"), montant(&m["cout"])))
-        .collect();
-    assert_eq!(
-        modeles,
-        [
-            ("claude-opus-5-6", (1, 74.4)),
-            ("claude-sonnet-5-6", (1, 18.6))
-        ]
-    );
-    let resume = c.a("10:11", &[]);
-    assert!(
-        resume.contains(
-            "\nMODÈLES: claude-opus-5-6 74.40 $ (1 appels) · claude-sonnet-5-6 18.60 $ (1 appels)\n"
-        ),
-        "{resume}"
-    );
-    c.a("10:12", &["fin", "terminé", "ok"]);
-    let incomplet = |json: &Value| {
-        let messages = json["messages"].as_array().expect("messages");
-        messages
-            .iter()
-            .filter(|m| {
-                m["texte"]
-                    .as_str()
-                    .expect("texte")
-                    .starts_with("Coût incomplet")
-            })
-            .map(|m| (m["niveau"].clone(), m["texte"].clone()))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(incomplet(&c.json()), []);
-
-    // Modèle sans tarif : alerte à la fin.
-    c.a("10:13", &["début", "improve", "y"]);
-    for (date, id) in [("10:13:10.000", "n4"), ("10:13:11.000", "n5")] {
-        c.transcrire(
-            "s1.jsonl",
-            &appel(date, id, "claude-opus-9", "standard", [5, 0, 0, 0, 5]),
-        );
-    }
-    c.a("10:14", &["fin", "terminé", "ok"]);
-    assert_eq!(
-        incomplet(&c.json()),
-        [(
-            json!("alerte"),
-            json!("Coût incomplet : modèle sans tarif dans prix.tsv : claude-opus-9 (2 appels)")
-        )]
-    );
-    let resume = c.a("10:15", &[]);
-    assert!(
-        resume.contains("\nMODÈLES: claude-opus-9 sans tarif (2 appels)\n"),
-        "{resume}"
-    );
-}
-
-#[test]
-fn REQ030_AC2_AC3_AC5_sous_agents_reecriture_refus_et_reprises() {
-    let mut c = Copies::nouvelles(Kabiri);
-    c.a("10:00", &["début", "build"]);
-    let session = c.transcrire("s1.jsonl", &entree("10:00:10", "m1", 1_000_000));
-    // Le type de l'agent, avec ou sans « factory: », et les deux cas où il manque.
-    for (nom, meta) in [
-        ("d", Some(r#"{"model":"m"}"#)),
-        ("b", Some(r#"{"agentType": "relecteur"}"#)),
-        (
-            "a",
-            Some(r#"{"agentType":"factory:developer","model":"m"}"#),
-        ),
-        ("c", None),
-    ] {
-        c.transcrire(
-            &format!("s1/subagents/agent-{nom}.jsonl"),
-            &entree("10:00:20", &format!("m-{nom}"), 1),
-        );
-        if let Some(meta) = meta {
-            c.transcrire(&format!("s1/subagents/agent-{nom}.meta.json"), meta);
-        }
-    }
-    c.a("10:01", &["message", "info", "x"]);
-    let agents: Vec<(String, String)> = fichier(&c.projets[1], ".usage.tsv")
-        .lines()
-        .map(|l| {
-            let champs: Vec<&str> = l.split('\t').collect();
-            (champs[1].to_string(), champs[9].to_string())
-        })
-        .collect();
-    let attendus = [
-        ("m1", "orchestrateur"),
-        ("m-a", "developer"),
-        ("m-b", "relecteur"),
-        ("m-c", "sous-agent"),
-        ("m-d", "sous-agent"),
-    ]
-    .map(|(id, agent)| (id.to_string(), agent.to_string()));
-    assert_eq!(agents, attendus);
-
-    // Réécrite plus courte, la transcription est relue depuis le début.
-    let avant = fs::metadata(&session).expect("session").len();
-    let court = r#"{"message":{"model":"claude-opus-5-5","id":"m2","usage":{"input_tokens":1000000}},"timestamp":"2026-01-01T10:01:30Z"}
-"#;
-    assert!((court.len() as u64) < avant);
-    fs::write(&session, court).expect("réécriture");
-    c.a("10:02", &["message", "info", "y"]);
-    assert_eq!(montant(&c.json()["cout"]).0, 6);
-    let positions = fichier(&c.projets[1], ".usage-offsets");
-    let notee = format!("{}\t{}\n", session.display(), court.len());
-    assert!(positions.starts_with(&notee), "{positions}");
-
-    // Une action refusée a quand même lu les transcriptions.
-    for (id, refus) in [
-        ("r1", &["étape", "inconnue", "fait"][..]),
-        ("r2", &["tâche", "T-999", "relecture"]),
-    ] {
-        c.transcrire("s1.jsonl", &entree("10:02:30", id, 1));
-        assert_eq!(c.avec(&[], refus).0, Some(2));
-        let usage = fichier(&c.projets[1], ".usage.tsv");
-        assert!(usage.contains(&format!("\t{id}\t")), "{usage}");
-        let lue = fs::metadata(&session).expect("session").len();
-        let positions = fichier(&c.projets[1], ".usage-offsets");
-        let notee = format!("{}\t{lue}\n", session.display());
-        assert!(positions.starts_with(&notee), "{positions}");
-    }
-
-    // La reprise d'une commande garde ses coûts.
-    c.a("10:03", &["début", "build", "encore"]);
-    let json = c.json();
-    assert_eq!(json["debut"], "2026-01-01T10:00:00Z");
-    assert_eq!(montant(&json["cout"]).0, 8);
-
-    // Un ancien suivi se poursuit avec l'usage déjà noté.
-    c.ecrire(".kabiri/factory/suivis/suivi.json", ANCIEN);
-    c.ecrire(
-        ".kabiri/factory/suivis/.usage.tsv",
-        "2026-01-01T09:10:00Z\tv1\tclaude-opus-5-5\tstandard\t1000000\t0\t0\t0\t0\torchestrateur\n",
-    );
-    c.a("10:04", &["message", "info", "z"]);
-    let json = c.json();
-    assert_eq!(
-        montant(&ligne(&json, "etapes", "specifier")["cout"]),
-        (1, 4.0)
-    );
-    assert_eq!(montant(&json["cout"]).0, 1);
-}
-
-#[test]
-fn REQ030_AC9_un_suivi_illisible_n_est_pas_modifie_et_debut_le_garde() {
-    let projet = projet();
-    assert!(kabiri(&projet, &["début", "build"]).status.success());
-    let fichier = projet.memoire(SUIVIS).join("suivi.json");
-    let entier = fs::read(&fichier).expect("suivi");
-    // Coupé au milieu du texte, puis au milieu d'un caractère accentué.
-    let accent = entier.iter().position(|&o| o == 0xc3).expect("accent");
-    for longueur in [entier.len() / 2, accent + 1] {
-        let coupe = &entier[..longueur];
-        fs::write(&fichier, coupe).expect("suivi coupé");
-        for args in [
-            &[][..],
-            &["étape", "specifier", "fait"],
-            &["avancement", "plan", "1", "2"],
-            &["tâche", "T-002", "relecture"],
-            &["message", "info", "x"],
-            &["attente", "?"],
-            &["activité", "x"],
-            &["fin", "terminé"],
-        ] {
-            let sortie = kabiri(&projet, args);
-            assert_eq!(sortie.status.code(), Some(2), "{args:?}");
-            assert_eq!(
-                texte(&sortie.stderr),
-                "ERREUR: suivi illisible (.kabiri/factory/suivis/suivi.json) : répare-le, ou repars de zéro avec suivi.sh début <commande>\n"
-            );
-            assert_eq!(fs::read(&fichier).expect("suivi"), coupe, "{args:?}");
-        }
-        assert!(kabiri(&projet, &["début", "build"]).status.success());
-        let precedent = projet.memoire(SUIVIS).join("suivi-precedent.json");
-        assert_eq!(fs::read(precedent).expect("précédent"), coupe);
-        let json = json_du_suivi(&projet);
-        assert_eq!(json["messages"].as_array().map(Vec::len), Some(1));
-        assert_eq!(json["messages"][0]["texte"], "Début de build");
-    }
-}
-
-#[test]
-fn REQ030_AC1_une_panne_d_ecriture_ne_parle_pas_des_tickets() {
-    let projet = projet();
-    fs::create_dir(projet.memoire(SUIVIS).join(".lock")).expect("verrou impossible");
-    let sortie = kabiri(&projet, &["début", "build"]);
-    assert_eq!(sortie.status.code(), Some(2));
-    let erreur = texte(&sortie.stderr);
-    assert!(
-        erreur.starts_with("ERREUR: Impossible de tenir le suivi : "),
-        "{erreur}"
-    );
+    assert!(!voisin.join(".kabiri").exists(), "un refus ne crée rien");
 }
 
 /// Les objets des lignes `demande(…)` de l'historique, chacun avec les champs attendus.

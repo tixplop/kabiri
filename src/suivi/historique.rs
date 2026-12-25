@@ -1,5 +1,5 @@
-//! L'historique des commandes, comme `suivi.sh` : `historique.js`, une ligne `projet({…});` puis
-//! une ligne `demande({…});` par commande.
+//! L'historique des commandes : `historique.js`, une ligne `projet({…});` puis une ligne
+//! `demande({…});` par commande.
 
 use std::collections::HashMap;
 use std::path::Path;

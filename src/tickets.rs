@@ -1245,7 +1245,8 @@ mod tests {
     fn REQ030_AC11_kabiri_ouvre_et_ferme_le_suivi_sans_les_scripts() {
         let projet = std::env::temp_dir().join(format!("suivi-{}", std::process::id()));
         // Ni les transcriptions ni les sessions de ce poste.
-        // SAFETY: nextest lance chaque test dans son propre processus, et aucun fil ne tourne ici.
+        // SAFETY: nextest, qui lance les tests du projet, donne à chacun son processus : aucun
+        // autre fil n'y touche à l'environnement. `cargo test` ne le garantirait pas.
         unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", projet.join("claude")) };
         let memoire = Memoire::ouvrir(&projet).expect("mémoire");
         let lu = |nom: &str| {
