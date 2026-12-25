@@ -79,7 +79,8 @@ async function relire() {
   try {
     const valeurs = await Promise.all(Object.values(SOURCES).map(lire));
     Object.keys(SOURCES).forEach((cle, i) => {
-      const depassee = RENDUES.includes(cle) && actions !== avant;
+      // L'historique d'avant un import n'est pas repris non plus.
+      const depassee = (RENDUES.includes(cle) || cle === 'historique') && actions !== avant;
       if (valeurs[i] !== undefined && !depassee) etat[cle] = valeurs[i];
     });
     etat.arrete = false;
@@ -129,10 +130,24 @@ export function suivre(surLecture) {
   setInterval(montrer, PERIODE);
 }
 
+// Les tickets que visent les actions envoyées d'ici, jusqu'à ce que leur réponse soit appliquée
+// ou refusée.
+const vises = [];
+export const viseIci = (id) => vises.includes(id);
+
 // Une action sur les tickets ou leur traitement ; la page montre aussitôt l'état rendu.
 // Un refus est une erreur ; `sansReponse` la distingue quand Kabiri n'a rien répondu.
 // `delai` : `null` pour attendre la réponse aussi longtemps qu'il le faut.
-export async function agir(corps, { delai = DELAI_ENVOI } = {}) {
+export async function agir(corps, options) {
+  vises.push(corps.id);
+  try {
+    await envoyer(corps, options);
+  } finally {
+    vises.splice(vises.indexOf(corps.id), 1);
+  }
+}
+
+async function envoyer(corps, { delai = DELAI_ENVOI } = {}) {
   let reponse;
   let recu;
   try {
@@ -150,5 +165,10 @@ export async function agir(corps, { delai = DELAI_ENVOI } = {}) {
   if (!reponse.ok) throw new Error(recu.erreur);
   actions += 1;
   for (const cle of RENDUES) if (cle in recu) etat[cle] = recu[cle];
+  // L'import apporte aussi un historique, que la réponse ne rend pas : il est relu.
+  if (corps.action === 'importer') {
+    delete etat.historique;
+    relire();
+  }
   recevoir(etat);
 }

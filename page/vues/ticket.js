@@ -40,6 +40,8 @@ export function nomTicket(t) {
   return t.titre || t.texte;
 }
 
+// La livraison qu'un rapport a renvoyée dans « À trier », sans échec ni pause.
+export const reportee = (t) => /à corriger avant livraison/.test(t?.cause);
 export const ticketsDe = (etat) => etat.kanban?.tickets ?? [];
 export const colonneDe = (etat, statut) => ticketsDe(etat).filter((t) => t.statut === statut);
 export const commandesDe = (etat) => etat.historique ?? [];
@@ -403,7 +405,7 @@ function ouvrirLivraison(etat, t, avant) {
         : "Rien n'est encore lancé.",
     contenu: [
       bloque(
-        /à corriger avant livraison/.test(t?.cause) ? 'Reportée.' : 'Bloquée.',
+        reportee(t) ? 'Reportée.' : 'Bloquée.',
         t?.cause,
       ),
       titre2('Ce qui part'),

@@ -29,10 +29,11 @@ pub(super) type Fichier = (&'static str, &'static str, &'static str);
 /// La page, servie à `/` avec la version du programme.
 const ACCUEIL: &str = include_str!("../../page/index.html");
 
-const PAGE: [Fichier; 16] = [
+const PAGE: [Fichier; 17] = [
     ("/app.js", JS, include_str!("../../page/app.js")),
     ("/avis.js", JS, include_str!("../../page/avis.js")),
     ("/toasts.js", JS, include_str!("../../page/toasts.js")),
+    ("/son.js", JS, include_str!("../../page/son.js")),
     ("/donnees.js", JS, include_str!("../../page/donnees.js")),
     (
         "/notifications.js",
@@ -87,6 +88,9 @@ const PAGE: [Fichier; 16] = [
         include_str!("../../page/vues/versions.js"),
     ),
 ];
+
+/// L'icône des notifications du navigateur.
+const ICONE: &[u8] = include_bytes!("../../page/notification.png");
 
 /// Les seuls fichiers de `.kabiri/factory/suivis/` donnés à la page.
 pub(super) const SUIVIS: [(&str, &str); 5] = [
@@ -165,6 +169,10 @@ pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
         .route(
             "/",
             get(move || async move { ([(CONTENT_TYPE, HTML)], accueil) }),
+        )
+        .route(
+            "/notification.png",
+            get(|| async { ([(CONTENT_TYPE, "image/png")], ICONE) }),
         )
         .route(
             "/donnees/projet.json",

@@ -45,8 +45,10 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/styles/composants.css — styles des composants C-001 à C-021 (dont le pied de page, REQ-024, et le budget, REQ-026) et des vues de simple-factory, repris des maquettes
 - page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis, vue de l'adresse — dessiner()
 - page/avis.js — tous les avis : questions, pause, attentes des tickets, construction interrompue, arrêt de Kabiri — lesAvis()
-- page/notifications.js — notifications du navigateur : ce qui est arrivé entre deux lectures, accord au premier bouton — aAnnoncer(), notifier(), demanderAccord()
-- page/donnees.js — lecture de `/donnees/…` à chaque changement annoncé par `/donnees/changements`, dessin chaque seconde, flux rouvert, arrêt de Kabiri, envoi des actions sur les tickets (REQ-011, REQ-032) — suivre(), agir()
+- page/notifications.js — ce qui est arrivé entre deux lectures (questions, colonnes des tickets, pause) : toasts, son, notifications du navigateur, clic sur une annonce, accord au premier bouton (REQ-010, REQ-033) — aAnnoncer(), notifier(), demanderAccord()
+- page/son.js — REQ-033 : le son des toasts, deux notes en Web Audio, abandonné s'il est bloqué — jouer()
+- page/notification.png — icône des notifications du navigateur, servie par src/serveur/page.rs (REQ-010)
+- page/donnees.js — lecture de `/donnees/…` à chaque changement annoncé par `/donnees/changements`, dessin chaque seconde, flux rouvert, arrêt de Kabiri, envoi des actions et ticket qu'elles visent (REQ-010, REQ-011, REQ-032) — suivre(), agir(), viseIci()
 - page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane, noms des agents — lireCommandes(), demandesFaites(), grouper()
 - page/format.js — dates, durées, montants de toutes les vues — duree(), dureeActive(), montant()
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer — vueKanban(), outilsKanban()
@@ -105,7 +107,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, src/serveur/page.rs, src/rapports.rs, e2e/page.spec.js, e2e/kanban.spec.js, e2e/vues.spec.js
 - REQ-018 atelier d'évolution et son ticket → src/activites.rs, src/tickets.rs, src/serveur/api.rs, page/vues/atelier.js, tests/evolution.rs, e2e/evolution.spec.js
 - REQ-019 construire depuis la page, reprendre → src/activites.rs, src/tickets.rs, src/traitement.rs, src/serveur/api.rs, page/vues/atelier.js, page/avis.js, tests/construction.rs, e2e/construction.spec.js
-- REQ-010 toasts (C-021) et notifications du navigateur → page/toasts.js, page/composants.js, e2e/composants.spec.js, page/notifications.js, page/app.js, page/avis.js, page/notifications.test.mjs, e2e/notifications.spec.js
+- REQ-010 toasts (C-021) et notifications du navigateur → page/toasts.js, page/composants.js, page/notifications.js, page/app.js, page/donnees.js, page/notification.png, page/avis.js, page/vues/ticket.js, src/serveur/page.rs, page/notifications.test.mjs, e2e/composants.spec.js, e2e/notifications.spec.js
 - REQ-011 page ouverte, Kabiri arrêté → page/donnees.js, page/app.js, page/vues/question.js, e2e/page.spec.js, e2e/question.spec.js
 - REQ-022 installer et utiliser → README.md, docs/captures/, page/logo.svg, installer-kabiri.sh, .github/workflows/livraison.yml, build.rs, src/factory.rs, tests/installation.rs
 - REQ-024 version de Kabiri en pied de page → page/index.html, src/serveur/page.rs, page/styles/composants.css, tests/version.rs, e2e/aides.js, e2e/page.spec.js, e2e/import.spec.js, e2e/kanban.spec.js, e2e/connexion.spec.js
@@ -116,3 +118,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-030 suivi des commandes tenu par Kabiri → src/suivi.rs, src/suivi/couts.rs, src/suivi/tests.rs, src/cli.rs, src/main.rs, src/tickets.rs, factory/plugin/scripts/suivi.sh, factory/tests/, tests/suivi.rs, tests/tickets.rs
 - REQ-031 historique des commandes tenu par Kabiri → src/suivi/historique.rs, src/suivi/reprise.rs, src/suivi.rs, src/tickets.rs, factory/tests/, src/suivi/tests.rs, tests/suivi.rs
 - REQ-032 mises à jour poussées vers la page → src/serveur/changements.rs, src/serveur/mod.rs, src/serveur/connexion.rs, src/serveur/page.rs, page/donnees.js, tests/changements.rs, e2e/page.spec.js, e2e/connexion.spec.js
+- REQ-033 son des toasts → page/son.js, page/notifications.js, src/serveur/page.rs, e2e/notifications.spec.js

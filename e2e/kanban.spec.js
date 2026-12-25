@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { lancerKabiri, verifierPied } from './aides.js';
+import { boutonsDe, lancerKabiri, verifierPied } from './aides.js';
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
@@ -206,7 +206,7 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
 
   // Un ticket en cours se lit sans se modifier.
   await enCours.click();
-  await expect(panneau(page).getByRole('button')).toHaveText([
+  await expect(boutonsDe(panneau(page))).toHaveText([
     'Fermer',
     'Répondre : Quelle base ?',
     'Voir la commande en cours',
@@ -253,7 +253,7 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
   await kabiri.couper();
   await expect(carte(page, 'Taguer et pousser une version')).toBeDisabled();
   await carte(page, 'Exporter en PDF A4').click();
-  await expect(panneau(page).getByRole('button')).toHaveText(['Fermer']);
+  await expect(boutonsDe(panneau(page))).toHaveText(['Fermer']);
 });
 
 test('REQ009_AC11 REQ024_AC3_AC5 : en 390 px, le kanban défile dans sa zone et « Prêt » se range aux boutons', async ({

@@ -200,7 +200,8 @@ arrête-le et relance-le pour la voir.
 
 ## Limites connues
 
-- Pas de notifications sur Chrome Android ; tout reste affiché sur la page.
+- Sur Chrome Android, pas de notification du navigateur ; les toasts et le son restent dans la page.
+- Un navigateur peut bloquer le son des toasts avant le premier clic sur la page.
 - Un clic sur l'adresse à jeton dans le terminal peut la montrer un court instant
   aux autres comptes du poste, parmi les commandes en cours. En cas de doute,
   supprime `.kabiri/jeton` puis relance Kabiri : il en tire un nouveau.
