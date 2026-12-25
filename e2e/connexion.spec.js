@@ -113,8 +113,9 @@ test('REQ020_AC1_AC9_AC10_AC12 : sans mot de passe, l\'adresse du terminal ouvre
     page.on('request', (demande) => demandes.push(new URL(demande.url()).pathname));
     const kanban = page.getByRole('button', { name: 'Nouveau ticket' });
     const pageDAide = async () => {
-      await verifierLogo(page, 'recettes');
+      // Le titre d'abord : la page peut encore se recharger, et le Kanban a le même logo et le même <h1>.
       await expect(page).toHaveTitle('Connexion · recettes');
+      await verifierLogo(page, 'recettes');
       await expect(
         page.getByText(
           "Pour ouvrir ce projet, utilise l'adresse affichée dans le terminal. Copie-la jusqu'au bout. Ce navigateur sera ensuite retenu.",
