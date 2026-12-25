@@ -1,0 +1,178 @@
+// Les noms des tests citent l'exigence et le critère d'acceptation qu'ils prouvent.
+#![allow(non_snake_case)]
+
+mod commun;
+
+use std::fs;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+
+use commun::{
+    Connexion, Projet, Relais, attendre_que, changer_le_reseau, connecter, donnees, ecrire, git,
+    pret, projet, reussie, revue, session, suivi_sh,
+};
+
+/// Millisecondes entre deux comparaisons, à la place d'une seconde.
+const PERIODE: &str = "50";
+/// Assez de comparaisons à cette période pour que tout changement fait soit annoncé.
+const SILENCE: Duration = Duration::from_millis(150);
+/// Ce que Kabiri laisse à un changement pour paraître.
+const DELAI: Duration = Duration::from_secs(2);
+
+fn lancer(projet: &Projet, reglages: &[(&str, &str)]) -> commun::Kabiri {
+    let claude = projet.cache.join("claude");
+    let mut tous = vec![
+        ("CLAUDE_CONFIG_DIR", claude.to_str().expect("chemin")),
+        ("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR")),
+    ];
+    tous.extend(reglages);
+    projet.lancer_avec(&tous)
+}
+
+#[test]
+fn REQ032_AC1_un_ticket_modifie_par_kanban_est_annonce_en_moins_de_2_secondes() {
+    let projet = projet();
+    let mut kabiri = lancer(&projet, &[]);
+    // Le budget lu au lancement ne sera plus un changement.
+    attendre_que("budget lu", || {
+        donnees(&projet, "budget")["etat"] != "lecture"
+    });
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+
+    let debut = Instant::now();
+    reussie(projet.kanban(&["ajouter", "titre secret"], ""));
+    assert!(page.message(DELAI), "ticket ajouté : {}", page.recu());
+    assert!(debut.elapsed() < DELAI, "{:?}", debut.elapsed());
+    // Aucune donnée du projet dans le flux.
+    assert!(!page.recu().contains("secret"), "{}", page.recu());
+    // Le flux encore ouvert ne retient pas l'arrêt.
+    assert_eq!(kabiri.arreter_par("INT"), Some(0));
+}
+
+#[test]
+fn REQ032_AC1_question_pause_suivi_rapport_budget_specs_et_fichiers_sont_annonces() {
+    let projet = projet();
+    git(&projet, &["init", "--quiet"]);
+    let budget = projet.cache.join("budget");
+    fs::create_dir_all(&budget).expect("budget");
+    // Un rapport écrit alors qu'aucune page n'est ouverte : la surveillance est au repos.
+    revue(&projet, "avant.md", "conforme", &[], &[]);
+    let _kabiri = lancer(
+        &projet,
+        &[
+            ("KABIRI_SURVEILLANCE", PERIODE),
+            ("KABIRI_DELAI", "0"),
+            ("KABIRI_PERIODE_BUDGET", PERIODE),
+            ("FAUX_CLAUDE_BUDGET", budget.to_str().expect("chemin")),
+        ],
+    );
+    let publies = projet.memoire("factory/suivis/revues.json");
+    sleep(Duration::from_millis(300));
+    assert!(!publies.exists(), "surveillance sans page ouverte");
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    attendre_que("rapports publiés", || publies.exists());
+    let annonce = |page: &mut Connexion, quoi: &str| {
+        assert!(page.message(DELAI), "{quoi} : {}", page.recu());
+        page.calme(SILENCE);
+    };
+    page.calme(SILENCE);
+
+    let reponse = json!({"is_error": false, "result": "Current session: 40% used\n"});
+    fs::write(budget.join("budget"), reponse.to_string()).expect("budget");
+    annonce(&mut page, "budget");
+
+    revue(&projet, "r.md", "conforme", &[], &[]);
+    annonce(&mut page, "rapport");
+    let texte = fs::read_to_string(&publies).expect("revues.json");
+    assert!(texte.contains("r.md"), "{texte}");
+
+    // Seul l'atelier le lit : aucun suivi ne change.
+    ecrire(
+        &projet,
+        ".kabiri/specs/idee.md",
+        "# Spec\nStatut: validée\n",
+    );
+    annonce(&mut page, "spécification");
+
+    // Aucun fichier de `.kabiri/` ne change.
+    ecrire(&projet, "brouillon.txt", "x");
+    annonce(&mut page, "fichier non commité");
+    fs::remove_file(projet.dossier.join("brouillon.txt")).expect("brouillon");
+    fs::remove_file(projet.memoire("specs/idee.md")).expect("spec");
+    page.calme(SILENCE);
+
+    pret(&projet, json!({"texte": "trier"}));
+    let appel = session(&projet, 1);
+    page.calme(SILENCE);
+    let mut relais = Relais::de_la_session(&projet, &appel);
+    relais.appeler(
+        1,
+        "AskUserQuestion",
+        json!({"questions": [{"question": "Quelle base ?", "options": []}]}),
+    );
+    annonce(&mut page, "question");
+
+    appel.finir(r#"{"is_error": true, "result": "panne"}"#);
+    attendre_que("pause", || {
+        !donnees(&projet, "traitement")["pause"].is_null()
+    });
+    annonce(&mut page, "pause");
+
+    suivi_sh(&projet, &["début", "build"], None);
+    assert!(
+        page.message(DELAI),
+        "suivi écrit par un script : {}",
+        page.recu()
+    );
+}
+
+#[test]
+fn REQ032_AC2_sans_changement_seul_le_signe_de_vie_est_envoye() {
+    let projet = projet();
+    let _kabiri = lancer(&projet, &[("KABIRI_SURVEILLANCE", PERIODE)]);
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    // Le budget lu au lancement peut arriver après l'ouverture.
+    page.calme(SILENCE);
+    assert!(
+        !page.message(Duration::from_millis(2000)),
+        "{}",
+        page.recu()
+    );
+    let recu = page.recu();
+    assert!(recu.contains("event: vie\ndata: vie\n\n"), "{recu}");
+    // Toutes les 2 secondes, pas plus souvent : une ou deux en moins de 4 secondes.
+    assert!(recu.matches("event: vie").count() <= 2, "{recu}");
+}
+
+#[test]
+fn REQ032_AC4_sans_cookie_refus_et_le_flux_se_ferme_quand_le_mot_de_passe_change() {
+    let projet = projet();
+    let _kabiri = lancer(&projet, &[("KABIRI_SURVEILLANCE", PERIODE)]);
+    let sans = projet.requete("localhost", "/donnees/changements", &[]);
+    assert_eq!(sans.statut, 401);
+    assert_eq!(sans.corps, "Connexion requise.");
+
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    page.calme(SILENCE);
+    // Mot de passe fixé.
+    changer_le_reseau(&projet, "courgette farcie");
+    page.flux_ferme();
+
+    // Changé, puis retiré.
+    let changes = [
+        ("courgette farcie", "poireau vinaigrette"),
+        ("poireau vinaigrette", ""),
+    ];
+    for (actuel, nouveau) in changes {
+        let cookie = connecter(&projet, actuel);
+        let mut page = Connexion::suivre(&projet, &cookie);
+        page.calme(SILENCE);
+        changer_le_reseau(&projet, nouveau);
+        page.flux_ferme();
+        let entete = format!("Cookie: {cookie}");
+        let refus = projet.requete("localhost", "/donnees/changements", &["-H", &entete]);
+        assert_eq!(refus.statut, 401);
+    }
+}

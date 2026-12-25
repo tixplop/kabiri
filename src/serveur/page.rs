@@ -2,6 +2,7 @@
 //! maquettes, jamais l'accès, le certificat ni le jeton.
 
 use std::fs;
+use std::io;
 use std::path::Path as Chemin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -87,7 +88,7 @@ const PAGE: [Fichier; 15] = [
 ];
 
 /// Les seuls fichiers de `.kabiri/factory/suivis/` donnés à la page.
-const SUIVIS: [(&str, &str); 5] = [
+pub(super) const SUIVIS: [(&str, &str); 5] = [
     ("kanban.json", JSON),
     ("suivi.json", JSON),
     ("tests.js", JS),
@@ -147,6 +148,14 @@ pub(super) fn projet(memoire: &Memoire, remis: bool) -> Value {
     })
 }
 
+/// Met `revues.json` à jour ; rien n'est écrit dans ce que l'import va remplacer.
+pub(super) fn publier_les_rapports(memoire: &Memoire) -> io::Result<()> {
+    if import::possible(memoire) {
+        return Ok(());
+    }
+    rapports::publier(memoire)
+}
+
 /// La page, le projet, et les suivis : 204 pour un fichier absent.
 pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
     let lue = memoire.clone();
@@ -182,8 +191,7 @@ pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
             get(move || async move {
                 // Un rapport écrit hors de Kabiri paraît à la lecture suivante.
                 let publie = match nom {
-                    // Rien n'est écrit dans ce que l'import va remplacer.
-                    "revues.json" if !import::possible(&memoire) => rapports::publier(&memoire),
+                    "revues.json" => publier_les_rapports(&memoire),
                     _ => Ok(()),
                 };
                 match publie.and_then(|()| memoire.lire(&format!("factory/suivis/{nom}"))) {

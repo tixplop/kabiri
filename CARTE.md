@@ -32,6 +32,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/rapports.rs — rapports de `.kabiri/reviews/` : lecture, constats bloquants, demande d'un constat, `revues.json` et `revues.js` — rapport(), publier()
 - src/commandes.rs — commande interne `kabiri kanban` des scripts et des sessions, lancée à la racine du projet — executer()
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause, « Terminer », « importer » ou « plus-tard »
+- src/serveur/changements.rs — `GET /donnees/changements` : flux qui prévient les pages ouvertes, fermé quand le réglage d'accès change ; surveillance unique qui compare ce qu'elles liraient, au repos sans page (REQ-032) — Changements, Sources, routes()
 - src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
 - src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, connexions lentes fermées, page d'attente, arrêt sur signal (REQ-021) — ouvrir(), servir(), demande_d_arret()
 - src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes — routes(), statiques()
@@ -67,10 +68,10 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - factory/schemas/ — schémas JSON des fichiers de suivi
 
 ## Tests et outils
-- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, installation.rs, budget.rs, accord.rs
+- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, changements.rs, installation.rs, budget.rs, accord.rs
 - tests/suivi.rs — `kabiri suivi` avec un vrai processus : variables d'environnement, sous-dossier, sans programme `git`, projet ouvert par un lien (`$PWD`) (REQ-030, REQ-031)
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session, un titre et la lecture du budget
-- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (inscrit d'avance dans sa liste des projets connus ; lancer_installe(), oublier()), Kabiri (abandonné, il attend que son port soit libre), Terminal (pseudo-terminal), Connexion (https gardée ouverte), Reponse, fixer()
+- tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (inscrit d'avance dans sa liste des projets connus ; lancer_installe(), oublier()), Kabiri (abandonné, il attend que son port soit libre), Terminal (pseudo-terminal), Connexion (https gardée ouverte, ou flux des changements), Reponse, fixer(), connecter(), changer_le_reseau()
   - navigateur retenu (REQ-020) : requete_retenue(), jeton(), adresse_a_jeton() ; aides des tickets : page(), kanban(), ticket(), reussie(), refusee()
   - atelier et produit : atelier(), refus() ; produit livré : livrer(), version() ; factory_attendue() ; Appel : ce qu'a noté le faux claude
   - aides de la page et des sessions : acces(), convient(), donnees(), attente(), ecrire(), suivi_sh(), suivi(), depenser(), vit() ; Relais : `kabiri mcp` interrogé comme par Claude Code
@@ -113,3 +114,4 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-029 empreinte du certificat au démarrage → src/serveur/tls.rs, src/main.rs, README.md, tests/acces.rs, tests/installation.rs
 - REQ-030 suivi des commandes tenu par Kabiri → src/suivi.rs, src/suivi/couts.rs, src/suivi/tests.rs, src/cli.rs, src/main.rs, src/tickets.rs, factory/plugin/scripts/suivi.sh, factory/tests/, tests/suivi.rs, tests/tickets.rs
 - REQ-031 historique des commandes tenu par Kabiri → src/suivi/historique.rs, src/suivi/reprise.rs, src/suivi.rs, src/tickets.rs, factory/tests/, src/suivi/tests.rs, tests/suivi.rs
+- REQ-032 mises à jour poussées vers la page (serveur) → src/serveur/changements.rs, src/serveur/mod.rs, src/serveur/connexion.rs, src/serveur/page.rs, tests/changements.rs

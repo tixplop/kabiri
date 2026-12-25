@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::env::{join_paths, split_paths};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -329,6 +329,12 @@ impl Projet {
         vec!["-H".to_string(), format!("Cookie: {cookie}")]
     }
 
+    /// `nom=valeur` du cookie d'un navigateur retenu.
+    pub fn cookie(&self) -> String {
+        let entete = self.retenu(self.base).pop().expect("sans mot de passe");
+        entete.replace("Cookie: ", "")
+    }
+
     fn curl_retenu(&self, port: u16, chemin: &str, args: &[&str]) -> Reponse {
         let retenu = self.retenu(port);
         let mut tous: Vec<&str> = retenu.iter().map(String::as_str).collect();
@@ -513,6 +519,43 @@ pub fn fixer(projet: &Projet, mot_de_passe: &str) -> (Option<i32>, String) {
     terminal.fin()
 }
 
+/// Fixe ou retire le mot de passe d'un Kabiri qui tourne, puis attend qu'il ait rouvert ses ports :
+/// entre la fermeture des anciens et l'ouverture des nouveaux, une connexion est refusée.
+pub fn changer_le_reseau(projet: &Projet, mot_de_passe: &str) {
+    assert_eq!(fixer(projet, mot_de_passe).0, Some(0));
+    let repond = |hote: IpAddr| TcpStream::connect((hote, projet.base)).is_ok();
+    let ouvert = !mot_de_passe.is_empty();
+    attendre_que("ports rouverts", || {
+        repond(AUTRE.into()) == ouvert
+            && repond(Ipv4Addr::LOCALHOST.into())
+            && repond(Ipv6Addr::LOCALHOST.into())
+    });
+}
+
+pub fn origine(projet: &Projet) -> String {
+    format!("Origin: https://localhost:{}", projet.base)
+}
+
+pub fn envoyer(projet: &Projet, mot_de_passe: &str) -> Reponse {
+    envoyer_avec(projet, mot_de_passe, &[])
+}
+
+/// `envoyer`, avec ces options de curl en plus.
+pub fn envoyer_avec(projet: &Projet, mot_de_passe: &str, args: &[&str]) -> Reponse {
+    let origine = origine(projet);
+    let mut tous = vec!["-H", origine.as_str(), "--data-binary", mot_de_passe];
+    tous.extend(args);
+    projet.requete("localhost", "/connexion", &tous)
+}
+
+/// `nom=valeur` du cookie posé par une connexion réussie.
+pub fn connecter(projet: &Projet, mot_de_passe: &str) -> String {
+    let reponse = envoyer(projet, mot_de_passe);
+    assert_eq!(reponse.statut, 204, "{}", reponse.corps);
+    let cookie = reponse.entete("set-cookie").expect("cookie");
+    cookie.split(';').next().expect("cookie").to_string()
+}
+
 /// L'empreinte et le jeton enregistrés.
 pub fn acces(projet: &Projet) -> (String, String) {
     let texte = std::fs::read_to_string(projet.memoire("acces")).expect("accès");
@@ -565,15 +608,28 @@ impl Flux {
 
     /// Attend que ce motif paraisse au-delà de l'octet `depuis`.
     fn attendre(&mut self, depuis: usize, motif: &str) -> String {
+        assert!(
+            self.guetter(depuis, motif, Duration::from_secs(10))
+                .is_some(),
+            "« {motif} » attendu, reçu : {}",
+            self.texte()
+        );
+        String::from_utf8_lossy(&self.octets[depuis..]).into_owned()
+    }
+
+    /// L'octet qui suit le premier `motif` au-delà de `depuis`, s'il paraît avant `delai`.
+    fn guetter(&mut self, depuis: usize, motif: &str, delai: Duration) -> Option<usize> {
+        let limite = Instant::now() + delai;
         loop {
-            let suite = String::from_utf8_lossy(&self.octets[depuis..]).into_owned();
-            if suite.contains(motif) {
-                return suite;
+            let suite = &self.octets[depuis..];
+            let trouve = suite
+                .windows(motif.len())
+                .position(|f| f == motif.as_bytes());
+            if let Some(position) = trouve {
+                return Some(depuis + position + motif.len());
             }
-            let morceau = self
-                .reception
-                .recv_timeout(Duration::from_secs(10))
-                .unwrap_or_else(|_| panic!("« {motif} » attendu, reçu : {}", self.texte()));
+            let reste = limite.saturating_duration_since(Instant::now());
+            let morceau = self.reception.recv_timeout(reste).ok()?;
             self.octets.extend(morceau);
         }
     }
@@ -666,7 +722,12 @@ pub struct Connexion {
     processus: Child,
     entree: ChildStdin,
     flux: Flux,
+    /// Jusqu'où les messages du flux des changements sont vus.
+    lu: usize,
 }
+
+/// Un message du flux des changements.
+const MESSAGE: &str = "data: changement\n\n";
 
 impl Connexion {
     pub fn ouvrir(projet: &Projet, hote: &str, port: u16) -> Self {
@@ -683,7 +744,48 @@ impl Connexion {
             entree: processus.stdin.take().expect("entrée d'openssl"),
             flux: Flux::de(processus.stdout.take().expect("sortie d'openssl")),
             processus,
+            lu: 0,
         }
+    }
+
+    /// Ouvre le flux des changements avec ce cookie, et attend son premier message.
+    pub fn suivre(projet: &Projet, cookie: &str) -> Self {
+        let mut connexion = Self::ouvrir(projet, "localhost", projet.base);
+        let requete = format!(
+            "GET /donnees/changements HTTP/1.1\r\nHost: localhost\r\nCookie: {cookie}\r\n\r\n"
+        );
+        assert!(connexion.envoyer(&requete), "requête");
+        let tete = connexion.flux.attendre(0, "\r\n\r\n");
+        assert!(tete.starts_with("HTTP/1.1 200"), "{tete}");
+        assert!(tete.contains("content-type: text/event-stream"), "{tete}");
+        assert!(connexion.message(Duration::from_secs(5)), "premier message");
+        connexion
+    }
+
+    /// Vrai si un message de changement pas encore vu arrive avant `delai`.
+    pub fn message(&mut self, delai: Duration) -> bool {
+        let suivant = self.flux.guetter(self.lu, MESSAGE, delai);
+        self.lu = suivant.unwrap_or(self.lu);
+        suivant.is_some()
+    }
+
+    /// Attend que plus aucun changement ne soit annoncé pendant `silence`.
+    pub fn calme(&mut self, silence: Duration) {
+        let limite = Instant::now() + Duration::from_secs(10);
+        while self.message(silence) {
+            assert!(Instant::now() < limite, "des messages sans fin");
+        }
+    }
+
+    /// Attend la fin du flux, sans aucun autre message.
+    pub fn flux_ferme(&mut self) {
+        self.flux.attendre(self.lu, "\r\n0\r\n\r\n");
+        assert!(!self.message(Duration::ZERO), "{}", self.flux.texte());
+    }
+
+    /// Tout ce qui a été reçu.
+    pub fn recu(&self) -> String {
+        self.flux.texte()
     }
 
     /// Demande la page sur cette connexion ; la réponse, lue jusqu'à `fin`.

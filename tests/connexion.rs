@@ -4,13 +4,12 @@
 mod commun;
 
 use std::fs::Permissions;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use commun::{
     AUTRE, Connexion, DEMARRE, FICHIER_KANBAN, Projet, Reponse, Terminal, adresses_du_poste,
-    attendre_que, ecrire, fixer,
+    attendre_que, changer_le_reseau, connecter, ecrire, envoyer, envoyer_avec, fixer, origine,
 };
 
 const MOT_DE_PASSE: &str = "courgette farcie";
@@ -23,43 +22,6 @@ fn kabiri_protege(projet: &Projet) -> Terminal {
     terminal.saisir(MOT_DE_PASSE);
     terminal.attendre(DEMARRE);
     terminal
-}
-
-/// Fixe ou retire le mot de passe d'un Kabiri qui tourne, puis attend qu'il ait rouvert ses ports :
-/// entre la fermeture des anciens et l'ouverture des nouveaux, une connexion est refusée.
-fn changer_le_reseau(projet: &Projet, mot_de_passe: &str) {
-    assert_eq!(fixer(projet, mot_de_passe).0, Some(0));
-    let repond = |hote: IpAddr| TcpStream::connect((hote, projet.base)).is_ok();
-    let ouvert = !mot_de_passe.is_empty();
-    attendre_que("ports rouverts", || {
-        repond(AUTRE.into()) == ouvert
-            && repond(Ipv4Addr::LOCALHOST.into())
-            && repond(Ipv6Addr::LOCALHOST.into())
-    });
-}
-
-fn origine(projet: &Projet) -> String {
-    format!("Origin: https://localhost:{}", projet.base)
-}
-
-fn envoyer(projet: &Projet, mot_de_passe: &str) -> Reponse {
-    envoyer_avec(projet, mot_de_passe, &[])
-}
-
-/// `envoyer`, avec ces options de curl en plus.
-fn envoyer_avec(projet: &Projet, mot_de_passe: &str, args: &[&str]) -> Reponse {
-    let origine = origine(projet);
-    let mut tous = vec!["-H", origine.as_str(), "--data-binary", mot_de_passe];
-    tous.extend(args);
-    projet.requete("localhost", "/connexion", &tous)
-}
-
-/// `nom=valeur` du cookie posé par une connexion réussie.
-fn connecter(projet: &Projet, mot_de_passe: &str) -> String {
-    let reponse = envoyer(projet, mot_de_passe);
-    assert_eq!(reponse.statut, 204, "{}", reponse.corps);
-    let cookie = reponse.entete("set-cookie").expect("cookie");
-    cookie.split(';').next().expect("cookie").to_string()
 }
 
 /// La page `/`, demandée avec ce cookie.

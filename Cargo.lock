@@ -594,6 +594,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "axum-server",
+ "futures-util",
  "getrandom 0.4.4",
  "rcgen",
  "rpassword",

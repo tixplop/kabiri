@@ -1,6 +1,7 @@
 //! Serveur https de la page : pour ce poste, et pour le réseau quand un mot de passe est fixé.
 
 mod api;
+mod changements;
 mod connexion;
 mod page;
 pub mod tls;
@@ -26,6 +27,7 @@ use crate::claude::Claude;
 use crate::memoire::Memoire;
 use crate::questions;
 use crate::traitement::{Etat, Traitement};
+use changements::{Changements, Sources};
 
 /// Intervalle de relecture du réglage d'accès.
 const RELECTURE: Duration = Duration::from_millis(200);
@@ -146,13 +148,19 @@ pub async fn servir(
     tokio::pin!(arret);
     // « Pas maintenant » vaut jusqu'à l'arrêt.
     let remis = Arc::new(AtomicBool::new(false));
-    let routes = page::routes(memoire.clone(), remis.clone()).merge(api::routes(
-        memoire.clone(),
-        etat,
-        remis,
-        activites,
-        budget,
-    ));
+    let surveillance = Arc::new(Changements::new(memoire.clone()));
+    let sources = Sources {
+        memoire: memoire.clone(),
+        remis: remis.clone(),
+        etat: etat.clone(),
+        activites: activites.clone(),
+        budget: budget.clone(),
+    };
+    let surveillee = surveillance.clone();
+    tokio::spawn(async move { surveillee.surveiller(sources).await });
+    let routes = page::routes(memoire.clone(), remis.clone())
+        .merge(api::routes(memoire.clone(), etat, remis, activites, budget))
+        .merge(changements::routes(surveillance.clone()));
     let routes = connexion::proteger(routes, memoire.clone()).layer(
         middleware::from_fn_with_state(memoire.clone(), filtrer_le_reseau),
     );
@@ -182,6 +190,8 @@ pub async fn servir(
                         let voulu = reglage.is_some();
                         if traite.as_ref() != Some(&reglage) {
                             traite = Some(reglage);
+                            // Les flux ouverts sous l'ancien réglage se ferment.
+                            surveillance.reveiller();
                             if voulu != reseau {
                                 break voulu;
                             }

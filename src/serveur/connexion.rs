@@ -65,6 +65,10 @@ const FICHIERS: [Fichier; 5] = [
 /// Durée pendant laquelle un appareil est retenu : 400 jours, le plus qu'un navigateur accepte.
 const RETENU: u32 = 400 * 24 * 3600;
 
+/// Le réglage d'accès au moment où la requête a été contrôlée.
+#[derive(Clone)]
+pub(super) struct Reglage(pub(super) Option<String>);
+
 struct Connexion {
     memoire: Arc<Memoire>,
     /// Nom du cookie, propre au projet : `localhost` partage ses cookies entre tous ses ports.
@@ -263,9 +267,12 @@ async fn envoyer(
 async fn controler(
     State(connexion): State<Arc<Connexion>>,
     ConnectInfo(appareil): ConnectInfo<SocketAddr>,
-    requete: Request,
+    mut requete: Request,
     suite: Next,
 ) -> Response {
+    // Lu avant le contrôle : un changement fait pendant celui-ci se voit ensuite.
+    let reglage = Reglage(acces::reglage(&connexion.memoire));
+    requete.extensions_mut().insert(reglage);
     let admise = hote(&requete)
         .is_some_and(|hote| connexion.hote_admis(&hote) && origine_admise(&requete, &hote));
     let chemin = requete.uri().path();
