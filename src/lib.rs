@@ -15,6 +15,7 @@ pub mod questions;
 pub mod rapports;
 pub mod relais;
 pub mod serveur;
+pub mod suivi;
 pub mod tickets;
 mod traitement;
 

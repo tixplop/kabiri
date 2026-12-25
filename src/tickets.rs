@@ -763,6 +763,7 @@ pub fn composer(texte: &str) -> String {
         .replace("e\u{301}", "é")
         .replace("e\u{302}", "ê")
         .replace("a\u{300}", "à")
+        .replace("a\u{302}", "â")
         .replace("e\u{300}", "è")
         .replace("E\u{301}", "É")
 }
@@ -834,7 +835,10 @@ fn version_existe(projet: &Path, version: &str) -> Result<bool, Erreur> {
 
 /// La date en temps universel, à la seconde ; `SUIVI_MAINTENANT` la remplace dans les tests.
 pub(crate) fn maintenant() -> String {
-    std::env::var("SUIVI_MAINTENANT").unwrap_or_else(|_| il_y_a(0))
+    std::env::var("SUIVI_MAINTENANT")
+        .ok()
+        .filter(|date| !date.is_empty())
+        .unwrap_or_else(|| il_y_a(0))
 }
 
 /// La date d'il y a ce nombre de secondes, comparable comme texte à celles des tickets.

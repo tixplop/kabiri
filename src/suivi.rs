@@ -1,0 +1,1083 @@
+//! La commande interne `kabiri suivi` : le suivi de la commande en cours, dans les mêmes
+//! fichiers que `suivi.sh` de la factory, au même octet près, hors historique.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::ser::{Formatter, Serializer};
+
+use crate::memoire::{self, Memoire};
+use crate::tickets::{self, Erreur, composer};
+
+const FICHIER: &str = "suivi.json";
+const DOUBLE: &str = "suivi.js";
+const PRECEDENT: &str = "suivi-precedent.json";
+const VERROU: &str = ".lock";
+const USAGE_LU: &str = ".usage.tsv";
+const POSITIONS: &str = ".usage-offsets";
+const SESSIONS: &str = ".sessions";
+const PHASES: &str = ".phases.tsv";
+const SCHEMA: &str =
+    "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/suivi.schema.json";
+const TARIFS: &str = include_str!("../factory/plugin/scripts/prix.tsv");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const MESSAGES_GARDES: usize = 1000;
+
+/// Les étapes de chaque commande : identifiant, poids dans la progression, titre.
+type Catalogue = &'static [(&'static str, u64, &'static str)];
+
+fn etapes_de(commande: &str) -> Option<Catalogue> {
+    Some(match commande {
+        "build" => &[
+            ("specifier", 15, "Spécifier et proposer la stack"),
+            ("stack", 5, "Validation de la stack"),
+            ("design", 10, "Design UX/UI"),
+            ("plan", 10, "Plan des tâches"),
+            ("boucle", 45, "Réalisation des tâches"),
+            ("suite", 10, "Suite complète"),
+            ("livraison", 5, "Livraison"),
+        ],
+        "improve" => &[
+            ("verifications", 5, "Pré-vérifications"),
+            ("specifier", 15, "Spécifier et planifier"),
+            ("design", 10, "Approbation du design"),
+            ("boucle", 55, "Réalisation des tâches"),
+            ("validation", 15, "Version et suite complète"),
+        ],
+        "release" => &[
+            ("controles", 20, "Contrôles avant livraison"),
+            ("suite", 40, "Suite complète"),
+            ("livraison", 40, "Tag et push"),
+        ],
+        "review" => &[
+            ("perimetre", 10, "Périmètre et version"),
+            ("revue", 80, "Revue du projet"),
+            ("rapport", 10, "Rapport"),
+        ],
+        "security" => &[
+            ("bases", 15, "Bases de vulnérabilités"),
+            ("analyse", 75, "Analyse des composants et du code"),
+            ("rapport", 10, "Rapport"),
+        ],
+        "ideate" => &[
+            ("probleme", 15, "Problème et survie"),
+            ("perimetre", 15, "Périmètre"),
+            ("comportements", 25, "Comportements"),
+            ("contraintes", 10, "Contraintes"),
+            ("interface", 20, "Interface"),
+            ("relecture", 10, "Relecture"),
+            ("cloture", 5, "Clôture"),
+        ],
+        _ => return None,
+    })
+}
+
+/// Une demande lue dans les arguments. Les textes libres n'ont plus de caractère de contrôle.
+enum Action {
+    Resume,
+    Debut {
+        commande: String,
+        arguments: String,
+        catalogue: Catalogue,
+        /// La même commande est en cours : elle continue.
+        reprise: bool,
+    },
+    Etape {
+        id: String,
+        statut: String,
+        detail: String,
+    },
+    Avancement {
+        id: String,
+        faits: u64,
+        total: u64,
+        detail: String,
+    },
+    Tache {
+        id: String,
+        phase: String,
+        detail: String,
+    },
+    Message {
+        niveau: String,
+        texte: String,
+    },
+    Attente(String),
+    Activite(String),
+    Fin {
+        statut: String,
+        resume: String,
+    },
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Suivi {
+    commande: String,
+    arguments: String,
+    produit: String,
+    factory: Vec<String>,
+    statut: String,
+    debut: String,
+    mise_a_jour: String,
+    #[serde(with = "nul")]
+    fin: String,
+    progression: u64,
+    #[serde(with = "nul")]
+    etape_courante: String,
+    activite: Option<Activite>,
+    etapes: Vec<Etape>,
+    taches: Vec<Tache>,
+    messages: Vec<Message>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Activite {
+    date: String,
+    texte: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Etape {
+    id: String,
+    titre: String,
+    poids: u64,
+    statut: String,
+    progression: u64,
+    faits: Option<u64>,
+    total: Option<u64>,
+    #[serde(flatten)]
+    suivie: Suivie,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Tache {
+    id: String,
+    titre: String,
+    statut: String,
+    #[serde(with = "nul")]
+    phase: String,
+    progression: u64,
+    corrections: u64,
+    relances: u64,
+    #[serde(flatten)]
+    suivie: Suivie,
+}
+
+/// Ce qu'une étape et une tâche notent de leur déroulement, à la fin de leur ligne.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Suivie {
+    detail: String,
+    #[serde(with = "nul")]
+    debut: String,
+    #[serde(with = "nul")]
+    fin: String,
+    #[serde(skip_deserializing)]
+    cout: Cout,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Message {
+    date: String,
+    niveau: String,
+    #[serde(with = "nul")]
+    etape: String,
+    source: String,
+    texte: String,
+}
+
+/// Les coûts ne sont pas encore calculés : ils valent zéro.
+#[derive(Default, Serialize)]
+struct Cout {
+    appels: u64,
+    entree: u64,
+    cache_ecriture: u64,
+    cache_lecture: u64,
+    sortie: u64,
+    usd: f64,
+    sans_tarif: u64,
+}
+
+#[derive(Serialize)]
+struct Compteurs {
+    info: usize,
+    alerte: usize,
+    erreur: usize,
+}
+
+/// Une date ou un nom absent : vide ici, `null` dans le fichier.
+mod nul {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(valeur: &str, s: S) -> Result<S::Ok, S::Error> {
+        if valeur.is_empty() {
+            s.serialize_none()
+        } else {
+            s.serialize_some(valeur)
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+        Ok(Option::deserialize(d)?.unwrap_or_default())
+    }
+}
+
+/// Le JSON sur une ligne, comme le script l'écrit : « : », « , » et montants à 4 décimales.
+struct EnLigne;
+
+impl Formatter for EnLigne {
+    fn begin_array_value<W: ?Sized + io::Write>(
+        &mut self,
+        w: &mut W,
+        first: bool,
+    ) -> io::Result<()> {
+        if first { Ok(()) } else { w.write_all(b", ") }
+    }
+
+    fn begin_object_key<W: ?Sized + io::Write>(
+        &mut self,
+        w: &mut W,
+        first: bool,
+    ) -> io::Result<()> {
+        self.begin_array_value(w, first)
+    }
+
+    fn begin_object_value<W: ?Sized + io::Write>(&mut self, w: &mut W) -> io::Result<()> {
+        w.write_all(b": ")
+    }
+
+    fn write_f64<W: ?Sized + io::Write>(&mut self, w: &mut W, valeur: f64) -> io::Result<()> {
+        write!(w, "{valeur:.4}")
+    }
+}
+
+fn en_ligne(valeur: &impl Serialize) -> Result<String, Erreur> {
+    let mut octets = Vec::new();
+    valeur
+        .serialize(&mut Serializer::with_formatter(&mut octets, EnLigne))
+        .map_err(|e| panne(e.into()))?;
+    String::from_utf8(octets).map_err(|e| panne(io::Error::other(e)))
+}
+
+/// Les éléments d'une liste, un par ligne.
+fn liste(nom: &str, elements: &[impl Serialize]) -> Result<String, Erreur> {
+    let lignes = elements
+        .iter()
+        .map(|element| Ok(format!("\n    {}", en_ligne(element)?)))
+        .collect::<Result<Vec<_>, Erreur>>()?;
+    Ok(format!("  \"{nom}\": [{}\n  ]", lignes.join(",")))
+}
+
+/// Jamais de `?` direct sur une erreur d'entrée-sortie : elle parlerait des tickets.
+fn panne(e: io::Error) -> Erreur {
+    Erreur::Panne(format!("Impossible de tenir le suivi : {e}"))
+}
+
+/// Un texte tel que le script le garde : chaque caractère de contrôle devient une espace.
+fn propre(texte: &str) -> String {
+    texte
+        .chars()
+        .map(|c| if c < ' ' { ' ' } else { c })
+        .collect()
+}
+
+/// Une variable d'environnement ; vide, elle vaut absente.
+fn variable(nom: &str) -> Option<String> {
+    let valeur = std::env::var_os(nom)?;
+    Some(valeur.to_string_lossy().into_owned()).filter(|v| !v.is_empty())
+}
+
+/// La racine du projet, comme la trouve la factory : depuis un sous-dossier, le premier dossier
+/// parent qui a un plan, sans passer un `.git` ou un `.kabiri/` sans plan.
+fn racine() -> io::Result<PathBuf> {
+    let ici = std::env::current_dir()?;
+    for dossier in ici.ancestors().filter(|d| d.parent().is_some()) {
+        let memoire = dossier.join(memoire::DOSSIER);
+        if memoire.join("factory/plan.md").is_file() {
+            return Ok(dossier.to_path_buf());
+        }
+        if dossier.join(".git").exists() || memoire.exists() {
+            break;
+        }
+    }
+    Ok(ici)
+}
+
+fn nom(fichier: &str) -> String {
+    format!("{}/{fichier}", tickets::DOSSIER)
+}
+
+/// Le texte reçu s'il est l'un des mots-clés ; sinon le refus, qui les énumère.
+fn mot_cle(recu: &str, inconnu: &str, attendus: &[&str]) -> Result<String, Erreur> {
+    let mot = composer(recu);
+    if attendus.contains(&mot.as_str()) {
+        return Ok(mot);
+    }
+    let recu = if recu.is_empty() { "rien" } else { recu };
+    Err(Erreur::refus(format!(
+        "{inconnu} : {recu} ({})",
+        attendus.join(", ")
+    )))
+}
+
+fn entier(texte: &str) -> Result<u64, Erreur> {
+    texte
+        .parse()
+        .ok()
+        .filter(|_| texte.bytes().all(|o| o.is_ascii_digit()))
+        .ok_or_else(|| Erreur::refus(format!("nombre attendu : {texte}")))
+}
+
+/// Lit la demande, dans l'ordre des contrôles du script : sauf `début` et une action inconnue,
+/// l'absence de suivi se dit avant tout.
+fn lire_action(arguments: &[String], suivi_present: bool) -> Result<Action, Erreur> {
+    // L'argument de rang `i`, vide s'il manque.
+    let argument = |i: usize| arguments.get(i).map_or("", String::as_str);
+    let texte = |i: usize| propre(argument(i));
+    let exiger_suivi = || {
+        if suivi_present {
+            Ok(())
+        } else {
+            Err(Erreur::refus(format!(
+                "pas de suivi en cours ({}/{}) : lance d'abord suivi.sh début <commande>",
+                memoire::DOSSIER,
+                nom(FICHIER)
+            )))
+        }
+    };
+    let action = composer(argument(0));
+    Ok(match action.as_str() {
+        "" => {
+            exiger_suivi()?;
+            Action::Resume
+        }
+        "début" | "debut" => {
+            let commande = argument(1);
+            let catalogue = etapes_de(commande).ok_or_else(|| {
+                let recue = if commande.is_empty() {
+                    "rien"
+                } else {
+                    commande
+                };
+                Erreur::refus(format!(
+                    "commande inconnue : {recue} (build, improve, release, review, security, ideate)"
+                ))
+            })?;
+            Action::Debut {
+                commande: commande.to_string(),
+                arguments: propre(&arguments.get(2..).unwrap_or_default().join(" ")),
+                catalogue,
+                reprise: false,
+            }
+        }
+        "étape" | "etape" => {
+            exiger_suivi()?;
+            if argument(1).is_empty() {
+                return Err(Erreur::refus(
+                    "usage : suivi.sh étape <id> <statut> [\"<détail>\"]",
+                ));
+            }
+            Action::Etape {
+                id: argument(1).to_string(),
+                statut: mot_cle(
+                    argument(2),
+                    "statut d'étape inconnu",
+                    &["en-cours", "fait", "ignorée", "bloquée", "échec"],
+                )?,
+                detail: texte(3),
+            }
+        }
+        "avancement" => {
+            exiger_suivi()?;
+            Action::Avancement {
+                id: argument(1).to_string(),
+                faits: entier(argument(2))?,
+                total: entier(argument(3))?,
+                detail: texte(4),
+            }
+        }
+        "tâche" | "tache" => {
+            exiger_suivi()?;
+            let id = argument(1);
+            if !id
+                .strip_prefix("T-")
+                .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+            {
+                return Err(Erreur::refus(
+                    "usage : suivi.sh tâche T-nnn <phase> [\"<détail>\"]",
+                ));
+            }
+            Action::Tache {
+                id: id.to_string(),
+                phase: mot_cle(
+                    argument(2),
+                    "phase inconnue",
+                    &["développement", "contrôles", "relecture", "correction"],
+                )?,
+                detail: texte(3),
+            }
+        }
+        "message" => {
+            exiger_suivi()?;
+            let niveau = mot_cle(argument(1), "niveau inconnu", &["info", "alerte", "erreur"])?;
+            if argument(2).is_empty() {
+                return Err(Erreur::refus("texte du message manquant"));
+            }
+            Action::Message {
+                niveau,
+                texte: texte(2),
+            }
+        }
+        "attente" => {
+            exiger_suivi()?;
+            if argument(1).is_empty() {
+                return Err(Erreur::refus("question manquante"));
+            }
+            Action::Attente(texte(1))
+        }
+        "activité" | "activite" => {
+            exiger_suivi()?;
+            Action::Activite(texte(1))
+        }
+        "fin" => {
+            exiger_suivi()?;
+            Action::Fin {
+                statut: mot_cle(
+                    argument(1),
+                    "statut de fin inconnu",
+                    &["terminé", "échec", "arrêté"],
+                )?,
+                resume: texte(2),
+            }
+        }
+        _ => {
+            return Err(Erreur::refus(format!(
+                "action inconnue : {} (début, étape, tâche, avancement, message, attente, activité, fin)",
+                argument(0)
+            )));
+        }
+    })
+}
+
+/// Une tâche telle que `plan.md` la décrit.
+struct Planifiee {
+    id: String,
+    titre: String,
+    statut: String,
+    corrections: u64,
+    relances: u64,
+}
+
+fn taches_du_plan(plan: &str) -> Vec<Planifiee> {
+    let mut taches: Vec<Planifiee> = Vec::new();
+    let mut dans_une_tache = false;
+    for ligne in plan.split('\n') {
+        let mut mots = ligne.split([' ', '\t']).filter(|mot| !mot.is_empty());
+        if let Some((numero, titre)) = ligne
+            .strip_prefix("### T-")
+            .and_then(|suite| suite.split_once(' '))
+            && !numero.is_empty()
+            && numero.bytes().all(|o| o.is_ascii_digit())
+        {
+            let titre = titre
+                .trim_start_matches(' ')
+                .trim_start_matches(['—', '-'])
+                .trim_start_matches(' ');
+            taches.push(Planifiee {
+                id: format!("T-{numero}"),
+                titre: propre(titre),
+                statut: "à-faire".to_string(),
+                corrections: 0,
+                relances: 0,
+            });
+            dans_une_tache = true;
+        } else if ligne.starts_with("##") {
+            dans_une_tache = false;
+        } else if dans_une_tache && let Some(tache) = taches.last_mut() {
+            let (champ, valeur) = (mots.next(), mots.next().unwrap_or_default());
+            // « 1/2 » compte pour 1, comme pour awk.
+            let nombre = || {
+                let fin = valeur.find(|c: char| !c.is_ascii_digit());
+                valeur[..fin.unwrap_or(valeur.len())].parse().unwrap_or(0)
+            };
+            match champ {
+                Some("Statut:") if ligne.starts_with("Statut: ") => {
+                    tache.statut = valeur.to_string();
+                }
+                Some("Corrections:") if ligne.starts_with("Corrections: ") => {
+                    tache.corrections = nombre();
+                }
+                Some("Relances:") if ligne.starts_with("Relances: ") => tache.relances = nombre(),
+                _ => {}
+            }
+        }
+    }
+    taches
+}
+
+/// Le nom du produit : la première ligne `Produit:` du plan.
+fn produit(plan: &str) -> Option<String> {
+    let suite = plan.lines().find_map(|l| l.strip_prefix("Produit:"))?;
+    let nom: String = suite
+        .trim_start_matches(' ')
+        .chars()
+        .take_while(|&c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        .collect();
+    Some(nom).filter(|n| !n.is_empty())
+}
+
+impl Suivi {
+    fn noter(&mut self, date: &str, source: &str, niveau: &str, texte: String) {
+        self.messages.push(Message {
+            date: date.to_string(),
+            niveau: niveau.to_string(),
+            etape: self.etape_courante.clone(),
+            source: source.to_string(),
+            texte,
+        });
+    }
+
+    fn nouveau(commande: &str, arguments: &str, catalogue: Catalogue, date: &str) -> Self {
+        Self {
+            commande: commande.to_string(),
+            arguments: arguments.to_string(),
+            statut: "en-cours".to_string(),
+            debut: date.to_string(),
+            etapes: catalogue
+                .iter()
+                .map(|&(id, poids, titre)| Etape {
+                    id: id.to_string(),
+                    titre: titre.to_string(),
+                    poids,
+                    statut: "à-faire".to_string(),
+                    ..Etape::default()
+                })
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    fn reprendre(&mut self) {
+        if self.statut != "en-cours" {
+            self.statut = "en-cours".to_string();
+            self.fin.clear();
+        }
+    }
+
+    fn etape(&mut self, id: &str) -> Result<usize, Erreur> {
+        self.etapes.iter().position(|e| e.id == id).ok_or_else(|| {
+            let ids: Vec<&str> = self.etapes.iter().map(|e| e.id.as_str()).collect();
+            Erreur::refus(format!(
+                "étape inconnue : {id} (étapes : {})",
+                ids.join(", ")
+            ))
+        })
+    }
+
+    /// Applique la demande, à cette date, au nom de cette source.
+    fn appliquer(&mut self, action: &Action, date: &str, source: &str) -> Result<(), Erreur> {
+        match action {
+            Action::Resume => {}
+            // `nouveau` a déjà fait le reste d'un début.
+            Action::Debut {
+                arguments, reprise, ..
+            } => {
+                let (verbe, lien) = if *reprise {
+                    self.reprendre();
+                    ("Reprise de", " : ")
+                } else {
+                    ("Début de", " ")
+                };
+                let mut texte = format!("{verbe} {}", self.commande);
+                if !arguments.is_empty() {
+                    texte = format!("{texte}{lien}{arguments}");
+                }
+                self.noter(date, source, "info", texte);
+            }
+            Action::Etape { id, statut, detail } => {
+                let i = self.etape(id)?;
+                self.reprendre();
+                let etape = &mut self.etapes[i];
+                etape.statut.clone_from(statut);
+                if !detail.is_empty() {
+                    etape.suivie.detail.clone_from(detail);
+                }
+                if etape.suivie.debut.is_empty() {
+                    etape.suivie.debut = date.to_string();
+                }
+                if statut == "en-cours" {
+                    etape.suivie.fin.clear();
+                    self.etape_courante.clone_from(id);
+                } else if statut != "ignorée" {
+                    etape.suivie.fin = date.to_string();
+                } else if etape.suivie.fin.is_empty() {
+                    etape.suivie.debut.clear();
+                }
+                let niveau = match statut.as_str() {
+                    "bloquée" => "alerte",
+                    "échec" => "erreur",
+                    _ => return Ok(()),
+                };
+                let mut texte = format!("{} : {statut}", self.etapes[i].titre);
+                if !detail.is_empty() {
+                    texte = format!("{texte} : {detail}");
+                }
+                self.noter(date, source, niveau, texte);
+            }
+            Action::Avancement {
+                id,
+                faits,
+                total,
+                detail,
+            } => {
+                let i = self.etape(id)?;
+                self.reprendre();
+                let etape = &mut self.etapes[i];
+                etape.faits = Some(*faits);
+                etape.total = Some(*total);
+                if !detail.is_empty() {
+                    etape.suivie.detail.clone_from(detail);
+                }
+                if etape.statut == "à-faire" {
+                    etape.statut = "en-cours".to_string();
+                    etape.suivie.debut = date.to_string();
+                    self.etape_courante.clone_from(id);
+                }
+            }
+            Action::Tache { .. } => self.reprendre(),
+            Action::Message { niveau, texte } => self.noter(date, source, niveau, texte.clone()),
+            Action::Attente(question) => {
+                self.statut = "en-attente".to_string();
+                let texte = format!("En attente de ta réponse : {question}");
+                self.noter(date, source, "info", texte);
+            }
+            Action::Activite(texte) => {
+                self.activite = Some(Activite {
+                    date: date.to_string(),
+                    texte: texte.clone(),
+                });
+            }
+            Action::Fin { statut, resume } => {
+                for etape in &mut self.etapes {
+                    if statut == "terminé" && etape.statut == "à-faire" {
+                        etape.statut = "ignorée".to_string();
+                    }
+                    if etape.statut == "en-cours" && statut != "arrêté" {
+                        let fin = if statut == "terminé" {
+                            "fait"
+                        } else {
+                            "échec"
+                        };
+                        etape.statut = fin.to_string();
+                        etape.suivie.fin = date.to_string();
+                    }
+                }
+                self.statut.clone_from(statut);
+                self.fin = date.to_string();
+                let niveau = match statut.as_str() {
+                    "terminé" => "info",
+                    "échec" => "erreur",
+                    _ => "alerte",
+                };
+                let mut texte = format!("Fin de {} : {statut}", self.commande);
+                if !resume.is_empty() {
+                    texte = format!("{texte} : {resume}");
+                }
+                self.noter(date, source, niveau, texte);
+            }
+        }
+        Ok(())
+    }
+
+    /// Reprend les tâches de `plan.md`, avec la phase, le détail et les dates gardés du suivi,
+    /// puis recompte la progression.
+    fn recompter(&mut self, plan: &str, action: &Action, date: &str) -> Result<(), Erreur> {
+        let mut gardees: HashMap<String, Tache> = std::mem::take(&mut self.taches)
+            .into_iter()
+            .map(|t| (t.id.clone(), t))
+            .collect();
+        let mut demandee_vue = false;
+        for planifiee in taches_du_plan(plan) {
+            let gardee = gardees.remove(&planifiee.id).unwrap_or_default();
+            let mut tache = Tache {
+                id: planifiee.id,
+                titre: planifiee.titre,
+                corrections: planifiee.corrections,
+                relances: planifiee.relances,
+                statut: String::new(),
+                ..gardee
+            };
+            if let Action::Tache { id, phase, detail } = action
+                && *id == tache.id
+            {
+                demandee_vue = true;
+                tache.phase.clone_from(phase);
+                tache.suivie.detail.clone_from(detail);
+                tache.suivie.fin.clear();
+                if tache.suivie.debut.is_empty() {
+                    tache.suivie.debut = date.to_string();
+                }
+            }
+            if planifiee.statut == "fait" || planifiee.statut == "bloquée" {
+                if tache.suivie.fin.is_empty() && !tache.suivie.debut.is_empty() {
+                    tache.suivie.fin = date.to_string();
+                }
+                if planifiee.statut == "fait" {
+                    tache.phase.clear();
+                    tache.progression = 100;
+                }
+                tache.statut = planifiee.statut;
+            } else if tache.phase.is_empty() {
+                tache.statut = "à-faire".to_string();
+                tache.progression = 0;
+            } else {
+                tache.statut = "en-cours".to_string();
+                tache.progression = match tache.phase.as_str() {
+                    "développement" => 25,
+                    "correction" => 40,
+                    "contrôles" => 60,
+                    "relecture" => 80,
+                    _ => 0,
+                };
+            }
+            self.taches.push(tache);
+        }
+        if let Action::Tache { id, .. } = action
+            && !demandee_vue
+        {
+            return Err(Erreur::refus(format!("tâche {id} absente de plan.md")));
+        }
+        if let Some(produit) = produit(plan) {
+            self.produit = produit;
+        }
+
+        let finies = self
+            .taches
+            .iter()
+            .filter(|t| t.statut == "fait" || t.statut == "bloquée")
+            .count();
+        let (mut somme, mut poids) = (0, 0);
+        for etape in &mut self.etapes {
+            // La boucle suit les tâches du plan dès qu'elle a commencé.
+            if etape.id == "boucle"
+                && etape.statut != "à-faire"
+                && etape.statut != "ignorée"
+                && !self.taches.is_empty()
+            {
+                etape.faits = Some(finies as u64);
+                etape.total = Some(self.taches.len() as u64);
+            }
+            let total = u128::from(etape.total.unwrap_or(0));
+            let faits = u128::from(etape.faits.unwrap_or(0));
+            etape.progression = match (faits * 100).checked_div(total) {
+                Some(part) => part.min(100) as u64,
+                None if etape.statut == "fait" => 100,
+                None => 0,
+            };
+            if etape.statut != "ignorée" {
+                somme += etape.progression * etape.poids;
+                poids += etape.poids;
+            }
+        }
+        self.progression = somme.checked_div(poids).unwrap_or(0);
+        if self.statut == "terminé" {
+            self.progression = 100;
+        }
+        Ok(())
+    }
+
+    /// Les messages gardés : les derniers.
+    fn derniers_messages(&self) -> &[Message] {
+        &self.messages[self.messages.len().saturating_sub(MESSAGES_GARDES)..]
+    }
+
+    fn compteurs(&self) -> Compteurs {
+        let compter = |niveau| {
+            let messages = self.derniers_messages().iter();
+            messages.filter(|m| m.niveau == niveau).count()
+        };
+        Compteurs {
+            info: compter("info"),
+            alerte: compter("alerte"),
+            erreur: compter("erreur"),
+        }
+    }
+
+    /// Le fichier : un champ par ligne, puis un élément de liste par ligne.
+    fn ecrit(&self) -> Result<String, Erreur> {
+        let releve = TARIFS.lines().find_map(|l| l.strip_prefix("Relevé: "));
+        let champs = [
+            ("$schema", en_ligne(&SCHEMA)?),
+            ("format", "1".to_string()),
+            ("commande", en_ligne(&self.commande)?),
+            ("arguments", en_ligne(&self.arguments)?),
+            ("produit", en_ligne(&self.produit)?),
+            ("factory", en_ligne(&self.factory)?),
+            ("statut", en_ligne(&self.statut)?),
+            ("debut", en_ligne(&self.debut)?),
+            ("mise_a_jour", en_ligne(&self.mise_a_jour)?),
+            ("fin", en_ligne(&Some(&self.fin).filter(|f| !f.is_empty()))?),
+            ("progression", self.progression.to_string()),
+            (
+                "etape_courante",
+                en_ligne(&Some(&self.etape_courante).filter(|e| !e.is_empty()))?,
+            ),
+            ("activite", en_ligne(&self.activite)?),
+            ("compteurs", en_ligne(&self.compteurs())?),
+            ("cout", en_ligne(&Cout::default())?),
+            ("tarifs", en_ligne(&releve.unwrap_or_default())?),
+            ("modeles", "[]".to_string()),
+        ];
+        let tete: String = champs
+            .iter()
+            .map(|(champ, valeur)| format!("  \"{champ}\": {valeur},\n"))
+            .collect();
+        Ok(format!(
+            "{{\n{tete}{},\n{},\n{}\n}}\n",
+            liste("etapes", &self.etapes)?,
+            liste("taches", &self.taches)?,
+            liste("messages", self.derniers_messages())?
+        ))
+    }
+
+    fn resumer(&self) {
+        let ou = |texte: &str, defaut: &str| {
+            if texte.is_empty() {
+                defaut.to_string()
+            } else {
+                texte.to_string()
+            }
+        };
+        let detail = |texte: &str| {
+            if texte.is_empty() {
+                String::new()
+            } else {
+                format!(" · {texte}")
+            }
+        };
+        println!(
+            "SUIVI: {} · {} · {} % · étape : {} · mis à jour {}",
+            self.commande,
+            self.statut,
+            self.progression,
+            ou(&self.etape_courante, "aucune"),
+            self.mise_a_jour
+        );
+        for e in &self.etapes {
+            let avancement = e.total.map_or_else(String::new, |total| {
+                let faits = e.faits.map(|f| f.to_string()).unwrap_or_default();
+                format!(" ({faits}/{total})")
+            });
+            println!(
+                "ÉTAPE: {} {} {} %{avancement}{}",
+                e.id,
+                e.statut,
+                e.progression,
+                detail(&e.suivie.detail)
+            );
+        }
+        for t in self.taches.iter().filter(|t| t.statut == "en-cours") {
+            let corrections = if t.corrections > 0 {
+                format!(" · corrections {}", t.corrections)
+            } else {
+                String::new()
+            };
+            println!(
+                "TÂCHE: {} {} {} %{corrections}{}",
+                t.id,
+                t.phase,
+                t.progression,
+                detail(&t.suivie.detail)
+            );
+        }
+        if !self.taches.is_empty() {
+            let n = |statut| self.taches.iter().filter(|t| t.statut == statut).count();
+            println!(
+                "TÂCHES: {} faites · {} en cours · {} bloquées · {} à faire",
+                n("fait"),
+                n("en-cours"),
+                n("bloquée"),
+                n("à-faire")
+            );
+        }
+        println!("COÛT: 0.00 $ estimés · 0 tokens · 0 appels");
+        let c = self.compteurs();
+        println!(
+            "MESSAGES: {} info · {} alertes · {} erreurs",
+            c.info, c.alerte, c.erreur
+        );
+        let graves: Vec<&Message> = self
+            .derniers_messages()
+            .iter()
+            .filter(|m| m.niveau != "info")
+            .collect();
+        for m in &graves[graves.len().saturating_sub(5)..] {
+            println!("{}: {} {}", m.niveau.to_uppercase(), m.date, m.texte);
+        }
+    }
+}
+
+/// Le suivi du fichier ; `None` s'il n'y en a pas, une erreur `InvalidData` s'il est illisible.
+fn lire(memoire: &Memoire) -> io::Result<Option<Suivi>> {
+    let Some(texte) = memoire.lire(&nom(FICHIER))? else {
+        return Ok(None);
+    };
+    serde_json::from_str(&texte)
+        .map(Some)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Ajoute au fichier, en le créant au besoin.
+fn ajouter(memoire: &Memoire, fichier: &str, suite: &str) -> io::Result<()> {
+    use io::Write;
+
+    fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(memoire.chemin(&nom(fichier)))?
+        .write_all(suite.as_bytes())
+}
+
+/// Note la session Claude Code de la commande, une fois ; une nouvelle commande repart des siennes.
+fn noter_la_session(memoire: &Memoire, nouvelle: bool) -> io::Result<()> {
+    let sessions = nom(SESSIONS);
+    if nouvelle {
+        memoire.ecrire(&sessions, "", 0o644)?;
+    }
+    let mut notees = memoire.lire(&sessions)?.unwrap_or_default();
+    if let Some(session) = variable("CLAUDE_CODE_SESSION_ID")
+        && !notees.split('\n').any(|s| s == session)
+    {
+        let ligne = format!("{session}\n");
+        ajouter(memoire, SESSIONS, &ligne)?;
+        notees.push_str(&ligne);
+    }
+    if !notees.is_empty() {
+        ajouter(memoire, POSITIONS, "")?;
+    }
+    Ok(())
+}
+
+/// Une nouvelle commande écarte l'usage antérieur à son début.
+fn ecarter_l_usage(memoire: &Memoire, debut: &str) -> io::Result<()> {
+    let fichier = nom(USAGE_LU);
+    let octets = fs::read(memoire.chemin(&fichier))?;
+    let gardees: String = String::from_utf8_lossy(&octets)
+        .lines()
+        .filter(|l| l.split('\t').next().is_some_and(|date| date >= debut))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    memoire.ecrire(&fichier, &gardees, 0o644)
+}
+
+pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
+    let racine = racine().map_err(panne)?;
+    let present = racine.join(memoire::DOSSIER).join(nom(FICHIER)).is_file();
+    let mut action = lire_action(arguments, present)?;
+    // Un refus ne crée rien : la mémoire ne s'ouvre qu'après la lecture de la demande.
+    let memoire = Memoire::ouvrir(&racine).map_err(panne)?;
+    fs::create_dir_all(memoire.chemin(tickets::DOSSIER)).map_err(panne)?;
+    let resume = matches!(action, Action::Resume);
+    let _verrou = if resume {
+        None
+    } else {
+        Some(memoire.attendre_verrou(&nom(VERROU)).map_err(panne)?)
+    };
+
+    let date = tickets::maintenant();
+    let source = propre(&variable("SUIVI_SOURCE").unwrap_or_else(|| "orchestrateur".to_string()));
+    let lu = lire(&memoire);
+    let mut suivi = match &mut action {
+        Action::Debut {
+            commande,
+            arguments,
+            catalogue,
+            reprise,
+        } => match lu {
+            Ok(Some(suivi))
+                if suivi.commande == *commande
+                    && ["en-cours", "en-attente"].contains(&suivi.statut.as_str()) =>
+            {
+                *reprise = true;
+                suivi
+            }
+            // Un suivi remplacé, même illisible, est gardé à part.
+            lu => {
+                match lu {
+                    Ok(None) => {}
+                    Err(e) if e.kind() != io::ErrorKind::InvalidData => return Err(panne(e)),
+                    _ => fs::rename(
+                        memoire.chemin(&nom(FICHIER)),
+                        memoire.chemin(&nom(PRECEDENT)),
+                    )
+                    .map_err(panne)?,
+                }
+                Suivi::nouveau(commande, arguments, catalogue, &date)
+            }
+        },
+        _ => match lu {
+            Ok(suivi) => suivi.unwrap_or_default(),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                return Err(Erreur::refus(format!(
+                    "suivi illisible ({}/{}) : répare-le, ou repars de zéro avec suivi.sh début <commande>",
+                    memoire::DOSSIER,
+                    nom(FICHIER)
+                )));
+            }
+            Err(e) => return Err(panne(e)),
+        },
+    };
+
+    let nouvelle = matches!(action, Action::Debut { reprise: false, .. });
+    ajouter(&memoire, USAGE_LU, "").map_err(panne)?;
+    // Avant la demande : la session reste notée même si celle-ci est refusée.
+    if !resume {
+        noter_la_session(&memoire, nouvelle).map_err(panne)?;
+    }
+    let plan = fs::read(memoire.chemin("factory/plan.md")).or_else(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            Ok(Vec::new())
+        } else {
+            Err(panne(e))
+        }
+    })?;
+    suivi.appliquer(&action, &date, &source)?;
+    if !suivi.factory.iter().any(|v| v == VERSION) {
+        suivi.factory.push(VERSION.to_string());
+    }
+    suivi.recompter(&String::from_utf8_lossy(&plan), &action, &date)?;
+    if resume {
+        suivi.resumer();
+        return Ok(());
+    }
+    suivi.mise_a_jour.clone_from(&date);
+
+    if nouvelle {
+        memoire.ecrire(&nom(PHASES), "", 0o644).map_err(panne)?;
+        ecarter_l_usage(&memoire, &date).map_err(panne)?;
+    }
+    if let Action::Tache { id, phase, .. } = &action {
+        ajouter(&memoire, PHASES, &format!("{date}\t{id}\t{phase}\n")).map_err(panne)?;
+    }
+    let texte = suivi.ecrit()?;
+    memoire
+        .ecrire(&nom(FICHIER), &texte, 0o644)
+        .map_err(panne)?;
+    let double = format!("suiviRecu({texte});\n");
+    memoire
+        .ecrire(&nom(DOUBLE), &double, 0o644)
+        .map_err(panne)?;
+    // Le script le crée en rangeant la commande dans l'historique.
+    if matches!(action, Action::Fin { .. }) && !suivi.debut.is_empty() {
+        ajouter(&memoire, PHASES, "").map_err(panne)?;
+    }
+    println!("SUIVI: {} · {} %", suivi.statut, suivi.progression);
+    Ok(())
+}

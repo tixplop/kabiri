@@ -20,7 +20,11 @@ use std::time::{Duration, Instant};
 use argon2::{Argon2, PasswordVerifier};
 use serde_json::{Value, json};
 
-const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
+pub const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
+pub const SUIVI_SH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/factory/plugin/scripts/suivi.sh"
+);
 const PREMIER_PORT: &str = "KABIRI_PREMIER_PORT";
 /// Le message d'usage, tel que le terminal le donne.
 pub const USAGE: &str = "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --update | kabiri --version\n";
@@ -223,16 +227,8 @@ impl Projet {
 
     /// Comme `kanban`, avec ces variables d'environnement en plus.
     pub fn kanban_avec(&self, reglages: &[(&str, &str)], args: &[&str], entree: &str) -> Output {
-        let mut commande = self.preparer(Command::new("timeout"));
+        let mut commande = self.interne(&[KABIRI, "kanban"], reglages, args);
         commande
-            .args(["10", KABIRI, "kanban"])
-            .args(args)
-            // Ni la session, ni les transcriptions de ce poste, ni le dépôt de Kabiri.
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("KANBAN_TICKET")
-            .env("CLAUDE_CONFIG_DIR", self.cache.join("claude"))
-            .env("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR"))
-            .envs(reglages.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -242,6 +238,23 @@ impl Projet {
         let _ = tube.write_all(entree.as_bytes());
         drop(tube);
         processus.wait_with_output().expect("fin de kabiri")
+    }
+
+    /// La préparation d'une commande interne, `programme` suivi de `args`, comme depuis une
+    /// session : ni la session, ni les transcriptions de ce poste, ni le dépôt de Kabiri.
+    pub fn interne(&self, programme: &[&str], reglages: &[(&str, &str)], args: &[&str]) -> Command {
+        let mut commande = self.preparer(Command::new("timeout"));
+        commande
+            .arg("10")
+            .args(programme)
+            .args(args)
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("KANBAN_TICKET")
+            .env_remove("SUIVI_SOURCE")
+            .env("CLAUDE_CONFIG_DIR", self.cache.join("claude"))
+            .env("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR"))
+            .envs(reglages.iter().copied());
+        commande
     }
 
     pub fn memoire(&self, nom: &str) -> PathBuf {
@@ -828,13 +841,9 @@ pub fn ecrire(projet: &Projet, nom: &str, contenu: &str) {
 
 /// `suivi.sh …` de la factory, comme un script d'une session le lance.
 pub fn suivi_sh(projet: &Projet, arguments: &[&str], session: Option<&str>) {
-    let script = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/factory/plugin/scripts/suivi.sh"
-    );
     let mut commande = Command::new("bash");
     commande
-        .arg(script)
+        .arg(SUIVI_SH)
         .args(arguments)
         .current_dir(&projet.dossier)
         .env("CLAUDE_CONFIG_DIR", projet.cache.join("claude"));

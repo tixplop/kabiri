@@ -20,6 +20,8 @@ pub enum Demande {
     },
     /// Commande interne sur les tickets, appelée par les scripts et les sessions.
     Kanban(Vec<String>),
+    /// Commande interne sur le suivi de la commande en cours.
+    Suivi(Vec<String>),
     /// Commande interne lancée par Claude Code : le relais des questions d'une session.
     Mcp(Vec<String>),
 }
@@ -37,11 +39,13 @@ pub fn lire(arguments: impl Iterator<Item = OsString>) -> Result<Demande, String
         return Ok(Demande::MiseAJour);
     }
     if let [premier, suite @ ..] = arguments.as_slice()
-        && (premier == "kanban" || premier == "mcp")
+        && (premier == "kanban" || premier == "mcp" || premier == "suivi")
     {
         let suite = suite.iter().map(|a| a.to_string_lossy().into_owned());
         let interne = if premier == "mcp" {
             Demande::Mcp
+        } else if premier == "suivi" {
+            Demande::Suivi
         } else {
             Demande::Kanban
         };

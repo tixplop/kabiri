@@ -9,7 +9,7 @@ use kabiri::memoire::Memoire;
 use kabiri::projet::{self, Instance};
 use kabiri::serveur::{self, tls};
 use kabiri::tickets::Erreur;
-use kabiri::{acces, claude, commandes, factory, relais};
+use kabiri::{acces, claude, commandes, factory, relais, suivi};
 
 /// Premier port essayé quand le projet n'en retient pas.
 const PREMIER_PORT: u16 = 8443;
@@ -35,6 +35,7 @@ async fn main() -> ExitCode {
         Demande::MiseAJour => return terminer(mettre_a_jour()),
         Demande::Kanban(arguments) => return interne(commandes::executer(&arguments)),
         Demande::Mcp(arguments) => return interne(relais::executer(&arguments)),
+        Demande::Suivi(arguments) => return interne(suivi::executer(&arguments)),
         Demande::MotDePasse => (None, None, true),
         Demande::Lancer { port, mode } => (port, mode, false),
     };
