@@ -12,9 +12,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, Projet, REUSSIE, agir, attendre_que, aucune_session, continuer, demande,
-    dossier_de_session, git, kanban, lancer, lever_la_pause, pas_de_session, pret, projet, reussie,
-    revue, session, ticket,
+    Appel, Projet, REUSSIE, Relais, agir, attendre_que, aucune_session, continuer, demande,
+    donnees, dossier_de_session, git, kanban, lancer, lever_la_pause, page, pas_de_session, pret,
+    projet, refus, reussie, revue, session, suivi, texte, ticket, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -429,4 +429,124 @@ fn REQ006_AC4_tickets_questions_et_rapports_passent_par_kabiri_sans_node() {
         }
     }
     assert!(fautes.is_empty(), "{fautes:?}");
+}
+
+/// Un plan avec une tâche faite, une à faire, et un « à-faire » hors de toute tâche.
+const PLAN: &str = "Produit: demo\n\n### T-001 — socle\nStatut: fait\n\n### T-002 — reste\nStatut: à-faire\nREQ: REQ-001\n\n## Notes\nStatut: à-faire\n";
+
+fn arreter_le_ticket(projet: &Projet, id: u64) -> (u16, Value) {
+    let action = json!({"action": "arreter-le-ticket", "id": id});
+    page(projet, &action.to_string())
+}
+
+fn pause(projet: &Projet) -> Value {
+    donnees(projet, "traitement")["pause"].clone()
+}
+
+/// Arrête ce ticket en cours et contrôle tout ce que l'arrêt laisse derrière lui.
+fn arreter_et_verifier(projet: &Projet, id: u64, a_trier: &[u64]) {
+    let (statut, corps) = arreter_le_ticket(projet, id);
+    assert_eq!(statut, 200, "{corps}");
+    let arret = json!({"ticket": id, "genre": "demande", "cause": "arrêté à ta demande"});
+    assert_eq!(corps["ticket"], id);
+    assert_eq!(corps["kanban"], kanban(projet));
+    assert_eq!(
+        corps["traitement"],
+        json!({"pause": arret, "attente": null})
+    );
+    assert_eq!(donnees(projet, "traitement"), corps["traitement"]);
+    assert_eq!(kanban(projet)["questions"][0], Value::Null);
+    let suivi = suivi(projet);
+    assert_eq!(
+        (&suivi["commande"], &suivi["statut"]),
+        (&json!("improve"), &json!("arrêté"))
+    );
+    assert_eq!(ordre(projet, "à-trier"), a_trier);
+    assert_eq!(ordre(projet, "en-cours"), [0_u64; 0]);
+    assert_eq!(ticket(projet, id)["cause"], "arrêté à ta demande");
+    let plan = fs::read_to_string(projet.memoire("factory/plan.md")).expect("plan");
+    let abandonnee = format!("Statut: bloquée\nCause: ticket #{id} arrêté à ta demande\nREQ");
+    assert_eq!(plan, PLAN.replacen("Statut: à-faire\nREQ", &abandonnee, 1));
+}
+
+#[test]
+fn REQ014_AC6_AC8_AC9_un_ticket_arrete_revient_dans_a_trier_et_ne_repart_pas() {
+    let projet = projet();
+    let mut kabiri = lancer(&projet, "0");
+    agir(&projet, json!({"action": "creer", "texte": "idée"}));
+    demande(&projet, "export");
+    demande(&projet, "tri");
+    let appel = session(&projet, 1);
+    let processus = appel.processus();
+    // Écrit pendant la session, comme elle le fait.
+    fs::write(projet.memoire("factory/plan.md"), PLAN).expect("plan");
+    let mut relais = Relais::de_la_session(&projet, &appel);
+    let question = json!({"questions": [{"question": "Quel format ?"}]});
+    relais.appeler(1, "AskUserQuestion", question);
+    attendre_question(&projet);
+
+    arreter_et_verifier(&projet, 2, &[2, 1]);
+    assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
+    // Ni relance, ni ticket suivant.
+    aucune_session(&projet, 2);
+    assert_eq!(ordre(&projet, "prêt"), [3]);
+
+    assert_eq!(kabiri.arreter_par("TERM"), Some(0));
+    let _kabiri = lancer(&projet, "0");
+    assert_eq!(session(&projet, 2).lire("entree"), "/factory:improve tri");
+    assert_eq!(ticket(&projet, 2)["statut"], "à-trier");
+}
+
+#[test]
+fn REQ014_AC7_AC8_un_ticket_a_la_session_coupee_s_arrete_de_meme() {
+    let projet = projet();
+    let _kabiri = lancer(&projet, "0");
+    demande(&projet, "export");
+    demande(&projet, "tri");
+    let premiere = session(&projet, 1);
+    fs::write(projet.memoire("factory/plan.md"), PLAN).expect("plan");
+    premiere.finir(r#"{"is_error": true, "result": "limite d'usage atteinte"}"#);
+    attendre_que("coupure", || pause(&projet)["genre"] == "coupure");
+
+    arreter_et_verifier(&projet, 1, &[1]);
+    aucune_session(&projet, 2);
+
+    lever_la_pause(&projet);
+    assert_eq!(session(&projet, 2).lire("entree"), "/factory:improve tri");
+    // Un ticket mis dans « Prêt » lève aussi la pause d'un arrêt.
+    assert_eq!(arreter_le_ticket(&projet, 2).0, 200);
+    demande(&projet, "filtre");
+    assert_eq!(
+        session(&projet, 3).lire("entree"),
+        "/factory:improve filtre"
+    );
+}
+
+#[test]
+fn REQ014_AC10_un_ticket_qui_n_est_plus_en_cours_refuse_l_arret() {
+    let projet = projet();
+    let _kabiri = lancer(&projet, "0");
+    let refuser = |id: u64| {
+        let avant = (texte(&projet), pause(&projet));
+        let message = format!(
+            "Le ticket #{id} n'est plus en cours : rien n'a changé. Ferme ce panneau pour voir où il en est."
+        );
+        refus(arreter_le_ticket(&projet, id), &message);
+        assert_eq!((texte(&projet), pause(&projet)), avant);
+    };
+    demande(&projet, "export");
+    verdict(&projet, &session(&projet, 1), &["fait", "1"]);
+    attendre_statut(&projet, 1, "fait");
+    refuser(1);
+
+    demande(&projet, "tri");
+    verdict(
+        &projet,
+        &session(&projet, 2),
+        &["bloqué", "2", "test rouge"],
+    );
+    attendre_que("pause", || pause(&projet)["genre"] == "echec");
+    refuser(2);
+    // Un numéro inconnu n'est pas en cours non plus.
+    refuser(9);
 }

@@ -4,9 +4,12 @@
 //! la spec qu'il écrit. `factory/suivis/construction` dit qu'une construction n'est pas livrée.
 
 use std::fs;
+use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -44,6 +47,8 @@ const BUILD: &str = "build";
 const CONSTRUCTION: &str = "factory/suivis/construction";
 const KABIRI_ARRETE: &str = "Kabiri s'est arrêté";
 const UNE_CONSTRUCTION: &str = "Une construction est en cours.";
+/// Entre deux contrôles d'une réservation qui doit être rendue.
+const PAS_ARRET: Duration = Duration::from_millis(20);
 
 /// L'atelier commencé depuis la page.
 #[derive(Default, Serialize, Deserialize)]
@@ -75,7 +80,26 @@ pub(crate) struct Activites {
 /// L'activité réservée, jusqu'à l'abandon de cette valeur.
 pub(crate) struct Reservation {
     activites: Arc<Activites>,
+    sujet: Sujet,
     arret: Arc<Notify>,
+}
+
+impl Reservation {
+    /// Mène la session de cette activité jusqu'à sa fin, ou l'arrêt demandé : sa fin, et vrai si
+    /// elle a été arrêtée.
+    pub(crate) async fn mener(&self, session: impl Future<Output = Fin>) -> (Fin, bool) {
+        let claude = &self.activites.claude;
+        tokio::pin!(session);
+        tokio::select! {
+            // La session d'abord : lancée, elle peut être arrêtée.
+            biased;
+            fin = &mut session => (fin, false),
+            () = self.arret.notified() => {
+                let (_, fin) = tokio::join!(claude.arreter_session(self.sujet), session);
+                (fin, true)
+            }
+        }
+    }
 }
 
 impl Drop for Reservation {
@@ -136,7 +160,39 @@ impl Activites {
         });
         Reservation {
             activites: self.clone(),
+            sujet,
             arret,
+        }
+    }
+
+    /// Demande à l'activité menée sur ce sujet de s'arrêter ; faux s'il n'y en a pas.
+    fn signaler_l_arret(&self, occupation: Option<&Occupation>, sujet: Sujet) -> bool {
+        let menee = occupation.filter(|o| o.sujet == sujet);
+        menee.inspect(|o| o.arret.notify_one()).is_some()
+    }
+
+    /// Réserve ce sujet, après avoir arrêté l'activité qui le mène et attendu qu'elle rende sa
+    /// réservation. Bloque : à appeler hors des fils qui servent les requêtes.
+    pub(crate) fn arreter_et_reserver(
+        self: &Arc<Self>,
+        sujet: Sujet,
+    ) -> Result<Reservation, Erreur> {
+        loop {
+            if self.claude.arrete() {
+                return Err(Erreur::Panne("Kabiri s'arrête".to_string()));
+            }
+            {
+                let mut occupation = self.occupation();
+                if occupation.is_none() {
+                    return Ok(self.prise(&mut occupation, sujet));
+                }
+                if !self.signaler_l_arret(occupation.as_ref(), sujet) {
+                    return Err(Erreur::refus(
+                        "Une autre activité est en cours : réessaie quand elle sera finie.",
+                    ));
+                }
+            }
+            thread::sleep(PAS_ARRET);
         }
     }
 
@@ -297,8 +353,7 @@ impl Activites {
 
     /// Arrête la session de l'atelier ; mené hors de Kabiri, ferme son suivi resté ouvert.
     pub fn arreter(&self) -> Result<(), Erreur> {
-        if let Some(o) = self.occupation().as_ref().filter(|o| o.sujet == ATELIER) {
-            o.arret.notify_one();
+        if self.signaler_l_arret(self.occupation().as_ref(), ATELIER) {
             return Ok(());
         }
         if !self.suivi_d_atelier_ouvert()? {
@@ -343,16 +398,7 @@ impl Activites {
             reprise: false,
             texte: &texte,
         });
-        tokio::pin!(session);
-        let (fin, arretee) = tokio::select! {
-            // La session d'abord : lancée, elle peut être arrêtée.
-            biased;
-            fin = &mut session => (fin, false),
-            () = reservation.arret.notified() => {
-                let (_, fin) = tokio::join!(self.claude.arreter_session(ATELIER), session);
-                (fin, true)
-            }
-        };
+        let (fin, arretee) = reservation.mener(session).await;
         // Kabiri s'arrête : la session sera close au lancement suivant.
         if self.claude.arrete() {
             return;

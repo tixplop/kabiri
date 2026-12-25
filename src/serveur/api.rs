@@ -1,5 +1,6 @@
 //! Les actions de la page sur les tickets, dont ceux des constats d'un rapport et d'une
-//! évolution, ses réponses aux questions des sessions, la levée d'une pause et « Terminer » ;
+//! évolution, ses réponses aux questions des sessions, la levée d'une pause, « Terminer » et
+//! l'arrêt d'un ticket en cours ;
 //! l'import d'un projet simple-factory ; commencer, arrêter et reprendre l'atelier ; construire ;
 //! l'état du traitement, de l'atelier et du budget qu'elle lit.
 
@@ -142,15 +143,20 @@ fn agir(
         );
     }
     let traitement = match demande.action.as_str() {
-        "continuer" => Some(etat.continuer()),
-        "terminer" => Some(etat.terminer(memoire, activites)),
+        "continuer" => Some(etat.continuer().map(|()| None)),
+        "terminer" => Some(etat.terminer(memoire, activites).map(|()| None)),
+        "arreter-le-ticket" => {
+            let id = demande.id.unwrap_or_default();
+            let arret = etat.arreter_le_ticket(memoire, activites, id);
+            Some(arret.map(|()| Some(id)))
+        }
         _ => None,
     };
     if let Some(fait) = traitement {
-        fait?;
+        let ticket = fait?;
         let kanban = tickets::lire(memoire)?;
         return Ok(
-            json!({"ticket": null, "kanban": kanban, "traitement": etat.vue(memoire, activites)?}),
+            json!({"ticket": ticket, "kanban": kanban, "traitement": etat.vue(memoire, activites)?}),
         );
     }
     tickets::modifier(memoire, |kanban| {

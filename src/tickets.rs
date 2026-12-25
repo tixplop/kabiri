@@ -24,6 +24,9 @@ const DOUBLE: &str = "factory/suivis/kanban.js";
 const VERROU: &str = "factory/suivis/.kanban.lock";
 const SUIVI: &str = "factory/suivis/suivi.json";
 const HISTORIQUE: &str = "factory/suivis/historique.js";
+const PLAN: &str = "factory/plan.md";
+/// La cause d'un ticket arrêté par l'humain.
+pub(crate) const ARRETE: &str = "arrêté à ta demande";
 const SCHEMA: &str =
     "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/kanban.schema.json";
 pub(crate) const TITRE_MAX: usize = 80;
@@ -1025,20 +1028,47 @@ pub(crate) fn commande_libre(memoire: &Memoire) -> Result<Option<Value>, Erreur>
     Ok((!porte).then_some(suivi))
 }
 
-/// Le titre de la première tâche à faire du plan.
-pub(crate) fn tache_a_faire(memoire: &Memoire) -> io::Result<Option<String>> {
-    let plan = memoire.lire("factory/plan.md")?.unwrap_or_default();
+/// Les tâches à faire du plan : le rang de leur ligne « Statut: » et leur titre.
+fn taches_a_faire(plan: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut titre = None;
-    for ligne in plan.lines() {
+    plan.lines().enumerate().filter_map(move |(rang, ligne)| {
         if let Some(tache) = ligne.strip_prefix("### T-") {
             titre = Some(tache.split_once('—').map_or(tache, |(_, t)| t).trim());
         } else if ligne.starts_with("##") {
             titre = None;
-        } else if titre.is_some() && ligne.starts_with("Statut: à-faire") {
-            return Ok(titre.map(String::from));
+        } else if ligne.starts_with("Statut: à-faire") {
+            return titre.map(|titre| (rang, titre));
         }
+        None
+    })
+}
+
+/// Le titre de la première tâche à faire du plan.
+pub(crate) fn tache_a_faire(memoire: &Memoire) -> io::Result<Option<String>> {
+    let plan = memoire.lire(PLAN)?.unwrap_or_default();
+    Ok(taches_a_faire(&plan)
+        .next()
+        .map(|(_, titre)| titre.to_string()))
+}
+
+/// Le plan, ses tâches à faire passées « bloquée » avec cette cause ; rien s'il n'en a pas.
+fn bloquer_les_taches(plan: &str, cause: &str) -> Option<String> {
+    let rangs: Vec<usize> = taches_a_faire(plan).map(|(rang, _)| rang).collect();
+    if rangs.is_empty() {
+        return None;
     }
-    Ok(None)
+    let lignes = plan.split_inclusive('\n').enumerate().map(|(rang, ligne)| {
+        if !rangs.contains(&rang) {
+            return ligne.to_string();
+        }
+        let fin = if ligne.ends_with("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        format!("Statut: bloquée{fin}Cause: {cause}{fin}")
+    });
+    Some(lignes.collect())
 }
 
 /// La demande de la dernière commande `improve` qui en avait une : suivie, sinon passée.
@@ -1155,10 +1185,41 @@ pub fn bloquer(memoire: &Memoire, id: u64, cause: &str) -> Result<(), Erreur> {
     })
 }
 
+/// Arrête le ticket en cours à la demande de l'humain : les tâches que sa demande laissait à
+/// faire sont abandonnées, son suivi est fermé, et il revient en tête de « À trier ».
+pub(crate) fn arreter(memoire: &Memoire, id: u64) -> Result<(), Erreur> {
+    modifier(memoire, |kanban| {
+        kanban.en_cours(id)?;
+        // Avant la fermeture du suivi, qui relit le plan.
+        let plan = memoire.lire(PLAN)?.unwrap_or_default();
+        let cause = format!("ticket #{id} {ARRETE}");
+        if let Some(plan) = bloquer_les_taches(&plan, &cause) {
+            memoire.ecrire(PLAN, &plan, 0o644)?;
+        }
+        fermer(memoire, kanban.en_cours(id)?, "arrêté")?;
+        kanban.renvoyer(id, ARRETE)
+    })
+}
+
 #[cfg(test)]
 #[allow(non_snake_case)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn REQ014_AC9_seules_les_taches_a_faire_du_plan_sont_bloquees() {
+        for sans in [
+            "",
+            "### T-001 — socle\nStatut: fait\n",
+            "## Notes\nStatut: à-faire\n",
+        ] {
+            assert_eq!(bloquer_les_taches(sans, "cause"), None, "{sans:?}");
+        }
+        // Les fins de ligne restent, et la dernière ligne peut ne pas en avoir.
+        let plan = "### T-001 — a\r\nStatut: à-faire\r\n### T-002 — b\nStatut: à-faire";
+        let bloque = "### T-001 — a\r\nStatut: bloquée\r\nCause: x\r\n### T-002 — b\nStatut: bloquée\nCause: x\n";
+        assert_eq!(bloquer_les_taches(plan, "x").as_deref(), Some(bloque));
+    }
 
     #[test]
     fn REQ012_AC3_seul_un_titre_court_et_sans_balise_est_retenu() {

@@ -1,7 +1,8 @@
 //! Le traitement de « Prêt » : un ticket à la fois, de haut en bas, chacun dans une session neuve.
 //! Un ticket qui n'aboutit pas met en pause, levée par « Continuer » ou par un ticket mis dans
 //! « Prêt ». La pause ne survit pas à l'arrêt de Kabiri. Une commande hors du kanban, une
-//! évolution inachevée ou des fichiers non commités font attendre les tickets.
+//! évolution inachevée ou des fichiers non commités font attendre les tickets. Un ticket en cours
+//! s'arrête à la demande de l'humain : il revient dans « À trier », et le traitement se met en pause.
 
 use std::collections::HashSet;
 use std::io;
@@ -12,7 +13,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use crate::activites::{Activites, construction_interrompue};
+use crate::activites::{Activites, Reservation, construction_interrompue};
 use crate::claude::{Claude, Session, Travail};
 use crate::commandes;
 use crate::import;
@@ -51,6 +52,8 @@ enum Arret {
     Coupure,
     /// L'humain a refusé la livraison, qui reste dans « Prêt ».
     Refus,
+    /// L'humain a arrêté le ticket, revenu dans « À trier ».
+    Demande,
 }
 
 #[derive(Clone, Serialize)]
@@ -105,6 +108,60 @@ impl Etat {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Arrête ce ticket en cours, sa session comprise, et met en pause. Attend la fin de l'arrêt :
+    /// bloque.
+    pub fn arreter_le_ticket(
+        &self,
+        memoire: &Memoire,
+        activites: &Arc<Activites>,
+        id: u64,
+    ) -> Result<(), Erreur> {
+        let en_cours = || -> Result<bool, Erreur> {
+            let kanban = tickets::lire(memoire)?;
+            Ok(kanban
+                .trouver(id)
+                .is_ok_and(|t| t.statut == Statut::EnCours))
+        };
+        let refus = || {
+            Erreur::refus(format!(
+                "Le ticket #{id} n'est plus en cours : rien n'a changé. Ferme ce panneau pour voir où il en est."
+            ))
+        };
+        if !en_cours()? {
+            return Err(refus());
+        }
+        // Menée, sa session est arrêtée par le traitement, qui renvoie le ticket lui-même.
+        let reservation = activites.arreter_et_reserver(Sujet::Ticket(id))?;
+        if en_cours()? {
+            self.arreter(memoire, id)?;
+        }
+        drop(reservation);
+        // Un verdict donné entre-temps a gagné : la pause dit qui a renvoyé le ticket.
+        let interne = self.interne();
+        match &interne.pause {
+            Some(pause) if pause.ticket == id && matches!(pause.genre, Arret::Demande) => Ok(()),
+            _ => Err(refus()),
+        }
+    }
+
+    /// Renvoie le ticket arrêté dans « À trier », puis met en pause.
+    fn arreter(&self, memoire: &Memoire, id: u64) -> Result<(), Erreur> {
+        tickets::arreter(memoire, id)?;
+        self.suspendre(memoire, id, Arret::Demande, tickets::ARRETE);
+        Ok(())
+    }
+
+    /// Met en pause jusqu'à « Continuer », ou un ticket mis dans « Prêt » à partir de maintenant.
+    fn suspendre(&self, memoire: &Memoire, ticket: u64, genre: Arret, cause: &str) {
+        let avant = prets(memoire);
+        self.interne().pause = Some(Pause {
+            ticket,
+            genre,
+            cause: cause.to_string(),
+            avant,
+        });
+    }
+
     /// Lève la pause.
     pub fn continuer(&self) -> Result<(), Erreur> {
         match self.interne().pause.take() {
@@ -145,6 +202,17 @@ impl Etat {
         }
         empechement(memoire)
     }
+}
+
+/// Les tickets de « Prêt », chacun avec la date où il y a été mis.
+fn prets(memoire: &Memoire) -> HashSet<(u64, Option<String>)> {
+    let kanban = tickets::lire(memoire).unwrap_or_default();
+    kanban
+        .tickets
+        .into_iter()
+        .filter(|t| t.statut == Statut::Pret)
+        .map(|t| (t.id, t.pret))
+        .collect()
 }
 
 /// Ce qui empêche de prendre un ticket, le plus pressant d'abord.
@@ -256,14 +324,17 @@ impl Traitement {
             return;
         };
         let repris = ticket.statut == Statut::EnCours;
-        // Une seule activité à la fois : le ticket attend la fin de l'atelier.
-        let reserver = || self.activites.reserver(Sujet::Ticket(ticket.id));
-        let _reservation;
-        if repris {
+        // Une seule activité à la fois : le ticket attend la fin de l'atelier. La pause est relue
+        // une fois la réservation obtenue : un arrêt a pu se glisser entre les deux.
+        let reserver = || {
+            let reservation = self.activites.reserver(Sujet::Ticket(ticket.id));
+            reservation.filter(|_| !self.en_pause())
+        };
+        let reservation = if repris {
             let Some(reservation) = reserver() else {
                 return;
             };
-            _reservation = reservation;
+            reservation
         } else {
             let seuil = tickets::il_y_a(self.delai);
             if ticket.pret.as_ref().is_some_and(|pret| *pret > seuil) {
@@ -278,7 +349,6 @@ impl Traitement {
             let Some(reservation) = reserver() else {
                 return sleep(PAS_ATTENTE).await;
             };
-            _reservation = reservation;
             let manquants = match ticket.genre {
                 Genre::Livraison => kanban.manquants(ticket),
                 _ => Vec::new(),
@@ -291,8 +361,9 @@ impl Traitement {
                     Err(e) => return self.interrompre(ticket.id, &e.to_string()).await,
                 }
             }
-        }
-        self.mener(ticket.id, repris).await;
+            reservation
+        };
+        self.mener(&reservation, ticket.id, repris).await;
     }
 
     /// Demande sur la page s'il faut livrer sans ces tickets, et attend la réponse.
@@ -336,8 +407,8 @@ impl Traitement {
         Ok(Accord::SansObjet)
     }
 
-    /// Prend le ticket et le confie à une session neuve, jusqu'à son issue.
-    async fn mener(&self, id: u64, repris: bool) {
+    /// Prend le ticket et le confie à une session neuve, jusqu'à son issue ou son arrêt.
+    async fn mener(&self, reservation: &Reservation, id: u64, repris: bool) {
         let (session, genre, texte) = match self.prendre(id).await {
             Ok(pris) => pris,
             // L'humain vient de le retirer de « Prêt ».
@@ -352,9 +423,13 @@ impl Traitement {
                 texte,
             })
         };
-        let mut fin = lancer(&texte, false).await;
-        if fin.reussie && !self.claude.arrete() && self.statut(id) == Some(Statut::EnCours) {
-            fin = lancer(RELANCE, true).await;
+        let (mut fin, mut arretee) = reservation.mener(lancer(&texte, false)).await;
+        if !arretee
+            && fin.reussie
+            && !self.claude.arrete()
+            && self.statut(id) == Some(Statut::EnCours)
+        {
+            (fin, arretee) = reservation.mener(lancer(RELANCE, true)).await;
         }
         // Arrêté pendant le ticket : il reste « En cours » et sera repris au lancement suivant.
         if self.claude.arrete() {
@@ -362,6 +437,11 @@ impl Traitement {
         }
         match self.statut(id) {
             Some(Statut::Fait) => {}
+            Some(Statut::EnCours) if arretee => {
+                if let Err(e) = self.etat.arreter(&self.memoire, id) {
+                    self.interrompre(id, &e.to_string()).await;
+                }
+            }
             Some(Statut::EnCours) => {
                 let cause = if fin.reussie {
                     SANS_VERDICT
@@ -449,36 +529,18 @@ impl Traitement {
         self.suspendre(id, arret, cause);
     }
 
-    /// Met en pause jusqu'à « Continuer », ou un ticket mis dans « Prêt » à partir de maintenant.
     fn suspendre(&self, ticket: u64, genre: Arret, cause: &str) {
-        let avant = self.prets();
-        self.etat.interne().pause = Some(Pause {
-            ticket,
-            genre,
-            cause: cause.to_string(),
-            avant,
-        });
+        self.etat.suspendre(&self.memoire, ticket, genre, cause);
     }
 
     /// Lève la pause si un ticket a été mis dans « Prêt » depuis qu'elle est là.
     fn en_pause(&self) -> bool {
-        let prets = self.prets();
+        let prets = prets(&self.memoire);
         let mut interne = self.etat.interne();
         interne
             .pause
             .take_if(|pause| !prets.is_subset(&pause.avant));
         interne.pause.is_some()
-    }
-
-    /// Les tickets de « Prêt », chacun avec la date où il y a été mis.
-    fn prets(&self) -> HashSet<(u64, Option<String>)> {
-        let kanban = tickets::lire(&self.memoire).unwrap_or_default();
-        kanban
-            .tickets
-            .into_iter()
-            .filter(|t| t.statut == Statut::Pret)
-            .map(|t| (t.id, t.pret))
-            .collect()
     }
 
     fn statut(&self, id: u64) -> Option<Statut> {
