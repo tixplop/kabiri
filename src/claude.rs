@@ -2,6 +2,7 @@
 //! titres, le budget, l'atelier et la construction.
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -57,6 +58,9 @@ const DELAI_TITRE: Duration = Duration::from_secs(60);
 const RELECTURE: Duration = Duration::from_millis(500);
 /// Temps laissé à une session pour s'arrêter d'elle-même avant d'être tuée.
 const GRACE: Duration = Duration::from_secs(5);
+/// La note de la session de travail en cours, « <groupe> <identifiant> » : de quoi l'arrêter au
+/// lancement suivant si Kabiri est tué.
+const SESSION_EN_COURS: &str = "session";
 
 /// Vérifie que `claude` est installé et connecté ; l'erreur est le message à afficher.
 pub fn verifier() -> Result<(), String> {
@@ -205,7 +209,7 @@ impl Claude {
             commande.env(SESSION_DE_TICKET, id.to_string());
         }
         let fin = match self
-            .lancer(commande, session.texte, None, Some(sujet))
+            .lancer(commande, session.texte, None, Some((sujet, session.id)))
             .await
         {
             Ok(sortie) => fin(&sortie),
@@ -317,12 +321,14 @@ impl Claude {
     }
 
     /// Lance la commande dans son propre groupe de processus, pour l'arrêter avec ses enfants.
+    /// Une session de travail (`session` : son sujet et son identifiant) est notée tant qu'elle
+    /// tourne.
     async fn lancer(
         &self,
         mut commande: Command,
         entree: &str,
         limite: Option<Duration>,
-        sujet: Option<Sujet>,
+        session: Option<(Sujet, &str)>,
     ) -> io::Result<Output> {
         commande
             .process_group(0)
@@ -337,9 +343,18 @@ impl Claude {
             }
             let processus = commande.spawn()?;
             let groupe = processus.id().ok_or_else(|| io::Error::other("sans pid"))?;
-            vivants.groupes.insert(groupe, sujet);
+            vivants
+                .groupes
+                .insert(groupe, session.map(|(sujet, _)| sujet));
             (processus, groupe)
         };
+        // Avant l'entrée : la session n'a encore rien à faire.
+        if let Some((_, identifiant)) = session {
+            let note = format!("{groupe} {identifiant}\n");
+            if let Err(e) = self.memoire.ecrire(SESSION_EN_COURS, &note, 0o600) {
+                eprintln!("Impossible de noter la session en cours : {e}");
+            }
+        }
         let tube = processus.stdin.take();
         let echange = async {
             if let Some(mut tube) = tube {
@@ -358,6 +373,9 @@ impl Claude {
                 }),
         };
         self.vivants().groupes.remove(&groupe);
+        if session.is_some() {
+            oublier_la_session(&self.memoire);
+        }
         sortie
     }
 
@@ -378,6 +396,42 @@ impl Claude {
             .map(|(&groupe, _)| groupe)
             .collect();
         terminer(&groupes).await;
+    }
+}
+
+/// Arrête la session qu'un Kabiri tué a laissée en vie, avec ses processus.
+pub async fn arreter_la_session_restee(memoire: &Memoire) {
+    // Une note illisible ne désigne rien.
+    if let Ok(Some(note)) = memoire.lire(SESSION_EN_COURS)
+        && let Some(groupe) = groupe_reste(&note)
+    {
+        terminer(&[groupe]).await;
+    }
+    oublier_la_session(memoire);
+}
+
+/// Le groupe noté, si son processus porte encore l'identifiant noté : le système a pu redonner
+/// son numéro à un autre programme.
+fn groupe_reste(note: &str) -> Option<u32> {
+    // Sans sa fin de ligne, la note est coupée.
+    let (groupe, identifiant) = note.strip_suffix('\n')?.split_once(' ')?;
+    if identifiant.is_empty() {
+        return None;
+    }
+    let groupe: u32 = groupe.parse().ok()?;
+    let ligne = fs::read(format!("/proc/{groupe}/cmdline")).ok()?;
+    let arguments: Vec<&[u8]> = ligne.split(|&octet| octet == 0).collect();
+    arguments
+        .windows(2)
+        .any(|paire| {
+            matches!(paire[0], b"--session-id" | b"--resume") && paire[1] == identifiant.as_bytes()
+        })
+        .then_some(groupe)
+}
+
+fn oublier_la_session(memoire: &Memoire) {
+    if let Err(e) = memoire.supprimer(SESSION_EN_COURS) {
+        eprintln!("Impossible d'effacer la note de la session : {e}");
     }
 }
 
@@ -479,4 +533,52 @@ fn consigne(travail: Travail, factory: &std::path::Path) -> String {
 - Tout dernier acte, après « suivi.sh fin » : {kanban} fait {id} si {condition} ; sinon {kanban} bloqué {id} \"<ce qui manque et pourquoi, en une ligne>\". Sans ce verdict, le ticket compte comme interrompu.
 - N'écris pas dans kanban.json, n'appelle pas le serveur de la page, ne touche à aucun autre ticket."
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::CommandExt;
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn REQ001_AC9_un_autre_programme_sous_le_numero_note_n_est_pas_touche() {
+        let projet = crate::dossier_de_test("session-restee");
+        let memoire = Memoire::ouvrir(&projet).expect("mémoire");
+        // Un autre programme, qui porte l'identifiant « abcdef ».
+        let mut autre = std::process::Command::new("bash")
+            .args(["-c", "sleep 30; :", "bash", "--session-id", "abcdef"])
+            .process_group(0)
+            .spawn()
+            .expect("autre programme");
+        let pid = autre.id();
+        let notes = [
+            format!("{pid} autre\n"),
+            // Un morceau de l'identifiant, puis des notes coupées, vides ou trafiquées.
+            format!("{pid} abc\n"),
+            format!("{pid} abcdef"),
+            format!("{pid} \n"),
+            format!("{pid}\n"),
+            "abcdef\n".to_string(),
+            "0 abcdef\n".to_string(),
+            String::new(),
+        ];
+        for note in notes {
+            memoire
+                .ecrire(SESSION_EN_COURS, &note, 0o600)
+                .expect("note");
+            arreter_la_session_restee(&memoire).await;
+            assert_eq!(autre.try_wait().expect("état"), None, "{note:?}");
+            assert_eq!(
+                memoire.lire(SESSION_EN_COURS).expect("note"),
+                None,
+                "{note:?}"
+            );
+        }
+        // Sans note du tout, rien à faire.
+        arreter_la_session_restee(&memoire).await;
+
+        signaler("KILL", pid);
+        autre.wait().expect("fin");
+    }
 }

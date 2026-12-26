@@ -21,3 +21,14 @@ mod traitement;
 
 /// Ligne affichée par `kabiri --version`, tirée du manifeste.
 pub const VERSION: &str = concat!("kabiri ", env!("CARGO_PKG_VERSION"));
+
+/// Un dossier vide sous `.test-data/`, propre au cas de test `nom`.
+#[cfg(test)]
+pub(crate) fn dossier_de_test(nom: &str) -> std::path::PathBuf {
+    let dossier = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".test-data")
+        .join(format!("{nom}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dossier);
+    std::fs::create_dir_all(&dossier).expect("dossier du cas");
+    dossier
+}

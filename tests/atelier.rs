@@ -213,17 +213,18 @@ fn REQ017_AC1_arreter_libere_les_tickets_et_l_atelier_reprend_a_la_meme_phase() 
 }
 
 #[test]
-fn REQ017_AC2_kabiri_arrete_en_phase_3_propose_de_reprendre_en_phase_3() {
+fn REQ017_AC2_REQ001_AC8_kabiri_arrete_en_phase_3_propose_de_reprendre_en_phase_3() {
     // Arrêt demandé, puis programme tué sans pouvoir rien faire.
     for signal in ["TERM", "KILL"] {
         let projet = projet();
         let mut kabiri = lancer(&projet, "0");
         fait(commencer(&projet));
-        session(&projet, 1);
+        let processus = session(&projet, 1).processus();
         spec(&projet, "en cours · Phase: 3");
         kabiri.arreter_par(signal);
 
         let _kabiri = lancer(&projet, "0");
+        assert!(!processus.iter().any(|p| vit(p)), "{signal}: {processus:?}");
         let lu = atelier(&projet);
         assert_eq!(
             (&lu["etat"], &lu["phase"]),

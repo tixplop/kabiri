@@ -132,12 +132,8 @@ mod tests {
 
     /// Un dossier `code/` vide, seul dans son parent sous `.test-data/`.
     fn dossier(cas: &str) -> PathBuf {
-        let racine = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(".test-data")
-            .join(format!("type-{}-{cas}", std::process::id()));
-        let _ = fs::remove_dir_all(&racine);
-        let code = racine.join("code");
-        fs::create_dir_all(&code).expect("dossier du cas");
+        let code = crate::dossier_de_test(&format!("type-{cas}")).join("code");
+        fs::create_dir(&code).expect("dossier du cas");
         code
     }
 

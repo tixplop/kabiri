@@ -4,6 +4,7 @@
 mod commun;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::thread::sleep;
@@ -355,6 +356,31 @@ fn REQ014_AC4_le_ticket_interrompu_par_l_arret_est_repris_en_premier() {
     let reprise = session(&projet, 2);
     assert_eq!(reprise.lire("entree"), "/factory:improve export");
     assert_ne!(reprise.option("--session-id"), identifiant);
+}
+
+#[test]
+fn REQ001_AC8_la_session_restee_apres_un_arret_brutal_est_arretee_avant_la_suivante() {
+    let projet = projet();
+    let mut kabiri = lancer(&projet, "0");
+    demande(&projet, "export");
+    let premiere = session(&projet, 1);
+    let processus = premiere.processus();
+    let identifiant = premiere.option("--session-id");
+    let note = projet.memoire("session");
+    let ecrite = fs::read_to_string(&note).expect("note de la session");
+    assert_eq!(ecrite, format!("{} {identifiant}\n", processus[0]));
+    let droits = fs::metadata(&note).expect("note").permissions().mode();
+    assert_eq!(droits & 0o777, 0o600);
+
+    kabiri.arreter_par("KILL");
+    assert!(processus.iter().all(|p| vit(p)), "{processus:?}");
+    let _kabiri = lancer(&projet, "0");
+    let reprise = session(&projet, 2);
+    assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
+    assert_eq!(reprise.lire("entree"), "/factory:improve export");
+
+    verdict(&projet, &reprise, &["fait", "1"]);
+    attendre_que("note effacée", || !note.exists());
 }
 
 #[test]

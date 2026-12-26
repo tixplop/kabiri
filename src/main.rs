@@ -169,6 +169,8 @@ async fn lancer(
         memoire.clone(),
         mode_demande,
     );
+    // Restée en vie après un arrêt brutal : arrêtée avant qu'une autre démarre.
+    claude::arreter_la_session_restee(&memoire).await;
     // Celles d'un Kabiri précédent, avant que l'annonce n'en laisse poser d'autres.
     serveur::oublier_les_questions(&memoire);
     // Avant l'annonce : un arrêt demandé dès qu'elle paraît est entendu.

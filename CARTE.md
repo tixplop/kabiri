@@ -5,9 +5,9 @@ Une ligne par fonctionnalité : REQ → fichiers.
 
 ## Programme (Rust)
 - src/main.rs — commande `kabiri` : contrôles, accord si le projet est inconnu, puis lancement pour le dossier courant, mise à jour par le script d'installation inclus, messages du terminal — main(), lancer(), mettre_a_jour()
-- src/lib.rs — bibliothèque de Kabiri — VERSION
+- src/lib.rs — bibliothèque de Kabiri, dossier vide des tests unitaires — VERSION, dossier_de_test()
 - src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`), numéros de port et modes d'autorisation — lire(), port()
-- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, sessions, leur consigne et leurs règles de refus, titres des tickets, lecture du budget (`/usage`), arrêt des processus — verifier(), Claude::session(), Claude::arreter()
+- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, sessions, leur consigne et leurs règles de refus, titres des tickets, lecture du budget (`/usage`), arrêt des processus, note de la session en cours (`.kabiri/session`) et arrêt au lancement de celle restée en vie — verifier(), arreter_la_session_restee(), Claude::session(), Claude::arreter()
 - src/budget.rs — REQ-026 : budget restant de Claude Code, lu au lancement puis toutes les 5 minutes, limites tirées du texte (sans celle de Fable), état en mémoire pour la page ; durées réglables par les tests, partagées avec le serveur — Budget::suivre(), vue(), duree_reglee()
 - src/traitement.rs — traitement automatique de « Prêt » : délai, attentes, confirmation d'une livraison, session, relance, pause, reprise, « Terminer », arrêt d'un ticket en cours — Traitement::traiter(), Etat::vue(), arreter_le_ticket()
 - src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution) ; session menée jusqu'à sa fin ou son arrêt ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) — Activites::reserver(), commencer(), vue()
@@ -94,7 +94,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - outils/test-page.mjs — lance les tests de la page
 
 ## Fonctionnalités
-- REQ-001 démarrer dans un projet → src/main.rs, src/memoire.rs, src/projet.rs, src/serveur/, src/claude.rs, tests/lancement.rs, tests/sessions.rs
+- REQ-001 démarrer dans un projet → src/main.rs, src/memoire.rs, src/projet.rs, src/serveur/, src/claude.rs, tests/lancement.rs, tests/sessions.rs, tests/traitement.rs, tests/atelier.rs, tests/construction.rs
 - REQ-002 choisir et retenir le port → src/main.rs, src/cli.rs, src/projet.rs, src/serveur/mod.rs, tests/lancement.rs
 - REQ-020 accès réseau selon le mot de passe → src/acces.rs, src/cli.rs, src/main.rs, src/serveur/mod.rs, src/serveur/connexion.rs, page/connexion.html, page/connexion.js, tests/acces.rs, tests/connexion.rs, e2e/connexion.spec.js
 - REQ-021 connexion d'un appareil → src/acces.rs, src/serveur/mod.rs, src/serveur/connexion.rs, page/connexion.js, tests/connexion.rs, e2e/connexion.spec.js

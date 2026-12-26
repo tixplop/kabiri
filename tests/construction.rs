@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use commun::{
     Appel, KABIRI, Kabiri, PLAN_FAIT, Projet, REUSSIE, atelier, attendre_que, attente,
     aucune_session, demande, depenser, ecrire, git, lancer, livrer, page, pas_de_session, projet,
-    reussie, session, suivi, suivi_sh, ticket, version,
+    reussie, session, suivi, suivi_sh, ticket, version, vit,
 };
 
 const SPEC: &str = "# Recettes\n\n## But\n";
@@ -108,7 +108,7 @@ fn REQ019_AC2_des_specifications_deposees_se_construisent_sans_atelier() {
 }
 
 #[test]
-fn REQ019_AC4_une_construction_interrompue_ne_reprend_que_sur_demande() {
+fn REQ019_AC4_REQ001_AC8_une_construction_interrompue_ne_reprend_que_sur_demande() {
     let projet = projet();
     specs(&projet);
     let kabiri = lancer(&projet, "0");
@@ -134,7 +134,9 @@ fn REQ019_AC4_une_construction_interrompue_ne_reprend_que_sur_demande() {
     // Kabiri arrêté, proprement ou non, pendant la session.
     let mut kabiri = kabiri;
     for (rang, signal) in [(3, "INT"), (4, "KILL")] {
+        let processus = session(&projet, rang - 1).processus();
         kabiri = relancer(&projet, kabiri, signal);
+        assert!(!processus.iter().any(|p| vit(p)), "{signal}: {processus:?}");
         assert_eq!(attente(&projet), interrompue("Kabiri s'est arrêté"));
         // Reprise d'elle-même, elle serait « en cours », et son suivi avec.
         assert_eq!(suivi(&projet)["statut"], "arrêté");

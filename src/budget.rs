@@ -215,11 +215,7 @@ mod tests {
 
     /// Un lanceur dont `claude` est ce script bash, dans un dossier à lui sous `.test-data/`.
     fn claude(cas: &str, script: &str) -> (Claude, PathBuf) {
-        let dossier = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(".test-data")
-            .join(format!("budget-{}-{cas}", std::process::id()));
-        let _ = fs::remove_dir_all(&dossier);
-        fs::create_dir_all(&dossier).expect("dossier du cas");
+        let dossier = crate::dossier_de_test(&format!("budget-{cas}"));
         let programme = dossier.join("claude");
         let script = format!("#!/usr/bin/env bash\n{script}\n");
         fs::write(&programme, script).expect("faux claude");
