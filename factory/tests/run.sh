@@ -110,9 +110,23 @@ projet_existant() {
 }
 # repere [<commande install>] [<commande test>] : les fichiers du repérage d'une prise en charge.
 repere() {
-  mkdir -p .kabiri/factory; : >.kabiri/factory/decisions.md
+  mkdir -p .kabiri/factory; echo '*' >.kabiri/.gitignore; : >.kabiri/factory/decisions.md
   printf '%s\n' 'Produit: demo' 'Origine: code existant' '' '## Commandes' \
-    "- install: ${1:-timeout -k 10 60 sh t.sh installer}" "- test: ${2:-timeout -k 10 60 sh t.sh tout}" '' '## Tâches' >.kabiri/factory/plan.md
+    "- install: ${1:-timeout -k 10 60 sh t.sh installer}" \
+    "- test: ${2:-rm -rf .test-data && mkdir .test-data && TMPDIR=\$PWD/.test-data timeout -k 10 60 sh t.sh tout}" \
+    '- lint: timeout -k 10 60 true' '- Limite données de test: 3 Go' '' '## Tâches' >.kabiri/factory/plan.md
+}
+# exigences : les fichiers conformes de l'étape des exigences (une REQ, deux critères).
+exigences() {
+  printf '%s\n' 'Interface: cli' '' '### REQ-001 — saluer' 'Statut: active' 'Source: src/a.txt' \
+    '- AC-001-1: salue' '- AC-001-2: rend 0' >.kabiri/factory/spec.md
+  printf '%s\n' '# Archive du plan' '' '### T-001 — Existant pris en charge' 'Statut: fait' 'REQ: REQ-001' \
+    'Tests: AC-001-1 testé (tests/x) · AC-001-2 sans test' >.kabiri/factory/plan-archive.md
+  echo 'Préparer : CARTE.md, .test-data/, .gitignore, limite de temps, JUnit et duplication.' >.kabiri/factory/preparation.md
+}
+# depot_distant : un dépôt nu local, origin du projet courant, avec sa branche.
+depot_distant() {
+  git init -q --bare "$P.git" && git remote add origin "$P.git" && git push -q origin HEAD 2>/dev/null
 }
 
 t() { case "$FILTRE" in "=$1") ;; =*) return 1 ;; *) case "$1" in *"$FILTRE"*) ;; *) return 1 ;; esac ;; esac; echo "· $1"; }
@@ -894,15 +908,15 @@ if t adopt-depart; then
     for g in spec plan-archive preparation; do echo x >.kabiri/factory/$g.md; done; rm .kabiri/factory/$f.md
     verifier "REQ037_AC5 sans $f.md : exigences" 'etape_est exigences'
   done
-  echo x >.kabiri/factory/preparation.md
+  exigences
   verifier "REQ037_AC5 sans tag : version" 'etape_est version'
   git checkout -q -b autre; git commit -q --allow-empty -m ailleurs; git tag v2.0.0; git checkout -q -
   verifier "REQ037_AC5 tag hors de HEAD : version" 'etape_est version'
   git tag v1.0.0
   verifier "REQ037_AC5 tag atteignable : clôture" 'etape_est cloture'
-  echo '- Hypothèse à confirmer: a' >.kabiri/factory/spec.md
+  echo '- Hypothèse à confirmer: a' >>.kabiri/factory/spec.md
   verifier "REQ037_AC5 hypothèse à confirmer dans spec.md : version" 'etape_est version'
-  echo x >.kabiri/factory/spec.md; echo 'Hypothèse à confirmer: b' >.kabiri/factory/decisions.md
+  exigences; echo 'Hypothèse à confirmer: b' >.kabiri/factory/decisions.md
   verifier "REQ037_AC5 hypothèse à confirmer dans decisions.md : version" 'etape_est version'
 
   "$X/suivi.sh" début adopt >/dev/null; echo fini >>$E
@@ -998,6 +1012,188 @@ C
     lancer "$X/adopt.sh" tests
     verifier "REQ037_AC5 ensuite : la suite seule est lancée" '[ $code = 0 ] && [ "$(trace)" = "installer|tout" ]'
   fi
+fi
+
+if t adopt-verifier; then
+  E=.kabiri/factory/prise-en-charge.tsv F=.kabiri/factory
+  projet_existant av; depot_distant
+  depart=$(git rev-parse HEAD; git for-each-ref; git status --porcelain; git ls-files -s)
+  distant=$(git -C "$P.git" for-each-ref)
+  repere; "$X/adopt.sh" tests >/dev/null; exigences
+  lancer "$X/verifier-plan.sh"
+  verifier "REQ036_AC2 prise en charge conforme : verifier-plan.sh passe" '[ $code = 0 ] && [ "$(echo "$sortie" | tail -1)" = "VERDICT: OK" ]'
+  lancer "$X/adopt.sh" verifier
+  verifier "REQ036_AC2 prise en charge conforme : adopt.sh verifier passe" '[ $code = 0 ] && [ "$(echo "$sortie" | tail -1)" = "VERDICT: OK" ]'
+
+  # Un défaut à la fois sur ce même projet.
+  seul() { [ $code = 1 ] && echo "$sortie" | grep -q "^DÉFAUT: .*$1" && echo "$sortie" | grep -qx "VERDICT: 1 défauts"; }
+  casse() { cp "$F/$1" "$TMP/sauve"; sed "$2" "$TMP/sauve" >"$F/$1"; lancer "$X/adopt.sh" verifier; cp "$TMP/sauve" "$F/$1"; }
+  casse plan.md 's/^Produit: demo/Produit: Démo/'
+  verifier "REQ036_AC2 nom du produit invalide : refusé" 'seul "Produit:"'
+  casse plan.md 's/^\(- install:\) timeout -k 10 60 /\1 /'
+  verifier "REQ036_AC2 commande sans limite de temps : refusée" 'seul "install : pas de limite de temps"'
+  casse plan.md '/^- test:/s/.*/- test: timeout -k 10 60 sh t.sh tout/'
+  verifier "REQ036_AC2 test hors de .test-data/ : refusé" 'seul "test : n.écrit pas dans .test-data"'
+  casse spec.md '/^Source:/d'
+  verifier "REQ036_AC3 exigence sans Source: : refusée et nommée" 'seul "REQ-001.*Source:"'
+  casse spec.md 's/^Source:.*/Source:  /'
+  verifier "REQ036_AC3 Source: vide : refusée" 'seul "REQ-001.*Source:"'
+  casse plan.md 's/^## Tâches/## Tâches\n### T-002 — x\nStatut: fait\nREQ: aucune/'
+  verifier "REQ036_AC3 tâche dans plan.md : refusée et nommée" 'seul "plan.md.*tâche.*T-002"'
+  casse plan.md '/^Origine:/d'
+  verifier "REQ036_AC3 sans « Origine: code existant » : refusé" 'seul "Origine: code existant"'
+  casse plan-archive.md 's/Existant pris en charge/Autre/'
+  verifier "REQ036_AC3 sans la tâche « Existant pris en charge » : refusé" 'seul "Existant pris en charge.*absente"'
+  casse plan-archive.md 's/^Statut: fait/Statut: à-faire/'
+  verifier "REQ036_AC3 tâche « Existant pris en charge » non faite : refusée" '[ $code = 1 ] && echo "$sortie" | grep -q "^DÉFAUT: .*Existant pris en charge.*absente"'
+  casse plan-archive.md 's/ · AC-001-2 sans test//'
+  verifier "REQ036_AC3 critère sans « testé » ni « sans test » : refusé et nommé" 'seul "AC-001-2.*testé.*sans test"'
+  casse plan-archive.md 's/AC-001-2 sans test/AC-001-2 à voir/'
+  verifier "REQ036_AC3 autre mention que « testé » ou « sans test » : refusée" 'seul "AC-001-2"'
+  rm $F/plan-archive.md; lancer "$X/adopt.sh" verifier
+  verifier "REQ036_AC3 sans plan-archive.md : tâche absente signalée" '[ $code = 1 ] && echo "$sortie" | grep -q "^DÉFAUT: .*Existant pris en charge.*absente"'
+  exigences
+
+  # Aucun test : la commande échoue en le disant ; une suite verte sans aucun critère testé est refusée.
+  sans='s/AC-001-1 testé (tests\/x)/AC-001-1 sans test/'
+  verifier "REQ036_AC4 suite verte avec un critère testé : acceptée" 'head -1 $F/full-test.log | grep -q " exit: 0 "'
+  casse plan-archive.md "$sans"
+  verifier "REQ036_AC4 suite verte et tous les critères « sans test » : refusée" 'seul "suite verte.*sans test.*AUCUN TEST"'
+  sed -i.bak '1s/ exit: 0 / exit: 1 /' $F/full-test.log
+  casse plan-archive.md "$sans"
+  verifier "REQ036_AC4 suite rouge et tous les critères « sans test » : acceptée" '[ $code = 0 ] && [ "$(echo "$sortie" | tail -1)" = "VERDICT: OK" ]'
+  mv $F/full-test.log.bak $F/full-test.log
+
+  # Longueur et contenu de preparation.md.
+  cp $F/preparation.md "$TMP/preparation"
+  rm $F/preparation.md; lancer "$X/adopt.sh" verifier
+  verifier "REQ036_AC6 preparation.md absent : refusé" 'seul "preparation.md.*vide"'
+  printf ' \n\t\n' >$F/preparation.md; lancer "$X/adopt.sh" verifier
+  verifier "REQ036_AC6 preparation.md vide : refusé" 'seul "preparation.md.*vide"'
+  mots='CARTE.md .test-data/ .gitignore limite de temps JUnit duplication '
+  plein=$(printf '%*s' $((4000 - ${#mots} - 2)) '' | sed 's/ /é/g')
+  printf '\n  %s😀%s \n\n' "$mots" "$plein" >$F/preparation.md
+  for l in C C.UTF-8; do
+    lancer env LC_ALL=$l "$X/adopt.sh" verifier
+    verifier "REQ036_AC6 4 000 caractères (é pour 1, émoji pour 2, blancs du bord ôtés), LC_ALL=$l : accepté" '[ $code = 0 ]'
+  done
+  printf '%s😀%sé\n' "$mots" "$plein" >$F/preparation.md
+  lancer env LC_ALL=C.UTF-8 "$X/adopt.sh" verifier
+  verifier "REQ036_AC6 4 001 caractères : refusé" 'seul "preparation.md.*4001 caractères"'
+  for m in CARTE.md .test-data/ .gitignore 'limite de temps' JUnit duplication; do
+    sed "s|$m|autre|" "$TMP/preparation" >$F/preparation.md; lancer "$X/adopt.sh" verifier
+    verifier "REQ036_AC6 sans « $m » : refusé et nommé" 'seul "preparation.md.*« $m »"'
+  done
+  cp "$TMP/preparation" $F/preparation.md; cp $E "$TMP/faits"
+  printf 'exclu\tavec espace [1].log\nmodifié\tsrc/a.txt\n' >>$E; lancer "$X/adopt.sh" verifier
+  verifier "REQ036_AC6 fichiers exclu et modifié non cités : refusés et nommés" '[ $code = 1 ] && echo "$sortie" | grep -qF "avec espace [1].log" && echo "$sortie" | grep -q "^DÉFAUT: .*src/a.txt" && echo "$sortie" | grep -qx "VERDICT: 2 défauts"'
+  echo 'Voir avec espace [1].log et src/a.txt.' >>$F/preparation.md; lancer "$X/adopt.sh" verifier
+  verifier "REQ036_AC6 fichiers cités : accepté" '[ $code = 0 ]'
+  cp "$TMP/preparation" $F/preparation.md; cp "$TMP/faits" $E
+
+  # Reprise : des fichiers en défaut ramènent aux exigences, sans rien refaire.
+  sed -i.bak '/^Source:/d' $F/spec.md; rm $F/spec.md.bak; cat $F/spec.md $F/plan-archive.md $F/preparation.md >"$TMP/avant"
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC5 exigences en défaut : étape exigences, avec les défauts" '[ $code = 0 ] && [ "$(echo "$sortie" | head -1)" = "ÉTAPE: exigences" ] && echo "$sortie" | grep -q "^DÉFAUT: .*Source:" && [ "$(echo "$sortie" | wc -l)" = 2 ]'
+  verifier "REQ037_AC5 ni installation ni suite refaites, fichiers laissés tels quels" '[ "$(paste -sd"|" .trace)" = "installer|tout" ] && cat $F/spec.md $F/plan-archive.md $F/preparation.md | cmp -s - "$TMP/avant"'
+
+  # Clôture : refusée tant qu'il manque quelque chose.
+  git tag v0.1.0
+  lancer "$X/adopt.sh" clore
+  verifier "REQ036_AC3 clôture avec un défaut : refusée, défaut nommé" '[ $code = 3 ] && echo "$sortie" | grep -q "^DÉFAUT: .*Source:" && echo "$sortie" | grep -q "^ARRÊT: " && ! grep -qx fini $E'
+  exigences; git tag -d v0.1.0 >/dev/null
+  lancer "$X/adopt.sh" clore
+  verifier "REQ037_AC5 clôture sans tag : refusée" '[ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: .*tag" && ! grep -qx fini $E'
+  lancer "$X/adopt.sh" tag v0.1.0; echo b >>src/a.txt
+  lancer "$X/adopt.sh" clore
+  verifier "REQ037_AC6 clôture avec un fichier modifié : refusée" '[ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: .*src/a.txt" && ! grep -qx fini $E'
+  git checkout -q src/a.txt
+  lancer "$X/adopt.sh" clore
+  verifier "REQ037_AC6 clôture" '[ $code = 0 ] && grep -qx fini $E'
+  verifier "REQ037_AC6 à la fin : HEAD, branches et fichiers du départ, aucun commit, rien de poussé" '[ "$(git rev-parse HEAD; git for-each-ref | grep -v refs/tags/; git status --porcelain; git ls-files -s)" = "$depart" ] && [ "$(git -C "$P.git" for-each-ref)" = "$distant" ]'
+  printf '%s\n' '### T-002 — évolution' 'Statut: à-faire' 'REQ: REQ-001' >>$F/plan.md
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC6 finie : pas de relance, même après des évolutions" '[ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: projet déjà pris en charge"'
+
+  # Versions des manifestes.
+  projet_existant avm
+  printf '{\n  "name": "demo",\n  "version": "1.2.0"\n}\n' >package.json
+  printf '[package]\nname = "demo"\nversion = "2.0.0"\n' >Cargo.toml
+  mkdir app outil; printf 'name: demo\nversion: 1.2.0+7\n' >app/pubspec.yaml; printf '{\n  "name": "outil"\n}\n' >outil/package.json
+  git add -A && git commit -qm manifestes; repere; exigences
+  lancer "$X/adopt.sh" verifier
+  verifier "REQ036_AC5 versions différentes : refusées, manifestes nommés, celui sans version ignoré" 'seul "package.json 1.2.0" && seul "Cargo.toml 2.0.0" && seul "app/pubspec.yaml 1.2.0+7" && seul "Fichiers de version:" && ! echo "$sortie" | grep -q outil'
+  casse plan.md 's/^Origine:.*/&\nFichiers de version: package.json, app\/pubspec.yaml/'
+  verifier "REQ036_AC5 « Fichiers de version: » limité au produit, +build ignoré : accepté" '[ $code = 0 ] && [ "$(echo "$sortie" | tail -1)" = "VERDICT: OK" ]'
+
+  # AC4 : un projet sans test.
+  projet_existant avs; repere '' "rm -rf .test-data && mkdir .test-data && TMPDIR=\$PWD/.test-data timeout -k 10 10 bash -c 'echo \"AUCUN TEST : rien\"; exit 1'"
+  lancer "$X/adopt.sh" tests; exigences; sed -i.bak 's/testé (tests\/x)/sans test/' $F/plan-archive.md; rm $F/plan-archive.md.bak
+  verifier "REQ036_AC4 sans test : la suite échoue et écrit « AUCUN TEST »" 'echo "$sortie" | grep -q "^SUITE: rouge" && grep -q "^AUCUN TEST : rien" $F/full-test.log'
+  lancer "$X/adopt.sh" verifier
+  verifier "REQ036_AC4 sans test et suite rouge : conforme" '[ $code = 0 ]'
+fi
+
+if t adopt-version; then
+  refs() { git rev-parse HEAD; git for-each-ref; git status --porcelain; }
+  # nouveau <projet> : projet existant repéré, sans manifeste ni tag.
+  nouveau() { projet_existant "$1"; repere; }
+  commit() { git add -A && git commit -qm x; }
+  ailleurs() { git checkout -q -b ailleurs; git commit -q --allow-empty -m ailleurs; for x in "$@"; do git tag "$x"; done; git checkout -q -; }
+  propose() { lancer "$X/adopt.sh" version; [ $code = 0 ] && [ "$sortie" = "VERSION PROPOSÉE: $1" ]; }
+
+  nouveau v1
+  verifier "REQ038_AC2 sans aucune version : v0.1.0" 'propose "v0.1.0 (aucune version trouvée)"'
+  printf '{\n  "version": "0.0.0"\n}\n' >package.json; commit
+  verifier "REQ038_AC2 0.0.0 seule : v0.1.0" 'propose "v0.1.0 (aucune version trouvée)"'
+  printf '{\n  "version": "1.2.3"\n}\n' >package.json; commit
+  verifier "REQ038_AC2 manifeste seul : sa version, et d'où elle vient" 'propose "v1.2.3 (package.json)"'
+  printf 'name: demo\nversion: 1.4.0-beta.2+7\n' >pubspec.yaml; commit
+  verifier "REQ038_AC2 version d essai et numéro de build retirés, la plus grande" 'propose "v1.4.0 (pubspec.yaml)"'
+  git tag 1.4.0; git tag web-v9.0.0; git tag v9.0.0-rc1
+  verifier "REQ038_AC2_AC3 tag sans « v » sur HEAD : même version ; autres formes ignorées" 'propose "v1.4.0 (pubspec.yaml, tag 1.4.0)"'
+  git tag 1.5.0
+  verifier "REQ038_AC2 tag sans « v » plus grand que les manifestes" 'propose "v1.5.0 (tag 1.5.0)"'
+
+  nouveau v2; ailleurs 1.5.0
+  verifier "REQ038_AC3 tag sans « v » ailleurs que sur HEAD : version corrective suivante" 'propose "v1.5.1 (tag 1.5.0 ; 1.5.0 déjà prise)"'
+  git tag 1.5.1 ailleurs
+  verifier "REQ038_AC3 corrective déjà prise aussi : la suivante" 'propose "v1.5.2 (tag 1.5.1 ; 1.5.1 déjà prise)"'
+
+  nouveau v3; depot_distant; printf '{\n  "version": "1.0.0"\n}\n' >package.json; commit; ailleurs v2.3.4 v1.0.0-web
+  verifier "REQ038_AC2_AC3 plus grand tag vX.Y.Z sur une autre branche : la suivante" 'propose "v2.3.5 (tag v2.3.4 ; 2.3.4 déjà prise)"'
+  avant=$(refs; git -C "$P.git" for-each-ref)
+  for v in '' 1.2 v1.2.3-beta abc 'v3.0.0 x' 03.0.0 $'3.0.0\nx' vv3.0.0; do
+    lancer "$X/adopt.sh" tag "$v"
+    verifier "REQ038_AC4 version mal écrite « $v » : refusée, rien posé" '[ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: .*mal écrite" && [ "$(refs; git -C "$P.git" for-each-ref)" = "$avant" ]'
+  done
+  lancer "$X/adopt.sh" tag 2.3.4
+  verifier "REQ038_AC4 version déjà prise : refusée" '[ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: .*v2.3.4.*déjà prise" && [ "$(refs; git -C "$P.git" for-each-ref)" = "$avant" ]'
+  git tag 3.0.0 ailleurs; avant=$(refs; git -C "$P.git" for-each-ref)
+  lancer "$X/adopt.sh" tag v3.0.0
+  verifier "REQ038_AC4 prise sans « v » sur un autre commit : refusée" '[ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: .*3.0.0.*déjà prise" && [ "$(refs; git -C "$P.git" for-each-ref)" = "$avant" ]'
+  lancer "$X/adopt.sh" tag v2.0.0
+  verifier "REQ038_AC4 pas plus grande que tous les tags : refusée" '[ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: .*v2.0.0.*plus grande.*v2.3.4" && [ "$(refs; git -C "$P.git" for-each-ref)" = "$avant" ]'
+  echo b >>src/a.txt; lancer "$X/adopt.sh" tag v4.0.0
+  verifier "REQ038_AC4 arbre non propre : refusé, rien posé" '[ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: .*non commités" && ! git rev-parse -q --verify refs/tags/v4.0.0 >/dev/null'
+  git checkout -q src/a.txt
+  tete=$(git rev-parse HEAD) distant=$(git -C "$P.git" for-each-ref)
+  lancer "$X/adopt.sh" tag 4.0.0
+  verifier "REQ038_AC4 sans « v » : tag v4.0.0 simple sur HEAD, sans commit ni push" '[ $code = 0 ] && [ "$(git rev-parse v4.0.0)" = "$tete" ] && [ "$(git cat-file -t refs/tags/v4.0.0)" = commit ] && [ "$(git rev-parse HEAD)" = "$tete" ] && [ -z "$(git status --porcelain)" ] && [ "$(git -C "$P.git" for-each-ref)" = "$distant" ]'
+  avant=$(refs)
+  lancer "$X/adopt.sh" version
+  verifier "REQ038_AC1 tag atteignable : aucune version proposée" '[ $code = 0 ] && [ "$sortie" = "TAG: v4.0.0 (atteignable) : rien à poser" ]'
+  lancer "$X/adopt.sh" tag v5.0.0
+  verifier "REQ038_AC1 tag atteignable : aucun tag posé" '[ $code = 0 ] && [ "$sortie" = "TAG: v4.0.0 (atteignable) : rien à poser" ] && [ "$(refs)" = "$avant" ]'
+
+  nouveau v4; git tag 1.0.0
+  lancer "$X/adopt.sh" tag v1.0.0
+  verifier "REQ038_AC4 avec « v », déjà sans « v » sur HEAD : posé" '[ $code = 0 ] && [ "$(git rev-parse v1.0.0)" = "$(git rev-parse HEAD)" ]'
+  lancer "$X/adopt.sh" tag
+  verifier "tag sans version : erreur d'usage" '[ $code = 2 ] && echo "$sortie" | grep -q "usage : adopt.sh"'
+  rm .kabiri/factory/plan.md
+  lancer "$X/adopt.sh" version
+  verifier "sans plan.md : erreur d'usage" '[ $code = 2 ] && echo "$sortie" | grep -q "^ERREUR: pas de "'
 fi
 
 echo "$ok réussis, $ko échoués"

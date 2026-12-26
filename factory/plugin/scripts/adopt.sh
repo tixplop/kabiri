@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
 # Prise en charge d'un projet existant : ce qui est mécanique. Se lance depuis la racine du dépôt.
-# Usage : adopt.sh etat    contrôle le départ, puis « ÉTAPE: reperage|tests|exigences|version|cloture »
+# Usage : adopt.sh etat    contrôle le départ, puis « ÉTAPE: reperage|tests|exigences|version|cloture » ;
+#                          des exigences en défaut redonnent leur étape, avec les lignes « DÉFAUT: »
 #         adopt.sh tests   installation puis suite complète, une seule fois (en arrière-plan) : « INSTALLATION: »,
 #                          « SUITE: » et la fin du journal, « EXCLU: » et « MODIFIÉ: » par fichier. Ne restaure rien.
+#         adopt.sh version       « TAG: … : rien à poser » ou « VERSION PROPOSÉE: vX.Y.Z (d'où elle vient) »
+#         adopt.sh tag <version> pose vX.Y.Z sur HEAD, en local
+#         adopt.sh verifier      verifier-plan.sh puis les contrôles de la prise en charge : « DÉFAUT: », « VERDICT: »
+#         adopt.sh clore         sans défaut, avec un tag et un arbre propre : note la prise en charge finie
 # Avancement noté dans .kabiri/factory/prise-en-charge.tsv. Codes : 0 ok (même suite rouge) · 2 erreur d'usage ·
-# 3 « ARRÊT: … » · 75 tests déjà en cours.
+# 3 « ARRÊT: … » (départ, tag ou clôture refusés) · 75 tests déjà en cours. « verifier » : 1 s'il y a des défauts.
 D=$(cd "$(dirname "$0")" && pwd)
 # lib.sh n'est sourcé qu'après les contrôles du départ : il écrit dans .kabiri/.
 E=.kabiri/factory/prise-en-charge.tsv
 
-case "$#:${1:-}" in 1:etat | 1:tests) ;; *) echo "ERREUR: usage : adopt.sh etat|tests" >&2; exit 2 ;; esac
+case "$#:${1:-}" in
+  1:etat | 1:tests | 1:version | 1:verifier | 1:clore | 2:tag) ;;
+  *) echo "ERREUR: usage : adopt.sh etat|tests|version|verifier|clore | tag <version>" >&2; exit 2 ;;
+esac
 
 arret() {
   echo "ARRÊT: $*"
@@ -60,15 +68,21 @@ depart() {
   [ -z "$n" ] || arret "fichiers non commités : $n"
 }
 
-depart
-mkdir -p .kabiri/factory
-[ -f .kabiri/.gitignore ] || echo '*' >.kabiri/.gitignore
-. "$D/lib.sh"
+case $1 in
+  etat | tests)
+    depart
+    mkdir -p .kabiri/factory
+    [ -f .kabiri/.gitignore ] || echo '*' >.kabiri/.gitignore
+    . "$D/lib.sh" ;;
+  *) . "$D/lib.sh"; exiger_produit ;;
+esac
 
 etape() {
+  local d
   if [ ! -f $F/decisions.md ] || [ ! -f "$PLAN" ]; then echo reperage
   elif ! note testé; then echo tests
   elif [ ! -f "$SPEC" ] || [ ! -f $F/plan-archive.md ] || [ ! -f $F/preparation.md ]; then echo exigences
+  elif ! d=$(verifier); then echo exigences; grep '^DÉFAUT:' <<<"$d"
   elif [ -z "$(dernier_tag)" ] || grep -qs '^[[:blank:]-]*Hypothèse à confirmer:' "$SPEC" $F/decisions.md; then echo version
   else echo cloture; fi
 }
@@ -130,7 +144,154 @@ tests() {
   bilan
 }
 
+# --- Contrôles --------------------------------------------------------------------------------
+
+# longueur <texte> : comme dans le champ d'un ticket (unités UTF-16, sans les blancs du bord), quelle que soit la
+# langue du système : un par caractère UTF-8, deux au-delà de U+FFFF.
+longueur() {
+  local LC_ALL=C t=$1
+  t=${t#"${t%%[![:space:]]*}"}
+  t=${t%"${t##*[![:space:]]}"}
+  echo $(($(printf '%s' "$t" | tr -d '\200-\277' | wc -c) + $(printf '%s' "$t" | tr -cd '\360-\364' | wc -c)))
+}
+
+verifier() {
+  local sortie code n id tl a testes=0 f v l versions='' t
+  local P=$F/preparation.md A=$F/plan-archive.md
+  sortie=$(bash "$D/verifier-plan.sh")
+  code=$?
+  [ $code -le 1 ] || exit $code
+  grep -v '^VERDICT:' <<<"$sortie"
+  n=$(grep -c '^DÉFAUT:' <<<"$sortie")
+  defaut() { echo "DÉFAUT: $*"; n=$((n + 1)); }
+
+  grep -q '^Origine: code existant' "$PLAN" || defaut "plan.md : ligne « Origine: code existant » absente"
+  t=$(taches | cut -f1 | tr '\n' ' ')
+  [ -z "$t" ] || defaut "plan.md : aucune tâche attendue, trouvé $t"
+  for a in $(awk '/^##/ {if (r && !s) print r; r = ""} /^### REQ-[0-9]+ / {r = $2; s = 0} /^Source: *[^ \t]/ {s = 1}
+      END {if (r && !s) print r}' "$SPEC"); do
+    defaut "$a : ligne « Source: » absente de spec.md"
+  done
+
+  id=$(taches "$A" | awk -F'\t' '$2 == "fait" && $3 ~ /^Existant pris en charge *$/ {print $1; exit}')
+  if [ -z "$id" ]; then
+    defaut "plan-archive.md : tâche faite « Existant pris en charge » absente"
+  else
+    tl=$(bloc_tache "$id" "$A" | grep '^Tests: ' | head -1)
+    for a in $(grep -oE '^- AC-[0-9]+-[0-9]+' "$SPEC" | cut -c3-); do
+      if grep -qE "(^| )$a testé( |·|\(|$)" <<<"$tl"; then testes=1
+      elif ! grep -qE "(^| )$a sans test( |·|$)" <<<"$tl"; then
+        defaut "$a : la tâche « Existant pris en charge » ne dit ni « testé » ni « sans test »"
+      fi
+    done
+    if [ $testes = 0 ] && head -1 $F/full-test.log 2>/dev/null | grep -q ' exit: 0 '; then
+      defaut "suite verte alors que tous les critères sont « sans test » : la commande test doit échouer et écrire « AUCUN TEST »"
+    fi
+  fi
+
+  l=
+  for f in $(manifestes); do
+    v=$(version_de "$f")
+    [ -n "$v" ] || continue
+    l="$l${l:+, }$f $v"
+    versions="$versions${v%%+*}"$'\n'
+  done
+  [ "$(printf '%s' "$versions" | sort -u | grep -c .)" -le 1 ] ||
+    defaut "versions différentes : $l. La ligne « Fichiers de version: » de plan.md doit se limiter au manifeste du produit"
+
+  t=$(cat "$P" 2>/dev/null)
+  v=$(longueur "$t")
+  if [ "$v" = 0 ]; then
+    defaut "preparation.md absent ou vide"
+  else
+    [ "$v" -le 4000 ] || defaut "preparation.md : $v caractères, 4 000 au plus"
+    l=$(tr '\n' ' ' <<<"$t")
+    for a in CARTE.md .test-data/ .gitignore 'limite de temps' JUnit duplication; do
+      grep -qiF -- "$a" <<<"$l" || defaut "preparation.md ne parle pas de « $a »"
+    done
+    while IFS=$'\t' read -r a f; do
+      case $a in
+        exclu | modifié) grep -qF -- "$f" "$P" || defaut "preparation.md ne cite pas le fichier « $f » ($a)" ;;
+      esac
+    done < <(cat "$E" 2>/dev/null)
+  fi
+
+  if [ $n = 0 ]; then echo "VERDICT: OK"; else echo "VERDICT: $n défauts"; return 1; fi
+}
+
+# --- Version de départ et clôture -------------------------------------------------------------
+
+deja() { echo "TAG: $1 (atteignable) : rien à poser"; }
+# prise <x.y.z> : le tag « v » existe, ou le tag sans « v » désigne un autre commit que HEAD.
+prise() {
+  local c
+  git rev-parse -q --verify "refs/tags/v$1" >/dev/null && return 0
+  c=$(git rev-parse -q --verify "refs/tags/$1^{commit}") && [ "$c" != "$(git rev-parse HEAD)" ]
+}
+
+# Plus grande version des manifestes et des tags, ou v0.1.0 ; corrective suivante tant qu'elle est prise.
+version() {
+  local t f v max candidats sources='' prises=''
+  t=$(dernier_tag)
+  if [ -n "$t" ]; then deja "$t"; return; fi
+  # candidats : version<TAB>source
+  candidats=$(
+    for f in $(manifestes); do v=$(version_de "$f"); printf '%s\t%s\n' "${v%%[-+]*}" "$f"; done
+    git tag --list | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | while IFS= read -r v; do printf '%s\ttag %s\n' "${v#v}" "$v"; done
+  )
+  candidats=$(awk -F'\t' '$1 != "0.0.0"' <<<"$candidats")
+  max=$(max_version $(cut -f1 <<<"$candidats"))
+  if [ -z "$max" ]; then
+    max=0.1.0 sources="aucune version trouvée"
+  else
+    sources=$(awk -F'\t' -v m="$max" '$1 == m {print $2}' <<<"$candidats" | en_liste)
+  fi
+  v=$max
+  while prise "$v"; do
+    prises=" ; $v déjà prise"
+    v=$(semver "$v" patch); v=${v#v}
+  done
+  echo "VERSION PROPOSÉE: v$v ($sources$prises)"
+}
+
+propre() {
+  local m
+  m=$(git status --porcelain)
+  [ -z "$m" ] || arret "fichiers non commités : $(cut -c4- <<<"$m" | en_liste)"
+}
+
+poser() {
+  local v t max
+  [[ $1 =~ ^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || arret "version mal écrite : « $1 » (attendu : X.Y.Z ou vX.Y.Z)"
+  v=${1#v}
+  t=$(dernier_tag)
+  if [ -n "$t" ]; then deja "$t"; return; fi
+  ! prise "$v" || arret "la version v$v est déjà prise"
+  max=$(tag_max)
+  [ -z "$max" ] || [ "$(max_version "$v" "$max")" = "$v" ] || arret "v$v n'est pas plus grande que le plus grand tag du dépôt ($max)"
+  propre
+  git tag "v$v" || erreur "le tag v$v n'a pas pu être posé"
+  echo "TAG: v$v posé sur HEAD (local, non poussé)"
+  suivi message info "tag v$v posé"
+}
+
+clore() {
+  local d
+  if ! d=$(verifier); then
+    printf '%s\n' "$d"
+    arret "clôture refusée : adopt.sh verifier trouve des défauts"
+  fi
+  [ -n "$(dernier_tag)" ] || arret "clôture refusée : aucun tag vX.Y.Z atteignable depuis HEAD"
+  propre
+  ajouter fini "$E"
+  echo "PRISE EN CHARGE: finie"
+}
+
 case $1 in
   etat) echo "ÉTAPE: $(etape)" ;;
   tests) tests ;;
+  version) version ;;
+  tag) poser "$2" ;;
+  verifier) verifier ;;
+  clore) clore ;;
 esac
