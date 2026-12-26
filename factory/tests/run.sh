@@ -100,6 +100,21 @@ P
   printf '%s\n' .test-data .trace ECHEC >.gitignore
   mkdir srv web commun && echo a >srv/a.rs && echo b >web/b.ts && git add -A && git commit -qm init && git tag v0.1.0
 }
+# Projet existant, jamais géré : ni .kabiri/ ni tag. t.sh écrit la commande lancée dans .trace et échoue si
+# le fichier ECHEC contient son nom.
+projet_existant() {
+  P=$TMP/$1; rm -rf "$P"; mkdir -p "$P/src"; cd "$P" || exit 1
+  git init -q && git config user.email t@t && git config user.name t
+  printf '%s\n' 'echo "$*" >> .trace; echo "lancé : $*"; ! grep -qx "$1" ECHEC 2>/dev/null' >t.sh
+  printf '%s\n' .trace ECHEC >.gitignore; echo a >src/a.txt; git add -A && git commit -qm init
+}
+# repere [<commande install>] [<commande test>] : les fichiers du repérage d'une prise en charge.
+repere() {
+  mkdir -p .kabiri/factory; : >.kabiri/factory/decisions.md
+  printf '%s\n' 'Produit: demo' 'Origine: code existant' '' '## Commandes' \
+    "- install: ${1:-timeout -k 10 60 sh t.sh installer}" "- test: ${2:-timeout -k 10 60 sh t.sh tout}" '' '## Tâches' >.kabiri/factory/plan.md
+}
+
 t() { case "$FILTRE" in "=$1") ;; =*) return 1 ;; *) case "$1" in *"$FILTRE"*) ;; *) return 1 ;; esac ;; esac; echo "· $1"; }
 FILTRE=$1
 
@@ -825,6 +840,164 @@ if t maquette; then
   verifier "page manquante dans le 2e groupe : code 2, rien de rendu" '[ $code = 2 ] && echo "$sortie" | grep -q "page introuvable : $TMP/absente.html" && [ ! -e "$TMP/m3.png" ]'
   lancer "$X/rendre-maquette.sh" "$TMP/m.html" "$TMP/m3.png" +
   verifier "« + » final sans page : code 2" '[ $code = 2 ] && echo "$sortie" | grep -q "page introuvable"'
+fi
+
+if t adopt-depart; then
+  E=.kabiri/factory/prise-en-charge.tsv
+  arrete() { [ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: .*$1"; }
+  mkdir -p "$TMP/nu" && cd "$TMP/nu" || exit 1
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC1 hors d'un dépôt git : arrêt expliqué, rien d'écrit" 'arrete "racine d.un dépôt git" && [ -z "$(ls -A)" ]'
+  git init -q
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC1 aucun commit : arrêt, rien d'écrit" 'arrete "aucun commit" && [ "$(ls -A)" = .git ]'
+  projet_existant ad; cd src || exit 1
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC1 sous-dossier : arrêt, rien d'écrit" 'arrete "pas la racine" && [ ! -e .kabiri ] && [ ! -e ../.kabiri ]'
+  cd "$P" || exit 1; echo n >neuf.txt
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC1 fichier non suivi : arrêt qui le nomme, rien d'écrit" 'arrete "non commités.*neuf.txt" && [ ! -e .kabiri ]'
+  rm neuf.txt; echo b >>src/a.txt
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC1 fichier suivi modifié : arrêt, rien d'écrit" 'arrete "non commités.*src/a.txt" && [ ! -e .kabiri ]'
+  git add src/a.txt
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC1 modification indexée, sur « tests » : arrêt, rien lancé ni écrit" 'arrete "non commités.*src/a.txt" && [ ! -e .kabiri ] && [ ! -e .trace ]'
+  git reset -q --hard
+  lancer "$X/adopt.sh"; verifier "sans sous-commande : erreur d'usage" '[ $code = 2 ] && [ ! -e .kabiri ]'
+  lancer "$X/adopt.sh" autre; verifier "sous-commande inconnue : erreur d'usage" '[ $code = 2 ] && echo "$sortie" | grep -q "usage : adopt.sh" && [ ! -e .kabiri ]'
+
+  # Kabiri gère déjà le projet : rien n'est ajouté à sa mémoire.
+  mkdir -p .kabiri/factory; echo 'Produit: demo' >.kabiri/factory/plan.md
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC1 plan sans « Origine: code existant » : déjà géré" 'arrete "gère déjà" && [ "$(find .kabiri -type f)" = .kabiri/factory/plan.md ]'
+  rm .kabiri/factory/plan.md; echo x >.kabiri/factory/spec.md
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC1 spec.md sans plan : déjà géré" 'arrete "gère déjà" && [ ! -e .kabiri/.gitignore ]'
+  rm .kabiri/factory/spec.md; mkdir .kabiri/specs; echo idée >.kabiri/specs/produit.md
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC1 spécification écrite sans plan : déjà géré" 'arrete "gère déjà" && [ ! -e .kabiri/.gitignore ]'
+  : >.kabiri/specs/produit.md; rmdir .kabiri/factory; echo 4000 >.kabiri/port
+  lancer "$X/adopt.sh" etat
+  verifier "port, instance et spécification vide ne gênent pas : repérage, mémoire ignorée de git" '[ $code = 0 ] && [ "$sortie" = "ÉTAPE: reperage" ] && [ -d .kabiri/factory ] && [ "$(cat .kabiri/.gitignore)" = "*" ] && [ -z "$(git status --porcelain)" ]'
+
+  # Reprise : la première étape non finie.
+  etape_est() { lancer "$X/adopt.sh" etat; [ $code = 0 ] && [ "$sortie" = "ÉTAPE: $1" ]; }
+  : >.kabiri/factory/decisions.md
+  verifier "REQ037_AC5 sans plan.md : repérage" 'etape_est reperage'
+  repere; rm .kabiri/factory/decisions.md
+  verifier "REQ037_AC5 sans decisions.md : repérage" 'etape_est reperage'
+  repere
+  verifier "REQ037_AC5 repérage fini : tests" 'etape_est tests'
+  echo testé >$E
+  for f in spec plan-archive preparation; do
+    for g in spec plan-archive preparation; do echo x >.kabiri/factory/$g.md; done; rm .kabiri/factory/$f.md
+    verifier "REQ037_AC5 sans $f.md : exigences" 'etape_est exigences'
+  done
+  echo x >.kabiri/factory/preparation.md
+  verifier "REQ037_AC5 sans tag : version" 'etape_est version'
+  git checkout -q -b autre; git commit -q --allow-empty -m ailleurs; git tag v2.0.0; git checkout -q -
+  verifier "REQ037_AC5 tag hors de HEAD : version" 'etape_est version'
+  git tag v1.0.0
+  verifier "REQ037_AC5 tag atteignable : clôture" 'etape_est cloture'
+  echo '- Hypothèse à confirmer: a' >.kabiri/factory/spec.md
+  verifier "REQ037_AC5 hypothèse à confirmer dans spec.md : version" 'etape_est version'
+  echo x >.kabiri/factory/spec.md; echo 'Hypothèse à confirmer: b' >.kabiri/factory/decisions.md
+  verifier "REQ037_AC5 hypothèse à confirmer dans decisions.md : version" 'etape_est version'
+
+  "$X/suivi.sh" début adopt >/dev/null; echo fini >>$E
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC1 prise en charge finie : arrêt, consigné en alerte dans le suivi" 'arrete "déjà pris en charge" && grep -q "\"niveau\": \"alerte\", .*\"source\": \"adopt\", \"texte\": \".*déjà pris en charge" .kabiri/factory/suivis/suivi.json'
+fi
+
+if t adopt-tests; then
+  E=.kabiri/factory/prise-en-charge.tsv
+  trace() { paste -sd'|' .trace; }
+  note() { grep -qx "$1" $E; }
+
+  projet_existant rouge; repere; printf 'installer\ntout\n' >ECHEC
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC4 installation en échec et suite rouge : signalées, la prise en charge continue" '[ $code = 0 ] && echo "$sortie" | grep -q "^INSTALLATION: en échec (code 1)" && echo "$sortie" | grep -q "^SUITE: rouge" && echo "$sortie" | grep -q "lancé : tout" && grep -q "lancé : installer" .kabiri/factory/install.log && note testé'
+  verifier "REQ037_AC4 la suite est lancée une fois, après l'installation" '[ "$(trace)" = "installer|tout" ]'
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC4_AC5 relance : ni installation ni suite, résultat redonné" '[ $code = 0 ] && [ "$(trace)" = "installer|tout" ] && echo "$sortie" | grep -q "^INSTALLATION: en échec (code 1)" && echo "$sortie" | grep -q "^SUITE: déjà lancée" && echo "$sortie" | grep -q "lancé : tout" && [ "$(grep -cx testé $E)" = 1 ] && [ "$(grep -cx lancé $E)" = 1 ]'
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC5 après les tests : exigences" '[ "$sortie" = "ÉTAPE: exigences" ]'
+
+  projet_existant aucun; repere 'timeout -k 10 60 true' "timeout -k 10 10 bash -c 'echo \"AUCUN TEST : rien\"; ps -o args= -p \$PPID; exit 1'"
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC4 aucun test : signalé, la prise en charge continue, limite portée à 30 minutes" '[ $code = 0 ] && echo "$sortie" | grep -q "^INSTALLATION: réussie" && echo "$sortie" | grep -q "^SUITE: rouge" && echo "$sortie" | grep -q "^AUCUN TEST : rien" && echo "$sortie" | grep -q "^timeout -k 10 1800 " && note testé'
+
+  projet_existant coupe; repere '' "timeout -k 10 60 sh -c 'exit 124'"
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC4 suite coupée par la limite de temps : signalée, la prise en charge continue" '[ $code = 0 ] && echo "$sortie" | grep -q "^SUITE: rouge (limite de temps atteinte)" && note testé'
+
+  projet_existant modif; repere '' "timeout -k 10 60 sh -c 'sh t.sh tout; echo x >>src/a.txt; echo y >t.sh; echo j >journal.log'"
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC2 suite qui modifie des fichiers suivis : arrêt qui les nomme, sans les restaurer" '[ $code = 3 ] && echo "$sortie" | grep -qx "MODIFIÉ: src/a.txt" && echo "$sortie" | grep -qx "MODIFIÉ: t.sh" && echo "$sortie" | grep -q "^ARRÊT: .*src/a.txt, t.sh.*[Rr]estaure.*commite" && [ "$(paste -sd"|" src/a.txt)" = "a|x" ] && [ "$(cat t.sh)" = y ]'
+  verifier "REQ037_AC2_AC3 faits notés avant l'arrêt, fichier non suivi exclu" 'note testé && note "modifié	src/a.txt" && note "exclu	journal.log" && echo "$sortie" | grep -qx "EXCLU: journal.log"'
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC2 toujours modifié : « etat » s'arrête et le nomme" '[ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: .*src/a.txt"'
+  git checkout -q src/a.txt t.sh
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC2 dépôt remis en ordre : la commande continue" '[ $code = 0 ] && [ "$sortie" = "ÉTAPE: exigences" ]'
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC2 sans relancer les tests" '[ $code = 0 ] && [ "$(trace)" = "installer|tout" ]'
+  echo n >humain.txt
+  lancer "$X/adopt.sh" etat
+  verifier "fichier non suivi ajouté après les tests : non commité, pas exclu" '[ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: fichiers non commités.*humain.txt" && ! grep -q humain .git/info/exclude'
+
+  projet_existant inst; repere "timeout -k 10 60 sh -c 'sh t.sh installer; echo x >>src/a.txt'"
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC2 installation qui modifie un fichier suivi : arrêt avant la suite" '[ $code = 3 ] && echo "$sortie" | grep -q "^ARRÊT: .*src/a.txt" && [ "$(trace)" = installer ] && note "installé	0" && ! note testé'
+  git commit -qam "remis en ordre"
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC2_AC5 modification commitée : la suite est lancée, l'installation non refaite" '[ $code = 0 ] && [ "$(trace)" = "installer|tout" ] && note testé'
+
+  # Noms à protéger, dossier, exclusion déjà remplie sans saut de ligne final.
+  projet_existant excl
+  cat >"$TMP/creer.sh" <<'C'
+for n in 'avec espace [1].log' 'etoile*.log' 'quoi?.log' 'anti\slash' 'fin  ' 'dossier neuf/f'; do mkdir -p "$(dirname "$n")"; echo >"$n"; done
+mkdir -p .test-data; echo >.test-data/x
+C
+  repere 'timeout -k 10 60 touch deps.lock' "timeout -k 10 60 sh $TMP/creer.sh"
+  mkdir -p .git/info; printf '*.bak' >.git/info/exclude
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC3 fichiers laissés : exclus, dépôt propre, .gitignore intact" '[ $code = 0 ] && [ -z "$(git status --porcelain)" ] && [ "$(paste -sd"|" .gitignore)" = ".trace|ECHEC" ]'
+  verifier "REQ037_AC3 lignes d exclusion protégées, .test-data/ comprise" '(for l in "*.bak" ".test-data/" "/deps.lock" "/avec espace \[1].log" "/etoile\*.log" "/quoi\?.log" "/anti\\\\slash" "/fin\\ \\ " "/dossier neuf/"; do grep -qxF -- "$l" .git/info/exclude || { echo "absente : $l"; exit 1; }; done)'
+  verifier "REQ037_AC3 chaque fichier nommé" 'echo "$sortie" | grep -qxF "EXCLU: avec espace [1].log" && echo "$sortie" | grep -qxF "EXCLU: dossier neuf/" && note "exclu	etoile\*.log"'
+  echo >'etoileX.log'; echo >'avec espace 1.log'; echo >'quoiX.log'
+  verifier "REQ037_AC3 un nom spécial n exclut que lui" '[ "$(git ls-files --others --exclude-standard | wc -l)" = 3 ]'
+  rm 'etoileX.log' 'avec espace 1.log' 'quoiX.log'
+  cp .git/info/exclude "$TMP/avant"; lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC3 sans doublon" '[ $code = 0 ] && cmp -s .git/info/exclude "$TMP/avant" && [ -z "$(sort .git/info/exclude | uniq -d)" ] && [ -z "$(sort $E | uniq -d)" ]'
+
+  # Coupure après full-test.log et avant « testé ».
+  projet_existant coupure; repere; "$X/adopt.sh" tests >/dev/null
+  sed -i.bak '/^testé$/d' $E; echo r >reste.log
+  lancer "$X/adopt.sh" etat
+  verifier "REQ037_AC5 coupée avant « testé » : étape tests, malgré les fichiers laissés" '[ $code = 0 ] && [ "$sortie" = "ÉTAPE: tests" ]'
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC5 reprise : ni installation ni suite, fichiers exclus" '[ $code = 0 ] && [ "$(trace)" = "installer|tout" ] && note testé && note "exclu	reste.log" && echo "$sortie" | grep -q "^SUITE: déjà lancée"'
+
+  # Coupure pendant les exclusions qui suivent la suite : un faux git tue adopt.sh à ce moment.
+  projet_existant tuee; repere '' "timeout -k 10 60 sh -c 'sh t.sh tout; echo r >reste.log'"
+  mkdir "$TMP/faux-git"
+  printf '%s\n' '#!/bin/sh' 'if [ "$1 $2" = "ls-files --others" ] && [ -f .kabiri/factory/full-test.log ]; then kill -9 "$(cat "$PID")"; exit 1; fi' \
+    "exec $(command -v git) \"\$@\"" >"$TMP/faux-git/git"
+  chmod +x "$TMP/faux-git/git"
+  lancer env PATH="$TMP/faux-git:$PATH" PID="$TMP/pid" bash -c 'echo $$ >"$PID"; exec "$0" tests' "$X/adopt.sh"
+  verifier "REQ037_AC5 tuée pendant les exclusions de la suite : « testé » pas encore noté" '[ $code = 137 ] && ! note testé && [ "$(trace)" = "installer|tout" ]'
+  lancer "$X/adopt.sh" tests
+  verifier "REQ037_AC3_AC5 reprise : fichiers de la suite exclus, sans la relancer" '[ $code = 0 ] && [ "$(trace)" = "installer|tout" ] && note testé && note "exclu	reste.log" && [ -z "$(git status --porcelain)" ]'
+
+  if command -v flock >/dev/null; then
+    projet_existant verrou; repere
+    lancer flock .kabiri/factory/.tests.lock "$X/adopt.sh" tests
+    verifier "autre test en cours : code 75, « testé » non noté" '[ $code = 75 ] && echo "$sortie" | grep -q "TESTS DÉJÀ EN COURS" && ! note testé && [ "$(trace)" = installer ]'
+    lancer "$X/adopt.sh" tests
+    verifier "REQ037_AC5 ensuite : la suite seule est lancée" '[ $code = 0 ] && [ "$(trace)" = "installer|tout" ]'
+  fi
 fi
 
 echo "$ok réussis, $ko échoués"

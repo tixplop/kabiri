@@ -76,6 +76,8 @@ blocs! {
     req006_ac3_req031_ac6_reprise => "reprise",
     req006_ac3_contrastes => "contrastes",
     req006_ac3_maquette => "maquette",
+    req037_ac1_ac5_adopt_depart => "adopt-depart",
+    req037_ac2_ac3_ac4_ac5_adopt_tests => "adopt-tests",
 }
 
 /// Un bloc ajouté à `run.sh` sans son test ne serait jamais lancé.
