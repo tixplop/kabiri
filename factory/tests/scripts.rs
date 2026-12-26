@@ -428,3 +428,129 @@ fn REQ038_AC5_une_seule_question_puis_le_tag() {
         ],
     );
 }
+
+/// Le texte entre deux repères d'une consigne.
+fn entre(texte: &str, debut: &str, fin: &str) -> String {
+    let (_, suite) = texte.split_once(debut).expect(debut);
+    suite.split_once(fin).expect(fin).0.to_owned()
+}
+
+/// Le point du mode évolution de l'architecte réservé aux projets pris en charge.
+fn point_pris_en_charge() -> String {
+    entre(
+        &texte_de("agents/architect.md"),
+        "\n3. **Projet pris en charge** (seulement si `plan.md` a la ligne `Origine: code existant`, sinon passe ce point)",
+        "\n4. **Carte absente**",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ043_AC1_les_tests_sont_installes_ou_repares_en_premiere_tache() {
+    contient(
+        &point_pris_en_charge(),
+        &[
+            "Commande `test` qui écrit « AUCUN TEST », ou `.kabiri/factory/full-test.log` rouge",
+            "la première tâche du plan, `REQ: aucune`, avant la carte du code et toute mise en conformité",
+            "elle installe l'outil de test de l'écosystème et un premier vrai test d'un comportement existant",
+            "elle nomme chacun d'eux et sa cause lue dans le code (environnement ou installation, test faux, bug du produit)",
+            "elle corrige cette cause, sans jamais supprimer, désactiver ni assouplir un test",
+            "les vraies commandes `test`, `test rapide` et `test ciblé` dans `plan.md`",
+            "peut être commitée seule",
+            "sans `CARTE.md`, elle en crée le début (en-tête, fichiers qu'elle ajoute), car `verifier-tache.sh` l'exige",
+            "la tâche « carte absente » la complète juste après",
+            "le lint absent ou déjà rouge n'est pas son affaire",
+            "Lint « AUCUN LINT » ou déjà en échec : traité dans la tâche du détecteur de duplication, qui installe aussi le linter",
+            "corrigés s'ils tiennent dans la tâche, sinon exclus fichier par fichier",
+        ],
+    );
+}
+
+/// La consigne d'`improve` sur les échecs que la suite avait déjà.
+fn echecs_anciens() -> String {
+    entre(
+        &texte_de("skills/improve/SKILL.md"),
+        "\n**Échecs anciens**",
+        "\n## 4. ",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ043_AC4_un_echec_ancien_n_est_pas_une_regression() {
+    contient(
+        &echecs_anciens(),
+        &[
+            "`.kabiri/factory/suite-avant.log` existe",
+            "compare d'abord les échecs, lint compris, à ce journal",
+            "Un échec qui y figure est ancien : pas de passe de régression, pas de `git revert`",
+            "un commit n'est annulé que si le rapport du developer prouve, par son diff, qu'il cause l'échec ; dans le doute, rien n'est annulé",
+            "S'il ne reste que des échecs anciens : ne relance rien",
+            "leurs noms",
+            "la livraison attend une suite verte",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ043_AC6_preparer_le_projet_sans_rien_a_faire() {
+    contient(
+        &point_pris_en_charge(),
+        &[
+            "Demande « Préparer le projet » (texte de `.kabiri/factory/preparation.md`)",
+            "vérifie chaque point dans le dépôt et dans `plan.md`, ne planifie que ce qui manque, `REQ: aucune`",
+            "Rien ne manque et la dernière suite est verte : ni tâche, ni REQ, ni bump",
+            "le rapport commence par `RIEN À FAIRE:` et dit ce qui a été constaté",
+        ],
+    );
+    let etape = entre(
+        &texte_de("skills/improve/SKILL.md"),
+        "\n## 1. Spécifier et planifier\n",
+        "\n## 1 bis. ",
+    );
+    contient(
+        &etape,
+        &[
+            "`RIEN À FAIRE:`",
+            "pas de `bump.sh`",
+            "étapes `design` et `boucle` `ignorée`",
+            "pas de `version.sh aligner`",
+            "seulement `bash <scripts>/suite.sh` (il ne relance rien si la suite est déjà verte sur HEAD)",
+            "Verte : la demande est faite, rapport court",
+            "Rouge : règles de l'étape 3",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ043_AC7_sans_plan_prendre_en_charge_ou_construire() {
+    contient(
+        &entre(
+            &texte_de("skills/improve/SKILL.md"),
+            "\n## 0. Pré-vérifications\n",
+            "\n## 1. ",
+        ),
+        &[
+            "Pas de plan : oriente vers « Prendre en charge » si le dossier a déjà du code, vers « Construire » sinon, dans l'onglet « Atelier »",
+            "`DERNIER TAG: aucun` avec un plan : oriente vers « Construire »",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ043_AC8_les_consignes_nouvelles_visent_les_seuls_projets_pris_en_charge() {
+    // La condition du point de l'architecte ouvre son titre (repère de `point_pris_en_charge`).
+    point_pris_en_charge();
+    let improve = texte_de("skills/improve/SKILL.md");
+    // Chaque paragraphe qui porte une consigne nouvelle cite la ligne.
+    for marque in ["RIEN À FAIRE:", "suite-avant.log"] {
+        let paragraphes: Vec<&str> = improve.lines().filter(|l| l.contains(marque)).collect();
+        assert!(!paragraphes.is_empty(), "{marque}");
+        for p in paragraphes {
+            assert!(p.contains("`Origine: code existant`"), "{p}");
+        }
+    }
+}

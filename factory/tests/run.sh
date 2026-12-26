@@ -100,6 +100,8 @@ P
   printf '%s\n' .test-data .trace ECHEC >.gitignore
   mkdir srv web commun && echo a >srv/a.rs && echo b >web/b.ts && git add -A && git commit -qm init && git tag v0.1.0
 }
+# Marque le faux projet comme pris en charge.
+adopter() { sed -i '1a Origine: code existant' .kabiri/factory/plan.md; }
 # Projet existant, jamais géré : ni .kabiri/ ni tag. t.sh écrit la commande lancée dans .trace et échoue si
 # le fichier ECHEC contient son nom.
 projet_existant() {
@@ -323,6 +325,18 @@ if t suite; then projet su
   mkdir .kabiri/factory/.tests.lock.d; echo $$ >.kabiri/factory/.tests.lock.d/pid
   lancer env PATH="$TMP/sansflock" "$X/test-tache.sh"
   verifier "sans flock : verrou tenu, refus, verrou intact" '[ $code = 75 ] && [ -e .kabiri/factory/.tests.lock.d/pid ]'
+  # Journal des tests : 40 lignes, 400 pour un projet pris en charge ; l'écran et le lint ne changent pas.
+  projet sl
+  printf '%s\n' 'echo "$*" >> .trace; seq -f "$1 %g" 500; ! grep -qx "$1" ECHEC 2>/dev/null' >t.sh; git commit -qam bavard; echo tout >ECHEC
+  journal() { tail -n +2 .kabiri/factory/full-test.log; }
+  lancer "$X/suite.sh"; ecran=$(echo "$sortie" | grep '^tout ')
+  verifier "REQ043_AC8 sans la ligne Origine : journal de 40 lignes" '[ "$(journal)" = "$(seq -f "tout %g" 461 500)" ] && [ "$ecran" = "$(seq -f "tout %g" 471 500)" ]'
+  adopter
+  lancer "$X/suite.sh"
+  verifier "REQ043_AC3 projet pris en charge : 400 lignes gardées" '[ $code = 1 ] && [ "$(journal)" = "$(seq -f "tout %g" 101 500)" ]'
+  verifier "REQ043_AC3 sortie à l écran inchangée" '[ "$(echo "$sortie" | grep "^tout ")" = "$ecran" ] && [ "$(echo "$sortie" | wc -l)" = 31 ]'
+  rm ECHEC; lancer "$X/suite.sh" --forcer
+  verifier "REQ043_AC3 le lint garde 20 lignes" '[ $code = 0 ] && [ "$(journal | grep -c "^tout ")" = 400 ] && [ "$(journal | sed "1,/^--- lint/d")" = "$(seq -f "lint %g" 481 500)" ]'
 fi
 
 if t durees; then projet du
@@ -422,6 +436,23 @@ if t archiver; then projet ar
   verifier "AC archivé jamais réutilisé" 'echo "$sortie" | grep -q "AC-001-8"'
   lancer "$X/archiver-plan.sh"
   verifier "rien à archiver une seconde fois" 'echo "$sortie" | grep -q "ARCHIVÉES: 0" && [ "$(grep -c "^## Archivé" .kabiri/factory/plan-archive.md)" = 1 ]'
+  # Journal d'une suite rouge, gardé au début d'une évolution d'un projet pris en charge.
+  J=.kabiri/factory/full-test.log A=.kabiri/factory/suite-avant.log
+  journal() { printf 'commit: abc1234 exit: %s durée: 3 s arbre: propre données: 0 Mo\n%s\n' "$1" "$2" >$J; }
+  journal 1 'FAIL recherche'
+  lancer "$X/archiver-plan.sh"
+  verifier "REQ043_AC8 sans la ligne Origine : pas de suite-avant.log" '[ $code = 0 ] && [ ! -e $A ]'
+  adopter
+  lancer "$X/archiver-plan.sh"
+  verifier "REQ043_AC2 suite rouge : journal copié" '[ $code = 0 ] && cmp -s $J $A'
+  journal 0 'tout passe'; lancer "$X/archiver-plan.sh"
+  verifier "REQ043_AC2 suite verte : ancienne copie effacée" '[ $code = 0 ] && [ ! -e $A ]'
+  journal 124 'FAIL tri'; "$X/archiver-plan.sh" >/dev/null
+  verifier "REQ043_AC2 suite coupée par la limite : copiée" 'cmp -s $J $A'
+  journal 1 'AUCUN TEST : rien à lancer'; lancer "$X/archiver-plan.sh"
+  verifier "REQ043_AC2 AUCUN TEST : ancienne copie effacée" '[ $code = 0 ] && [ ! -e $A ]'
+  journal 1 'FAIL tri'; "$X/archiver-plan.sh" >/dev/null; rm $J; lancer "$X/archiver-plan.sh"
+  verifier "REQ043_AC2 pas de journal : ancienne copie effacée" '[ $code = 0 ] && [ ! -e $A ]'
 fi
 
 if t bump; then projet bu
@@ -452,6 +483,12 @@ if t release; then projet re
   echo z >>srv/a.rs; git commit -qam "fix: autre"; "$X/suite.sh" >/dev/null
   lancer "$X/release.sh"
   verifier "push refusé : code 5, tag local gardé, jamais forcé" '[ $code = 5 ] && echo "$sortie" | grep -q "PUSH REFUSÉ" && git rev-parse -q --verify refs/tags/v1.0.2 >/dev/null && ! git -C "$TMP/distant.git" rev-parse -q --verify refs/tags/v1.0.2 >/dev/null'
+  # Projet pris en charge dont les tests échouaient déjà : aucune livraison tant que la suite est rouge.
+  projet rp; adopter; echo tout >ECHEC
+  "$X/suite.sh" >/dev/null; "$X/archiver-plan.sh" >/dev/null
+  echo x >>srv/a.rs; git commit -qam "feat: x"; "$X/suite.sh" >/dev/null
+  lancer "$X/release.sh"
+  verifier "REQ043_AC5 seuls échecs anciens : code 4, aucun tag" '[ -f .kabiri/factory/suite-avant.log ] && [ $code = 4 ] && echo "$sortie" | grep -q "SUITE: pas verte" && [ "$(git tag)" = v0.1.0 ]'
 fi
 
 if t perimetre; then projet pr

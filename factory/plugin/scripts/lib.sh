@@ -36,6 +36,9 @@ suivi() {
 # Nom du produit (ligne Produit: de plan.md), vide sans plan.
 produit() { sed -n 's/^Produit: *\([A-Za-z0-9._-]*\).*/\1/p' "$PLAN" 2>/dev/null | head -1; }
 
+# Le projet existait avant Kabiri : la prise en charge l'écrit dans plan.md.
+code_existant() { grep -q '^Origine: code existant' "$PLAN" 2>/dev/null; }
+
 exiger_produit() { [ -f "$PLAN" ] || erreur "pas de $PLAN (lance depuis la racine du projet)"; }
 
 # Base du diff : HEAD, ou l'arbre vide si le dépôt n'a encore aucun commit.

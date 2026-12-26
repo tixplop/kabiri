@@ -5,6 +5,7 @@
 # Saute la suite si full-test.log est déjà vert sur HEAD avec un arbre propre (sauf --forcer).
 # Sortie : "SUITE: verte|rouge|déjà verte · durée: <s> s", le rapport de durees.sh (information : la durée de la
 # suite ne déclenche rien), puis la fin du log.
+# Le log garde les 40 dernières lignes des tests, 400 pour un projet pris en charge (noms des tests en échec).
 # Limite de temps : un filet contre un blocage, pas un budget. Celle de la commande test de plan.md, portée à trois
 # fois la durée de la dernière suite verte si c'est plus (une machine lente ne coupe pas une suite saine), ou à --limite.
 # Code de sortie : celui de la suite ou du lint (124 = limite de temps atteinte), 2 = erreur d'usage,
@@ -48,7 +49,8 @@ v=$(tail -1 $F/durees/suites.tsv 2>/dev/null | cut -f3); [ -n "$v" ] || v=$(dure
 [ "$LIM" -gt 0 ] || LIM=$((${v:-0} * 3))
 t=$(relever_limites "$(limiter "$t" 540)" "$LIM")
 d=$(date +%s)
-lancer "$t" 40 >"$L.tmp"; c=$?
+n=40; code_existant && n=400
+lancer "$t" $n >"$L.tmp"; c=$?
 s=$(($(date +%s) - d)) ct=$c
 if [ $c = 0 ] && [ -n "$l" ]; then echo "--- lint" >>"$L.tmp"; lancer "$(limiter "$l" 120)" 20 >>"$L.tmp"; c=$?; fi
 { echo "commit: $h exit: $c durée: $s s arbre: $arbre données: $(donnees_mo) Mo"; cat "$L.tmp"; } >"$L"; rm -f "$L.tmp"
