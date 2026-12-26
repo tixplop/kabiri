@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use commun::{
     FICHIER_KANBAN, KANBAN_ILLISIBLE, Projet, REUSSIE, Relais, atelier, attendre_que, attente,
-    aucune_session, demande, depenser, ecrire, kanban, lancer, lire_traitement, page, projet,
-    refus, reussie, session, suivi, suivi_sh, texte, ticket, vit,
+    aucune_session, demande, depenser, ecrire, kanban, lancer, lire_traitement, page,
+    pas_de_session, projet, refus, reussie, session, suivi, suivi_sh, texte, ticket, vit,
 };
 
 const IDEE: &str = "un carnet de recettes pour retrouver vite ce que je cuisine";
@@ -86,10 +86,11 @@ fn REQ015_AC1_AC5_aucun_ticket_ne_demarre_pendant_un_atelier_ou_une_construction
     let _kabiri = lancer(&projet, "0");
     fait(commencer(&projet));
     let _atelier = session(&projet, 1);
-    demande(&projet, "export");
     assert_eq!(attente(&projet), json!({"genre": "atelier"}));
     // Le suivi clos à la validation, la session encore là : le ticket attend sa fin.
     suivi_sh(&projet, &["fin", "terminé"], None);
+    // Créé maintenant : le traitement le relit pendant la pause, sans dormir sur l'atelier.
+    demande(&projet, "export");
     assert_eq!(attente(&projet), json!({"genre": "atelier"}));
     aucune_session(&projet, 2);
     assert_eq!(ticket(&projet, 1)["statut"], "prêt");
@@ -99,7 +100,7 @@ fn REQ015_AC1_AC5_aucun_ticket_ne_demarre_pendant_un_atelier_ou_une_construction
     fait(arreter(&projet));
     attendre_etat(&projet, "arrete");
     assert_eq!(attente(&projet), json!({"genre": "construction"}));
-    aucune_session(&projet, 2);
+    pas_de_session(&projet, 2);
     assert_eq!(ticket(&projet, 1)["statut"], "prêt");
     verifier_kanban_illisible(&projet, "construction");
 }

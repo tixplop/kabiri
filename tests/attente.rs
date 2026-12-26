@@ -5,14 +5,13 @@ mod commun;
 
 use std::fs;
 use std::process::Command;
-use std::thread::sleep;
 
 use serde_json::{Value, json};
 
 use commun::{
-    CALME, FICHIER_KANBAN, KANBAN_ILLISIBLE, Projet, REUSSIE, agir, attendre_que, attente,
-    aucune_session, continuer, demande, donnees, ecrire, git, lancer, lire_traitement, page,
-    pas_de_session, projet, refus, reussie, session, suivi, suivi_sh, texte, ticket,
+    FICHIER_KANBAN, KANBAN_ILLISIBLE, Projet, REUSSIE, agir, attendre_que, attente, aucune_session,
+    continuer, demande, donnees, ecrire, git, lancer, lire_traitement, page, pas_de_session,
+    projet, refus, reussie, session, suivi, suivi_sh, texte, ticket,
 };
 
 const PLAN: &str = "Produit: demo\n\n## Tâches\n\n### T-001 — socle\nStatut: fait\n\n### T-002 — tri par durée\nStatut: à-faire\n";
@@ -214,18 +213,18 @@ fn REQ015_AC1_une_commande_hors_du_kanban_retient_les_tickets() {
     let suivi = |commande: &str, statut: &str| hors_kanban(&projet, commande, statut);
     suivi("ideate", "en-attente");
     let _kabiri = lancer(&projet, "0");
-    demande(&projet, "export");
 
     assert_eq!(attente(&projet), json!({"genre": "atelier"}));
     suivi("build", "en-cours");
+    demande(&projet, "export");
     assert_eq!(attente(&projet), json!({"genre": "construction"}));
+    aucune_session(&projet, 1);
     // Une autre commande lancée à la main : « Commande en cours. », avec son nom et sa date.
     suivi("release", "en-cours");
     assert_eq!(
         attente(&projet),
         json!({"genre": "commande", "commande": "release", "debut": "2026-01-02T10:00:00Z"})
     );
-    sleep(CALME);
     pas_de_session(&projet, 1);
 
     suivi("release", "terminé");
