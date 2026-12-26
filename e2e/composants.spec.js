@@ -239,7 +239,7 @@ test('C-005 pastille : variantes claires, pleines et jeton', async ({ page }) =>
   );
 });
 
-test('REQ034_AC9 C-006 en-tête : projet, sept onglets au clavier, onglet actif, bouton d’aide', async ({ page }) => {
+test('REQ009_AC1_AC20 REQ034_AC9 C-006 en-tête : projet, sept onglets au clavier, onglet actif, bouton d’aide', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'recettes' })).toBeVisible();
   const liens = page.getByRole('navigation', { name: 'Vues' }).getByRole('link');
   await expect(liens).toHaveText([
@@ -248,7 +248,7 @@ test('REQ034_AC9 C-006 en-tête : projet, sept onglets au clavier, onglet actif,
     'Revues',
     'Statistiques',
     'Versions',
-    'Commande en cours',
+    'En cours',
     'Durée des tests',
   ]);
   expect(await liens.evaluateAll((l) => l.map((a) => a.getAttribute('href')))).toEqual([
@@ -260,6 +260,8 @@ test('REQ034_AC9 C-006 en-tête : projet, sept onglets au clavier, onglet actif,
     '#/en-cours',
     '#/tests',
   ]);
+  const enCours = page.getByRole('link', { name: 'En cours', exact: true });
+  await expect(enCours).toHaveAttribute('href', '#/en-cours');
   const actif = page.getByRole('link', { name: 'Kanban' });
   await expect(actif).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('[aria-current=page]')).toHaveCount(1);

@@ -95,7 +95,7 @@ const texte = () =>
       ' Le coût et le temps selon la version de la factory, la partie de Kabiri qui fait le travail, et selon les modèles de Claude.',
     ),
     p(
-      gras('Commande en cours.'),
+      gras('En cours.'),
       " Ce que Kabiri fait maintenant : les étapes, l'avancement, la durée et le coût.",
     ),
     p(

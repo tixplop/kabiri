@@ -101,7 +101,7 @@ test('REQ019_AC1_AC3 : « Construire », puis la question sur la stack (P-001)',
   );
 
   // La question sur la stack, puis la réponse : la session la reçoit et continue.
-  await page.getByRole('link', { name: 'Commande en cours' }).click();
+  await page.getByRole('link', { name: 'En cours', exact: true }).click();
   const decision = kabiri.demander('construction', 'AskUserQuestion', {
     questions: [STACK],
   });

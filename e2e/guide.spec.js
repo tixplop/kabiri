@@ -10,7 +10,7 @@ const ONGLETS = [
   'Revues',
   'Statistiques',
   'Versions',
-  'Commande en cours',
+  'En cours',
   'Durée des tests',
 ];
 const TITRES = [
@@ -26,7 +26,7 @@ const EXPLIQUE = [
   [/« Nouveau ticket »/, /« Mettre dans Prêt »/],
   [/« Envoyer la réponse »/, /« Autoriser » ou « Refuser »/],
   [/se met en pause/, /« Continuer »/],
-  [/Revues\./, /Statistiques\./, /Versions\./, /Commande en cours\./, /Durée des tests\./],
+  [/Revues\./, /Statistiques\./, /Versions\./, /En cours\./, /Durée des tests\./],
 ];
 // Fichier, nom, partie, texte de remplacement, début du texte que la capture illustre.
 const CAPTURES = [
@@ -83,7 +83,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16 : le guide depuis les sept onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17 : le guide depuis les sept onglets (P-007)', async ({
   page,
   context,
   request,
@@ -127,8 +127,8 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16 : le
     });
   const attendue = await place();
   for (const nom of ONGLETS) {
-    await nav.getByRole('link', { name: nom }).click();
-    await expect(nav.getByRole('link', { name: nom })).toHaveAttribute('aria-current', 'page');
+    await nav.getByRole('link', { name: nom, exact: true }).click();
+    await expect(nav.getByRole('link', { name: nom, exact: true })).toHaveAttribute('aria-current', 'page');
     expect(await place(), nom).toEqual(attendue);
     const adresse = page.url();
     await aide(page).click();
@@ -137,7 +137,7 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16 : le
     expect(page.url(), nom).toBe(adresse);
     await page.keyboard.press('Enter');
     await expect(panneau).toHaveCount(0);
-    await expect(nav.getByRole('link', { name: nom })).toHaveAttribute('aria-current', 'page');
+    await expect(nav.getByRole('link', { name: nom, exact: true })).toHaveAttribute('aria-current', 'page');
     expect(page.url(), nom).toBe(adresse);
   }
   // Vers 1024 px, l'en-tête n'a presque plus de place : « ? » reste au même endroit, que l'onglet
@@ -147,8 +147,8 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16 : le
   await expect(nav.getByRole('link', { name: ONGLETS[0] })).toHaveAttribute('aria-current', 'page');
   const etroite = await place();
   for (const nom of ONGLETS) {
-    await nav.getByRole('link', { name: nom }).click();
-    await expect(nav.getByRole('link', { name: nom })).toHaveAttribute('aria-current', 'page');
+    await nav.getByRole('link', { name: nom, exact: true }).click();
+    await expect(nav.getByRole('link', { name: nom, exact: true })).toHaveAttribute('aria-current', 'page');
     expect(await place(), `1024 px, ${nom}`).toEqual(etroite);
   }
   await page.setViewportSize({ width: 1280, height: 500 });
@@ -188,6 +188,15 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16 : le
   EXPLIQUE.forEach((attendus, i) => {
     for (const attendu of attendus) expect(parties[i]).toMatch(attendu);
   });
+  // La partie 5 nomme chaque écran en gras, comme son onglet.
+  await expect(panneau.locator('.texte-md > h2:nth-of-type(5) ~ p > b')).toHaveText([
+    'Revues.',
+    'Statistiques.',
+    'Versions.',
+    'En cours.',
+    'Durée des tests.',
+  ]);
+  await expect(panneau).not.toContainText('Commande en cours.');
   await expect(panneau.locator('.texte-md > p').last()).toHaveText(
     'Durée des tests. Les tests qui ont ralenti et les plus lents. Coche ceux à améliorer, puis clique sur « Créer le ticket ».',
   );

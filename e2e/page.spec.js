@@ -8,7 +8,7 @@ const ONGLETS = [
   'Revues',
   'Statistiques',
   'Versions',
-  'Commande en cours',
+  'En cours',
   'Durée des tests',
 ];
 
@@ -23,7 +23,7 @@ const ecrire = (chemin, contenu) => kabiri.ecrire(chemin, contenu);
 
 async function ouvert(page, nom) {
   const nav = page.getByRole('navigation', { name: 'Vues' });
-  await expect(nav.getByRole('link', { name: nom })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('link', { name: nom, exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(nav.locator('[aria-current]')).toHaveCount(1);
 }
 
@@ -130,7 +130,7 @@ const TESTS = {
   lents: [{ nom: 'tests::long', duree: 4000 }],
 };
 
-test('REQ009_AC1_AC5_AC7_AC10_AC19 REQ024_AC1_AC3_AC4_AC6 : sept onglets, ouverture selon le produit, thème retenu, version en pied', async ({
+test('REQ009_AC1_AC5_AC7_AC10_AC19_AC20 REQ024_AC1_AC3_AC4_AC6 : sept onglets, ouverture selon le produit, thème retenu, version en pied', async ({
   page,
 }) => {
   // Le thème sombre ne vient pas du réglage du système.
@@ -148,7 +148,7 @@ test('REQ009_AC1_AC5_AC7_AC10_AC19 REQ024_AC1_AC3_AC4_AC6 : sept onglets, ouvert
   for (const largeur of [390, 1280]) {
     await page.setViewportSize({ width: largeur, height: 720 });
     for (const nom of [...ONGLETS].reverse()) {
-      await nav.getByRole('link', { name: nom }).click();
+      await nav.getByRole('link', { name: nom, exact: true }).click();
       await ouvert(page, nom);
       const pied = await verifierPied(page);
       // Le seul texte d'un pied placé après le contenu, sans lien ni bouton.
@@ -360,7 +360,7 @@ test('REQ032_AC1_AC2 : chaque changement paraît en moins de 2 secondes, et rien
   );
   ecrire('factory/suivis/suivi.json', SUIVI);
   await expect(page.getByRole('list', { name: 'Budget Claude restant' })).toContainText('41', vite);
-  await page.getByRole('link', { name: 'Commande en cours' }).click();
+  await page.getByRole('link', { name: 'En cours', exact: true }).click();
   await expect(page.getByRole('progressbar', { name: 'Progression de la commande' })).toHaveAttribute(
     'aria-valuenow',
     '15',
@@ -408,8 +408,8 @@ test('REQ011_AC1_AC2_AC3 REQ032_AC3 : Kabiri arrêté puis relancé sur le même
   await expect(page.getByText('Quelle base ?')).toBeVisible();
   await expect(nouveau).toHaveAttribute('disabled', '');
   await expect(repondre).toHaveAttribute('disabled', '');
-  await page.getByRole('link', { name: 'Commande en cours' }).click();
-  await ouvert(page, 'Commande en cours');
+  await page.getByRole('link', { name: 'En cours', exact: true }).click();
+  await ouvert(page, 'En cours');
   await expect(page.getByRole('heading', { name: 'Construction · recettes' })).toBeVisible();
   await expect(arret).toBeVisible();
   await expect(repondre).toHaveAttribute('disabled', '');
@@ -422,7 +422,7 @@ test('REQ011_AC1_AC2_AC3 REQ032_AC3 : Kabiri arrêté puis relancé sur le même
   await kabiri.relancer();
   await expect(arret).toHaveCount(0);
   await expect(nouveau).toBeEnabled();
-  await page.getByRole('link', { name: 'Commande en cours' }).click();
+  await page.getByRole('link', { name: 'En cours', exact: true }).click();
   await expect(
     page.getByRole('progressbar', { name: 'Progression de la commande' }),
   ).toHaveAttribute('aria-valuenow', '60');

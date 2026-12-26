@@ -149,7 +149,7 @@ test('REQ035_AC1_AC2_AC3_AC4_AC5_AC6_AC7_AC8_AC9_AC10_AC11_AC12 : les durées da
     etapes: [],
     messages: [],
   });
-  await nav.getByRole('link', { name: 'Commande en cours' }).click();
+  await nav.getByRole('link', { name: 'En cours', exact: true }).click();
   await expect(page.locator('.pastille')).toHaveText('Terminé');
   await expect(titre).toHaveCount(0);
   await expect(vue).not.toContainText('Dernière suite verte');

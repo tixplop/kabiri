@@ -49,11 +49,11 @@ test("REQ026_AC1_AC2_AC7_AC8 : les limites lues par Kabiri, sous l'en-tête des 
     'Revues',
     'Statistiques',
     'Versions',
-    'Commande en cours',
+    'En cours',
     'Durée des tests',
   ]) {
-    await vues.getByRole('link', { name: nom }).click();
-    await expect(vues.getByRole('link', { name: nom })).toHaveAttribute('aria-current', 'page');
+    await vues.getByRole('link', { name: nom, exact: true }).click();
+    await expect(vues.getByRole('link', { name: nom, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(budget(page).locator('> span'), nom).toHaveText('Budget Claude restant');
     await expect(limites(page), nom).toHaveText(TEXTES, { useInnerText: true });
     await expect(jauges(page), nom).toHaveCount(TEXTES.length);

@@ -10,7 +10,7 @@ const ONGLETS = [
   'Revues',
   'Statistiques',
   'Versions',
-  'Commande en cours',
+  'En cours',
   'Durée des tests',
 ];
 const TITRE = 'Importer une recette depuis un lien';
@@ -89,8 +89,8 @@ test('REQ007_AC4_AC6_AC7_AC8_AC9 REQ011_AC3 : questions et autorisations sur ord
   const nav = page.getByRole('navigation', { name: 'Vues' });
   await expect(nav.getByRole('link')).toHaveText(ONGLETS);
   for (const nom of [...ONGLETS].reverse()) {
-    await nav.getByRole('link', { name: nom }).click();
-    await expect(nav.getByRole('link', { name: nom })).toHaveAttribute('aria-current', 'page');
+    await nav.getByRole('link', { name: nom, exact: true }).click();
+    await expect(nav.getByRole('link', { name: nom, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(repondre).toBeEnabled();
     await expect(page).toHaveTitle('⏸ recettes');
   }
