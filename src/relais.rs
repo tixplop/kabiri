@@ -1,4 +1,4 @@
-//! La commande interne `kabiri mcp <ticket | atelier | construction>` : le serveur MCP que Claude
+//! La commande interne `kabiri mcp <ticket | atelier | construction | prise-en-charge>` : le serveur MCP que Claude
 //! Code appelle (`--permission-prompt-tool`) pour les questions et les demandes d'autorisation
 //! d'une session. L'outil reçoit `{ tool_name, input }` et rend `{ behavior, … }`.
 
@@ -23,7 +23,7 @@ const SIGNE_DE_VIE: Duration = Duration::from_secs(60);
 
 /// Sert la session du dossier courant, jusqu'à la fin de son entrée.
 pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
-    let usage = "usage : kabiri mcp <ticket | atelier | construction>";
+    let usage = "usage : kabiri mcp <ticket | atelier | construction | prise-en-charge>";
     let sujet = match arguments {
         [texte] => Sujet::lire(texte),
         _ => None,

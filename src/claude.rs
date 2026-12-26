@@ -97,6 +97,7 @@ pub enum Travail {
     Construction,
     /// Finir une évolution inachevée.
     Evolution,
+    PriseEnCharge,
 }
 
 impl Travail {
@@ -106,6 +107,7 @@ impl Travail {
             Self::Atelier => Sujet::Activite(Activite::Atelier),
             Self::Construction => Sujet::Activite(Activite::Construction),
             Self::Evolution => Sujet::Activite(Activite::Evolution),
+            Self::PriseEnCharge => Sujet::Activite(Activite::PriseEnCharge),
         }
     }
 }
@@ -501,6 +503,11 @@ fn consigne(travail: Travail, factory: &std::path::Path) -> String {
         Travail::Evolution => {
             return format!(
                 "Cette session finit l'évolution commencée. Kabiri l'a lancée, sans terminal.\n{commun}"
+            );
+        }
+        Travail::PriseEnCharge => {
+            return format!(
+                "Cette session prend en charge le projet. Kabiri l'a lancée, sans terminal.\n{commun}\n- Kabiri crée lui-même le ticket « Préparer le projet » : ne demande pas à l'humain de le créer."
             );
         }
     };

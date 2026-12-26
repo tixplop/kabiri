@@ -1,7 +1,8 @@
 //! Une seule activité à la fois (ticket, atelier, construction, évolution à finir), et ce que la
-//! page mène : l'atelier, qu'elle commence, arrête et reprend, et la construction. L'état de
-//! l'atelier est dans `factory/suivis/atelier.json` jusqu'à l'atelier suivant ; sa phase vient de
-//! la spec qu'il écrit. `factory/suivis/construction` dit qu'une construction n'est pas livrée.
+//! page mène : l'atelier, qu'elle commence, arrête et reprend, la construction et la prise en
+//! charge. L'état de l'atelier est dans `factory/suivis/atelier.json` jusqu'à l'atelier suivant ; sa phase vient de
+//! la spec qu'il écrit. `factory/suivis/construction` dit qu'une construction n'est pas livrée,
+//! `factory/suivis/prise-en-charge` qu'une prise en charge n'est pas finie.
 
 use std::fs;
 use std::future::Future;
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use crate::claude::{Claude, Fin, Session, Travail};
-use crate::memoire::{self, Memoire};
+use crate::memoire::{self, Memoire, PRISE_EN_CHARGE};
 use crate::prise_en_charge;
 use crate::questions::{Activite, Sujet};
 use crate::tickets::{self, Erreur, Statut};
@@ -24,6 +25,12 @@ use crate::traitement::hors_des_requetes;
 
 const ATELIER: Sujet = Sujet::Activite(Activite::Atelier);
 const CONSTRUIRE: Sujet = Sujet::Activite(Activite::Construction);
+const PRENDRE: Sujet = Sujet::Activite(Activite::PriseEnCharge);
+/// La commande de la factory qui prend en charge un projet existant.
+const ADOPT: &str = "adopt";
+const ARRETE_EN_PRISE: &str = "Kabiri s'est arrêté pendant la prise en charge.";
+const PAS_FINIE: &str = "La prise en charge n'est pas finie. Reprends-la d'abord.";
+const UNE_PRISE: &str = "Une prise en charge est en cours.";
 /// La commande de la factory qui mène l'atelier.
 const IDEATE: &str = "ideate";
 const ETAT: &str = "factory/suivis/atelier.json";
@@ -138,6 +145,11 @@ impl Activites {
         self.occupee() == Some(CONSTRUIRE)
     }
 
+    /// Une session de prise en charge lancée par Kabiri est en cours.
+    pub fn prend_en_charge(&self) -> bool {
+        self.occupee() == Some(PRENDRE)
+    }
+
     /// Un atelier mené hors de Kabiri, dans un terminal, a son suivi ouvert.
     fn suivi_d_atelier_ouvert(&self) -> Result<bool, Erreur> {
         let suivi = tickets::commande_libre(&self.memoire)?;
@@ -249,39 +261,91 @@ impl Activites {
         }
         tickets::creer_le_depot(projet)?;
         // Reprise : les versions d'avant sont celles du premier départ.
-        let avant = match lire_construction(&self.memoire)? {
+        let avant = match self.memoire.lire_note(CONSTRUCTION)? {
             Some((avant, _)) => avant,
             None => tickets::versions(projet)?.join(" "),
         };
         let session = memoire::uuid().map_err(|e| Erreur::Panne(e.to_string()))?;
         tickets::ouvrir_commande(&self.memoire, BUILD, &[], Some(&session))?;
-        ecrire_construction(&self.memoire, &avant, "")?;
-        tokio::spawn(self.clone().batir(reservation, session));
+        self.memoire.ecrire_note(CONSTRUCTION, &avant, "")?;
+        tokio::spawn(self.clone().conduire(
+            reservation,
+            Travail::Construction,
+            BUILD,
+            session,
+            Self::clore_la_construction,
+        ));
         Ok(())
     }
 
-    /// La session de la construction, jusqu'à sa fin.
-    async fn batir(self: Arc<Self>, reservation: Reservation, id: String) {
-        let texte = format!("/factory:{BUILD}");
+    /// Prend en charge le projet existant, ou reprend la prise en charge interrompue (`reprise`),
+    /// dans une session neuve.
+    pub fn prendre_en_charge(self: &Arc<Self>, reprise: bool) -> Result<(), Erreur> {
+        let reservation = self.reserver_sauf(PRENDRE, |memoire, occupee| {
+            let occupe = ce_qui_occupe(memoire, occupee)?;
+            Ok(occupe.map(|_| prise_en_charge::occupe(reprise)))
+        })?;
+        let depart = prise_en_charge::preparer(&self.memoire, reprise)?;
+        let session = memoire::uuid().map_err(|e| Erreur::Panne(e.to_string()))?;
+        tickets::ouvrir_commande(&self.memoire, ADOPT, &[], Some(&session))?;
+        self.memoire.ecrire_note(PRISE_EN_CHARGE, &depart, "")?;
+        tokio::spawn(self.clone().conduire(
+            reservation,
+            Travail::PriseEnCharge,
+            ADOPT,
+            session,
+            Self::clore_la_prise_en_charge,
+        ));
+        Ok(())
+    }
+
+    /// La session de `/factory:<commande>`, jusqu'à sa fin ; `clore` en tire ce qui est à garder.
+    async fn conduire(
+        self: Arc<Self>,
+        reservation: Reservation,
+        travail: Travail,
+        commande: &'static str,
+        id: String,
+        clore: fn(&Self, &Fin) -> Result<(), Erreur>,
+    ) {
+        let texte = format!("/factory:{commande}");
         let fin = self
             .claude
             .session(Session {
-                travail: Travail::Construction,
+                travail,
                 id: &id,
                 reprise: false,
                 texte: &texte,
             })
             .await;
-        // Kabiri s'arrête : la construction sera dite interrompue au lancement suivant.
+        // Kabiri s'arrête : l'interruption sera dite au lancement suivant.
         if self.claude.arrete() {
             return;
         }
         let activites = self.clone();
-        let close = hors_des_requetes(move || activites.clore_la_construction(&fin));
+        let close = hors_des_requetes(move || clore(&activites, &fin));
         if let Err(e) = close.await {
-            eprintln!("Impossible de fermer le suivi de la construction : {e}");
+            eprintln!("Impossible de fermer le suivi de « {commande} » : {e}");
         }
         drop(reservation);
+    }
+
+    /// Ferme le suivi resté ouvert et garde pourquoi la prise en charge s'est interrompue.
+    fn clore_la_prise_en_charge(&self, fin: &Fin) -> Result<(), Erreur> {
+        let statut = if fin.reussie { "arrêté" } else { "échec" };
+        self.fermer_le_suivi(ADOPT, statut)?;
+        let cause = if fin.reussie {
+            "La commande s'est arrêtée avant la fin. Le détail est dans « En cours ».".to_string()
+        } else {
+            format!(
+                "La session s'est coupée : {}.",
+                fin.cause.trim_end_matches('.')
+            )
+        };
+        if let Some((depart, _)) = self.memoire.lire_note(PRISE_EN_CHARGE)? {
+            self.memoire.ecrire_note(PRISE_EN_CHARGE, &depart, &cause)?;
+        }
+        Ok(())
     }
 
     /// Ferme le suivi resté ouvert ; rien de livré, garde pourquoi la construction s'est
@@ -302,12 +366,13 @@ impl Activites {
         } else {
             format!("La session s'est coupée : {}", fin.cause)
         };
-        let avant = lire_construction(&self.memoire)?.map(|(avant, _)| avant);
-        Ok(ecrire_construction(
-            &self.memoire,
-            &avant.unwrap_or_default(),
-            &cause,
-        )?)
+        let avant = self
+            .memoire
+            .lire_note(CONSTRUCTION)?
+            .map(|(avant, _)| avant);
+        Ok(self
+            .memoire
+            .ecrire_note(CONSTRUCTION, &avant.unwrap_or_default(), &cause)?)
     }
 
     /// Commence un atelier sur cette idée, si aucun n'attend d'être validé.
@@ -412,14 +477,19 @@ impl Activites {
         drop(reservation);
     }
 
-    /// Au lancement : clôt la session d'un atelier ou d'une construction que l'arrêt de Kabiri a
-    /// interrompue.
+    /// Au lancement : clôt la session d'un atelier, d'une construction ou d'une prise en charge
+    /// que l'arrêt de Kabiri a interrompue.
     pub fn clore_l_interrompu(&self) -> Result<(), Erreur> {
-        if let Some((avant, cause)) = lire_construction(&self.memoire)?
-            && cause.is_empty()
-        {
-            self.fermer_le_suivi(BUILD, "arrêté")?;
-            ecrire_construction(&self.memoire, &avant, KABIRI_ARRETE)?;
+        for (note, commande, arretee) in [
+            (CONSTRUCTION, BUILD, KABIRI_ARRETE),
+            (PRISE_EN_CHARGE, ADOPT, ARRETE_EN_PRISE),
+        ] {
+            if let Some((tete, cause)) = self.memoire.lire_note(note)?
+                && cause.is_empty()
+            {
+                self.fermer_le_suivi(commande, "arrêté")?;
+                self.memoire.ecrire_note(note, &tete, arretee)?;
+            }
         }
         if self.lu()?.is_none_or(|atelier| atelier.debut.is_none()) {
             return Ok(());
@@ -546,8 +616,8 @@ impl Activites {
             _ => None,
         };
         let raison_construire = raison_de_construire(&self.memoire, occupee)?;
-        // La construction et la prise en charge attendent la même chose : que rien ne tourne.
-        let prise_en_charge = prise_en_charge::vue(&self.memoire, raison_construire.is_some())?;
+        let occupe = ce_qui_occupe(&self.memoire, occupee)?.is_some();
+        let prise_en_charge = prise_en_charge::vue(&self.memoire, occupe)?;
         let spec = spec.map(|(chemin, texte)| json!({"fichier": nom_de(&chemin), "texte": texte}));
         // Validée pendant que la session finit : la dernière phase, pas la première.
         let phase = match (phase, lu.as_ref().filter(|a| a.validee.is_none())) {
@@ -594,6 +664,7 @@ fn ce_qui_occupe(memoire: &Memoire, occupee: Option<Sujet>) -> Result<Option<Occ
     let commande = match occupee {
         Some(ATELIER) => Some(IDEATE.to_string()),
         Some(CONSTRUIRE) => Some(BUILD.to_string()),
+        Some(PRENDRE) => Some(ADOPT.to_string()),
         Some(_) => Some(tickets::Genre::Demande.commande().to_string()),
         None => tickets::commande_libre(memoire)?
             .and_then(|suivi| suivi["commande"].as_str().map(String::from)),
@@ -607,7 +678,10 @@ fn raison(
     occupee: Option<Sujet>,
     verbe: &str,
 ) -> Result<Option<String>, Erreur> {
-    Ok(ce_qui_occupe(memoire, occupee)?.map(|occupe| match occupe {
+    let Some(occupe) = ce_qui_occupe(memoire, occupee)? else {
+        return Ok(prise_inachevee(memoire));
+    };
+    Ok(Some(match occupe {
         Occupe::Ticket(id) => {
             format!("Le ticket #{id} est en cours. L'atelier pourra {verbe} quand il sera fini.")
         }
@@ -619,6 +693,7 @@ fn raison(
             BUILD => {
                 format!("{UNE_CONSTRUCTION} L'atelier pourra {verbe} quand elle sera finie.")
             }
+            ADOPT => format!("{UNE_PRISE} L'atelier pourra {verbe} quand elle sera finie."),
             _ => format!(
                 "Une commande est en cours. L'atelier pourra {verbe} quand elle sera finie."
             ),
@@ -631,31 +706,31 @@ fn raison_de_construire(
     memoire: &Memoire,
     occupee: Option<Sujet>,
 ) -> Result<Option<String>, Erreur> {
-    Ok(ce_qui_occupe(memoire, occupee)?.map(|occupe| match occupe {
+    let Some(occupe) = ce_qui_occupe(memoire, occupee)? else {
+        return Ok(prise_inachevee(memoire));
+    };
+    Ok(Some(match occupe {
         Occupe::Ticket(id) => format!(
             "Le ticket #{id} est en cours. La construction pourra commencer quand il sera fini."
         ),
         Occupe::Commande(commande) => match commande.as_str() {
-            IDEATE => "Un atelier est en cours. Finis-le ou arrête-le avant de construire.",
-            BUILD => UNE_CONSTRUCTION,
+            IDEATE => {
+                "Un atelier est en cours. Finis-le ou arrête-le avant de construire.".to_string()
+            }
+            BUILD => UNE_CONSTRUCTION.to_string(),
+            ADOPT => format!("{UNE_PRISE} La construction pourra commencer quand elle sera finie."),
             _ => {
                 "Une commande est en cours. La construction pourra commencer quand elle sera finie."
+                    .to_string()
             }
-        }
-        .to_string(),
+        },
     }))
 }
 
-/// Les versions d'avant la construction et la cause de son interruption, s'il y en a une.
-fn lire_construction(memoire: &Memoire) -> io::Result<Option<(String, String)>> {
-    Ok(memoire.lire(CONSTRUCTION)?.map(|texte| {
-        let (avant, cause) = texte.split_once('\n').unwrap_or((&texte, ""));
-        (avant.to_string(), cause.to_string())
-    }))
-}
-
-fn ecrire_construction(memoire: &Memoire, avant: &str, cause: &str) -> io::Result<()> {
-    memoire.ecrire(CONSTRUCTION, &format!("{avant}\n{cause}"), 0o644)
+/// Interrompue, la prise en charge retient l'atelier et la construction.
+fn prise_inachevee(memoire: &Memoire) -> Option<String> {
+    let inachevee = memoire.chemin(PRISE_EN_CHARGE).exists();
+    inachevee.then(|| PAS_FINIE.to_string())
 }
 
 /// Le produit est livré : son plan, et une version qu'il n'avait pas avant la construction en
@@ -664,7 +739,7 @@ fn livre(memoire: &Memoire) -> Result<bool, Erreur> {
     if !memoire.a_un_produit() {
         return Ok(false);
     }
-    let avant = lire_construction(memoire)?.map(|(avant, _)| avant);
+    let avant = memoire.lire_note(CONSTRUCTION)?.map(|(avant, _)| avant);
     let avant = avant.unwrap_or_default();
     Ok(tickets::versions(memoire.projet())?
         .iter()
@@ -676,7 +751,7 @@ fn livre(memoire: &Memoire) -> Result<bool, Erreur> {
 /// encore hors de Kabiri.
 pub(crate) fn construction_interrompue(memoire: &Memoire) -> Result<Option<String>, Erreur> {
     let projet = memoire.projet();
-    let cause = match lire_construction(memoire)? {
+    let cause = match memoire.lire_note(CONSTRUCTION)? {
         // Vide : sa session tourne, ou son suivi n'a pas pu être fermé au lancement.
         Some((_, cause)) if cause.is_empty() => Some(KABIRI_ARRETE.to_string()),
         Some((_, cause)) => Some(cause),
@@ -700,7 +775,7 @@ pub(crate) fn commence(memoire: &Memoire) -> bool {
 }
 
 /// Les specs de `.kabiri/specs/`, par nom, avec leur texte.
-pub(crate) fn specs(memoire: &Memoire) -> io::Result<Vec<(PathBuf, String)>> {
+fn specs(memoire: &Memoire) -> io::Result<Vec<(PathBuf, String)>> {
     let entrees = match fs::read_dir(memoire.chemin("specs")) {
         Ok(entrees) => entrees,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),

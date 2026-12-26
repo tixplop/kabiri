@@ -1159,6 +1159,15 @@ fn clore(memoire: &Memoire, fin: &str) {
 
 /// Les fichiers modifiés et non commités du projet ; sans dépôt à la racine, aucun.
 pub(crate) fn non_commites(projet: &Path) -> Result<Vec<String>, Erreur> {
+    lire_l_etat(projet, "--untracked-files=all")
+}
+
+/// Parmi eux, les seuls fichiers que git suit déjà.
+pub(crate) fn suivis_modifies(projet: &Path) -> Result<Vec<String>, Erreur> {
+    lire_l_etat(projet, "--untracked-files=no")
+}
+
+fn lire_l_etat(projet: &Path, nouveaux: &str) -> Result<Vec<String>, Erreur> {
     if !a_un_depot(projet) {
         return Ok(Vec::new());
     }
@@ -1171,7 +1180,7 @@ pub(crate) fn non_commites(projet: &Path) -> Result<Vec<String>, Erreur> {
             "--porcelain",
             "-z",
             "--no-renames",
-            "--untracked-files=all",
+            nouveaux,
         ],
     )?;
     // Chaque entrée : deux lettres d'état, une espace, le chemin.

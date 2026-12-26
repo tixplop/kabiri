@@ -2,6 +2,7 @@
 //! évolution, ses réponses aux questions des sessions, la levée d'une pause, « Terminer » et
 //! l'arrêt d'un ticket en cours ;
 //! l'import d'un projet simple-factory ; commencer, arrêter et reprendre l'atelier ; construire ;
+//! lancer ou reprendre la prise en charge ;
 //! l'état du traitement, de l'atelier et du budget qu'elle lit.
 
 use std::sync::Arc;
@@ -141,6 +142,20 @@ fn agir(
         return Ok(
             json!({"atelier": activites.vue()?, "traitement": etat.vue(memoire, activites)?}),
         );
+    }
+    let prise_en_charge = match demande.action.as_str() {
+        "prendre-en-charge" => Some(false),
+        "reprendre-la-prise-en-charge" => Some(true),
+        _ => None,
+    };
+    if let Some(reprise) = prise_en_charge {
+        activites.prendre_en_charge(reprise)?;
+        return Ok(json!({
+            "atelier": activites.vue()?,
+            "traitement": etat.vue(memoire, activites)?,
+            "projet": page::projet(memoire, remis.load(Ordering::Relaxed)),
+            "kanban": tickets::lire(memoire)?,
+        }));
     }
     let traitement = match demande.action.as_str() {
         "continuer" => Some(etat.continuer().map(|()| None)),

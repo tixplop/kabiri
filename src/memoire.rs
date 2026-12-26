@@ -6,6 +6,8 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub(crate) const DOSSIER: &str = ".kabiri";
+/// La note d'une prise en charge lancée par Kabiri, présente tant qu'elle n'est pas finie.
+pub(crate) const PRISE_EN_CHARGE: &str = "factory/suivis/prise-en-charge";
 
 /// 32 octets tirés au hasard, en hexadécimal.
 pub(crate) fn alea() -> Result<String, getrandom::Error> {
@@ -66,9 +68,23 @@ impl Memoire {
         self.dossier.join(nom)
     }
 
-    /// Le plan de la factory nomme le produit dès sa construction.
+    /// Le plan de la factory nomme le produit dès sa construction ; une prise en charge l'écrit
+    /// avant d'être finie.
     pub fn a_un_produit(&self) -> bool {
-        self.chemin("factory/plan.md").is_file()
+        self.chemin("factory/plan.md").is_file() && !self.chemin(PRISE_EN_CHARGE).exists()
+    }
+
+    /// La note d'un travail pas fini : sa première ligne, puis la cause de son interruption,
+    /// vide pendant sa session.
+    pub(crate) fn lire_note(&self, nom: &str) -> io::Result<Option<(String, String)>> {
+        Ok(self.lire(nom)?.map(|texte| {
+            let (tete, cause) = texte.split_once('\n').unwrap_or((&texte, ""));
+            (tete.to_string(), cause.to_string())
+        }))
+    }
+
+    pub(crate) fn ecrire_note(&self, nom: &str, tete: &str, cause: &str) -> io::Result<()> {
+        self.ecrire(nom, &format!("{tete}\n{cause}"), 0o644)
     }
 
     /// Le texte d'un fichier, ou `None` s'il n'existe pas.

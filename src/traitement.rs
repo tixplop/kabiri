@@ -17,7 +17,7 @@ use crate::activites::{Activites, Reservation, construction_interrompue};
 use crate::claude::{Claude, Session, Travail};
 use crate::commandes;
 use crate::import;
-use crate::memoire::{self, Memoire};
+use crate::memoire::{self, Memoire, PRISE_EN_CHARGE};
 use crate::prise_en_charge;
 use crate::questions::{self, Activite, DEMANDER, Sujet};
 use crate::tickets::{self, Erreur, Genre, Statut, Ticket};
@@ -78,6 +78,12 @@ enum Attente {
     /// La prise en charge est proposée : sans produit, un ticket n'aboutirait pas.
     #[serde(rename = "a-prendre-en-charge")]
     APrendreEnCharge,
+    #[serde(rename = "prise-en-charge")]
+    PriseEnCharge,
+    #[serde(rename = "prise-en-charge-interrompue")]
+    PriseEnChargeInterrompue {
+        cause: String,
+    },
     /// La construction interrompue, à reprendre.
     Interrompue {
         cause: String,
@@ -206,6 +212,9 @@ impl Etat {
         if activites.construit() {
             return Ok(Some(Attente::Construction));
         }
+        if activites.prend_en_charge() {
+            return Ok(Some(Attente::PriseEnCharge));
+        }
         if self.interne().terminer || tickets::lire(memoire)?.premier(Statut::EnCours).is_some() {
             return Ok(None);
         }
@@ -226,6 +235,12 @@ fn prets(memoire: &Memoire) -> HashSet<(u64, Option<String>)> {
 
 /// Ce qui empêche de prendre un ticket, le plus pressant d'abord.
 fn empechement(memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
+    if let Some((_, cause)) = memoire.lire_note(PRISE_EN_CHARGE)? {
+        return Ok(Some(match cause.as_str() {
+            "" => Attente::PriseEnCharge,
+            _ => Attente::PriseEnChargeInterrompue { cause },
+        }));
+    }
     let libre = tickets::commande_libre(memoire)?;
     let champ = |nom: &str| libre.as_ref().and_then(|suivi| suivi[nom].as_str());
     match champ("commande") {

@@ -30,16 +30,19 @@ pub enum Activite {
     Atelier,
     Construction,
     Evolution,
+    #[serde(rename = "prise-en-charge")]
+    PriseEnCharge,
 }
 
 impl Sujet {
-    /// L'argument de `kabiri mcp` : un numéro de ticket, « atelier », « construction » ou
-    /// « evolution ».
+    /// L'argument de `kabiri mcp` : un numéro de ticket, « atelier », « construction »,
+    /// « evolution » ou « prise-en-charge ».
     pub fn lire(texte: &str) -> Option<Self> {
         match texte {
             "atelier" => Some(Self::Activite(Activite::Atelier)),
             "construction" => Some(Self::Activite(Activite::Construction)),
             "evolution" => Some(Self::Activite(Activite::Evolution)),
+            "prise-en-charge" => Some(Self::Activite(Activite::PriseEnCharge)),
             numero => numero.parse().ok().map(Self::Ticket),
         }
     }
@@ -52,6 +55,7 @@ impl fmt::Display for Sujet {
             Self::Activite(Activite::Atelier) => f.write_str("atelier"),
             Self::Activite(Activite::Construction) => f.write_str("construction"),
             Self::Activite(Activite::Evolution) => f.write_str("evolution"),
+            Self::Activite(Activite::PriseEnCharge) => f.write_str("prise-en-charge"),
         }
     }
 }
@@ -203,4 +207,24 @@ fn effacer_les_reponses(memoire: &Memoire) -> Result<(), Erreur> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[test]
+    fn REQ040_AC5_le_sujet_de_la_prise_en_charge_est_lu_et_ecrit() {
+        let sujet = Sujet::Activite(Activite::PriseEnCharge);
+        assert_eq!(Sujet::lire("prise-en-charge"), Some(sujet));
+        assert_eq!(sujet.to_string(), "prise-en-charge");
+        let ecrit = serde_json::json!({"activite": "prise-en-charge"});
+        assert_eq!(serde_json::to_value(sujet).expect("JSON"), ecrit);
+        assert_eq!(
+            serde_json::from_value::<Sujet>(ecrit).expect("sujet"),
+            sujet
+        );
+    }
 }
