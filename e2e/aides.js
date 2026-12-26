@@ -125,6 +125,17 @@ export const historique = (commandes) =>
     ...commandes.map((c) => `demande(${JSON.stringify(c)});\n`),
   ].join('');
 
+// Un Kabiri qui traite « Prêt » : le premier de ces titres est pris, les suivants attendent.
+export async function lancerTraitement(context, ...titres) {
+  const kabiri = await lancerKabiri({ delai: 0 });
+  await kabiri.connecter(context);
+  mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  for (const titre of titres) kabiri.kanban(['soumettre', 'prêt'], titre);
+  await kabiri.attendreSession(1);
+  return kabiri;
+}
+
 // Sans `motDePasse`, Kabiri est lancé sans saisie. `delai` : les secondes qu'un ticket passe dans
 // « Prêt » ; par défaut, il n'est pas traité pendant un test de la page.
 export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { lancerKabiri } from './aides.js';
+import { bouton, boutonsDe, lancerKabiri, lancerTraitement } from './aides.js';
 
 let kabiri;
 test.afterEach(() => kabiri?.arreter());
@@ -191,4 +191,135 @@ test('REQ015_AC4 : les avis d’attente des tickets et leurs débuts', async ({ 
   kabiri.ecrire('factory/suivis/kanban.json', kanban);
   await expect(colonne(page, 'En cours')).toContainText('Copier la liste');
   await expect(colonne(page, 'En cours').locator('.ticket')).toHaveCount(1);
+});
+
+const TITRE = 'Importer une recette depuis un lien';
+const ARRETER = 'Arrêter et remettre à trier';
+const CONFIRMATION =
+  'Arrêter le ticket #1 ? Il ira dans «\u00a0À trier\u00a0» et ne reprendra pas là où il en était. Les commits et les fichiers déjà modifiés restent.';
+
+test('REQ014_AC11_AC12_AC13_AC14_AC15_AC18 : arrêter un ticket en cours depuis son panneau (P-008)', async ({
+  page,
+  context,
+}) => {
+  kabiri = await lancerTraitement(context, TITRE);
+  kabiri.demander('1', 'AskUserQuestion', {
+    questions: [{ header: 'Stack', question: 'Quelle bibliothèque ?', options: [] }],
+  });
+  await page.goto(kabiri.adresse);
+  await expect(avis(page, '#1 te pose une question.')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  const carte = colonne(page, 'En cours').locator('.ticket[data-id="1"]');
+  await carte.click();
+  const panneau = page.getByRole('dialog');
+  const arreter = bouton(panneau, ARRETER);
+  await expect(boutonsDe(panneau)).toHaveText([
+    'Fermer',
+    'Répondre : Quelle bibliothèque ?',
+    'Voir la commande en cours',
+    ARRETER,
+  ]);
+  await expect(arreter).not.toHaveClass(/fort/);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+  await expect(arreter).toBeFocused();
+  await expect(arreter).toBeInViewport({ ratio: 1 });
+  expect(await panneau.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+
+  const envois = [];
+  let relacher;
+  const retenue = new Promise((resoudre) => {
+    relacher = resoudre;
+  });
+  await page.route('**/api/kanban', async (route) => {
+    envois.push(route.request().postDataJSON());
+    await retenue;
+    await route.continue();
+  });
+  const questions = [];
+  const repondre = (accord) => async (dialogue) => {
+    questions.push(dialogue.message());
+    await (accord ? dialogue.accept() : dialogue.dismiss());
+  };
+  page.once('dialog', repondre(false));
+  await arreter.click();
+  expect(questions).toEqual([CONFIRMATION]);
+  await expect(panneau).toBeVisible();
+  await expect(arreter).toBeEnabled();
+  expect(envois).toEqual([]);
+
+  page.once('dialog', repondre(true));
+  await arreter.click();
+  const pendant = bouton(panneau, 'Arrêt en cours…');
+  await expect(pendant).toHaveAttribute('aria-busy', 'true');
+  for (const b of await boutonsDe(panneau).all()) await expect(b).toBeDisabled();
+  relacher();
+
+  await expect(panneau).toHaveCount(0);
+  expect(envois).toEqual([{ action: 'arreter-le-ticket', id: 1 }]);
+  const retour = colonne(page, 'À trier').locator('.ticket[data-id="1"]');
+  await expect(retour).toBeFocused();
+  await expect(retour).toContainText('Non réalisé : arrêté à ta demande');
+  const pause = avis(page, 'En pause.');
+  await expect(texte(pause)).toHaveText(
+    'En pause. #1 est arrêté à ta demande. Il est revenu dans «\u00a0À trier\u00a0». Rien ne démarre avant que tu mettes un ticket dans «\u00a0Prêt\u00a0» ou que tu continues.',
+  );
+  await expect(pause.getByRole('button', { name: 'Continuer' })).toBeEnabled();
+  await expect(page.locator('.toast')).toHaveCount(0);
+
+  // Les trois autres types de ticket en cours ont le même dernier bouton.
+  const fichier = join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json');
+  const kanban = JSON.parse(readFileSync(fichier, 'utf8'));
+  const autres = [
+    { id: 2, type: 'revue', perimetre: 'tout' },
+    { id: 3, type: 'audit', perimetre: 'tout' },
+    { id: 4, type: 'livraison' },
+  ];
+  for (const autre of autres) {
+    kanban.tickets.push({ ...kanban.tickets[0], texte: '', titre: null, ...autre, statut: 'en-cours' });
+  }
+  kabiri.ecrire('factory/suivis/kanban.json', { ...kanban, suivant: 5 });
+  for (const { id } of autres) {
+    await colonne(page, 'En cours').locator(`.ticket[data-id="${id}"]`).click();
+    await expect(boutonsDe(panneau).last()).toHaveText(ARRETER);
+    await bouton(panneau, 'Fermer').click();
+  }
+});
+
+test('REQ014_AC16_AC17 : arrêt refusé si le ticket a fini ; bouton inactif quand Kabiri est arrêté (P-008)', async ({
+  page,
+  context,
+}) => {
+  kabiri = await lancerTraitement(context, TITRE, 'Copier la liste');
+  await page.goto(kabiri.adresse);
+  const panneau = page.getByRole('dialog');
+  const arreter = bouton(panneau, ARRETER);
+  await colonne(page, 'En cours').locator('.ticket[data-id="1"]').click();
+
+  page.once('dialog', async (dialogue) => {
+    kabiri.kanban(['fait', '1']);
+    await dialogue.accept();
+  });
+  await arreter.click();
+  await expect(panneau.getByRole('alert')).toHaveText(
+    "Le ticket #1 n'est plus en cours : rien n'a changé. Ferme ce panneau pour voir où il en est.",
+  );
+  await expect(arreter).toBeEnabled();
+  await expect(bouton(panneau, 'Fermer')).toBeEnabled();
+  await bouton(panneau, 'Fermer').click();
+
+  // La session du suivant se coupe : le bouton est là aussi.
+  kabiri.finir(1, '{"is_error": false, "result": "fait"}');
+  await kabiri.attendreSession(2);
+  kabiri.finir(2, '{"is_error": true, "result": "limite d’usage atteinte"}');
+  await expect(avis(page, 'En pause.')).toContainText("s'est coupée");
+  await colonne(page, 'En cours').locator('.ticket[data-id="2"]').click();
+  await expect(panneau).toContainText('limite d’usage atteinte');
+  await expect(arreter).toBeEnabled();
+
+  await kabiri.couper();
+  await expect(arreter).toBeDisabled();
+  await expect(arreter).toBeVisible();
+  await kabiri.relancer();
+  await expect(arreter).toBeEnabled();
 });

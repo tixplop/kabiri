@@ -1,8 +1,7 @@
 // REQ-010, REQ-033 — les notifications du navigateur, les toasts sans accord et le son.
-import { mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { bouton, lancerKabiri } from './aides.js';
+import { bouton, lancerTraitement } from './aides.js';
 
 const TITRE = 'Importer une recette depuis un lien';
 const SUIVANT = 'Copier la liste de courses';
@@ -15,12 +14,7 @@ test.afterEach(() => kabiri?.arreter());
 
 // #1 en cours dans le projet « recettes ».
 async function preparer(context) {
-  kabiri = await lancerKabiri({ delai: 0 });
-  await kabiri.connecter(context);
-  mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
-  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
-  kabiri.kanban(['soumettre', 'prêt'], TITRE);
-  await kabiri.attendreSession(1);
+  kabiri = await lancerTraitement(context, TITRE);
 }
 
 // Dans la page : note les notifications, leurs fermetures, les retours à la page et les demandes

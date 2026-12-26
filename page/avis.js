@@ -64,6 +64,10 @@ const PAUSES = {
     'Il sera repris en premier quand tu continueras.',
   ],
   refus: [(n) => `#${n} n'est pas livré, à ta demande`, `Il reste dans ${PRET}. ${REPRISE}`],
+  demande: [
+    (n) => `#${n} est arrêté à ta demande`,
+    `Il est revenu dans «\u00a0À trier\u00a0». ${REPRISE}`,
+  ],
 };
 
 export const constatPause = ({ ticket, genre, cause }) =>

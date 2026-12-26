@@ -211,6 +211,7 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
     'Fermer',
     'Répondre : Quelle base ?',
     'Voir la commande en cours',
+    'Arrêter et remettre à trier',
   ]);
   await cliquer(page, 'Fermer');
 

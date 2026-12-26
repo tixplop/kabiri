@@ -78,11 +78,12 @@ export function montrer(contenu) {
 }
 export const fermerPanneau = () => courant?.element.open && courant.fermer();
 
-// Un envoi à la fois ; l'erreur s'affiche dans le panneau, qui reste ouvert.
-export const envoyerDepuis = (cible) => (action) => async (evenement) => {
+// Un envoi à la fois ; l'erreur s'affiche dans le panneau, qui reste ouvert. `attente` : le texte
+// du bouton pendant l'envoi, s'il n'est pas celui de C-001.
+export const envoyerDepuis = (cible) => (action, attente) => async (evenement) => {
   const p = cible();
   const boutons = [...p.element.querySelectorAll('button:not(:disabled, .toast)')];
-  const repos = chargement(evenement.currentTarget);
+  const repos = chargement(evenement.currentTarget, attente);
   for (const b of boutons) b.disabled = true;
   p.signaler('');
   try {
@@ -540,6 +541,16 @@ function ouvrirDemande(etat, t) {
   });
 }
 
+// Le travail ne reprend pas là où il en était : l'arrêt se confirme.
+function arretDe(etat, t) {
+  const arreter = envoyer(() => agir({ action: 'arreter-le-ticket', id: t.id }), 'Arrêt en cours…');
+  const question = `Arrêter le ticket #${t.id} ? Il ira dans «\u00a0À trier\u00a0» et ne reprendra pas là où il en était. Les commits et les fichiers déjà modifiés restent.`;
+  return quandEnvoyable(
+    etat,
+    bouton('Arrêter et remettre à trier', { action: (e) => confirm(question) && arreter(e) }),
+  );
+}
+
 // Lecture seule : le suivi de sa commande, tant qu'elle avance.
 function ouvrirEnCours(etat, t) {
   const { suivi } = etat;
@@ -599,6 +610,7 @@ function ouvrirEnCours(etat, t) {
           location.hash = '#/en-cours';
         },
       }),
+      arretDe(etat, t),
     ],
   });
 }

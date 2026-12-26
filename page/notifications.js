@@ -57,7 +57,9 @@ export function aAnnoncer(avant, apres, tu = () => false) {
   const annonces = colonnesChangees(avant, apres, tu);
   const pause = apres.traitement?.pause;
   const nouvelle = JSON.stringify(pause) !== JSON.stringify(avant.traitement?.pause);
-  if (avant.traitement !== undefined && pause && nouvelle) {
+  // L'arrêt demandé ici n'apprend rien à cette page.
+  const demandeeIci = pause?.genre === 'demande' && tu(pause.ticket);
+  if (avant.traitement !== undefined && pause && nouvelle && !demandeeIci) {
     annonces.push({ titre: 'En pause', texte: constatPause(pause), attend: true });
   }
   if (avant.kanban !== undefined) {

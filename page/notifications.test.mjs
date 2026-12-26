@@ -132,3 +132,16 @@ test('REQ010_AC11 : tickets, pause puis questions, les trois dernières au plus'
     ['#9 est fait', 'En pause', '#9 demande une autorisation'],
   );
 });
+
+test('REQ014_AC18 : un arrêt demandé est tu sur la page qui l’a demandé, annoncé une fois ailleurs', () => {
+  const pause = { ticket: 8, genre: 'demande', cause: 'arrêté à ta demande' };
+  const retour = ticket('à-trier', { bloque: '2026-12-25T10:00:00Z', cause: pause.cause });
+  const avant = lu([ticket('en-cours')]);
+  const apres = lu([retour], [], pause);
+  assert.deepEqual(aAnnoncer(avant, apres, (id) => id === 8), []);
+  assert.deepEqual(aAnnoncer(avant, apres), [
+    { titre: 'En pause', texte: '#8 est arrêté à ta demande', attend: true },
+  ]);
+  // Les autres pauses restent dites sur la page qui vise leur ticket.
+  assert.deepEqual(aAnnoncer(lu(), lu([], [], PAUSE), (id) => id === 8), [EN_PAUSE]);
+});
