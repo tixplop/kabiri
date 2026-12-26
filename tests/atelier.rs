@@ -196,10 +196,12 @@ fn REQ017_AC1_arreter_libere_les_tickets_et_l_atelier_reprend_a_la_meme_phase() 
     fait(commencer(&projet));
     let premiere = session(&projet, 1);
     let processus = premiere.processus();
-    demande(&projet, "export");
+    assert_eq!(attente(&projet), json!({"genre": "atelier"}));
     // Arrêté avant que la spec existe : l'idée est redonnée à la reprise.
     fait(arreter(&projet));
     attendre_etat(&projet, "arrete");
+    // Créé une fois l'atelier arrêté : avant, le traitement pouvait dormir sur lui avant de relire.
+    demande(&projet, "export");
     attendre_que("session arrêtée", || !processus.iter().any(|p| vit(p)));
     let export = session(&projet, 2);
     assert_eq!(export.lire("entree"), "/factory:improve export");
