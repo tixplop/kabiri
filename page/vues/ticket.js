@@ -95,6 +95,14 @@ export const envoyerDepuis = (cible) => (action, attente) => async (evenement) =
   repos();
   for (const b of boutons) b.disabled = false;
 };
+// Un envoi depuis une vue : ses boutons en chargement, son refus dans `erreur`.
+export const envoyeur = (element, erreur) =>
+  envoyerDepuis(() => ({
+    element,
+    signaler: (message) => {
+      erreur.textContent = message;
+    },
+  }));
 export const envoyer = envoyerDepuis(() => courant);
 export const envoi = (texte, action, principal = false) =>
   bouton(texte, { action: envoyer(action), principal });

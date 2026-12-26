@@ -70,6 +70,13 @@ export const quand = (iso) =>
 
 export const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
 
+// Les premiers fichiers d'une liste, puis « et N autres ».
+const FICHIERS = 5;
+export function abreger(fichiers) {
+  const autres = fichiers.length - FICHIERS;
+  return autres > 0 ? [...fichiers.slice(0, FICHIERS), `et ${pluriel(autres, 'autre')}`] : fichiers;
+}
+
 // Le nom d'une commande de la factory.
 export const COMMANDES = {
   build: 'Construction',

@@ -1,5 +1,5 @@
 // V-003 — Atelier : les spécifications trouvées, l'idée, puis les phases, les questions, les écrans
-// et la spec validée.
+// et la spec validée ; à leur place, la carte de la prise en charge.
 import {
   attente,
   bouton,
@@ -14,18 +14,10 @@ import {
 import { agir } from '../donnees.js';
 import { montant, pluriel } from '../format.js';
 import { contenuDe, DEMANDER, IMAGES, quandEnvoyable } from './question.js';
-import { envoyerDepuis, montrer, ouvrirTicket, ticketsDe } from './ticket.js';
+import { laPriseEnCharge } from './prise-en-charge.js';
+import { envoyeur, montrer, ouvrirTicket, ticketsDe } from './ticket.js';
 
 const IDEE_VIDE = 'Écris ton idée en une phrase avant de commencer.';
-
-// Un envoi depuis la vue : ses boutons en chargement, son refus dans `erreur`.
-const envoyeur = (element, erreur) =>
-  envoyerDepuis(() => ({
-    element,
-    signaler: (message) => {
-      erreur.textContent = message;
-    },
-  }));
 
 // Remplace le contenu ; le champ ou le bouton qui avait le focus le retrouve.
 function remplacer(element, ...contenu) {
@@ -446,5 +438,6 @@ function leDeroule(etat) {
 export function vueAtelier(etat) {
   const { atelier } = etat;
   if (!atelier) return [];
+  if (atelier.prise_en_charge) return [laPriseEnCharge(etat)];
   return [atelier.etat === 'aucun' && !atelier.validee ? leDebut(etat) : leDeroule(etat)];
 }

@@ -58,7 +58,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, modifier, déplacer, supprimer, en cours et son arrêt), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
 - page/vues/import.js — V-002 : import d'un projet simple-factory, ses chiffres, la copie, « Pas maintenant » — vueImport()
 - page/vues/question.js — V-005 : panneau d'une question (maquettes citées comprises) ou d'une autorisation, et sa réponse ; celles de l'atelier vont dans son onglet — ouvrirQuestion(), contenuDe(), suivreQuestion()
-- page/vues/atelier.js — V-003 : spécifications trouvées, « Construire », idée, phases et coût, questions et écrans, atelier arrêté, spec validée et sa lecture, évolution validée et son ticket — vueAtelier()
+- page/vues/atelier.js — V-003 : spécifications trouvées, « Construire », idée, phases et coût, questions et écrans, atelier arrêté, spec validée et sa lecture, évolution validée et son ticket ; à leur place, la carte de la prise en charge — vueAtelier()
+- page/vues/prise-en-charge.js — V-003 : carte d'un projet existant, proposée, en cours ou interrompue, bouton inactif avec ses fichiers, refus (REQ-039, REQ-040, REQ-041, REQ-042) — laPriseEnCharge()
 - page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, coûts — vueEnCours()
 - page/vues/tests.js — V-012 : durée des tests (REQ-035), dernière suite verte, tests en hausse et les plus lents, cases à cocher et « Créer le ticket » pour les alléger ; tableau stylé sous `#direct` — vueTests(), section()
 - page/vues/revues.js — V-007 : liste et lecture des rapports, constats et leurs tickets — vueRevues(), compte()
@@ -129,7 +130,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-032 mises à jour poussées vers la page → src/serveur/changements.rs, src/serveur/mod.rs, src/serveur/connexion.rs, src/serveur/page.rs, page/donnees.js, tests/changements.rs, e2e/page.spec.js, e2e/connexion.spec.js
 - REQ-033 son des annonces → page/son.js, page/notifications.js, src/serveur/page.rs, e2e/notifications.spec.js
 - REQ-034 guide utilisateur → page/vues/guide.js, page/app.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, docs/captures/, e2e/guide.spec.js, e2e/composants.spec.js, e2e/galerie.html
-- REQ-039, REQ-040, REQ-041, REQ-042 prise en charge : proposition, lancement, fin, interruption, reprise, attente des tickets → src/prise_en_charge.rs, src/activites.rs, src/traitement.rs, src/serveur/api.rs, src/claude.rs, tests/prise_en_charge.rs
+- REQ-039, REQ-040, REQ-041, REQ-042 prise en charge : proposition, lancement, fin, interruption, reprise, attente des tickets → src/prise_en_charge.rs, src/activites.rs, src/traitement.rs, src/serveur/api.rs, src/claude.rs, tests/prise_en_charge.rs, page/vues/prise-en-charge.js, e2e/prise-en-charge.spec.js
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs

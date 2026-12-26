@@ -247,23 +247,30 @@ fn exclure_les_donnees_de_test(projet: &Path) -> Result<(), Erreur> {
     Ok(writeln!(fichier, "{saut}{DONNEES_DE_TEST}")?)
 }
 
-/// `None` si elle n'est ni proposée ni commencée. `menee` : Kabiri mène sa session ; demandé après
-/// la lecture de la note, que la session n'écrit qu'une fois réservée.
+/// L'état et la cause de la prise en charge commencée, d'après sa note. `menee` : Kabiri mène sa
+/// session ; demandé après la lecture de la note, que la session n'écrit qu'une fois réservée. Faux,
+/// la session a pu se clore entre les deux, qui y écrit sa cause ou la supprime : elle est relue.
+fn commencee(
+    memoire: &Memoire,
+    menee: impl FnOnce() -> bool,
+) -> Result<Option<(&'static str, String)>, Erreur> {
+    let cause = match memoire.lire_note(PRISE_EN_CHARGE)? {
+        Some((_, cause)) if cause.is_empty() && menee() => return Ok(Some(("en-cours", cause))),
+        Some(_) => memoire.lire_note(PRISE_EN_CHARGE)?,
+        None => None,
+    };
+    Ok(cause.map(|(_, cause)| ("interrompue", interruption(cause))))
+}
+
+/// `None` si elle n'est ni proposée ni commencée. `menee` : voir `commencee`.
 pub(crate) fn vue(
     memoire: &Memoire,
     occupe_ailleurs: bool,
     menee: impl FnOnce() -> bool,
 ) -> Result<Option<PriseEnCharge>, Erreur> {
     let projet = memoire.projet();
-    let (etat, cause, fichiers) = match memoire.lire_note(PRISE_EN_CHARGE)? {
-        Some((_, cause)) => {
-            let (etat, cause) = if cause.is_empty() && menee() {
-                ("en-cours", cause)
-            } else {
-                ("interrompue", interruption(cause))
-            };
-            (etat, cause, tickets::suivis_modifies(projet)?)
-        }
+    let (etat, cause, fichiers) = match commencee(memoire, menee)? {
+        Some((etat, cause)) => (etat, cause, tickets::suivis_modifies(projet)?),
         None if proposee(memoire)? => ("proposee", String::new(), tickets::non_commites(projet)?),
         None => return Ok(None),
     };
@@ -296,6 +303,36 @@ mod tests {
             close: true,
             ..Constat::default()
         }
+    }
+
+    #[test]
+    fn REQ042_AC1_la_note_est_relue_quand_la_session_se_clot_pendant_la_lecture() {
+        let projet = std::env::temp_dir().join(format!("kabiri-note-{}", std::process::id()));
+        let memoire = Memoire::ouvrir(&projet).expect("mémoire");
+        let dossier = memoire.chemin(PRISE_EN_CHARGE);
+        fs::create_dir_all(dossier.parent().expect("dossier")).expect("suivis");
+        let noter = |cause| {
+            memoire
+                .ecrire_note(PRISE_EN_CHARGE, "abc", cause)
+                .expect("note");
+        };
+        let lue = |menee: &dyn Fn() -> bool| commencee(&memoire, menee).expect("note lue");
+
+        noter("");
+        assert_eq!(lue(&|| true), Some(("en-cours", String::new())));
+        let close = lue(&|| {
+            noter("La session s'est coupée : limite.");
+            false
+        });
+        let cause = "La session s'est coupée : limite.".to_string();
+        assert_eq!(close, Some(("interrompue", cause)));
+        noter("");
+        let finie = lue(&|| {
+            memoire.supprimer(PRISE_EN_CHARGE).expect("note");
+            false
+        });
+        assert_eq!(finie, None);
+        fs::remove_dir_all(&projet).expect("projet");
     }
 
     #[test]

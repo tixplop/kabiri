@@ -30,12 +30,22 @@ export const bouton = (texte, { action, principal = false } = {}) =>
     texte,
   );
 
-// Action indisponible : le bouton reste visible, désactivé, sa raison écrite dessous.
-export function indisponible(element, raison) {
-  const aide = h('p', { class: 'aide', id: identifiant('raison') }, raison);
+const listeDeFichiers = (fichiers) =>
+  h(
+    'ul',
+    { class: 'fichiers' },
+    fichiers.map((f) => h('li', null, f)),
+  );
+
+// Action indisponible : le bouton reste visible, désactivé, sa raison écrite dessous, avec les
+// fichiers en cause s'il y en a : le tout décrit le bouton.
+export function indisponible(element, raison, fichiers = []) {
+  const aide = h('p', { class: 'aide' }, raison);
+  const description = fichiers.length ? h('div', null, aide, listeDeFichiers(fichiers)) : aide;
+  description.id = identifiant('raison');
   element.disabled = true;
-  element.setAttribute('aria-describedby', aide.id);
-  return h('div', null, element, aide);
+  element.setAttribute('aria-describedby', description.id);
+  return h('div', null, element, description);
 }
 
 // Met le bouton en chargement ; rend la fonction qui le remet au repos.
@@ -296,13 +306,7 @@ export const avis = ({ debut, texte, fichiers = [], action, echec = false }) =>
       null,
       debut ? [h('b', null, debut), ' '] : null,
       texte,
-      fichiers.length
-        ? h(
-            'ul',
-            { class: 'fichiers' },
-            fichiers.map((f) => h('li', null, f)),
-          )
-        : null,
+      fichiers.length ? listeDeFichiers(fichiers) : null,
     ),
     action,
   );

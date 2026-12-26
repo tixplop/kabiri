@@ -2,7 +2,7 @@
 // construction interrompue, ou à leur place ce que Kabiri ne peut pas lire, puis arrêt.
 import { avis, bouton, chargement, h } from './composants.js';
 import { agir } from './donnees.js';
-import { COMMANDES, pluriel, quand } from './format.js';
+import { abreger, COMMANDES, quand } from './format.js';
 import { DEMANDER, ouvrirQuestion, quandEnvoyable, resume } from './vues/question.js';
 import { colonneDe } from './vues/ticket.js';
 
@@ -12,8 +12,6 @@ const DE = {
   construction: 'La construction',
   evolution: "L'évolution",
 };
-// Les fichiers non commités montrés avant « et N autres ».
-const FICHIERS = 5;
 
 // L'échec du dernier « Continuer », « Terminer » ou « Reprendre la construction » : son action et
 // son message.
@@ -113,12 +111,10 @@ function avisAttente(etat, attente, redessiner) {
       texte: `«\u00a0${nom}\u00a0» a été lancée hors du kanban, ${quand(attente.debut)}. Les tickets de ${PRET} attendent sa fin.`,
     });
   }
-  const { fichiers } = attente;
-  const autres = fichiers.length - FICHIERS;
   return avis({
     debut: 'Fichiers non commités.',
     texte: 'Commite-les\u00a0: le prochain ticket démarrera seul.',
-    fichiers: autres > 0 ? [...fichiers.slice(0, FICHIERS), `et ${pluriel(autres, 'autre')}`] : fichiers,
+    fichiers: abreger(attente.fichiers),
   });
 }
 
