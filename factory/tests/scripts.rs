@@ -554,3 +554,84 @@ fn REQ043_AC8_les_consignes_nouvelles_visent_les_seuls_projets_pris_en_charge() 
         }
     }
 }
+
+/// Le paragraphe du designer pour un projet pris en charge qui n'a pas encore de `design.md`.
+fn releve_de_l_interface() -> String {
+    entre(
+        &texte_de("agents/ux-designer.md"),
+        "\n**Interface en place d'un projet pris en charge**",
+        "\nMets à jour `design.md` (vues, parcours, textes)",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ044_AC1_le_designer_releve_d_abord_l_interface_en_place() {
+    contient(
+        &releve_de_l_interface(),
+        &[
+            "`plan.md` a la ligne `Origine: code existant`, le code a déjà une interface et `design.md` n'existe pas",
+            "Ce paragraphe passe avant la phrase « Pas encore de `design.md`",
+            "D'abord le relevé, lu dans le code (thème, feuilles de style, composants, vues)",
+            "`design.md` (vues et parcours existants, brièvement, textes tels quels)",
+            "`design-system.md` (valeurs réelles, noms existants, `Module:` = le dossier réel ; un composant = un composant qui existe)",
+            "Interface `cli` : pas de design system, les sections de `design.md` suffisent",
+            "Ne rien redessiner, renommer, harmoniser ni traduire",
+            "Ensuite seulement, l'évolution demandée, comme d'habitude",
+            "Maquettes : les seules vues touchées",
+            "leur « Avant » reproduit la vue actuelle d'après le code",
+            "Pas de page du design system complet",
+            "Rapport : signale le relevé et les écarts constatés",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ044_AC2_un_defaut_de_l_interface_en_place_est_note_sans_etre_corrige() {
+    contient(
+        &releve_de_l_interface(),
+        &[
+            "Contraste trop faible ou incohérence : noté dans `## Écarts constatés` de `design.md`, sans AC, ni tâche, ni correction",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ044_AC3_la_proposition_ne_contient_que_l_evolution() {
+    contient(
+        &releve_de_l_interface(),
+        &[
+            "`design-proposal.md` ne contient que les changements de l'évolution",
+            "sa section `## Design system` ne liste que les ajouts et modifications",
+            "Une ligne d'information dit que l'interface en place a été relevée, sans rien demander",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ044_AC4_aucune_tache_ne_realise_le_design_system_releve() {
+    contient(
+        &texte_de("agents/architect.md"),
+        &[
+            "\n- Exception, `Origine: code existant` : le design system (ou le système visuel) relevé dans le code y est déjà, donc aucune tâche ne le réalise ; seuls les composants et tokens ajoutés ou modifiés par l'évolution ont une tâche.\n",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ044_AC5_les_autres_cas_restent_comme_avant() {
+    contient(
+        &releve_de_l_interface(),
+        &["Sans cette ligne, ou si `design.md` existe déjà, ignore ce paragraphe"],
+    );
+    contient(
+        &texte_de("agents/ux-designer.md"),
+        &[
+            "Pas encore de `design.md` (l'interface arrive avec cette évolution) : crée-le, avec le design system, comme en mode build.",
+        ],
+    );
+}
