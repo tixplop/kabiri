@@ -316,14 +316,11 @@ fn REQ034_AC4_les_captures_du_guide_ne_portent_aucun_texte_cache() {
 #[test]
 fn REQ022_AC6_le_readme_presente_le_guide_et_son_bouton() {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
-    // Les retours à la ligne du Markdown ne coupent pas une phrase.
     let lancement = section(&readme, "Premier lancement")
         .split("\n### ")
         .next()
-        .expect("premier lancement")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+        .expect("premier lancement");
+    let lancement = une_ligne(lancement);
     for attendu in [
         "guide utilisateur",
         "bouton « ? »",
@@ -332,6 +329,31 @@ fn REQ022_AC6_le_readme_presente_le_guide_et_son_bouton() {
     ] {
         assert!(lancement.contains(attendu), "{attendu} : {lancement}");
     }
+}
+
+#[test]
+fn REQ022_AC7_le_readme_explique_la_prise_en_charge_d_un_projet_existant() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    let texte = une_ligne(section(&readme, "Un projet qui a déjà du code"));
+    for attendu in [
+        // Ce qu'il faut.
+        "un dépôt git à la racine du dossier, avec au moins un commit et aucun fichier non commité",
+        // Ce que Kabiri fait.
+        "Kabiri lit le code, lance l'installation et les tests du projet",
+        "pose un tag de version local s'il n'y en a pas",
+        "crée dans « À trier » le ticket « Préparer le projet »",
+        // Ce qu'il ne change pas.
+        "Il ne modifie ni les fichiers du projet ni `.gitignore`, et ne commite ni ne pousse rien.",
+        "« Reprendre la prise en charge »",
+    ] {
+        assert!(texte.contains(attendu), "{attendu} : {texte}");
+    }
+    assert!(!une_ligne(&readme).contains("ne reprend pas un code existant"));
+}
+
+/// Les retours à la ligne du Markdown ne coupent pas une phrase.
+fn une_ligne(texte: &str) -> String {
+    texte.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Le texte d'une section `## <titre>` du README, sous-sections comprises.
@@ -431,8 +453,7 @@ fn REQ022_AC2_REQ029_AC4_AC5_AC7_le_readme_explique_de_l_installation_au_telepho
         ),
     ];
     for (titre, attendues) in phrases {
-        let mots: Vec<&str> = section(&readme, titre).split_whitespace().collect();
-        let texte = mots.join(" ");
+        let texte = une_ligne(section(&readme, titre));
         for attendue in attendues {
             assert!(texte.contains(attendue), "{titre} : {attendue:?}");
         }

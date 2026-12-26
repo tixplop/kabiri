@@ -54,7 +54,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane, noms des agents — lireCommandes(), demandesFaites(), grouper()
 - page/format.js — dates, durées, montants de toutes les vues — duree(), dureeActive(), montant()
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer (son échec oublié sous l'avis REQ-015) — vueKanban(), outilsKanban()
-- page/vues/guide.js — V-011 : le guide utilisateur (REQ-034), texte fixe et quatre captures, ouvert par le bouton « ? » de l'en-tête — ouvrirGuide()
+- page/vues/guide.js — V-011 : le guide utilisateur (REQ-034), texte fixe (dont la prise en charge d'un projet existant, à la fin de la partie 1) et quatre captures, ouvert par le bouton « ? » de l'en-tête — ouvrirGuide()
 - page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, modifier, déplacer, supprimer, en cours et son arrêt), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
 - page/vues/import.js — V-002 : import d'un projet simple-factory, ses chiffres, la copie, « Pas maintenant » — vueImport()
 - page/vues/question.js — V-005 : panneau d'une question (maquettes citées comprises) ou d'une autorisation, et sa réponse ; celles de l'atelier vont dans son onglet — ouvrirQuestion(), contenuDe(), suivreQuestion()
@@ -92,7 +92,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012, C-017 et C-021, variantes du guide comprises (REQ-034) ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
-- README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, import, téléphone et WSL, limites connues
+- README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, projet qui a déjà du code (REQ-022), import, téléphone et WSL, limites connues
 - docs/captures/ — captures de la page faites une fois sur un projet d'exemple, à refaire sur demande : atelier, kanban et statistiques (README et guide), question (guide seul) ; incluses dans le programme
 - outils/installer.sh — installe nextest, les paquets npm, Chromium et les crates
 - outils/test-page.mjs — lance les tests de la page

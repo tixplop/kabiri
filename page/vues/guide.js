@@ -32,6 +32,16 @@ const texte = () =>
     p(
       "Ton produit est déjà livré ? L'atelier prépare alors un changement. À la fin, « Créer le ticket » remplace « Construire ».",
     ),
+    p(
+      gras('Un projet qui a déjà du code.'),
+      ' Lance Kabiri dans son dossier. Il faut un dépôt git avec au moins un commit. « Atelier » propose alors « Prendre en charge ce projet ? ». Commite tes fichiers, puis clique sur « Prendre en charge ».',
+    ),
+    p(
+      "Kabiri lit le code, lance l'installation et les tests, puis note ce que le projet fait déjà. Il ne modifie pas tes fichiers. Si la prise en charge s'interrompt, « Atelier » dit pourquoi : clique sur « Reprendre la prise en charge ».",
+    ),
+    p(
+      "À la fin, le ticket « Préparer le projet » t'attend dans « À trier ». Mets-le dans « Prêt » en premier : il prépare le projet pour les tickets suivants.",
+    ),
     titre('2. Demander un changement avec un ticket'),
     p(
       'Dans « Kanban », clique sur « Nouveau ticket » et décris ce que tu veux. Choisis où le mettre : « À trier » pour décider plus tard, ou « Prêt » pour le lancer. Puis clique sur « Créer le ticket ».',

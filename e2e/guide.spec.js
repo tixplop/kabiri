@@ -28,6 +28,12 @@ const EXPLIQUE = [
   [/se met en pause/, /« Continuer »/],
   [/Revues\./, /Statistiques\./, /Versions\./, /En cours\./, /Durée des tests\./],
 ];
+// La fin de la partie 1 : un projet qui a déjà du code, texte de `maquettes/V-011-v3.html`.
+const EXISTANT = [
+  'Un projet qui a déjà du code. Lance Kabiri dans son dossier. Il faut un dépôt git avec au moins un commit. « Atelier » propose alors « Prendre en charge ce projet ? ». Commite tes fichiers, puis clique sur « Prendre en charge ».',
+  "Kabiri lit le code, lance l'installation et les tests, puis note ce que le projet fait déjà. Il ne modifie pas tes fichiers. Si la prise en charge s'interrompt, « Atelier » dit pourquoi : clique sur « Reprendre la prise en charge ».",
+  "À la fin, le ticket « Préparer le projet » t'attend dans « À trier ». Mets-le dans « Prêt » en premier : il prépare le projet pour les tickets suivants.",
+];
 // Fichier, nom, partie, texte de remplacement, début du texte que la capture illustre.
 const CAPTURES = [
   [
@@ -83,7 +89,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17 : le guide depuis les sept onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19 : le guide depuis les sept onglets (P-007)', async ({
   page,
   context,
   request,
@@ -188,6 +194,9 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   EXPLIQUE.forEach((attendus, i) => {
     for (const attendu of attendus) expect(parties[i]).toMatch(attendu);
   });
+  // La partie 1 finit par les trois paragraphes sur un projet existant, le premier titré en gras.
+  expect(parties[0].trimEnd().split('\n').slice(-EXISTANT.length)).toEqual(EXISTANT);
+  await expect(panneau.locator('.texte-md > p > b').first()).toHaveText('Un projet qui a déjà du code.');
   // La partie 5 nomme chaque écran en gras, comme son onglet.
   await expect(panneau.locator('.texte-md > h2:nth-of-type(5) ~ p > b')).toHaveText([
     'Revues.',

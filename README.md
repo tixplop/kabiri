@@ -85,8 +85,8 @@ L'adresse à jeton ouvre le projet à qui l'a. Ne la partage pas. Pour la revoir
 dans le dossier du projet.
 
 - Un nouveau projet est un dossier vide, ou qui ne contient qu'un README, une licence, un
-  `.gitignore` et `.git/`. Kabiri ne reprend pas un code existant, sauf un projet simple-factory
-  (voir ci-dessous).
+  `.gitignore` et `.git/`. Pour un dossier qui a déjà du code, voir
+  [Un projet qui a déjà du code](#un-projet-qui-a-déjà-du-code).
 - Il garde tout dans `.kabiri/`, que git ignore.
 - Ctrl+C l'arrête, et la session Claude Code en cours avec lui.
 - `kabiri --port 9000` change de port ; le projet retient le sien.
@@ -110,6 +110,22 @@ dans « À trier ». La question n'est ensuite plus posée. Un dossier déplacé
 
 Les projets utilisés avec une version précédente la posent aussi une fois. Arrête d'abord l'ancien
 Kabiri (Ctrl+C) avant de lancer le nouveau : tant qu'il tourne, rien n'est retiré.
+
+## Un projet qui a déjà du code
+
+Lance `kabiri` dans le dossier du code. L'onglet « Atelier » propose « Prendre en charge ce
+projet ? ».
+
+Il faut un dépôt git à la racine du dossier, avec au moins un commit et aucun fichier non commité.
+
+Kabiri lit le code, lance l'installation et les tests du projet, note ce que le projet fait déjà,
+pose un tag de version local s'il n'y en a pas, puis crée dans « À trier » le ticket
+« Préparer le projet ». Traite-le en premier.
+
+Il ne modifie ni les fichiers du projet ni `.gitignore`, et ne commite ni ne pousse rien.
+
+Si la prise en charge s'interrompt, « Atelier » dit pourquoi. « Reprendre la prise en charge »
+repart de là où elle s'est arrêtée.
 
 ## Importer un projet simple-factory
 
