@@ -1,5 +1,5 @@
-//! Prise en charge d'un projet existant : quand la page la propose, les faits de sa carte, et ses
-//! contrôles de départ.
+//! Prise en charge d'un projet existant : quand la page la propose, les faits de sa carte, ses
+//! contrôles de départ, les vérifications de la fin et son ticket « Préparer le projet ».
 
 use std::fs;
 use std::io::{self, Write};
@@ -8,17 +8,37 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::memoire::{Memoire, PRISE_EN_CHARGE};
-use crate::tickets::{self, Erreur};
+use crate::tickets::{self, Erreur, Saisie};
 use crate::{activites, import, projet};
 
 const NON_COMMITES: &str = "La prise en charge n'a pas démarré : des fichiers ne sont pas commités. Commite-les ou retire-les, puis réessaie.";
 /// Les données des tests que la prise en charge lance.
 const DONNEES_DE_TEST: &str = ".test-data/";
+/// Les faits de la commande `adopt` ; la ligne `fini` dit sa clôture faite.
+const FAITS: &str = "factory/prise-en-charge.tsv";
+/// Le texte du ticket créé à la fin.
+const PREPARATION: &str = "factory/preparation.md";
+/// Les fichiers de la mémoire que la commande doit laisser.
+const ATTENDUS: [&str; 3] = ["factory/plan.md", "factory/spec.md", PREPARATION];
+/// Le titre de ce ticket : il dit aussi qu'il est déjà créé.
+const TITRE: &str = "Préparer le projet";
+const ARRETEE_AVANT: &str =
+    "La commande s'est arrêtée avant la fin. Le détail est dans « En cours ».";
 
 /// Pourquoi elle ne peut pas démarrer, ou reprendre, quand Kabiri est occupé.
 pub(crate) fn occupe(reprise: bool) -> String {
     let verbe = if reprise { "reprendre" } else { "commencer" };
     format!("Une commande est en cours. La prise en charge pourra {verbe} quand elle sera finie.")
+}
+
+/// La cause dite d'une note que plus aucune session ne mène : sans cause écrite, Kabiri s'est
+/// arrêté, ou sa clôture a échoué.
+pub(crate) fn interruption(cause: String) -> String {
+    if cause.is_empty() {
+        "Kabiri s'est arrêté pendant la prise en charge.".to_string()
+    } else {
+        cause
+    }
 }
 
 /// Ce que la page montre de la prise en charge.
@@ -96,8 +116,107 @@ pub(crate) fn preparer(memoire: &Memoire, reprise: bool) -> Result<String, Erreu
         return Err(Erreur::refus(NON_COMMITES));
     }
     exclure_les_donnees_de_test(projet)?;
+    tete(projet)
+}
+
+fn tete(projet: &Path) -> Result<String, Erreur> {
     let tete = tickets::git_reussi(projet, &["rev-parse", "HEAD"])?;
     Ok(String::from_utf8_lossy(&tete).trim().to_string())
+}
+
+/// La commande a fait sa clôture.
+pub(crate) fn close(memoire: &Memoire) -> io::Result<bool> {
+    let faits = memoire.lire(FAITS)?;
+    Ok(faits.is_some_and(|faits| faits.lines().any(|ligne| ligne == "fini")))
+}
+
+/// Ce que les vérifications de la fin trouvent.
+#[derive(Default)]
+struct Constat {
+    suivis_modifies: bool,
+    fichiers_nouveaux: bool,
+    head_deplace: bool,
+    close: bool,
+    absents: Vec<&'static str>,
+    sans_tag: bool,
+}
+
+impl Constat {
+    /// Les phrases de ce qui manque ; `None` si tout est bon. Sans clôture, les fichiers et le tag
+    /// ne sont pas encore attendus.
+    fn cause(&self) -> Option<String> {
+        let mut phrases = Vec::new();
+        if self.suivis_modifies {
+            phrases.push("L'installation ou les tests ont modifié des fichiers du projet.".into());
+        }
+        if self.fichiers_nouveaux {
+            phrases.push("Des fichiers nouveaux ne sont pas commités.".into());
+        }
+        if self.head_deplace {
+            phrases.push("Un commit a été fait pendant la prise en charge.".into());
+        }
+        if self.close {
+            let absents = self.absents.iter();
+            phrases.extend(absents.map(|nom| format!("Il manque le fichier .kabiri/{nom}.")));
+            if self.sans_tag {
+                phrases.push("Il manque un tag de version, comme v0.1.0.".into());
+            }
+        } else if phrases.is_empty() {
+            phrases.push(ARRETEE_AVANT.to_string());
+        }
+        (!phrases.is_empty()).then(|| phrases.join(" "))
+    }
+}
+
+/// `depart` : le commit dont la session est partie.
+fn constater(memoire: &Memoire, depart: &str) -> Result<Constat, Erreur> {
+    let projet = memoire.projet();
+    let suivis = tickets::suivis_modifies(projet)?;
+    let mut absents = Vec::new();
+    for nom in ATTENDUS {
+        if memoire.lire(nom)?.is_none_or(|t| t.trim().is_empty()) {
+            absents.push(nom);
+        }
+    }
+    Ok(Constat {
+        fichiers_nouveaux: tickets::non_commites(projet)?.len() > suivis.len(),
+        suivis_modifies: !suivis.is_empty(),
+        head_deplace: tete(projet)? != depart,
+        close: close(memoire)?,
+        absents,
+        sans_tag: tickets::versions(projet)?.is_empty(),
+    })
+}
+
+/// Tout est bon : crée le ticket « Préparer le projet », une seule fois, puis efface la note.
+/// Sinon rend la cause.
+pub(crate) fn finir(memoire: &Memoire, depart: &str) -> Result<Option<String>, Erreur> {
+    if let Some(cause) = constater(memoire, depart)?.cause() {
+        return Ok(Some(cause));
+    }
+    let saisie = Saisie {
+        titre: Some(TITRE.to_string()),
+        texte: memoire.lire(PREPARATION)?,
+        ..Saisie::default()
+    };
+    let cree = tickets::modifier(memoire, |kanban| {
+        if kanban
+            .tickets
+            .iter()
+            .all(|t| t.titre.as_deref() != Some(TITRE))
+        {
+            kanban.creer(&saisie, memoire.projet())?;
+        }
+        Ok(())
+    });
+    match cree {
+        Err(Erreur::Refus(cause)) => Ok(Some(cause)),
+        cree => {
+            cree?;
+            memoire.supprimer(PRISE_EN_CHARGE)?;
+            Ok(None)
+        }
+    }
 }
 
 /// Dans l'exclusion locale de git, sur sa propre ligne et une seule fois.
@@ -128,18 +247,20 @@ fn exclure_les_donnees_de_test(projet: &Path) -> Result<(), Erreur> {
     Ok(writeln!(fichier, "{saut}{DONNEES_DE_TEST}")?)
 }
 
-/// `None` si elle n'est ni proposée ni commencée.
+/// `None` si elle n'est ni proposée ni commencée. `menee` : Kabiri mène sa session ; demandé après
+/// la lecture de la note, que la session n'écrit qu'une fois réservée.
 pub(crate) fn vue(
     memoire: &Memoire,
     occupe_ailleurs: bool,
+    menee: impl FnOnce() -> bool,
 ) -> Result<Option<PriseEnCharge>, Erreur> {
     let projet = memoire.projet();
     let (etat, cause, fichiers) = match memoire.lire_note(PRISE_EN_CHARGE)? {
         Some((_, cause)) => {
-            let etat = if cause.is_empty() {
-                "en-cours"
+            let (etat, cause) = if cause.is_empty() && menee() {
+                ("en-cours", cause)
             } else {
-                "interrompue"
+                ("interrompue", interruption(cause))
             };
             (etat, cause, tickets::suivis_modifies(projet)?)
         }
@@ -161,4 +282,43 @@ pub(crate) fn vue(
         raison: (occupe_ailleurs && etat != "en-cours").then(|| occupe(etat == "interrompue")),
         cause,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    /// Une clôture faite, et rien qui manque.
+    fn tout_est_bon() -> Constat {
+        Constat {
+            close: true,
+            ..Constat::default()
+        }
+    }
+
+    #[test]
+    fn REQ041_AC1_AC5_la_cause_nomme_tout_ce_qui_manque_dans_l_ordre() {
+        assert_eq!(tout_est_bon().cause(), None);
+
+        let mut constat = Constat {
+            suivis_modifies: true,
+            fichiers_nouveaux: true,
+            head_deplace: true,
+            absents: vec!["factory/plan.md"],
+            sans_tag: true,
+            ..tout_est_bon()
+        };
+        let depot = "L'installation ou les tests ont modifié des fichiers du projet. \
+                     Des fichiers nouveaux ne sont pas commités. \
+                     Un commit a été fait pendant la prise en charge.";
+        let cloture = "Il manque le fichier .kabiri/factory/plan.md. \
+                       Il manque un tag de version, comme v0.1.0.";
+        assert_eq!(constat.cause(), Some(format!("{depot} {cloture}")));
+        // Avant la clôture, un plan ou un tag absent est normal.
+        constat.close = false;
+        assert_eq!(constat.cause().as_deref(), Some(depot));
+        assert_eq!(Constat::default().cause().as_deref(), Some(ARRETEE_AVANT));
+    }
 }

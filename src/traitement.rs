@@ -236,10 +236,9 @@ fn prets(memoire: &Memoire) -> HashSet<(u64, Option<String>)> {
 /// Ce qui empêche de prendre un ticket, le plus pressant d'abord.
 fn empechement(memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
     if let Some((_, cause)) = memoire.lire_note(PRISE_EN_CHARGE)? {
-        return Ok(Some(match cause.as_str() {
-            "" => Attente::PriseEnCharge,
-            _ => Attente::PriseEnChargeInterrompue { cause },
-        }));
+        // Sa session en cours retient les tickets avant d'en arriver là.
+        let cause = prise_en_charge::interruption(cause);
+        return Ok(Some(Attente::PriseEnChargeInterrompue { cause }));
     }
     let libre = tickets::commande_libre(memoire)?;
     let champ = |nom: &str| libre.as_ref().and_then(|suivi| suivi[nom].as_str());

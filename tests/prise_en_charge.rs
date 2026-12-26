@@ -15,6 +15,9 @@ use serde_json::{Value, json};
 
 const NON_COMMITES: &str = "La prise en charge n'a pas démarré : des fichiers ne sont pas commités. Commite-les ou retire-les, puis réessaie.";
 const PAS_FINIE: &str = "La prise en charge n'est pas finie. Reprends-la d'abord.";
+const PREPARATION: &str = "Écris CARTE.md, puis traite la duplication.";
+const ARRETEE_AVANT: &str =
+    "La commande s'est arrêtée avant la fin. Le détail est dans « En cours ».";
 
 fn prendre(projet: &Projet) -> (u16, Value) {
     page(projet, r#"{"action":"prendre-en-charge"}"#)
@@ -332,12 +335,10 @@ fn REQ039_AC4_REQ040_AC1_AC2_AC3_AC4_REQ042_AC1_AC2_AC3_AC5_lancee_coupee_puis_r
     assert_eq!(note(&projet), format!("{}\n", head(&projet)));
     assert_eq!(lire(&projet, ".git/info/exclude"), "local/\n.test-data/\n");
 
-    // Finie sans clôture.
+    // Finie sans clôture ; `adopt` aurait exclu le fichier nouveau.
+    fs::remove_file(projet.dossier.join("installe.lock")).expect("installe.lock");
     reprise.finir(REUSSIE);
-    attendre_l_interruption(
-        &projet,
-        "La commande s'est arrêtée avant la fin. Le détail est dans « En cours ».",
-    );
+    attendre_l_interruption(&projet, ARRETEE_AVANT);
     assert_eq!(suivi(&projet)["statut"], "arrêté");
 }
 
@@ -410,4 +411,223 @@ fn REQ039_AC5_REQ040_AC1_un_depart_refuse_ne_lance_rien() {
     ecrire(&projet, ".kabiri/factory/spec.md", "# Spec\n");
     refus(prendre(&projet), "aucune prise en charge à lancer");
     rien_de_lance();
+}
+
+/// Ce que laisse une commande `adopt` qui a fait sa clôture, tag compris.
+fn clore_la_commande(projet: &Projet) {
+    for (nom, texte) in [
+        ("plan.md", "Produit: demo\nOrigine: code existant\n"),
+        ("spec.md", "# Spec\n"),
+        ("preparation.md", PREPARATION),
+        ("prise-en-charge.tsv", "lancé\ntesté\nfini\n"),
+    ] {
+        ecrire(projet, &format!(".kabiri/factory/{nom}"), texte);
+    }
+    git(projet, &["tag", "v0.1.0"]);
+}
+
+/// Les titres, textes et colonnes des tickets du projet.
+fn tickets(projet: &Projet) -> Vec<(Value, Value, Value)> {
+    if !projet.memoire(FICHIER_KANBAN).exists() {
+        return Vec::new();
+    }
+    let kanban = kanban(projet);
+    let tickets = kanban["tickets"].as_array().expect("tickets");
+    tickets
+        .iter()
+        .map(|t| (t["titre"].clone(), t["texte"].clone(), t["statut"].clone()))
+        .collect()
+}
+
+fn preparer_le_projet() -> Vec<(Value, Value, Value)> {
+    vec![(
+        json!("Préparer le projet"),
+        json!(PREPARATION),
+        json!("à-trier"),
+    )]
+}
+
+fn attendre_la_fin(projet: &Projet) {
+    attendre_que("prise en charge finie", || {
+        !projet.memoire("factory/suivis/prise-en-charge").exists()
+    });
+}
+
+#[test]
+fn REQ041_AC2_AC4_finie_le_ticket_est_a_trier_et_le_projet_a_son_produit() {
+    let projet = projet();
+    avec_du_code(&projet);
+    let _kabiri = lancer(&projet, "0");
+    let (statut, corps) = prendre(&projet);
+    assert_eq!(statut, 200, "{corps}");
+    let appel = adoption(&projet, 1);
+    clore_la_commande(&projet);
+    appel.finir(REUSSIE);
+    attendre_la_fin(&projet);
+
+    assert_eq!(tickets(&projet), preparer_le_projet());
+    attendre_que("suivi fermé", || suivi(&projet)["statut"] == "terminé");
+    // Il ne démarre pas seul.
+    aucune_session(&projet, 2);
+    assert_eq!(donnees(&projet, "projet")["produit"], true);
+    assert_eq!(prise_en_charge(&projet), Value::Null);
+    assert_eq!(attente(&projet), Value::Null);
+    refus(
+        construire(&projet),
+        "Le produit est déjà livré : prépare une évolution dans l'atelier.",
+    );
+
+    // L'atelier commence une évolution, puis un ticket de « Prêt » démarre.
+    assert_eq!(atelier(&projet)["raison_commencer"], Value::Null);
+    let (statut, corps) = commencer_un_atelier(&projet);
+    assert_eq!(statut, 200, "{corps}");
+    let ideation = session(&projet, 2);
+    assert_eq!(ideation.lire("entree"), "/factory:ideate notes");
+    ideation.finir(REUSSIE);
+    attendre_que("atelier arrêté", || atelier(&projet)["etat"] == "arrete");
+    demande(&projet, "export");
+    session(&projet, 3);
+    assert_eq!(ticket(&projet, 2)["statut"], "en-cours");
+}
+
+#[test]
+fn REQ041_AC1_AC5_REQ042_AC4_ce_qui_manque_est_nomme_puis_la_reprise_verifie_sans_session() {
+    let projet = projet();
+    avec_du_code(&projet);
+    let _kabiri = lancer(&projet, "0");
+    let (statut, corps) = prendre(&projet);
+    assert_eq!(statut, 200, "{corps}");
+    let appel = adoption(&projet, 1);
+    // Sans clôture : les fichiers et le tag, pas encore attendus, ne sont pas cités.
+    git(
+        &projet,
+        &["commit", "--quiet", "--allow-empty", "-m", "pendant"],
+    );
+    ecrire(&projet, "main.rs", "fn main() { }\n");
+    ecrire(&projet, "neuf.rs", "");
+    appel.finir(REUSSIE);
+    attendre_l_interruption(
+        &projet,
+        "L'installation ou les tests ont modifié des fichiers du projet. \
+         Des fichiers nouveaux ne sont pas commités. \
+         Un commit a été fait pendant la prise en charge.",
+    );
+    attendre_que("suivi fermé", || suivi(&projet)["statut"] == "arrêté");
+    assert_eq!(tickets(&projet), []);
+    assert_eq!(donnees(&projet, "projet")["produit"], false);
+
+    git(
+        &projet,
+        &["commit", "--quiet", "-m", "à la main", "main.rs"],
+    );
+    fs::remove_file(projet.dossier.join("neuf.rs")).expect("neuf.rs");
+    let (statut, corps) = reprendre(&projet);
+    assert_eq!(statut, 200, "{corps}");
+    let reprise = adoption(&projet, 2);
+    // Clôture faite, mais rien de ce qu'elle doit laisser.
+    ecrire(&projet, ".kabiri/factory/preparation.md", " \n");
+    ecrire(&projet, ".kabiri/factory/prise-en-charge.tsv", "fini\n");
+    reprise.finir(REUSSIE);
+    let manques = "Il manque le fichier .kabiri/factory/plan.md. \
+                   Il manque le fichier .kabiri/factory/spec.md. \
+                   Il manque le fichier .kabiri/factory/preparation.md. \
+                   Il manque un tag de version, comme v0.1.0.";
+    attendre_l_interruption(&projet, manques);
+    assert_eq!(tickets(&projet), []);
+    let ferme = suivi(&projet);
+
+    // La reprise d'une commande close vérifie sur place, depuis le commit d'aujourd'hui.
+    clore_la_commande(&projet);
+    ecrire(&projet, ".kabiri/factory/preparation.md", &"a".repeat(4001));
+    git(
+        &projet,
+        &["commit", "--quiet", "--allow-empty", "-m", "depuis"],
+    );
+    ecrire(&projet, "neuf.rs", "");
+    let (statut, corps) = reprendre(&projet);
+    assert_eq!(statut, 200, "{corps}");
+    assert_eq!(
+        corps["atelier"]["prise_en_charge"]["cause"],
+        "Des fichiers nouveaux ne sont pas commités."
+    );
+    fs::remove_file(projet.dossier.join("neuf.rs")).expect("neuf.rs");
+
+    // Un ticket refusé devient la cause.
+    let (statut, corps) = reprendre(&projet);
+    assert_eq!(statut, 200, "{corps}");
+    let refusee = "demande trop longue : 4 000 caractères au plus";
+    assert_eq!(corps["atelier"]["prise_en_charge"]["cause"], refusee);
+    assert_eq!(note(&projet), format!("{}\n{refusee}", head(&projet)));
+    assert_eq!(tickets(&projet), []);
+
+    ecrire(&projet, ".kabiri/factory/preparation.md", PREPARATION);
+    let (statut, corps) = reprendre(&projet);
+    assert_eq!(statut, 200, "{corps}");
+    assert_eq!(corps["atelier"]["prise_en_charge"], Value::Null);
+    assert_eq!(corps["projet"]["produit"], true);
+    assert_eq!(tickets(&projet), preparer_le_projet());
+    assert_eq!(suivi(&projet), ferme);
+    pas_de_session(&projet, 3);
+}
+
+#[test]
+fn REQ041_AC1_AC3_REQ042_AC4_session_coupee_puis_coupure_apres_le_ticket() {
+    let projet = projet();
+    avec_du_code(&projet);
+    let mut kabiri = lancer(&projet, "0");
+    let (statut, corps) = prendre(&projet);
+    assert_eq!(statut, 200, "{corps}");
+    let appel = adoption(&projet, 1);
+    // Tout est là, mais la session n'a pas réussi : sa phrase seule.
+    clore_la_commande(&projet);
+    ecrire(&projet, "neuf.rs", "");
+    appel.finir(r#"{"is_error": true, "result": "limite d'usage atteinte."}"#);
+    attendre_l_interruption(
+        &projet,
+        "La session s'est coupée : limite d'usage atteinte.",
+    );
+    assert_eq!(tickets(&projet), []);
+    fs::remove_file(projet.dossier.join("neuf.rs")).expect("neuf.rs");
+    let (statut, corps) = reprendre(&projet);
+    assert_eq!(statut, 200, "{corps}");
+    assert_eq!(tickets(&projet), preparer_le_projet());
+
+    // Kabiri coupé entre le ticket et l'effacement de la note.
+    kabiri.arreter_par("TERM");
+    ecrire(
+        &projet,
+        ".kabiri/factory/suivis/prise-en-charge",
+        &format!("{}\n", head(&projet)),
+    );
+    let _kabiri = lancer(&projet, "0");
+    attendre_l_interruption(&projet, "Kabiri s'est arrêté pendant la prise en charge.");
+    let (statut, corps) = reprendre(&projet);
+    assert_eq!(statut, 200, "{corps}");
+    attendre_la_fin(&projet);
+    assert_eq!(tickets(&projet), preparer_le_projet());
+    pas_de_session(&projet, 2);
+}
+
+#[test]
+fn REQ042_AC1_une_cloture_en_echec_laisse_la_carte_interrompue() {
+    let projet = projet();
+    avec_du_code(&projet);
+    let _kabiri = lancer(&projet, "0");
+    // La note sans cause d'une session que plus personne ne mène.
+    ecrire(
+        &projet,
+        ".kabiri/factory/suivis/prise-en-charge",
+        &format!("{}\n", head(&projet)),
+    );
+
+    let cause = "Kabiri s'est arrêté pendant la prise en charge.";
+    let vue = prise_en_charge(&projet);
+    assert_eq!(
+        (&vue["etat"], &vue["cause"]),
+        (&json!("interrompue"), &json!(cause))
+    );
+    assert_eq!(
+        attente(&projet),
+        json!({"genre": "prise-en-charge-interrompue", "cause": cause})
+    );
 }

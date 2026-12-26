@@ -1,8 +1,8 @@
 //! Une seule activité à la fois (ticket, atelier, construction, évolution à finir), et ce que la
 //! page mène : l'atelier, qu'elle commence, arrête et reprend, la construction et la prise en
-//! charge. L'état de l'atelier est dans `factory/suivis/atelier.json` jusqu'à l'atelier suivant ; sa phase vient de
-//! la spec qu'il écrit. `factory/suivis/construction` dit qu'une construction n'est pas livrée,
-//! `factory/suivis/prise-en-charge` qu'une prise en charge n'est pas finie.
+//! charge. L'état de l'atelier est dans `factory/suivis/atelier.json` jusqu'à l'atelier suivant ;
+//! sa phase vient de la spec qu'il écrit. `factory/suivis/construction` dit qu'une construction
+//! n'est pas livrée, `factory/suivis/prise-en-charge` qu'une prise en charge n'est pas finie.
 
 use std::fs;
 use std::future::Future;
@@ -28,7 +28,6 @@ const CONSTRUIRE: Sujet = Sujet::Activite(Activite::Construction);
 const PRENDRE: Sujet = Sujet::Activite(Activite::PriseEnCharge);
 /// La commande de la factory qui prend en charge un projet existant.
 const ADOPT: &str = "adopt";
-const ARRETE_EN_PRISE: &str = "Kabiri s'est arrêté pendant la prise en charge.";
 const PAS_FINIE: &str = "La prise en charge n'est pas finie. Reprends-la d'abord.";
 const UNE_PRISE: &str = "Une prise en charge est en cours.";
 /// La commande de la factory qui mène l'atelier.
@@ -279,13 +278,19 @@ impl Activites {
     }
 
     /// Prend en charge le projet existant, ou reprend la prise en charge interrompue (`reprise`),
-    /// dans une session neuve.
+    /// dans une session neuve ; la commande déjà close, la reprise vérifie et finit sans session.
     pub fn prendre_en_charge(self: &Arc<Self>, reprise: bool) -> Result<(), Erreur> {
         let reservation = self.reserver_sauf(PRENDRE, |memoire, occupee| {
             let occupe = ce_qui_occupe(memoire, occupee)?;
             Ok(occupe.map(|_| prise_en_charge::occupe(reprise)))
         })?;
         let depart = prise_en_charge::preparer(&self.memoire, reprise)?;
+        if reprise && prise_en_charge::close(&self.memoire)? {
+            if let Some(cause) = prise_en_charge::finir(&self.memoire, &depart)? {
+                self.memoire.ecrire_note(PRISE_EN_CHARGE, &depart, &cause)?;
+            }
+            return Ok(());
+        }
         let session = memoire::uuid().map_err(|e| Erreur::Panne(e.to_string()))?;
         tickets::ouvrir_commande(&self.memoire, ADOPT, &[], Some(&session))?;
         self.memoire.ecrire_note(PRISE_EN_CHARGE, &depart, "")?;
@@ -330,19 +335,26 @@ impl Activites {
         drop(reservation);
     }
 
-    /// Ferme le suivi resté ouvert et garde pourquoi la prise en charge s'est interrompue.
+    /// Finit la prise en charge, ou garde pourquoi elle s'est interrompue ; ferme le suivi resté
+    /// ouvert.
     fn clore_la_prise_en_charge(&self, fin: &Fin) -> Result<(), Erreur> {
-        let statut = if fin.reussie { "arrêté" } else { "échec" };
-        self.fermer_le_suivi(ADOPT, statut)?;
+        let note = self.memoire.lire_note(PRISE_EN_CHARGE)?;
+        let depart = note.map(|(depart, _)| depart).unwrap_or_default();
         let cause = if fin.reussie {
-            "La commande s'est arrêtée avant la fin. Le détail est dans « En cours ».".to_string()
+            prise_en_charge::finir(&self.memoire, &depart)
         } else {
-            format!(
+            Ok(Some(format!(
                 "La session s'est coupée : {}.",
                 fin.cause.trim_end_matches('.')
-            )
+            )))
         };
-        if let Some((depart, _)) = self.memoire.lire_note(PRISE_EN_CHARGE)? {
+        let statut = match (&cause, fin.reussie) {
+            (_, false) => "échec",
+            (Ok(None), true) => "terminé",
+            _ => "arrêté",
+        };
+        self.fermer_le_suivi(ADOPT, statut)?;
+        if let Some(cause) = cause? {
             self.memoire.ecrire_note(PRISE_EN_CHARGE, &depart, &cause)?;
         }
         Ok(())
@@ -481,14 +493,18 @@ impl Activites {
     /// que l'arrêt de Kabiri a interrompue.
     pub fn clore_l_interrompu(&self) -> Result<(), Erreur> {
         for (note, commande, arretee) in [
-            (CONSTRUCTION, BUILD, KABIRI_ARRETE),
-            (PRISE_EN_CHARGE, ADOPT, ARRETE_EN_PRISE),
+            (CONSTRUCTION, BUILD, KABIRI_ARRETE.to_string()),
+            (
+                PRISE_EN_CHARGE,
+                ADOPT,
+                prise_en_charge::interruption(String::new()),
+            ),
         ] {
             if let Some((tete, cause)) = self.memoire.lire_note(note)?
                 && cause.is_empty()
             {
                 self.fermer_le_suivi(commande, "arrêté")?;
-                self.memoire.ecrire_note(note, &tete, arretee)?;
+                self.memoire.ecrire_note(note, &tete, &arretee)?;
             }
         }
         if self.lu()?.is_none_or(|atelier| atelier.debut.is_none()) {
@@ -617,7 +633,8 @@ impl Activites {
         };
         let raison_construire = raison_de_construire(&self.memoire, occupee)?;
         let occupe = ce_qui_occupe(&self.memoire, occupee)?.is_some();
-        let prise_en_charge = prise_en_charge::vue(&self.memoire, occupe)?;
+        let prise_en_charge =
+            prise_en_charge::vue(&self.memoire, occupe, || self.prend_en_charge())?;
         let spec = spec.map(|(chemin, texte)| json!({"fichier": nom_de(&chemin), "texte": texte}));
         // Validée pendant que la session finit : la dernière phase, pas la première.
         let phase = match (phase, lu.as_ref().filter(|a| a.validee.is_none())) {

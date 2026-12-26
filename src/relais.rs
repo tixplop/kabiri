@@ -1,6 +1,6 @@
-//! La commande interne `kabiri mcp <ticket | atelier | construction | prise-en-charge>` : le serveur MCP que Claude
-//! Code appelle (`--permission-prompt-tool`) pour les questions et les demandes d'autorisation
-//! d'une session. L'outil reçoit `{ tool_name, input }` et rend `{ behavior, … }`.
+//! La commande interne `kabiri mcp <ticket | atelier | construction | prise-en-charge>` : le serveur
+//! MCP que Claude Code appelle (`--permission-prompt-tool`) pour les questions et les demandes
+//! d'autorisation d'une session. L'outil reçoit `{ tool_name, input }` et rend `{ behavior, … }`.
 
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
