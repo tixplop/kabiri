@@ -2,7 +2,15 @@
 import { expect, test } from '@playwright/test';
 import { contenuKanban, lancerKabiri, verifierLogo, verifierPied } from './aides.js';
 
-const ONGLETS = ['Atelier', 'Kanban', 'Revues', 'Statistiques', 'Versions', 'Commande en cours'];
+const ONGLETS = [
+  'Atelier',
+  'Kanban',
+  'Revues',
+  'Statistiques',
+  'Versions',
+  'Commande en cours',
+  'Durée des tests',
+];
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
@@ -122,7 +130,7 @@ const TESTS = {
   lents: [{ nom: 'tests::long', duree: 4000 }],
 };
 
-test('REQ009_AC1_AC5_AC7_AC10 REQ024_AC1_AC3_AC4_AC6 : six onglets, ouverture selon le produit, thème retenu, version en pied', async ({
+test('REQ009_AC1_AC5_AC7_AC10_AC19 REQ024_AC1_AC3_AC4_AC6 : sept onglets, ouverture selon le produit, thème retenu, version en pied', async ({
   page,
 }) => {
   // Le thème sombre ne vient pas du réglage du système.
@@ -130,6 +138,7 @@ test('REQ009_AC1_AC5_AC7_AC10 REQ024_AC1_AC3_AC4_AC6 : six onglets, ouverture se
   await page.goto(kabiri.adresse);
   const nav = page.getByRole('navigation', { name: 'Vues' });
   await expect(nav.getByRole('link')).toHaveText(ONGLETS);
+  await expect(nav.getByRole('link').last()).toHaveAttribute('href', '#/tests');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('recettes');
   await ouvert(page, 'Atelier');
   await expect(page.getByLabel('Ton idée')).toBeVisible();
@@ -146,6 +155,15 @@ test('REQ009_AC1_AC5_AC7_AC10 REQ024_AC1_AC3_AC4_AC6 : six onglets, ouverture se
       await expect(page.locator('body > footer')).toHaveCount(1);
       await expect(pied.locator('*')).toHaveCount(0);
     }
+  }
+  // Les sept onglets entiers dans la fenêtre, sans défilement de côté.
+  for (const largeur of [390, 768, 1280]) {
+    await page.setViewportSize({ width: largeur, height: 720 });
+    await expect(nav.getByRole('link')).toHaveCount(7);
+    for (const onglet of await nav.getByRole('link').all()) {
+      await expect(onglet).toBeInViewport({ ratio: 1 });
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(largeur);
   }
 
   const racine = page.locator('html');
@@ -264,7 +282,6 @@ test('REQ009 : la commande en cours montre le suivi du projet, et rien d’autre
     'Informations',
     'Tâches',
     'Messages',
-    'Durée des tests',
     'Coûts',
   ]);
   await expect(page.getByText('T-001 — Socle')).toBeVisible();
@@ -272,8 +289,9 @@ test('REQ009 : la commande en cours montre le suivi du projet, et rien d’autre
     'Corrections : 2/2',
     'Relances : 1/1',
   ]);
-  await expect(page.getByText('Dernière suite verte : 1 min')).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'tests::lent' })).toBeVisible();
+  // Les durées des tests ont leur propre onglet (REQ-035).
+  await expect(page.getByText('Dernière suite verte')).toHaveCount(0);
+  await expect(page.getByRole('cell', { name: 'tests::lent' })).toHaveCount(0);
   await expect(page.getByRole('row', { name: /Total de la commande/ })).toContainText('1,90 $');
 
   // Un texte de session reste du texte ; le filtre garde le focus à travers les relectures.

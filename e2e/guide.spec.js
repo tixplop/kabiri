@@ -4,7 +4,15 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { bouton, lancerKabiri } from './aides.js';
 
-const ONGLETS = ['Atelier', 'Kanban', 'Revues', 'Statistiques', 'Versions', 'Commande en cours'];
+const ONGLETS = [
+  'Atelier',
+  'Kanban',
+  'Revues',
+  'Statistiques',
+  'Versions',
+  'Commande en cours',
+  'Durée des tests',
+];
 const TITRES = [
   '1. Préparer un projet et le construire',
   '2. Demander un changement avec un ticket',
@@ -18,7 +26,7 @@ const EXPLIQUE = [
   [/« Nouveau ticket »/, /« Mettre dans Prêt »/],
   [/« Envoyer la réponse »/, /« Autoriser » ou « Refuser »/],
   [/se met en pause/, /« Continuer »/],
-  [/Revues\./, /Statistiques\./, /Versions\./, /Commande en cours\./],
+  [/Revues\./, /Statistiques\./, /Versions\./, /Commande en cours\./, /Durée des tests\./],
 ];
 // Fichier, nom, partie, texte de remplacement, début du texte que la capture illustre.
 const CAPTURES = [
@@ -75,7 +83,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15 : le guide depuis les six onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16 : le guide depuis les sept onglets (P-007)', async ({
   page,
   context,
   request,
@@ -132,6 +140,19 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15 : le guid
     await expect(nav.getByRole('link', { name: nom })).toHaveAttribute('aria-current', 'page');
     expect(page.url(), nom).toBe(adresse);
   }
+  // Vers 1024 px, l'en-tête n'a presque plus de place : « ? » reste au même endroit, que l'onglet
+  // ouvert, en gras, soit court ou long.
+  await page.setViewportSize({ width: 1024, height: 500 });
+  await nav.getByRole('link', { name: ONGLETS[0] }).click();
+  await expect(nav.getByRole('link', { name: ONGLETS[0] })).toHaveAttribute('aria-current', 'page');
+  const etroite = await place();
+  for (const nom of ONGLETS) {
+    await nav.getByRole('link', { name: nom }).click();
+    await expect(nav.getByRole('link', { name: nom })).toHaveAttribute('aria-current', 'page');
+    expect(await place(), `1024 px, ${nom}`).toEqual(etroite);
+  }
+  await page.setViewportSize({ width: 1280, height: 500 });
+
   await nav.getByRole('link', { name: 'Kanban' }).click();
   // La nouvelle vue s'ouvre en haut : attendue avant de défiler.
   await expect(bouton(page, 'Nouveau ticket')).toBeVisible();
@@ -167,6 +188,9 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15 : le guid
   EXPLIQUE.forEach((attendus, i) => {
     for (const attendu of attendus) expect(parties[i]).toMatch(attendu);
   });
+  await expect(panneau.locator('.texte-md > p').last()).toHaveText(
+    'Durée des tests. Les tests qui ont ralenti et les plus lents. Coche ceux à améliorer, puis clique sur « Créer le ticket ».',
+  );
   await chargees(panneau);
   await expect(panneau.locator('img')).toHaveCount(CAPTURES.length);
   for (const [i, [fichier, nom, partie, alt, illustre]] of CAPTURES.entries()) {
@@ -234,7 +258,7 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15 : le guid
   expect(envois.map((d) => d.url())).toEqual([]);
 });
 
-test('REQ034_AC7_AC8_AC13 : sur téléphone, Kabiri en pause (P-007)', async ({ page, context }) => {
+test('REQ034_AC7_AC8_AC13_AC16 : sur téléphone, Kabiri en pause (P-007)', async ({ page, context }) => {
   await preparer(context);
   kabiri.kanban(['soumettre', 'prêt'], 'Copier la liste');
   await kabiri.attendreSession(1);
@@ -266,7 +290,7 @@ test('REQ034_AC7_AC8_AC13 : sur téléphone, Kabiri en pause (P-007)', async ({ 
   await panneau.evaluate((d) => {
     d.scrollTop = d.scrollHeight;
   });
-  await expect(panneau.getByText('Commande en cours.')).toBeInViewport();
+  await expect(panneau.getByText('Durée des tests.')).toBeInViewport();
   await expect(panneau.getByRole('heading', { name: 'Guide de Kabiri' })).toBeInViewport({
     ratio: 1,
   });

@@ -1,4 +1,4 @@
-// Les vues Revues, Statistiques, Versions et Commande en cours, comparées à la page de
+// Les vues Revues, Statistiques, Versions, Commande en cours et Durée des tests, comparées à la page de
 // simple-factory 0.38.0 (e2e/reference/projet.html) avec la même mémoire.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -308,7 +308,7 @@ const REMPLACEMENTS = [
   [/(\d+)\s*min \d\d s/g, '$1 min'],
   [
     /Coche les tests à optimiser : la commande à coller dans Claude Code s'affichera ici\./g,
-    "Coche les tests à optimiser : « Créer le ticket » s'affichera ici.",
+    'Créer le ticket Coche un ou plusieurs tests : ils iront dans un même ticket.',
   ],
   [/≈/g, 'environ'],
 ];
@@ -559,7 +559,7 @@ test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-fa
     await reference.goto('http://reference.test/#/en-cours');
     await page.goto(`${kabiri.adresse}/#/en-cours`);
     const sections = page.locator('.contenu > section');
-    for (const nom of ['Tâches', 'Messages', 'Durée des tests', 'Coûts']) {
+    for (const nom of ['Tâches', 'Messages', 'Coûts']) {
       const titre = page.getByRole('heading', { level: 2, name: nom, exact: true });
       await expect(reference.locator('#direct h2', { hasText: nom }).first()).toBeVisible();
       await pareil(
@@ -579,9 +579,18 @@ test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-fa
     }
     await sansCommande(page);
   });
+
+  await test.step('Durée des tests', async () => {
+    await page.goto(`${kabiri.adresse}/#/tests`);
+    await pareil(
+      () => texteDe(page.locator('.contenu > section')),
+      async () => serre(remplace(await blocReference(reference, 'Durée des tests'))),
+    );
+    await sansCommande(page);
+  });
 });
 
-test('REQ009_AC3_AC8 : tickets des constats, et tests à alléger en un ticket', async ({ page }) => {
+test('REQ009_AC3_AC8 : tickets des constats, des revues et des audits', async ({ page }) => {
   memoire();
   kabiri.ecrire('factory/suivis/kanban.json', contenuKanban());
   await page.goto(`${kabiri.adresse}/#/revues/revue.md`);
@@ -619,30 +628,8 @@ test('REQ009_AC3_AC8 : tickets des constats, et tests à alléger en un ticket',
   await expect(panneau).toHaveCount(0);
   expect(tickets().slice(3).map((t) => t.type)).toEqual(['revue', 'audit']);
 
-  // Les tests cochés deviennent la demande d'un nouveau ticket.
-  await page.getByRole('link', { name: 'Commande en cours' }).click();
-  const creer = page.getByRole('button', { name: 'Créer le ticket' });
-  await expect(page.getByRole('checkbox')).toHaveCount(2);
-  await expect(creer).toHaveCount(0);
-  await page.getByRole('checkbox', { name: 'tests::lent' }).check();
-  await page.getByRole('checkbox', { name: 'tests::long ; bis' }).check();
-  await expect(creer).toBeVisible();
-  await sansCommande(page);
-  await creer.click();
-  await expect(panneau.getByRole('heading', { level: 1 })).toHaveText('Nouveau ticket');
-  const demande = 'Alléger la suite : « tests::lent », « tests::long , bis »';
-  await expect(panneau.getByLabel('Que veux-tu ?')).toHaveValue(demande);
-  await panneau.getByRole('button', { name: 'Créer le ticket' }).click();
-  await expect(panneau).toHaveCount(0);
-  expect(tickets().at(-1)).toMatchObject({ type: 'demande', texte: demande });
-  await page.getByRole('checkbox', { name: 'tests::lent' }).uncheck();
-  await page.getByRole('checkbox', { name: 'tests::long ; bis' }).uncheck();
-  await expect(creer).toHaveCount(0);
-
   // Kabiri arrêté : rien n'est modifiable.
-  await page.getByRole('checkbox', { name: 'tests::lent' }).check();
   await kabiri.couper();
-  await expect(creer).toBeDisabled();
   await page.getByRole('link', { name: 'Revues' }).click();
   await expect(page.getByRole('button', { name: 'Demander une revue' })).toBeDisabled();
 });

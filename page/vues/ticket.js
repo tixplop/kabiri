@@ -181,8 +181,8 @@ const champDemande = (libelle, valeur, aide) =>
     exemple: 'Une phrase suffit : la factory écrit la spec.',
   });
 
-// `texte` : la demande déjà écrite.
-export function ouvrirNouveau(etat, texte = '') {
+// `texte` : la demande déjà écrite. `surCree` : appelée une fois le ticket créé.
+export function ouvrirNouveau(etat, texte = '', surCree) {
   const faites = demandesFaites(commandesDe(etat));
   const habituel = faites.length
     ? ` Une demande coûte en général ${montant(mediane(faites.map((c) => c.usd)))} et ${dureeActive(mediane(faites.map((c) => c.actif)))} de travail.`
@@ -200,14 +200,16 @@ export function ouvrirNouveau(etat, texte = '') {
     actions: [
       envoi(
         'Créer le ticket',
-        () =>
-          agir({
+        async () => {
+          await agir({
             action: 'creer',
             type: 'demande',
             titre: titre.saisie.value,
             texte: demande.saisie.value,
             ...ou.place(),
-          }),
+          });
+          surCree?.();
+        },
         true,
       ),
     ],

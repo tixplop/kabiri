@@ -10,8 +10,10 @@ body { display:flex; flex-direction:column; min-height:100vh; } @supports (min-h
 .pied { padding:0 var(--e-16) var(--e-16); text-align:right; white-space:nowrap; font-size:var(--t-s); color:var(--doux); }
 h1 { font-size:var(--t-xl); line-height:1.3; margin:0; letter-spacing:-.02em; } h2 { font-size:var(--t-l); margin:var(--e-32) 0 var(--e-12); } h3 { font-size:var(--t-m); margin:0 0 var(--e-2); }
 .haut { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:var(--e-8) var(--e-20); }
-nav.onglets { display:flex; gap:var(--e-4); } nav.onglets a { color:var(--doux); font-size:var(--t-m); padding:var(--e-8) var(--e-16); border-radius:var(--r-plein); } nav.onglets a:hover { text-decoration:none; color:var(--texte); background:var(--bord); }
-nav.onglets a[aria-current] { color:var(--sur-plein); font-weight:600; background:var(--accent); }
+nav.onglets { display:flex; flex-wrap:wrap; gap:var(--e-4); } nav.onglets a { color:var(--doux); font-size:var(--t-m); padding:var(--e-8) var(--e-16); border-radius:var(--r-plein); } nav.onglets a:hover { text-decoration:none; color:var(--texte); background:var(--bord); }
+/* L'onglet ouvert est engraissé d'un trait, pas par sa police : sa largeur ne change pas, et ouvrir
+   une vue ne fait pas passer l'en-tête à la ligne (« ? » reste à sa place). */
+nav.onglets a[aria-current] { color:var(--sur-plein); -webkit-text-stroke:.6px currentColor; background:var(--accent); }
 .reglages { display:flex; align-items:center; gap:var(--e-16); } .theme { width:38px; height:38px; flex:none; display:grid; place-items:center; padding:0; color:var(--doux); background:none; border:1px solid var(--trait); border-radius:50%; cursor:pointer; } .theme:hover { color:var(--texte); border-color:var(--neutre); }
 .theme svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; } .theme .lune, [data-theme=jour] .theme .soleil { display:none; } [data-theme=jour] .theme .lune { display:block; }
 /* C-020 : budget restant de Claude Code, sous l'en-tête. */
@@ -113,6 +115,7 @@ tr.total td { font-weight:650; border-top:2px solid var(--trait); }
 #direct details.faites { margin-top:var(--e-12); } #direct details.faites summary { cursor: pointer; color: var(--doux); font-size:var(--t-m); padding:var(--e-4) 0; }
 @media (max-width: 520px) { #direct .liste-taches li { grid-template-columns: 18px 52px 1fr; } #direct .liste-taches li .droite { grid-column: 3; text-align: left; } }
 #direct .tableau { overflow-x: auto; padding:var(--e-4) var(--e-16); }
+#direct .carte.tests { padding:var(--e-16); }
 #direct table.couts { width: 100%; border-collapse: collapse; font-size:var(--t-s); font-variant-numeric: tabular-nums; }
 #direct table.couts th, #direct table.couts td { padding:var(--e-8) var(--e-8); text-align: right; border-top: 1px solid var(--trait); white-space: nowrap; }
 #direct table.couts th { color: var(--doux); font-weight: 600; border-top: 0; }
@@ -194,7 +197,7 @@ a.rapport[aria-current] { border-color:var(--accent); background:var(--fond-atte
 .texte-md code, .constat code { font:var(--t-s)/1.45 var(--mono); background:var(--piste); border-radius:var(--r-s); padding:var(--e-2) var(--e-4); overflow-wrap:anywhere; } .texte-md, .constat { overflow-wrap:anywhere; } .texte-md { font-size:var(--t-m); } .texte-md ul, .texte-md ol { padding-left:var(--e-24); } .texte-md pre { overflow-x:auto; background:var(--fond); padding:var(--e-12); border-radius:var(--r-s); }
 .texte-md td, .texte-md th { text-align:left; white-space:normal; overflow-wrap:normal; min-width:80px; }
 .revues details { border-top:1px solid var(--trait); padding:var(--e-12) 0; font-size:var(--t-m); } .revues summary { cursor:pointer; font-weight:600; }
-.retour { display:none; } @media (max-width:640px) { nav.onglets { flex-wrap:wrap; margin-left:-6px; } .haut:has(.reglages) { position:relative; } .reglages .theme { position:absolute; right:0; top:var(--e-4); } .haut:has(.reglages) h1 { padding-right:var(--e-48); } }
+.retour { display:none; } @media (max-width:640px) { nav.onglets { margin-left:-6px; } .haut:has(.reglages) { position:relative; } .reglages .theme { position:absolute; right:0; top:var(--e-4); } .haut:has(.reglages) h1 { padding-right:var(--e-48); } }
 @media (max-width:800px) { .revues { grid-template-columns:minmax(0,1fr); } .revues.un > nav, .revues.liste > .carte { display:none; } .revues.un .retour { display:block; margin:0 0 var(--e-12); } .revues > .carte { padding:var(--e-16); } }
 .duo { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:var(--e-16); } .duo > section > h2 { margin-top:var(--e-32); }
 #bulle { position:fixed; pointer-events:none; z-index:var(--z-bulle); max-width:330px; background:var(--carte); border:1px solid var(--trait); border-radius:var(--r-s); padding:var(--e-8) var(--e-12); font-size:var(--t-s); box-shadow:var(--ombre); display:none; }

@@ -98,6 +98,10 @@ const texte = () =>
       gras('Commande en cours.'),
       " Ce que Kabiri fait maintenant : les étapes, l'avancement, la durée et le coût.",
     ),
+    p(
+      gras('Durée des tests.'),
+      ' Les tests qui ont ralenti et les plus lents. Coche ceux à améliorer, puis clique sur « Créer le ticket ».',
+    ),
   );
 
 export const ouvrirGuide = () =>

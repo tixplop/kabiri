@@ -11,6 +11,7 @@ import { enGlisse, outilsKanban, vueKanban } from './vues/kanban.js';
 import { suivreQuestion } from './vues/question.js';
 import { vueRevues } from './vues/revues.js';
 import { vueDetail, vueStatistiques } from './vues/statistiques.js';
+import { vueTests } from './vues/tests.js';
 import { fermerPanneau } from './vues/ticket.js';
 import { vueVersions } from './vues/versions.js';
 
@@ -24,6 +25,7 @@ const VUES = {
   d: vueDetail,
   versions: vueVersions,
   'en-cours': vueEnCours,
+  tests: vueTests,
 };
 const ETROITES = ['versions', 'd'];
 
@@ -128,8 +130,8 @@ function dessiner() {
     else lien.removeAttribute('aria-current');
   }
   main.classList.toggle('large', !ETROITES.includes(vue));
-  // Les styles de la commande en cours partent de `#direct`.
-  contenu.id = actif === 'en-cours' ? 'direct' : '';
+  // Les styles de la commande en cours et de la durée des tests partent de `#direct`.
+  contenu.id = actif === 'en-cours' || actif === 'tests' ? 'direct' : '';
   document.title = `${etat.kanban?.questions?.length ? '⏸ ' : ''}${nom}`;
   const outils = actif === 'kanban' ? outilsKanban(etat) : null;
   const lesVues = VUES[vue](etat, dessiner, reste);

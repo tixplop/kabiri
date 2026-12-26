@@ -4,7 +4,15 @@ import { dirname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { boutonsDe, lancerKabiri } from './aides.js';
 
-const ONGLETS = ['Atelier', 'Kanban', 'Revues', 'Statistiques', 'Versions', 'Commande en cours'];
+const ONGLETS = [
+  'Atelier',
+  'Kanban',
+  'Revues',
+  'Statistiques',
+  'Versions',
+  'Commande en cours',
+  'Durée des tests',
+];
 const TITRE = 'Importer une recette depuis un lien';
 const MAQUETTE = '.kabiri/factory/maquettes/atelier/recettes/accueil.png';
 // Un PNG d'un pixel.

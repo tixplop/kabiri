@@ -58,7 +58,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/import.js — V-002 : import d'un projet simple-factory, ses chiffres, la copie, « Pas maintenant » — vueImport()
 - page/vues/question.js — V-005 : panneau d'une question (maquettes citées comprises) ou d'une autorisation, et sa réponse ; celles de l'atelier vont dans son onglet — ouvrirQuestion(), contenuDe(), suivreQuestion()
 - page/vues/atelier.js — V-003 : spécifications trouvées, « Construire », idée, phases et coût, questions et écrans, atelier arrêté, spec validée et sa lecture, évolution validée et son ticket — vueAtelier()
-- page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, durée des tests (cases à alléger), coûts — vueEnCours()
+- page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, coûts — vueEnCours()
+- page/vues/tests.js — V-012 : durée des tests (REQ-035), dernière suite verte, tests en hausse et les plus lents, cases à cocher et « Créer le ticket » pour les alléger ; tableau stylé sous `#direct` — vueTests(), section()
 - page/vues/revues.js — V-007 : liste et lecture des rapports, constats et leurs tickets — vueRevues(), compte()
 - page/vues/statistiques.js — V-008 : filtres, chiffres, graphiques, demandes, détail d'une demande ou d'une tâche (`#/d/…`) — vueStatistiques(), vueDetail()
 - page/vues/versions.js — V-009 : coût et temps par tâche, par version de la factory et modèles — vueVersions()
@@ -110,6 +111,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-007 questions et autorisations des sessions → src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, tests/sessions.rs
 - REQ-007 sur la page → page/vues/question.js, page/avis.js, src/serveur/page.rs, tests/maquettes.rs, e2e/question.spec.js
 - REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, src/rapports.rs, e2e/page.spec.js, e2e/kanban.spec.js, e2e/vues.spec.js
+- REQ-035 écran de la durée des tests → page/vues/tests.js, page/vues/ticket.js, page/app.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, e2e/tests.spec.js
 - REQ-018 atelier d'évolution et son ticket → src/activites.rs, src/tickets.rs, src/serveur/api.rs, page/vues/atelier.js, tests/evolution.rs, e2e/evolution.spec.js
 - REQ-019 construire depuis la page, reprendre → src/activites.rs, src/tickets.rs, src/traitement.rs, src/serveur/api.rs, page/vues/atelier.js, page/avis.js, tests/construction.rs, e2e/construction.spec.js
 - REQ-010 notifications du navigateur, toasts sans accord → page/notifications.js, page/app.js, page/donnees.js, page/notification.png, page/avis.js, page/toasts.js, page/composants.js, page/vues/ticket.js, page/vues/question.js, src/serveur/page.rs, page/notifications.test.mjs, e2e/notifications.spec.js, e2e/composants.spec.js

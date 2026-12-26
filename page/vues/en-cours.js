@@ -1,5 +1,5 @@
-// V-006 — commande en cours : ce que la factory consigne dans suivi.json et tests.js.
-import { barre, bouton, enTete, etapes, h, pastille, tableau } from '../composants.js';
+// V-006 — commande en cours : ce que la factory consigne dans suivi.json.
+import { barre, enTete, etapes, h, pastille, tableau } from '../composants.js';
 import {
   COMMANDES,
   dateHeure,
@@ -10,7 +10,7 @@ import {
   pourcentage,
   tokens,
 } from '../format.js';
-import { ouvrirNouveau } from './ticket.js';
+import { section } from './tests.js';
 
 const STATUTS = {
   'en-cours': ['En cours', 'information'],
@@ -26,9 +26,6 @@ const MARQUES = { fait: '✓', bloquée: '!', 'à-faire': '○', 'en-cours': '�
 // Choix gardés d'une lecture à l'autre.
 let filtre = 'tout';
 let faitesOuvertes = false;
-// Les tests cochés pour les alléger.
-const choisis = new Set();
-
 const depuis = (debut, fin) => duree((fin ? Date.parse(fin) : Date.now()) - Date.parse(debut));
 const totalTokens = (c) => c.entree + c.cache_ecriture + c.cache_lecture + c.sortie;
 // « 1,90 $ », « 1,90 $ + » si des appels n'ont pas de tarif.
@@ -324,120 +321,6 @@ function lesMessages(suivi, redessiner) {
   );
 }
 
-const secondes = (ms) => `${nombre(ms / 1000, 1)} s`;
-// Une ligne qui sépare deux parties d'un tableau.
-const section = (texte, colonnes) =>
-  h('tr', { class: 'section' }, h('th', { colspan: colonnes, scope: 'colgroup' }, texte));
-// Les tests cochés deviennent la demande d'un nouveau ticket.
-function alleger(etat) {
-  if (!choisis.size) {
-    return h(
-      'p',
-      { class: 'note' },
-      'Coche les tests à optimiser : «\u00a0Créer le ticket\u00a0» s\'affichera ici.',
-    );
-  }
-  // `;` sépare des commandes dans la demande d'une session.
-  const noms = [...choisis].map((n) => `« ${n.replace(/;/g, ',')} »`).join(', ');
-  const creer = bouton('Créer le ticket', {
-    principal: true,
-    action: () => ouvrirNouveau(etat, `Alléger la suite : ${noms}`),
-  });
-  creer.dataset.cle = 'alleger';
-  creer.disabled = etat.arrete;
-  return h('div', { class: 'actions' }, creer);
-}
-
-function dureeDesTests(etat, redessiner) {
-  const { suites, hausses, lents } = etat.tests;
-  const premiere = suites[0];
-  const derniere = suites[suites.length - 1];
-  let phrase = `Dernière suite verte\u00a0: ${duree(derniere.duree * 1000)}`;
-  if (derniere.tests) phrase += ` · ${derniere.tests} tests`;
-  phrase += ` · ${dateHeureSeconde(derniere.date)}`;
-  if (derniere.facteur >= 1.1) {
-    phrase += ` · machine ${nombre(derniere.facteur, 1)} fois plus lente que d'habitude (${duree(derniere.corrigee * 1000)} à vitesse habituelle)`;
-  }
-  if (suites.length > 1 && premiere.corrigee) {
-    const ecart = Math.round(((derniere.corrigee - premiere.corrigee) * 100) / premiere.corrigee);
-    phrase += ` · ${ecart > 0 ? '+' : ''}${pourcentage(ecart)} depuis le ${new Date(premiere.date).toLocaleDateString('fr-FR')}`;
-    if (derniere.tests && premiere.tests) {
-      const de = derniere.tests - premiere.tests;
-      phrase += ` (${de >= 0 ? '+' : ''}${de} tests)`;
-    }
-  }
-  const carte = (...contenu) =>
-    h(
-      'section',
-      null,
-      titre('Durée des tests'),
-      h('div', { class: 'carte tableau' }, h('p', null, phrase), ...contenu),
-    );
-  if (!derniere.tests) {
-    return carte(
-      h(
-        'p',
-        { class: 'note' },
-        "Durée de chaque test inconnue\u00a0: les commandes de test n'écrivent pas de rapport JUnit dans .test-data/junit/.",
-      ),
-    );
-  }
-  const enHausse = new Set(hausses.map((t) => t.nom));
-  const autres = lents.filter((t) => !enHausse.has(t.nom));
-  const noms = new Set([...enHausse, ...autres.map((t) => t.nom)]);
-  for (const n of choisis) if (!noms.has(n)) choisis.delete(n);
-  const caseDe = (t) =>
-    h(
-      'label',
-      null,
-      h('input', {
-        type: 'checkbox',
-        checked: choisis.has(t.nom),
-        'data-cle': `test-${t.nom}`,
-        on: {
-          change: (e) => {
-            if (e.target.checked) choisis.add(t.nom);
-            else choisis.delete(t.nom);
-            redessiner();
-          },
-        },
-      }),
-      h('span', null, t.nom),
-    );
-  const ligne = (t) =>
-    h(
-      'tr',
-      null,
-      h('td', null, caseDe(t)),
-      h('td', null, t.avant == null ? '' : secondes(t.avant)),
-      h('td', null, secondes(t.apres ?? t.duree)),
-      h('td', { class: 'hausse' }, t.pct == null ? '' : `+${pourcentage(t.pct)}`),
-    );
-  return carte(
-    tableau(
-      ['Test', 'Avant', 'Maintenant', 'Hausse'].map((t) => enTete(t)),
-      [
-        section('En hausse', 4),
-        hausses.length
-          ? hausses.map(ligne)
-          : h(
-              'tr',
-              null,
-              h('td', { class: 'vide', colspan: 4 }, "Aucun test n'a nettement ralenti."),
-            ),
-        autres.length ? [section('Les plus lents', 4), autres.map(ligne)] : null,
-      ],
-      'couts durees',
-    ),
-    h('div', { 'aria-live': 'polite' }, alleger(etat)),
-    h(
-      'p',
-      { class: 'note' },
-      "En hausse\u00a0: au moins 30\u00a0% et 0,3 s de plus que la durée habituelle du test (médiane des dernières suites vertes). La vitesse de la machine est corrigée d'après le ralentissement commun à tous les tests\u00a0: un ralentissement général du produit n'apparaît donc pas ici.",
-    ),
-  );
-}
-
 // Sur un écran étroit, les quatre colonnes de tokens se résument en une.
 const COLONNES = [
   ['', null],
@@ -523,7 +406,7 @@ const lienCouts = (suivi) =>
   h('p', null, h('a', { href: `#/d/${suivi.debut}` }, 'Détail des coûts de cette demande'));
 
 export function vueEnCours(etat, redessiner) {
-  const { projet, suivi, tests, arrete } = etat;
+  const { projet, suivi, arrete } = etat;
   if (!suivi) {
     return [
       h(
@@ -542,7 +425,6 @@ export function vueEnCours(etat, redessiner) {
     informations(suivi),
     suivi.taches?.length ? lesTaches(suivi.taches) : null,
     lesMessages(suivi, redessiner),
-    tests?.suites?.length ? dureeDesTests(etat, redessiner) : null,
     suivi.cout ? (suivi.fin ? lienCouts(suivi) : lesCouts(suivi)) : null,
     h(
       'footer',

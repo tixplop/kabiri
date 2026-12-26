@@ -239,7 +239,7 @@ test('C-005 pastille : variantes claires, pleines et jeton', async ({ page }) =>
   );
 });
 
-test('REQ034_AC9 C-006 en-tête : projet, six onglets au clavier, onglet actif, bouton d’aide', async ({ page }) => {
+test('REQ034_AC9 C-006 en-tête : projet, sept onglets au clavier, onglet actif, bouton d’aide', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'recettes' })).toBeVisible();
   const liens = page.getByRole('navigation', { name: 'Vues' }).getByRole('link');
   await expect(liens).toHaveText([
@@ -249,6 +249,7 @@ test('REQ034_AC9 C-006 en-tête : projet, six onglets au clavier, onglet actif, 
     'Statistiques',
     'Versions',
     'Commande en cours',
+    'Durée des tests',
   ]);
   expect(await liens.evaluateAll((l) => l.map((a) => a.getAttribute('href')))).toEqual([
     '#/atelier',
@@ -257,6 +258,7 @@ test('REQ034_AC9 C-006 en-tête : projet, six onglets au clavier, onglet actif, 
     '#/statistiques',
     '#/versions',
     '#/en-cours',
+    '#/tests',
   ]);
   const actif = page.getByRole('link', { name: 'Kanban' });
   await expect(actif).toHaveAttribute('aria-current', 'page');
@@ -896,7 +898,7 @@ test('REQ010_AC23_AC21 : en bas à gauche, en haut dans 390px, titre entier et t
     }
   };
   const onglets = page.getByRole('navigation').getByRole('link');
-  await expect(onglets).toHaveCount(6);
+  await expect(onglets).toHaveCount(7);
   await libres(onglets);
   await zone(page, 'avis').evaluate((e) => e.scrollIntoView());
   const avis = zone(page, 'avis').locator('.avis');
