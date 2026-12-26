@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { bouton, lancerKabiri } from './aides.js';
+import { bouton, contenuKanban, lancerKabiri } from './aides.js';
 
 const TITRE = 'Prendre en charge ce projet\u00a0?';
 const INTERROMPUE = 'Prise en charge interrompue';
@@ -226,5 +226,81 @@ test('REQ039_AC10 : une demande refusée dit sa raison dans la carte, sans chang
   await bouton(page, 'Reprendre la prise en charge').click();
   expect((await (await reponse).json()).atelier.prise_en_charge.etat).toBe('interrompue');
   await expect(bouton(page, 'Reprendre la prise en charge')).toBeEnabled();
+  await expect(page).toHaveURL(/#\/atelier$/);
+});
+
+test('REQ040_AC7_AC8 REQ042_AC8 : les avis de la prise en charge, sa question et son interruption', async ({
+  page,
+}) => {
+  avecDuCode();
+  await page.goto(kabiri.adresse);
+  const avis = page.locator('main .avis');
+  const ouvrir = bouton(page, "Ouvrir l'Atelier");
+
+  // Proposée, « Prêt » vide : rien à dire. Avec un ticket, le Kanban dit pourquoi il attend.
+  await onglet(page, 'Kanban').click();
+  await expect(page.locator('.col-k[data-col="prêt"]')).toBeVisible();
+  await expect(avis).toHaveCount(0);
+  kabiri.kanban(['soumettre', 'prêt'], 'Copier la liste');
+  await expect(avis).toHaveText(
+    "Projet pas encore pris en charge. Les tickets de «\u00a0Prêt\u00a0» attendent que tu la lances dans l'Atelier.Ouvrir l'Atelier",
+  );
+  await onglet(page, 'En cours').click();
+  await expect(avis).toHaveCount(0);
+  await onglet(page, 'Kanban').click();
+  await ouvrir.click();
+  await expect(page).toHaveURL(/#\/atelier$/);
+
+  // En cours : le Kanban le dit, sans bouton.
+  await bouton(page, 'Prendre en charge').click();
+  await kabiri.attendreSession(1);
+  await onglet(page, 'Kanban').click();
+  await expect(avis).toHaveText(
+    'Prise en charge en cours. Les tickets de «\u00a0Prêt\u00a0» attendent sa fin.',
+  );
+  await expect(avis.getByRole('button')).toHaveCount(0);
+
+  // Sa question s'affiche dans tous les onglets, Atelier compris.
+  kabiri.demander('prise-en-charge', 'AskUserQuestion', {
+    questions: [{ question: 'Quelle version de départ ?', options: [{ label: 'v0.1.0' }] }],
+  });
+  const demande = avis.filter({ hasText: 'te pose une question' });
+  const vues = page.getByRole('navigation', { name: 'Vues' }).getByRole('link');
+  await expect(demande).toBeVisible();
+  for (const vue of await vues.all()) {
+    await vue.click();
+    await expect(vue).toHaveAttribute('aria-current', 'page');
+    await expect(demande).toHaveText(
+      'La prise en charge te pose une question. Quelle version de départ ?Répondre',
+    );
+  }
+  await onglet(page, 'Atelier').click();
+  await demande.getByRole('button', { name: 'Répondre', exact: true }).click();
+  const panneau = page.getByRole('dialog');
+  await expect(panneau.getByText('Prise en charge · recettes', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#\/atelier$/);
+  await panneau.getByRole('button', { name: 'Fermer', exact: true }).click();
+
+  // Interrompue, « Prêt » vide : le Kanban et « En cours » le disent, avec la cause.
+  kabiri.finir(1, '{"is_error": true, "result": "limite d\'usage atteinte."}');
+  await expect(titre(page, INTERROMPUE)).toBeVisible();
+  await expect(avis).toHaveCount(0);
+  kabiri.ecrire('factory/suivis/kanban.json', contenuKanban());
+  const interrompue =
+    "Prise en charge interrompue. La session s'est coupée\u00a0: limite d'usage atteinte. Rien ne reprend sans toi.Ouvrir l'Atelier";
+  for (const vue of ['Kanban', 'En cours']) {
+    await onglet(page, vue).click();
+    await expect(avis).toHaveText(interrompue);
+    await expect(page.locator('.col-k[data-col="prêt"] .ticket')).toHaveCount(0);
+    await ouvrir.click();
+    await expect(page).toHaveURL(/#\/atelier$/);
+  }
+
+  // Kabiri arrêté : « Ouvrir l'Atelier » ne modifie rien, il reste actif.
+  await onglet(page, 'Kanban').click();
+  await kabiri.couper();
+  await expect(avis.filter({ hasText: 'Kabiri est arrêté.' })).toBeVisible();
+  await expect(ouvrir).toBeEnabled();
+  await ouvrir.click();
   await expect(page).toHaveURL(/#\/atelier$/);
 });

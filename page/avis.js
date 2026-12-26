@@ -1,8 +1,8 @@
 // Les avis (C-004), dans l'ordre de design.md : questions, pause, attentes des tickets ou
-// construction interrompue, ou à leur place ce que Kabiri ne peut pas lire, puis arrêt.
+// activité interrompue, ou à leur place ce que Kabiri ne peut pas lire, puis arrêt.
 import { avis, bouton, chargement, h } from './composants.js';
 import { agir } from './donnees.js';
-import { abreger, COMMANDES, quand } from './format.js';
+import { abreger, COMMANDES, quand, sansPoint } from './format.js';
 import { DEMANDER, ouvrirQuestion, quandEnvoyable, resume } from './vues/question.js';
 import { colonneDe } from './vues/ticket.js';
 
@@ -11,6 +11,7 @@ const DE = {
   atelier: "L'atelier",
   construction: 'La construction',
   evolution: "L'évolution",
+  'prise-en-charge': 'La prise en charge',
 };
 
 // L'échec du dernier « Continuer », « Terminer » ou « Reprendre la construction » : son action et
@@ -69,7 +70,19 @@ const PAUSES = {
 };
 
 export const constatPause = ({ ticket, genre, cause }) =>
-  PAUSES[genre][0](ticket, cause.replace(/[.\s]+$/, ''));
+  PAUSES[genre][0](ticket, sansPoint(cause));
+
+// Ouvrir l'Atelier ne modifie rien : le bouton reste actif quand Kabiri est arrêté.
+function versAtelier() {
+  const element = bouton("Ouvrir l'Atelier", {
+    principal: true,
+    action: () => {
+      location.hash = '#/atelier';
+    },
+  });
+  element.dataset.cle = 'ouvrir-atelier';
+  return element;
+}
 
 function avisPause(etat, pause, redessiner) {
   return avis({
@@ -96,6 +109,19 @@ function avisAttente(etat, attente, redessiner) {
     return avis({
       debut: 'Atelier en cours.',
       texte: `Les tickets de ${PRET} attendent sa fin ou son arrêt.`,
+    });
+  }
+  if (attente.genre === 'a-prendre-en-charge') {
+    return avis({
+      debut: 'Projet pas encore pris en charge.',
+      texte: `Les tickets de ${PRET} attendent que tu la lances dans l'Atelier.`,
+      action: versAtelier(),
+    });
+  }
+  if (attente.genre === 'prise-en-charge') {
+    return avis({
+      debut: 'Prise en charge en cours.',
+      texte: `Les tickets de ${PRET} attendent sa fin.`,
     });
   }
   if (attente.genre === 'construction') {
@@ -134,13 +160,25 @@ const GENRES = { terminer: 'evolution', construire: 'interrompue' };
 const proposee = (action, pause, attente) =>
   action === 'continuer' ? Boolean(pause) : GENRES[action] === attente?.genre;
 
-// La construction interrompue : en plus du kanban, dans la commande en cours.
-const interrompue = (etat, { cause }, redessiner) =>
-  avis({
-    debut: 'Construction interrompue.',
-    texte: `${cause.replace(/[.\s]+$/, '')}. Rien ne reprend sans toi.`,
-    action: duTraitement(etat, 'Reprendre la construction', 'construire', redessiner),
+// Les activités interrompues : le début de leur avis et l'action qui en sort.
+const INTERRUPTIONS = {
+  interrompue: [
+    'Construction interrompue.',
+    (etat, redessiner) =>
+      duTraitement(etat, 'Reprendre la construction', 'construire', redessiner),
+  ],
+  'prise-en-charge-interrompue': ['Prise en charge interrompue.', versAtelier],
+};
+
+// Une activité interrompue : en plus du kanban, dans la commande en cours.
+function avisInterruption(etat, { genre, cause }, redessiner) {
+  const [debut, action] = INTERRUPTIONS[genre];
+  return avis({
+    debut,
+    texte: `${sansPoint(cause)}. Rien ne reprend sans toi.`,
+    action: action(etat, redessiner),
   });
+}
 
 // La pause et les attentes ne se montrent que dans le kanban.
 export function lesAvis(etat, vue, redessiner) {
@@ -152,7 +190,7 @@ export function lesAvis(etat, vue, redessiner) {
   // Ce que Kabiri ne peut pas lire remplace la pause et les attentes, qu'il ne vérifie plus.
   const empechement = kanban ? etat.empechement : undefined;
   const { pause, attente: retenue } = (!empechement && etat.traitement) || {};
-  const reprise = retenue?.genre === 'interrompue' && (kanban || vue === 'en-cours');
+  const reprise = Object.hasOwn(INTERRUPTIONS, retenue?.genre) && (kanban || vue === 'en-cours');
   const visibles = kanban || reprise;
   const attente = visibles ? retenue : null;
   // Ce que visait l'action refusée n'est plus là : son alerte non plus.
@@ -165,7 +203,7 @@ export function lesAvis(etat, vue, redessiner) {
       : null,
     pause && kanban ? avisPause(etat, pause, redessiner) : null,
     attente && !reprise ? avisAttente(etat, attente, redessiner) : null,
-    reprise ? interrompue(etat, attente, redessiner) : null,
+    reprise ? avisInterruption(etat, attente, redessiner) : null,
     etat.arrete ? avisArret() : null,
   ].filter(Boolean);
 }

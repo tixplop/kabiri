@@ -145,3 +145,15 @@ test('REQ014_AC18 : un arrêt demandé est tu sur la page qui l’a demandé, an
   // Les autres pauses restent dites sur la page qui vise leur ticket.
   assert.deepEqual(aAnnoncer(lu(), lu([], [], PAUSE), (id) => id === 8), [EN_PAUSE]);
 });
+
+test('REQ040_AC5_AC7 : une question de la prise en charge est annoncée sous son nom', () => {
+  const entree = { questions: [{ question: 'Quelle version de départ ?' }] };
+  const questions = [
+    { id: 'a', activite: 'prise-en-charge', outil: 'AskUserQuestion', entree },
+    { id: 'b', activite: 'prise-en-charge', outil: 'Bash', entree: { description: 'Tester' } },
+  ];
+  assert.deepEqual(titres(aAnnoncer(lu(), lu([], questions))), [
+    'La prise en charge te pose une question',
+    'La prise en charge demande une autorisation',
+  ]);
+});

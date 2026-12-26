@@ -12,7 +12,7 @@ import {
   zoneErreur,
 } from '../composants.js';
 import { agir } from '../donnees.js';
-import { montant, pluriel } from '../format.js';
+import { montant, pluriel, sansPoint } from '../format.js';
 import { contenuDe, DEMANDER, IMAGES, quandEnvoyable } from './question.js';
 import { laPriseEnCharge } from './prise-en-charge.js';
 import { envoyeur, montrer, ouvrirTicket, ticketsDe } from './ticket.js';
@@ -242,7 +242,7 @@ function arrete(etat, droite) {
       }),
     ),
     idee ? h('p', null, idee) : null,
-    cause ? h('p', null, `La session s'est coupée\u00a0: ${cause.replace(/[.\s]+$/, '')}.`) : null,
+    cause ? h('p', null, `La session s'est coupée\u00a0: ${sansPoint(cause)}.`) : null,
     h(
       'p',
       { class: 'doux' },

@@ -69,6 +69,8 @@ export const quand = (iso) =>
   });
 
 export const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+// Une cause sans son point final, pour la placer dans une phrase.
+export const sansPoint = (cause) => cause.replace(/[.\s]+$/, '');
 
 // Les premiers fichiers d'une liste, puis « et N autres ».
 const FICHIERS = 5;

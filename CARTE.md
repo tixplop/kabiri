@@ -45,7 +45,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/styles/tokens.css — tokens du design system : thème sombre sur `:root`, clair sur `data-theme=jour` — tokens.test.mjs vérifie les contrastes
 - page/styles/composants.css — styles des composants C-001 à C-021 (dont le pied de page, REQ-024, et le budget, REQ-026) et des vues de simple-factory, repris des maquettes ; kanban ajusté à la fenêtre dès 801 px, chaque colonne défile seule (REQ-009)
 - page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis, vue de l'adresse ; un bloc redessiné garde focus et défilements (colonnes du kanban comprises) — dessiner()
-- page/avis.js — tous les avis : questions, pause, attentes des tickets, construction interrompue, kanban illisible ou attente que Kabiri ne peut pas lire (REQ-015), arrêt de Kabiri — lesAvis()
+- page/avis.js — tous les avis : questions, pause, attentes des tickets, construction ou prise en charge interrompue, kanban illisible ou attente que Kabiri ne peut pas lire (REQ-015, REQ-040, REQ-042), arrêt de Kabiri — lesAvis()
 - page/notifications.js — ce qui est arrivé entre deux lectures (questions, colonnes des tickets, pause) : son, notification du navigateur ou, sans accord, toast, clic sur une annonce, fermeture quand une question n'attend plus, accord au premier bouton (REQ-010, REQ-033) — aAnnoncer(), notifier(), demanderAccord()
 - page/son.js — REQ-033 : le son des annonces, deux notes en Web Audio, abandonné s'il est bloqué — jouer()
 - page/toasts.js — C-021 : pile `.toasts`, trois toasts de 8 s (arrêt au survol, au focus, page masquée), focus rendu (REQ-010) — toast()
@@ -130,7 +130,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-032 mises à jour poussées vers la page → src/serveur/changements.rs, src/serveur/mod.rs, src/serveur/connexion.rs, src/serveur/page.rs, page/donnees.js, tests/changements.rs, e2e/page.spec.js, e2e/connexion.spec.js
 - REQ-033 son des annonces → page/son.js, page/notifications.js, src/serveur/page.rs, e2e/notifications.spec.js
 - REQ-034 guide utilisateur → page/vues/guide.js, page/app.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, docs/captures/, e2e/guide.spec.js, e2e/composants.spec.js, e2e/galerie.html
-- REQ-039, REQ-040, REQ-041, REQ-042 prise en charge : proposition, lancement, fin, interruption, reprise, attente des tickets → src/prise_en_charge.rs, src/activites.rs, src/traitement.rs, src/serveur/api.rs, src/claude.rs, tests/prise_en_charge.rs, page/vues/prise-en-charge.js, e2e/prise-en-charge.spec.js
+- REQ-039, REQ-040, REQ-041, REQ-042 prise en charge : proposition, lancement, fin, interruption, reprise, attente des tickets → src/prise_en_charge.rs, src/activites.rs, src/traitement.rs, src/serveur/api.rs, src/claude.rs, tests/prise_en_charge.rs, page/vues/prise-en-charge.js, page/avis.js, page/vues/question.js, page/notifications.test.mjs, e2e/prise-en-charge.spec.js
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs

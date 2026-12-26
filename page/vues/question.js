@@ -5,7 +5,11 @@ import { agir } from '../donnees.js';
 import { envoyer, montrer, nomTicket, ticketsDe } from './ticket.js';
 
 export const DEMANDER = 'AskUserQuestion';
-const ACTIVITES = { construction: 'Construction', evolution: 'Évolution' };
+const ACTIVITES = {
+  construction: 'Construction',
+  evolution: 'Évolution',
+  'prise-en-charge': 'Prise en charge',
+};
 // Les maquettes qu'une question cite par leur chemin.
 export const IMAGES = /maquettes\/[\p{L}\p{N}_./-]+\.(?:png|jpe?g|webp)/gu;
 
