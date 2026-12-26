@@ -9,7 +9,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`), numéros de port et modes d'autorisation — lire(), port()
 - src/claude.rs — seul endroit qui lance `claude` : présent et connecté, sessions, leur consigne et leurs règles de refus, titres des tickets, lecture du budget (`/usage`), arrêt des processus, note de la session en cours (`.kabiri/session`) et arrêt au lancement de celle restée en vie — verifier(), arreter_la_session_restee(), Claude::session(), Claude::arreter()
 - src/budget.rs — REQ-026 : budget restant de Claude Code, lu au lancement puis toutes les 5 minutes, limites tirées du texte (sans celle de Fable), état en mémoire pour la page ; durées réglables par les tests, partagées avec le serveur — Budget::suivre(), vue(), duree_reglee()
-- src/traitement.rs — traitement automatique de « Prêt » : délai, attentes, confirmation d'une livraison, session, relance, pause, reprise, « Terminer », arrêt d'un ticket en cours — Traitement::traiter(), Etat::vue(), arreter_le_ticket()
+- src/traitement.rs — traitement automatique de « Prêt » : délai, attentes, confirmation d'une livraison, session, relance, pause, reprise, « Terminer », arrêt d'un ticket en cours ; `/donnees/traitement.json` en erreur quand le kanban est illisible (REQ-015) — Traitement::traiter(), Etat::vue(), arreter_le_ticket()
 - src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution) ; session menée jusqu'à sa fin ou son arrêt ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) — Activites::reserver(), commencer(), vue()
 - src/activites.rs, construction — dépôt créé, session `build`, construction interrompue (`factory/suivis/construction`) — Activites::construire(), construction_interrompue()
 - src/questions.rs — questions et autorisations des sessions, dans le kanban, et leurs réponses — poser(), repondre(), oublier()
@@ -35,7 +35,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/serveur/changements.rs — `GET /donnees/changements` : flux qui prévient les pages ouvertes, fermé quand le réglage d'accès change ; surveillance unique qui compare ce qu'elles liraient, au repos sans page (REQ-032) — Changements, Sources, routes()
 - src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
 - src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, connexions lentes fermées, page d'attente, arrêt sur signal (REQ-021) — ouvrir(), servir(), demande_d_arret()
-- src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes ; sert aussi l'icône des notifications et les captures du guide, incluses dans le programme (`/captures/<nom>.png`) — routes(), statiques()
+- src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes, en erreur pour un `kanban.json` qui n'est pas un kanban (REQ-015) ; sert aussi l'icône des notifications et les captures du guide, incluses dans le programme (`/captures/<nom>.png`) — routes(), statiques()
 - src/serveur/connexion.rs — page de connexion (saisie, ou renvoi au terminal sans mot de passe), envoi du mot de passe (4096 octets au plus), échange du jeton de l'adresse, cookie (REQ-020) ; contrôle de toute requête (hôte, origine, connexion) et en-têtes de sécurité de toute réponse (REQ-021) ; fichiers servis sans connexion, dont l'icône (REQ-023) — proteger()
 - src/serveur/tls.rs — certificat du projet (`certificat.pem`, `cle.pem`) et son empreinte SHA-256 — configuration()
 
@@ -44,15 +44,15 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/styles/tokens.css — tokens du design system : thème sombre sur `:root`, clair sur `data-theme=jour` — tokens.test.mjs vérifie les contrastes
 - page/styles/composants.css — styles des composants C-001 à C-021 (dont le pied de page, REQ-024, et le budget, REQ-026) et des vues de simple-factory, repris des maquettes ; kanban ajusté à la fenêtre dès 801 px, chaque colonne défile seule (REQ-009)
 - page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis, vue de l'adresse ; un bloc redessiné garde focus et défilements (colonnes du kanban comprises) — dessiner()
-- page/avis.js — tous les avis : questions, pause, attentes des tickets, construction interrompue, arrêt de Kabiri — lesAvis()
+- page/avis.js — tous les avis : questions, pause, attentes des tickets, construction interrompue, kanban illisible ou attente que Kabiri ne peut pas lire (REQ-015), arrêt de Kabiri — lesAvis()
 - page/notifications.js — ce qui est arrivé entre deux lectures (questions, colonnes des tickets, pause) : son, notification du navigateur ou, sans accord, toast, clic sur une annonce, fermeture quand une question n'attend plus, accord au premier bouton (REQ-010, REQ-033) — aAnnoncer(), notifier(), demanderAccord()
 - page/son.js — REQ-033 : le son des annonces, deux notes en Web Audio, abandonné s'il est bloqué — jouer()
 - page/toasts.js — C-021 : pile `.toasts`, trois toasts de 8 s (arrêt au survol, au focus, page masquée), focus rendu (REQ-010) — toast()
 - page/notification.png — icône des notifications du navigateur, servie par src/serveur/page.rs (REQ-010)
-- page/donnees.js — lecture de `/donnees/…` à chaque changement annoncé par `/donnees/changements`, dessin chaque seconde, flux rouvert, arrêt de Kabiri, envoi des actions et ticket qu'elles visent (REQ-010, REQ-011, REQ-032) — suivre(), agir(), viseIci()
+- page/donnees.js — lecture de `/donnees/…` à chaque changement annoncé par `/donnees/changements`, dessin chaque seconde, flux rouvert, arrêt de Kabiri, envoi des actions et ticket qu'elles visent (REQ-010, REQ-011, REQ-032), refus de `traitement.json` gardé à part (REQ-015) — suivre(), agir(), viseIci()
 - page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane, noms des agents — lireCommandes(), demandesFaites(), grouper()
 - page/format.js — dates, durées, montants de toutes les vues — duree(), dureeActive(), montant()
-- page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer — vueKanban(), outilsKanban()
+- page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer (son échec oublié sous l'avis REQ-015) — vueKanban(), outilsKanban()
 - page/vues/guide.js — V-011 : le guide utilisateur (REQ-034), texte fixe et quatre captures, ouvert par le bouton « ? » de l'en-tête — ouvrirGuide()
 - page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, modifier, déplacer, supprimer, en cours et son arrêt), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
 - page/vues/import.js — V-002 : import d'un projet simple-factory, ses chiffres, la copie, « Pas maintenant » — vueImport()
@@ -100,7 +100,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-021 connexion d'un appareil → src/acces.rs, src/serveur/mod.rs, src/serveur/connexion.rs, page/connexion.js, tests/connexion.rs, e2e/connexion.spec.js
 - REQ-006 factory adaptée à `.kabiri/` → factory/plugin/scripts/, src/claude.rs, factory/tests/, tests/sessions.rs, tests/traitement.rs
 - REQ-013, REQ-014 traiter « Prêt », échec, pause et reprise → src/traitement.rs, src/tickets.rs, src/serveur/api.rs, src/activites.rs, tests/traitement.rs, page/avis.js, page/vues/ticket.js, page/notifications.js, e2e/avis.spec.js
-- REQ-015 tickets en attente, raison affichée → src/traitement.rs, src/tickets.rs, src/serveur/api.rs, page/avis.js, tests/attente.rs, e2e/avis.spec.js
+- REQ-015 tickets en attente, raison affichée → src/traitement.rs, src/tickets.rs, src/serveur/api.rs, src/serveur/page.rs, page/avis.js, page/donnees.js, page/vues/kanban.js, tests/attente.rs, tests/atelier.rs, e2e/avis.spec.js, e2e/kanban.spec.js
 - REQ-015, REQ-016, REQ-017 atelier : un seul à la fois, commencer, arrêter, reprendre → src/activites.rs, src/claude.rs, src/traitement.rs, src/serveur/api.rs, factory/plugin/skills/ideate/, tests/atelier.rs, page/vues/atelier.js, e2e/atelier.spec.js
 - REQ-012 gérer les tickets → src/tickets.rs, src/commandes.rs, src/serveur/api.rs, src/rapports.rs, src/claude.rs, tests/tickets.rs, tests/rapports.rs, tests/sessions.rs, page/vues/kanban.js, page/vues/ticket.js
 - REQ-003 vérifier Claude Code au lancement → src/claude.rs, src/main.rs, tests/controles.rs

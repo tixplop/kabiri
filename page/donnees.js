@@ -49,7 +49,8 @@ async function lire(nom) {
   if (reponse.status === 401) location.reload();
   if (reponse.status === 403) throw new Error('accès fermé');
   if (reponse.status === 204) return null;
-  if (!reponse.ok) return undefined;
+  // Du traitement, le refus se lit aussi : il dit pourquoi Kabiri ne sait pas ce qui retient.
+  if (!reponse.ok && nom !== SOURCES.traitement) return undefined;
   const texte = await reponse.text();
   if (nom === SOURCES.historique) return commandes(texte);
   try {
@@ -81,7 +82,13 @@ async function relire() {
     Object.keys(SOURCES).forEach((cle, i) => {
       // L'historique d'avant un import n'est pas repris non plus.
       const depassee = (RENDUES.includes(cle) || cle === 'historique') && actions !== avant;
-      if (valeurs[i] !== undefined && !depassee) etat[cle] = valeurs[i];
+      if (valeurs[i] === undefined || depassee) return;
+      if (cle === 'traitement') {
+        // Refusée, elle garde le dernier état connu : le perdre ferait réannoncer une pause.
+        etat.empechement = valeurs[i].erreur;
+        if (etat.empechement) return;
+      }
+      etat[cle] = valeurs[i];
     });
     etat.arrete = false;
   } catch {
@@ -165,6 +172,7 @@ async function envoyer(corps, { delai = DELAI_ENVOI } = {}) {
   if (!reponse.ok) throw new Error(recu.erreur);
   actions += 1;
   for (const cle of RENDUES) if (cle in recu) etat[cle] = recu[cle];
+  if ('traitement' in recu) delete etat.empechement;
   // L'import apporte aussi un historique, que la réponse ne rend pas : il est relu.
   if (corps.action === 'importer') {
     delete etat.historique;

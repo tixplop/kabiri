@@ -40,6 +40,10 @@ function saisieCachee(fichierPid) {
   }
 }
 
+// L'avis quand `kanban.json` est illisible.
+export const AVIS_ILLISIBLE =
+  'Aucun ticket ne démarre. Le fichier .kabiri/factory/suivis/kanban.json est illisible. Corrige-le ou restaure-le\u00a0: la page se mettra à jour seule.';
+
 // Le bouton de ce nom exact.
 export const bouton = (page, nom) => page.getByRole('button', { name: nom, exact: true });
 

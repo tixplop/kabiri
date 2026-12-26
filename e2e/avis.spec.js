@@ -1,9 +1,9 @@
 // Les avis du kanban (V-004) : pause et attentes des tickets.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { bouton, boutonsDe, lancerKabiri, lancerTraitement } from './aides.js';
+import { AVIS_ILLISIBLE, bouton, boutonsDe, lancerKabiri, lancerTraitement } from './aides.js';
 
 let kabiri;
 test.afterEach(() => kabiri?.arreter());
@@ -322,4 +322,103 @@ test('REQ014_AC16_AC17 : arrêt refusé si le ticket a fini ; bouton inactif qua
   await expect(arreter).toBeVisible();
   await kabiri.relancer();
   await expect(arreter).toBeEnabled();
+});
+
+test('REQ015_AC5_AC6_AC7_AC8 : un kanban.json illisible se dit sur la page jusqu’à sa réparation (P-009)', async ({
+  page,
+  context,
+}) => {
+  kabiri = await lancerTraitement(context, 'Copier la liste', 'Trier les notes');
+  kabiri.kanban(['bloqué', '1', 'tests rouges.']);
+  kabiri.finir(1, '{"is_error": false, "result": "bloqué"}');
+  const pause = avis(page, 'En pause.');
+  const alertes = page.getByRole('alert');
+  const tous = page.locator('.avis');
+  const pret = colonne(page, 'Prêt').locator('.ticket');
+  const toastPause = page.locator('.toast').filter({ hasText: 'En pause' });
+  await page.goto(kabiri.adresse);
+  await expect(pause).toBeVisible();
+  const fichier = join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json');
+  let intact = readFileSync(fichier, 'utf8');
+  const abimer = () => kabiri.ecrire('factory/suivis/kanban.json', '{');
+  const reparer = () => kabiri.ecrire('factory/suivis/kanban.json', intact);
+
+  // Page ouverte : l'avis remplace la pause, les derniers tickets connus restent.
+  abimer();
+  await expect(alertes).toHaveText(AVIS_ILLISIBLE);
+  await expect(tous).toHaveCount(1);
+  await expect(alertes.getByRole('button')).toHaveCount(0);
+  await expect(pause).toHaveCount(0);
+  await expect(pret).toContainText(['Trier les notes']);
+  await expect(colonne(page, 'À trier')).toContainText('Copier la liste');
+  reparer();
+  await expect(pause).toBeVisible();
+  await expect(alertes).toHaveCount(0);
+  await expect(toastPause).toHaveCount(0);
+
+  abimer();
+  await expect(alertes).toHaveText(AVIS_ILLISIBLE);
+  await page.getByRole('link', { name: 'Revues', exact: true }).click();
+  await expect(tous).toHaveCount(0);
+
+  // Premier chargement : le même avis, les colonnes restent vides.
+  await page.goto(`${kabiri.adresse}/#/`);
+  await page.reload();
+  await expect(alertes).toHaveText(AVIS_ILLISIBLE);
+  await expect(colonne(page, 'Prêt')).toBeVisible();
+  await expect(pret).toHaveCount(0);
+  reparer();
+  await expect(alertes).toHaveCount(0);
+  await expect(pret).toContainText(['Trier les notes']);
+  await expect(pause).toBeVisible();
+  await expect(toastPause).toHaveCount(0);
+
+  // Après les questions ; l'échec d'un bouton d'avis n'ajoute pas un second avis, ni après.
+  kabiri.demander('evolution', 'AskUserQuestion', {
+    questions: [{ header: 'Tri', question: 'Trier dans quel ordre ?', options: [] }],
+  });
+  await expect(avis(page, "L'évolution te pose une question.")).toBeVisible();
+  // La réparation doit garder la question.
+  intact = readFileSync(fichier, 'utf8');
+  await page.route('**/api/kanban', (route) =>
+    route.fulfill({ status: 400, json: { erreur: 'refusé' } }),
+  );
+  await pause.getByRole('button', { name: 'Continuer' }).click();
+  await expect(alertes).toHaveText('refusé');
+  abimer();
+  await expect(alertes).toHaveText(AVIS_ILLISIBLE);
+  await expect(tous).toHaveText([/te pose une question/, /^Aucun ticket ne démarre\./]);
+  reparer();
+  await expect(pause).toBeVisible();
+  await expect(alertes).toHaveCount(0);
+
+  // Il remplace aussi l'attente et la construction interrompue ; « Kabiri est arrêté. » le suit.
+  for (const attente of [{ genre: 'atelier' }, { genre: 'interrompue', cause: 'coupée' }]) {
+    const debut = attente.genre === 'atelier' ? 'Atelier en cours.' : 'Construction interrompue.';
+    await page.route('**/donnees/traitement.json', (route) =>
+      route.fulfill({ json: { pause: null, attente } }),
+    );
+    kabiri.relire();
+    await expect(avis(page, debut)).toBeVisible();
+    await page.route('**/donnees/traitement.json', (route) =>
+      route.fulfill({ status: 400, json: { erreur: 'cause' } }),
+    );
+    kabiri.relire();
+    await expect(alertes).toHaveText('Aucun ticket ne démarre. cause');
+    await expect(avis(page, debut)).toHaveCount(0);
+  }
+  await page.unroute('**/donnees/traitement.json');
+
+  // Une autre cause : le message de Kabiri.
+  writeFileSync(join(kabiri.dossier, '.git'), 'sans valeur\n');
+  kabiri.relire();
+  await expect(alertes).toHaveText(/^Aucun ticket ne démarre\. .*git/);
+  await expect(alertes).not.toContainText('kanban.json');
+  await expect(pause).toHaveCount(0);
+  await kabiri.couper();
+  await expect(tous).toHaveText([
+    /te pose une question/,
+    /^Aucun ticket ne démarre\./,
+    /^Kabiri est arrêté\./,
+  ]);
 });

@@ -1,5 +1,5 @@
 // Les avis (C-004), dans l'ordre de design.md : questions, pause, attentes des tickets ou
-// construction interrompue, arrêt.
+// construction interrompue, ou à leur place ce que Kabiri ne peut pas lire, puis arrêt.
 import { avis, bouton, chargement, h } from './composants.js';
 import { agir } from './donnees.js';
 import { COMMANDES, pluriel, quand } from './format.js';
@@ -153,7 +153,9 @@ export function lesAvis(etat, vue, redessiner) {
   const questions = (etat.kanban?.questions ?? []).filter(
     (q) => vue !== 'atelier' || q.activite !== 'atelier',
   );
-  const { pause, attente: retenue } = etat.traitement || {};
+  // Ce que Kabiri ne peut pas lire remplace la pause et les attentes, qu'il ne vérifie plus.
+  const empechement = kanban ? etat.empechement : undefined;
+  const { pause, attente: retenue } = (!empechement && etat.traitement) || {};
   const reprise = retenue?.genre === 'interrompue' && (kanban || vue === 'en-cours');
   const visibles = kanban || reprise;
   const attente = visibles ? retenue : null;
@@ -162,6 +164,9 @@ export function lesAvis(etat, vue, redessiner) {
   return [
     ...questions.map((q) => avisQuestion(etat, q)),
     echec && visibles ? avis({ texte: echec.message, echec: true }) : null,
+    empechement
+      ? avis({ debut: 'Aucun ticket ne démarre.', texte: empechement, echec: true })
+      : null,
     pause && kanban ? avisPause(etat, pause, redessiner) : null,
     attente && !reprise ? avisAttente(etat, attente, redessiner) : null,
     reprise ? interrompue(etat, attente, redessiner) : null,

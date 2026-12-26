@@ -425,6 +425,8 @@ function colonneLivre(etat) {
 }
 
 export function vueKanban(etat, redessiner) {
+  // L'avis de ce que Kabiri ne peut pas lire suffit : l'échec d'un glisser-déposer est oublié.
+  if (etat.empechement) echec = '';
   return [
     echec ? avis({ texte: echec, echec: true }) : null,
     lesChiffres(etat),

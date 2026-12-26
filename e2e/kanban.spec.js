@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { boutonsDe, lancerKabiri, verifierPied } from './aides.js';
+import { AVIS_ILLISIBLE, boutonsDe, lancerKabiri, verifierPied } from './aides.js';
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
@@ -242,14 +242,33 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
   expect(await page.evaluate(() => window.sansRechargement)).toBe(true);
 
   // Un échec du glisser-déposer s'annonce et le ticket reste à sa place.
-  kabiri.ecrire('factory/suivis/kanban.json', 'illisible');
-  // Depuis une page défilée, `dragTo` la fait défiler entre l'appui et le déplacement : rien ne glisse.
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await carte(page, 'Exporter en PDF A4').dragTo(colonne(page, 'À trier'), {
-    targetPosition: { x: 20, y: 15 },
-  });
-  await expect(page.getByRole('alert')).toContainText('est illisible');
+  const glisser = async () => {
+    // Depuis une page défilée, `dragTo` la fait défiler entre l'appui et le déplacement : rien ne glisse.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await carte(page, 'Exporter en PDF A4').dragTo(colonne(page, 'À trier'), {
+      targetPosition: { x: 20, y: 15 },
+    });
+  };
+  await page.route('**/api/kanban', (route) =>
+    route.fulfill({ status: 400, json: { erreur: 'déplacement refusé' } }),
+  );
+  await glisser();
+  await expect(page.getByRole('alert')).toHaveText('déplacement refusé');
   await expect(titres(page, 'Prêt')).toHaveText(['Exporter en PDF A4']);
+  await page.unroute('**/api/kanban');
+
+  // Kanban illisible : son avis remplace cette alerte, et un refus n'en ajoute pas.
+  const intact = readFileSync(join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json'), 'utf8');
+  kabiri.ecrire('factory/suivis/kanban.json', 'illisible');
+  await expect(page.getByRole('alert')).toHaveText(AVIS_ILLISIBLE);
+  const refus = page.waitForResponse('**/api/kanban');
+  await glisser();
+  expect((await refus).status()).toBe(400);
+  await expect(page.getByRole('alert')).toHaveText(AVIS_ILLISIBLE);
+  await expect(titres(page, 'Prêt')).toHaveText(['Exporter en PDF A4']);
+  // Réparé : l'échec refusé entre-temps ne revient pas.
+  kabiri.ecrire('factory/suivis/kanban.json', intact);
+  await expect(page.getByRole('alert')).toHaveCount(0);
 
   // Kabiri arrêté : tout se lit, rien ne se modifie.
   await kabiri.couper();

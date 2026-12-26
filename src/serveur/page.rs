@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 
 use crate::memoire::{self, Memoire};
-use crate::{import, rapports};
+use crate::{import, rapports, tickets};
 
 const HTML: &str = "text/html; charset=utf-8";
 pub(super) const JS: &str = "text/javascript; charset=utf-8";
@@ -229,6 +229,10 @@ pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
                 // Un rapport écrit hors de Kabiri paraît à la lecture suivante.
                 let publie = match nom {
                     "revues.json" => publier_les_rapports(&memoire),
+                    // Un JSON qui n'est pas un kanban ne remplace pas les derniers tickets connus.
+                    "kanban.json" => tickets::lire(&memoire)
+                        .map(drop)
+                        .map_err(|e| io::Error::other(e.to_string())),
                     _ => Ok(()),
                 };
                 match publie.and_then(|()| memoire.lire(&format!("factory/suivis/{nom}"))) {

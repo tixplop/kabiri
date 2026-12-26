@@ -8,9 +8,9 @@ use std::fs;
 use serde_json::{Value, json};
 
 use commun::{
-    FICHIER_KANBAN, Projet, REUSSIE, Relais, atelier, attendre_que, attente, aucune_session,
-    demande, depenser, ecrire, kanban, lancer, page, projet, refus, reussie, session, suivi,
-    suivi_sh, ticket, vit,
+    FICHIER_KANBAN, KANBAN_ILLISIBLE, Projet, REUSSIE, Relais, atelier, attendre_que, attente,
+    aucune_session, demande, depenser, ecrire, kanban, lancer, lire_traitement, page, projet,
+    refus, reussie, session, suivi, suivi_sh, texte, ticket, vit,
 };
 
 const IDEE: &str = "un carnet de recettes pour retrouver vite ce que je cuisine";
@@ -69,8 +69,19 @@ fn antidater(projet: &Projet) {
     }
 }
 
+/// Le kanban abîmé, la page reçoit son avis à la place de l'attente ; remis, elle la retrouve.
+fn verifier_kanban_illisible(projet: &Projet, genre: &str) {
+    let fichier = projet.memoire(FICHIER_KANBAN);
+    let avant = texte(projet);
+    fs::write(&fichier, "{").expect("kanban.json");
+    refus(lire_traitement(projet), KANBAN_ILLISIBLE);
+    assert_eq!(texte(projet), "{");
+    fs::write(&fichier, avant).expect("kanban.json");
+    assert_eq!(attente(projet), json!({"genre": genre}));
+}
+
 #[test]
-fn REQ015_AC1_aucun_ticket_ne_demarre_pendant_un_atelier_ou_une_construction() {
+fn REQ015_AC1_AC5_aucun_ticket_ne_demarre_pendant_un_atelier_ou_une_construction() {
     let projet = projet();
     let _kabiri = lancer(&projet, "0");
     fait(commencer(&projet));
@@ -82,6 +93,7 @@ fn REQ015_AC1_aucun_ticket_ne_demarre_pendant_un_atelier_ou_une_construction() {
     assert_eq!(attente(&projet), json!({"genre": "atelier"}));
     aucune_session(&projet, 2);
     assert_eq!(ticket(&projet, 1)["statut"], "prêt");
+    verifier_kanban_illisible(&projet, "atelier");
 
     construction(&projet);
     fait(arreter(&projet));
@@ -89,6 +101,7 @@ fn REQ015_AC1_aucun_ticket_ne_demarre_pendant_un_atelier_ou_une_construction() {
     assert_eq!(attente(&projet), json!({"genre": "construction"}));
     aucune_session(&projet, 2);
     assert_eq!(ticket(&projet, 1)["statut"], "prêt");
+    verifier_kanban_illisible(&projet, "construction");
 }
 
 #[test]

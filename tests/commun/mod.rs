@@ -935,6 +935,16 @@ pub fn attente(projet: &Projet) -> Value {
     donnees(projet, "traitement")["attente"].clone()
 }
 
+/// L'avis, sans son début en gras, quand le kanban est illisible.
+pub const KANBAN_ILLISIBLE: &str = "Le fichier .kabiri/factory/suivis/kanban.json est illisible. Corrige-le ou restaure-le\u{a0}: la page se mettra à jour seule.";
+
+/// La réponse de ce que la page lit du traitement, refus compris.
+pub fn lire_traitement(projet: &Projet) -> (u16, Value) {
+    let reponse = projet.requete_retenue("/donnees/traitement.json", &[]);
+    let valeur = serde_json::from_str(&reponse.corps).expect("JSON");
+    (reponse.statut, valeur)
+}
+
 /// Écrit un fichier du projet, dossiers compris.
 pub fn ecrire(projet: &Projet, nom: &str, contenu: &str) {
     let fichier = projet.dossier.join(nom);

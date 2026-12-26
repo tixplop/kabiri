@@ -3,15 +3,16 @@
 
 mod commun;
 
+use std::fs;
 use std::process::Command;
 use std::thread::sleep;
 
 use serde_json::{Value, json};
 
 use commun::{
-    CALME, Projet, REUSSIE, agir, attendre_que, attente, aucune_session, continuer, demande,
-    donnees, ecrire, git, lancer, page, pas_de_session, projet, reussie, session, suivi, suivi_sh,
-    ticket,
+    CALME, FICHIER_KANBAN, KANBAN_ILLISIBLE, Projet, REUSSIE, agir, attendre_que, attente,
+    aucune_session, continuer, demande, donnees, ecrire, git, lancer, lire_traitement, page,
+    pas_de_session, projet, refus, reussie, session, suivi, suivi_sh, texte, ticket,
 };
 
 const PLAN: &str = "Produit: demo\n\n## Tâches\n\n### T-001 — socle\nStatut: fait\n\n### T-002 — tri par durée\nStatut: à-faire\n";
@@ -197,18 +198,20 @@ fn REQ015_AC3_des_fichiers_non_commites_retiennent_les_tickets_jusqu_au_commit()
     assert_eq!(attente(&projet), Value::Null);
 }
 
+/// Le suivi d'une commande lancée hors du kanban.
+fn hors_kanban(projet: &Projet, commande: &str, statut: &str) {
+    let texte = json!({"commande": commande, "statut": statut, "debut": "2026-01-02T10:00:00Z"});
+    ecrire(
+        projet,
+        ".kabiri/factory/suivis/suivi.json",
+        &texte.to_string(),
+    );
+}
+
 #[test]
 fn REQ015_AC1_une_commande_hors_du_kanban_retient_les_tickets() {
     let projet = projet();
-    let suivi = |commande: &str, statut: &str| {
-        let texte =
-            json!({"commande": commande, "statut": statut, "debut": "2026-01-02T10:00:00Z"});
-        ecrire(
-            &projet,
-            ".kabiri/factory/suivis/suivi.json",
-            &texte.to_string(),
-        );
-    };
+    let suivi = |commande: &str, statut: &str| hors_kanban(&projet, commande, statut);
     suivi("ideate", "en-attente");
     let _kabiri = lancer(&projet, "0");
     demande(&projet, "export");
@@ -230,6 +233,35 @@ fn REQ015_AC1_une_commande_hors_du_kanban_retient_les_tickets() {
         session(&projet, 1).lire("entree"),
         "/factory:improve export"
     );
+}
+
+#[test]
+fn REQ015_AC5_AC6_un_kanban_illisible_ne_fait_rien_demarrer_et_reste_intact() {
+    let projet = projet();
+    hors_kanban(&projet, "release", "en-cours");
+    let _kabiri = lancer(&projet, "0");
+    demande(&projet, "export");
+    assert_eq!(attente(&projet)["genre"], "commande");
+
+    let fichier = projet.memoire(FICHIER_KANBAN);
+    let avant = texte(&projet);
+    // Coupé, ou en JSON valide qui n'est pas un kanban.
+    for abime in ["{", "{}"] {
+        fs::write(&fichier, abime).expect("kanban.json");
+        hors_kanban(&projet, "release", "terminé");
+        refus(lire_traitement(&projet), KANBAN_ILLISIBLE);
+        let reponse = projet.requete_retenue("/donnees/kanban.json", &[]);
+        assert_eq!(reponse.statut, 500, "{abime} : {}", reponse.corps);
+        aucune_session(&projet, 1);
+        assert_eq!(texte(&projet), abime);
+    }
+
+    fs::write(&fichier, avant).expect("kanban.json");
+    assert_eq!(
+        session(&projet, 1).lire("entree"),
+        "/factory:improve export"
+    );
+    assert_eq!(attente(&projet), Value::Null);
 }
 
 #[test]

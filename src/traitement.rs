@@ -31,6 +31,8 @@ const DELAI: u64 = 15;
 const REGLAGE_DELAI: &str = "KABIRI_DELAI";
 /// Demandé à une session relancée faute de verdict.
 const RELANCE: &str = "Cette session s'est terminée sans verdict sur le ticket. Reprends là où tu en étais, finis, puis donne le verdict avec kanban.sh, comme demandé.";
+/// L'avis de la page, sans son début en gras.
+const KANBAN_ILLISIBLE: &str = "Le fichier .kabiri/factory/suivis/kanban.json est illisible. Corrige-le ou restaure-le\u{a0}: la page se mettra à jour seule.";
 const SANS_VERDICT: &str = "session terminée sans verdict";
 const LIVRER: &str = "Livrer quand même";
 
@@ -182,8 +184,11 @@ impl Etat {
         Ok(())
     }
 
-    /// La pause et l'attente, telles que la page les montre.
+    /// La pause et l'attente, telles que la page les montre ; un kanban illisible est une erreur.
     pub fn vue(&self, memoire: &Memoire, activites: &Activites) -> Result<Value, Erreur> {
+        // Lu d'abord : pendant un atelier, une construction ou un « Terminer », l'attente ne le
+        // lit pas.
+        tickets::lire(memoire).map_err(|_| Erreur::refus(KANBAN_ILLISIBLE))?;
         let attente = self.attente(memoire, activites)?;
         Ok(json!({"pause": self.interne().pause, "attente": attente}))
     }
@@ -313,7 +318,7 @@ impl Traitement {
         if self.en_pause() {
             return;
         }
-        // Un kanban illisible est signalé à qui le modifie.
+        // Un kanban illisible retient tout : la page le dit, d'après `Etat::vue`.
         let Ok(kanban) = tickets::lire(&self.memoire) else {
             return;
         };
