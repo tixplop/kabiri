@@ -1039,6 +1039,14 @@ pub fn git(projet: &Projet, args: &[&str]) {
     assert!(statut.success(), "git {args:?}");
 }
 
+/// Un fichier de code, dans un dépôt à la racine du projet avec un premier commit.
+pub fn avec_du_code(projet: &Projet) {
+    ecrire(projet, "main.rs", "fn main() {}\n");
+    git(projet, &["init", "--quiet"]);
+    git(projet, &["add", "main.rs"]);
+    git(projet, &["commit", "--quiet", "-m", "socle"]);
+}
+
 /// Contenu et droit d'exécution de chaque fichier sous `racine`.
 pub fn fichiers(racine: &Path) -> BTreeMap<String, (Vec<u8>, bool)> {
     let mut trouves = BTreeMap::new();

@@ -6,7 +6,7 @@ mod commun;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::Output;
 
-use commun::{Projet, factory_attendue, fichiers};
+use commun::{Projet, avec_du_code, ecrire, factory_attendue, fichiers, git};
 
 fn assert_refus(sortie: &Output, code: i32, message: &str) {
     assert_eq!(sortie.status.code(), Some(code));
@@ -49,26 +49,72 @@ fn REQ003_AC2_claude_non_connecte_dit_comment_se_connecter_et_s_arrete() {
 }
 
 #[test]
-fn REQ004_AC2_code_sans_memoire_est_refuse_sans_rien_creer() {
+fn REQ004_AC2_du_code_avec_un_depot_et_un_commit_ouvre_la_page() {
     let projet = Projet::nouveau();
-    let code = projet.dossier.join("main.rs");
-    std::fs::write(&code, "fn main() {}\n").expect("code");
+    avec_du_code(&projet);
+
+    let _kabiri = projet.lancer(&[]);
+
+    assert_eq!(projet.requete_retenue("/", &[]).statut, 200);
+}
+
+/// Le lancement refusé avec ce message n'a rien créé ni changé.
+fn assert_rien_cree(projet: &Projet, message: &str) {
+    let avant = fichiers(&projet.dossier);
 
     let sortie = projet.executer(&[]);
 
-    assert_refus(
-        &sortie,
-        1,
-        "Ce dossier contient du code que Kabiri ne sait pas reprendre. Rien n'a été créé.",
-    );
+    assert_refus(&sortie, 1, message);
+    assert_eq!(fichiers(&projet.dossier), avant);
     assert!(!projet.memoire("").exists());
-    let entrees = std::fs::read_dir(&projet.dossier).expect("projet").count();
-    assert_eq!(entrees, 1);
-    assert_eq!(
-        std::fs::read_to_string(code).expect("code"),
-        "fn main() {}\n"
-    );
     assert!(!projet.cache.exists());
+}
+
+const SANS_DEPOT: &str = "Ce dossier contient du code, mais pas de dépôt git à sa racine. Rien n'a été créé.\n\
+    Crée le dépôt (git init), fais un premier commit, puis relance kabiri.\n\
+    Si le dépôt est dans un dossier parent, lance kabiri depuis ce dossier.";
+
+#[test]
+fn REQ004_AC3_AC4_du_code_sans_depot_a_sa_racine_est_refuse_sans_rien_creer() {
+    let projet = Projet::nouveau();
+    ecrire(&projet, "main.rs", "fn main() {}\n");
+    assert_rien_cree(&projet, SANS_DEPOT);
+    assert!(!projet.dossier.join(".git").exists());
+
+    // Le dépôt d'un dossier parent ne compte pas.
+    let projet = Projet::nouveau_dans("code");
+    avec_du_code(&projet);
+    let parent = projet.dossier.parent().expect("parent");
+    std::fs::rename(projet.dossier.join(".git"), parent.join(".git")).expect("dépôt au-dessus");
+    assert_rien_cree(&projet, SANS_DEPOT);
+}
+
+#[test]
+fn REQ004_AC3_AC5_un_depot_sans_commit_est_refuse_sans_rien_creer() {
+    let projet = Projet::nouveau();
+    ecrire(&projet, "main.rs", "fn main() {}\n");
+    git(&projet, &["init", "--quiet"]);
+
+    assert_rien_cree(
+        &projet,
+        "Ce dépôt git n'a aucun commit. Rien n'a été créé.\n\
+         Fais un premier commit, puis relance kabiri.",
+    );
+}
+
+#[test]
+fn REQ004_AC3_un_depot_que_git_ne_lit_pas_donne_le_message_de_git() {
+    let projet = Projet::nouveau();
+    ecrire(&projet, "main.rs", "fn main() {}\n");
+    ecrire(&projet, ".git", "sans valeur\n");
+
+    let sortie = projet.executer(&[]);
+
+    assert_eq!(sortie.status.code(), Some(1));
+    let erreur = String::from_utf8_lossy(&sortie.stderr);
+    let debut = "Git ne peut pas lire ce dépôt. Rien n'a été créé.\nfatal: ";
+    assert!(erreur.starts_with(debut), "{erreur}");
+    assert!(!projet.memoire("").exists());
 }
 
 #[test]

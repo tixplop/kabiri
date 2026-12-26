@@ -9,9 +9,9 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use commun::{
-    FICHIER_KANBAN, KANBAN_ILLISIBLE, Projet, REUSSIE, agir, attendre_que, attente, aucune_session,
-    continuer, demande, donnees, ecrire, git, lancer, lire_traitement, page, pas_de_session,
-    projet, refus, reussie, session, suivi, suivi_sh, texte, ticket,
+    FICHIER_KANBAN, KANBAN_ILLISIBLE, PLAN_FAIT, Projet, REUSSIE, agir, attendre_que, attente,
+    aucune_session, continuer, demande, donnees, ecrire, git, lancer, lire_traitement, page,
+    pas_de_session, projet, refus, reussie, session, suivi, suivi_sh, texte, ticket,
 };
 
 const PLAN: &str = "Produit: demo\n\n## Tâches\n\n### T-001 — socle\nStatut: fait\n\n### T-002 — tri par durée\nStatut: à-faire\n";
@@ -167,6 +167,8 @@ fn REQ015_AC3_des_fichiers_non_commites_retiennent_les_tickets_jusqu_au_commit()
     ecrire(&projet, "lu.txt", "avant");
     git(&projet, &["add", "lu.txt"]);
     git(&projet, &["commit", "--quiet", "-m", "socle"]);
+    // Un produit : sans lui, ce code attendrait sa prise en charge.
+    ecrire(&projet, ".kabiri/factory/plan.md", PLAN_FAIT);
     ecrire(&projet, "lu.txt", "après");
     ecrire(&projet, "src/été deux.txt", "neuf");
     let tete = || {

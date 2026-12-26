@@ -90,12 +90,7 @@ fn repere(debut: &str) -> String {
 
 /// Le dernier tag `vX.Y.Z` atteignable, dans l'ordre des numéros ; aucun sans git.
 fn dernier_tag(projet: &Path) -> Option<String> {
-    let numero = |tag: &String| -> Vec<u64> {
-        let parties = tag.trim_start_matches('v').split('.');
-        parties.map(|p| p.parse().unwrap_or(0)).collect()
-    };
-    let tags = tickets::tags_atteignables(projet).ok()?;
-    tags.into_iter().max_by_key(numero)
+    tickets::plus_grande(tickets::tags_atteignables(projet).ok()?)
 }
 
 /// Le commit de chaque tâche depuis cette date, lu dans les messages « type(T-nnn) » ; le plus

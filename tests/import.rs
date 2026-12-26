@@ -8,7 +8,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::process::Command;
 
-use commun::{Projet, aucune_session, fichiers, git, kanban, lancer, page, ticket};
+use commun::{Projet, aucune_session, avec_du_code, fichiers, kanban, lancer, page, ticket};
 use serde_json::{Value, json};
 
 const IMPORTER: &str = r#"{"action":"importer"}"#;
@@ -138,10 +138,7 @@ fn REQ008_AC1_le_produit_d_un_autre_dossier_n_est_pas_propose() {
 #[test]
 fn REQ008_AC3_l_import_copie_la_memoire_sans_toucher_au_code_ni_a_l_ancienne() {
     let projet = projet_de("recettes");
-    ecrire(projet.dossier.join("main.rs"), "fn main() {}\n");
-    git(&projet, &["init", "-q"]);
-    git(&projet, &["add", "-A"]);
-    git(&projet, &["commit", "-qm", "code"]);
+    avec_du_code(&projet);
     let sortie_git = |args: &[&str]| {
         let sortie = Command::new("git")
             .args(args)

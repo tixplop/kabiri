@@ -6,26 +6,39 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::cli;
 use crate::memoire::{DOSSIER, Memoire};
+use crate::{cli, tickets};
 
 const PORT: &str = "port";
 /// Verrou de l'instance qui tourne ; il contient le port qu'elle sert.
 const INSTANCE: &str = "instance";
 
-/// Refuse un dossier avec du code que Kabiri ne sait pas reprendre, avant d'y créer quoi que ce soit.
+/// Refuse, avant d'y créer quoi que ce soit, un dossier avec du code et sans mémoire que Kabiri
+/// ne pourrait pas prendre en charge, faute de dépôt à sa racine ou de commit.
 pub fn verifier_dossier(dossier: &Path) -> Result<(), String> {
     let nouveau = sans_code(dossier).map_err(|e| format!("Impossible de lire ce dossier : {e}"))?;
     // Mémoire de Kabiri, ou mémoire simple-factory à côté du code.
     let memoire =
         dossier.join(DOSSIER).is_dir() || ancienne_memoire(dossier).join("factory").is_dir();
     if nouveau || memoire {
-        Ok(())
-    } else {
-        Err(
-            "Ce dossier contient du code que Kabiri ne sait pas reprendre. Rien n'a été créé."
+        return Ok(());
+    }
+    if !tickets::a_un_depot(dossier) {
+        return Err(
+            "Ce dossier contient du code, mais pas de dépôt git à sa racine. Rien n'a été créé.\n\
+             Crée le dépôt (git init), fais un premier commit, puis relance kabiri.\n\
+             Si le dépôt est dans un dossier parent, lance kabiri depuis ce dossier."
                 .to_string(),
-        )
+        );
+    }
+    match tickets::a_un_commit(dossier) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("Ce dépôt git n'a aucun commit. Rien n'a été créé.\n\
+             Fais un premier commit, puis relance kabiri."
+            .to_string()),
+        Err(e) => Err(format!(
+            "Git ne peut pas lire ce dépôt. Rien n'a été créé.\n{e}"
+        )),
     }
 }
 
@@ -35,7 +48,7 @@ pub(crate) fn ancienne_memoire(dossier: &Path) -> PathBuf {
 }
 
 /// Vrai si le dossier ne contient rien, hors README, licence, `.gitignore`, `.git/` et `.kabiri/`.
-fn sans_code(dossier: &Path) -> io::Result<bool> {
+pub(crate) fn sans_code(dossier: &Path) -> io::Result<bool> {
     for entree in dossier.read_dir()? {
         let entree = entree?;
         let nom = entree.file_name();

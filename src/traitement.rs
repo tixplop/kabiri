@@ -18,6 +18,7 @@ use crate::claude::{Claude, Session, Travail};
 use crate::commandes;
 use crate::import;
 use crate::memoire::{self, Memoire};
+use crate::prise_en_charge;
 use crate::questions::{self, Activite, DEMANDER, Sujet};
 use crate::tickets::{self, Erreur, Genre, Statut, Ticket};
 
@@ -74,6 +75,9 @@ struct Pause {
 enum Attente {
     Atelier,
     Construction,
+    /// La prise en charge est proposée : sans produit, un ticket n'aboutirait pas.
+    #[serde(rename = "a-prendre-en-charge")]
+    APrendreEnCharge,
     /// La construction interrompue, à reprendre.
     Interrompue {
         cause: String,
@@ -228,6 +232,9 @@ fn empechement(memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
         Some("ideate") => return Ok(Some(Attente::Atelier)),
         Some("build") => return Ok(Some(Attente::Construction)),
         _ => {}
+    }
+    if prise_en_charge::proposee(memoire)? {
+        return Ok(Some(Attente::APrendreEnCharge));
     }
     if let Some(cause) = construction_interrompue(memoire)? {
         return Ok(Some(Attente::Interrompue { cause }));

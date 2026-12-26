@@ -802,13 +802,46 @@ pub(crate) fn creer_le_depot(projet: &Path) -> Result<(), Erreur> {
     if a_un_depot(projet) {
         return Ok(());
     }
-    let sortie = git(projet, &["init", "--quiet"])?;
+    git_reussi(projet, &["init", "--quiet"]).map(drop)
+}
+
+/// La sortie d'une commande `git` qui doit réussir.
+pub(crate) fn git_reussi(projet: &Path, args: &[&str]) -> Result<Vec<u8>, Erreur> {
+    let sortie = git(projet, args)?;
     if sortie.status.success() {
-        Ok(())
-    } else {
-        let erreur = String::from_utf8_lossy(&sortie.stderr);
-        Err(Erreur::Panne(format!("git init : {}", erreur.trim())))
+        return Ok(sortie.stdout);
     }
+    let commande = args.iter().find(|arg| !arg.starts_with('-'));
+    let erreur = String::from_utf8_lossy(&sortie.stderr);
+    Err(Erreur::Panne(format!(
+        "git {} : {}",
+        commande.unwrap_or(&""),
+        erreur.trim()
+    )))
+}
+
+/// Le dépôt du projet a au moins un commit ; un `git` en échec pour une autre raison est une
+/// erreur, avec son message.
+pub(crate) fn a_un_commit(projet: &Path) -> Result<bool, Erreur> {
+    let sortie = git(projet, &["rev-parse", "-q", "--verify", "HEAD"])?;
+    // Avec `-q`, une référence absente sort en 1 sans rien écrire.
+    match sortie.status.code() {
+        Some(0) => Ok(true),
+        Some(1) if sortie.stderr.is_empty() => Ok(false),
+        _ => {
+            let erreur = String::from_utf8_lossy(&sortie.stderr);
+            Err(Erreur::Panne(erreur.trim().to_string()))
+        }
+    }
+}
+
+/// La plus grande de ces versions `vX.Y.Z`, comparées nombre par nombre.
+pub(crate) fn plus_grande(versions: Vec<String>) -> Option<String> {
+    let numero = |version: &String| -> Vec<u64> {
+        let parties = version.trim_start_matches('v').split('.');
+        parties.map(|p| p.parse().unwrap_or(0)).collect()
+    };
+    versions.into_iter().max_by_key(numero)
 }
 
 /// Les tags `vX.Y.Z` atteignables depuis HEAD, comme `dernier_tag` de la factory ; sans dépôt ou
@@ -1130,7 +1163,7 @@ pub(crate) fn non_commites(projet: &Path) -> Result<Vec<String>, Erreur> {
         return Ok(Vec::new());
     }
     // Sans verrou facultatif : une session commite peut-être au même moment.
-    let sortie = git(
+    let sortie = git_reussi(
         projet,
         &[
             "--no-optional-locks",
@@ -1141,13 +1174,8 @@ pub(crate) fn non_commites(projet: &Path) -> Result<Vec<String>, Erreur> {
             "--untracked-files=all",
         ],
     )?;
-    if !sortie.status.success() {
-        let erreur = String::from_utf8_lossy(&sortie.stderr);
-        return Err(Erreur::Panne(format!("git status : {}", erreur.trim())));
-    }
     // Chaque entrée : deux lettres d'état, une espace, le chemin.
     Ok(sortie
-        .stdout
         .split(|&octet| octet == 0)
         .filter_map(|entree| entree.get(3..))
         .map(|chemin| String::from_utf8_lossy(chemin).into_owned())

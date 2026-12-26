@@ -17,6 +17,7 @@ use tokio::sync::Notify;
 
 use crate::claude::{Claude, Fin, Session, Travail};
 use crate::memoire::{self, Memoire};
+use crate::prise_en_charge;
 use crate::questions::{Activite, Sujet};
 use crate::tickets::{self, Erreur, Statut};
 use crate::traitement::hors_des_requetes;
@@ -544,6 +545,9 @@ impl Activites {
             "aucun" => validee,
             _ => None,
         };
+        let raison_construire = raison_de_construire(&self.memoire, occupee)?;
+        // La construction et la prise en charge attendent la même chose : que rien ne tourne.
+        let prise_en_charge = prise_en_charge::vue(&self.memoire, raison_construire.is_some())?;
         let spec = spec.map(|(chemin, texte)| json!({"fichier": nom_de(&chemin), "texte": texte}));
         // Validée pendant que la session finit : la dernière phase, pas la première.
         let phase = match (phase, lu.as_ref().filter(|a| a.validee.is_none())) {
@@ -564,7 +568,8 @@ impl Activites {
             "raison": raison,
             "raison_commencer": raison_commencer,
             "specs": a_construire,
-            "raison_construire": raison_de_construire(&self.memoire, occupee)?,
+            "raison_construire": raison_construire,
+            "prise_en_charge": prise_en_charge,
         }))
     }
 }
@@ -687,8 +692,15 @@ pub(crate) fn construction_interrompue(memoire: &Memoire) -> Result<Option<Strin
     Ok(cause)
 }
 
+/// Un atelier ou une construction a été commencé depuis la page.
+pub(crate) fn commence(memoire: &Memoire) -> bool {
+    [ETAT, CONSTRUCTION]
+        .iter()
+        .any(|nom| memoire.chemin(nom).exists())
+}
+
 /// Les specs de `.kabiri/specs/`, par nom, avec leur texte.
-fn specs(memoire: &Memoire) -> io::Result<Vec<(PathBuf, String)>> {
+pub(crate) fn specs(memoire: &Memoire) -> io::Result<Vec<(PathBuf, String)>> {
     let entrees = match fs::read_dir(memoire.chemin("specs")) {
         Ok(entrees) => entrees,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
