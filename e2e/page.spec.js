@@ -1,6 +1,6 @@
 // La page : onglets, thème, arrêt de Kabiri et commande en cours (V-006).
 import { expect, test } from '@playwright/test';
-import { lancerKabiri, verifierLogo, verifierPied } from './aides.js';
+import { contenuKanban, lancerKabiri, verifierLogo, verifierPied } from './aides.js';
 
 const ONGLETS = ['Atelier', 'Kanban', 'Revues', 'Statistiques', 'Versions', 'Commande en cours'];
 
@@ -291,6 +291,21 @@ test('REQ009 : la commande en cours montre le suivi du projet, et rien d’autre
   }
 });
 
+// Le kanban avec une seule question, posée pour le ticket 7.
+const question = (id) =>
+  contenuKanban(
+    [],
+    [
+      {
+        id,
+        ticket: 7,
+        date: debut,
+        outil: 'AskUserQuestion',
+        entree: { questions: [{ question: 'Quelle base ?' }] },
+      },
+    ],
+  );
+
 test('REQ032_AC1_AC2 : chaque changement paraît en moins de 2 secondes, et rien n’est redemandé entre deux', async ({
   page,
 }) => {
@@ -317,18 +332,7 @@ test('REQ032_AC1_AC2 : chaque changement paraît en moins de 2 secondes, et rien
     'Copier la liste',
     vite,
   );
-  ecrire('factory/suivis/kanban.json', {
-    questions: [
-      {
-        id: 'a',
-        ticket: 7,
-        date: debut,
-        outil: 'AskUserQuestion',
-        entree: { questions: [{ question: 'Quelle base ?' }] },
-      },
-    ],
-    tickets: [],
-  });
+  ecrire('factory/suivis/kanban.json', question('a'));
   await expect(page.getByText('#7 te pose une question.')).toBeVisible(vite);
   // L'avancement, le budget et un rapport, écrits comme par un script. Le budget, que Kabiri lit
   // chez Claude, est donné à la page à sa place.
@@ -364,18 +368,6 @@ test('REQ032_AC1_AC2 : chaque changement paraît en moins de 2 secondes, et rien
 });
 
 test('REQ011_AC1_AC2_AC3 REQ032_AC3 : Kabiri arrêté puis relancé sur le même port', async ({ page }) => {
-  const question = (id) => ({
-    questions: [
-      {
-        id,
-        ticket: 7,
-        date: debut,
-        outil: 'AskUserQuestion',
-        entree: { questions: [{ question: 'Quelle base ?' }] },
-      },
-    ],
-    tickets: [],
-  });
   ecrire('factory/suivis/suivi.json', SUIVI);
   await page.goto(`${kabiri.adresse}/#/`);
   ecrire('factory/suivis/kanban.json', question('a'));

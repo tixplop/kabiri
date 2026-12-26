@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { AVIS_ILLISIBLE, boutonsDe, lancerKabiri, verifierPied } from './aides.js';
+import { AVIS_ILLISIBLE, boutonsDe, contenuKanban, lancerKabiri, verifierPied } from './aides.js';
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
@@ -24,14 +24,7 @@ const ticket = (id, titre, statut = 'à-trier') => ({
   pret: statut === 'prêt' ? new Date().toISOString().replace(/\.\d+Z$/, 'Z') : null,
 });
 const ecrireKanban = (tickets, questions = []) =>
-  kabiri.ecrire('factory/suivis/kanban.json', {
-    $schema:
-      'https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/kanban.schema.json',
-    format: 1,
-    suivant: Math.max(0, ...tickets.map((t) => t.id)) + 1,
-    questions,
-    tickets,
-  });
+  kabiri.ecrire('factory/suivis/kanban.json', contenuKanban(tickets, questions));
 const lireKanban = () =>
   JSON.parse(readFileSync(join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json'), 'utf8'))
     .tickets;

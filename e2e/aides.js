@@ -40,6 +40,16 @@ function saisieCachee(fichierPid) {
   }
 }
 
+// Un `kanban.json` entier : sans son en-tête, Kabiri le juge illisible.
+export const contenuKanban = (tickets = [], questions = []) => ({
+  $schema:
+    'https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/kanban.schema.json',
+  format: 1,
+  suivant: Math.max(0, ...tickets.map((t) => t.id)) + 1,
+  questions,
+  tickets,
+});
+
 // L'avis quand `kanban.json` est illisible.
 export const AVIS_ILLISIBLE =
   'Aucun ticket ne démarre. Le fichier .kabiri/factory/suivis/kanban.json est illisible. Corrige-le ou restaure-le\u00a0: la page se mettra à jour seule.';

@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { commande, historique, lancerKabiri } from './aides.js';
+import { commande, contenuKanban, historique, lancerKabiri } from './aides.js';
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
@@ -148,7 +148,7 @@ const ticket = (id, titre, statut, autres) => ({
 const TICKETS = [
   ticket(1, 'Exporter en PDF', 'à-trier'),
   ticket(2, 'Accélérer la recherche', 'à-trier', {
-    constat: { rapport: 'revue.md', id: 'C-002', bloquant: false },
+    constat: { rapport: 'revue.md', id: 'C-002', severite: 'majeure', bloquant: false },
   }),
   ticket(3, 'Partager', 'prêt'),
   ticket(4, null, 'prêt', { type: 'livraison', texte: '' }),
@@ -167,14 +167,6 @@ const TICKETS = [
     fini: '2026-12-18T10:00:00Z',
   }),
 ];
-const kanban = (liste) => ({
-  $schema:
-    'https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/kanban.schema.json',
-  format: 1,
-  suivant: Math.max(0, ...liste.map((t) => t.id)) + 1,
-  questions: [],
-  tickets: liste,
-});
 
 const debut = new Date(Date.now() - 12 * 60_000 - 5000).toISOString();
 const cout = (usd) => ({
@@ -272,7 +264,7 @@ function memoire() {
   kabiri.ecrire('reviews/revue.md', REVUE);
   kabiri.ecrire('reviews/audit.md', AUDIT);
   kabiri.ecrire('reviews/notes.md', NOTES);
-  kabiri.ecrire('factory/suivis/kanban.json', kanban(TICKETS));
+  kabiri.ecrire('factory/suivis/kanban.json', contenuKanban(TICKETS));
   kabiri.ecrire('factory/suivis/historique.js', historique(COMMANDES));
   kabiri.ecrire('factory/suivis/suivi.json', SUIVI);
   kabiri.ecrire('factory/suivis/tests.js', `testsRecus(${JSON.stringify(TESTS)});\n`);
@@ -591,7 +583,7 @@ test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-fa
 
 test('REQ009_AC3_AC8 : tickets des constats, et tests à alléger en un ticket', async ({ page }) => {
   memoire();
-  kabiri.ecrire('factory/suivis/kanban.json', kanban([]));
+  kabiri.ecrire('factory/suivis/kanban.json', contenuKanban());
   await page.goto(`${kabiri.adresse}/#/revues/revue.md`);
   const panneau = page.getByRole('dialog');
   const constat = (id) => page.getByRole('article').filter({ hasText: id });
