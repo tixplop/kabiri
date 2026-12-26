@@ -773,6 +773,10 @@ if t historique; then projet hi
   sed -i.bak 's/"debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:42:00Z"/"debut": "2026-01-01T09:59:00Z", "fin": "2026-01-01T11:20:00Z"/' $HI
   s 11:20 fin terminé; l=$(grep -v 'T11:10:00Z' $HI); printf '%s\n' "$l" >$HI; s 11:30 début improve z
   verifier "commande importée (même fin, autre début) : pas archivée deux fois" '[ "$(grep -c "^demande(" $HI)" = 2 ]'
+  s 12:00 début adopt; s 12:00 étape reperage en-cours
+  verifier "REQ036_AC7 : suivi d'une prise en charge conforme au schéma" '[ "$(champ commande)" = adopt ] && etape reperage | grep -q "\"titre\": \"Repérage\"" && valide'
+  s 12:01 fin terminé
+  verifier "REQ036_AC7 : sa ligne d'historique conforme au schéma" 'grep -q "\"commande\": \"adopt\"" $HI && historique_valide'
 fi
 
 if t reprise; then projet re

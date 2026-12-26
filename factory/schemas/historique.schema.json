@@ -33,7 +33,8 @@
         "release",
         "review",
         "security",
-        "ideate"
+        "ideate",
+        "adopt"
       ]
     },
     "arguments": {

@@ -163,7 +163,7 @@ fn REQ030_AC1_les_refus_gardent_leur_texte_exact() {
     ] {
         refus(args, absent);
     }
-    let commandes = "(build, improve, release, review, security, ideate)";
+    let commandes = "(build, improve, release, review, security, ideate, adopt)";
     refus(&["début"], &format!("commande inconnue : rien {commandes}"));
     refus(
         &["début", "danser"],
@@ -721,7 +721,7 @@ fn REQ030_AC12_tout_appel_de_l_aide_de_suivi_sh_reste_accepte() {
         vec!["activité", "relevé"],
     ];
     for commande in [
-        "build", "improve", "release", "review", "security", "ideate",
+        "build", "improve", "release", "review", "security", "ideate", "adopt",
     ] {
         formes.push(vec!["début", commande]);
         formes.push(vec!["début", commande, "des", "arguments"]);
@@ -745,6 +745,38 @@ fn REQ030_AC12_tout_appel_de_l_aide_de_suivi_sh_reste_accepte() {
         let arguments: Vec<String> = forme.iter().map(|a| a.to_string()).collect();
         assert!(lire_action(&arguments, true).is_ok(), "{forme:?}");
     }
+}
+
+#[test]
+fn REQ036_AC7_la_prise_en_charge_suit_ses_etapes() {
+    let projet = Projet::nouveau();
+    projet.pas(&["début", "adopt"]);
+    let json = projet.json();
+    assert_eq!(json["commande"], "adopt");
+    let etapes: Vec<(&str, &str)> = json["etapes"]
+        .as_array()
+        .expect("étapes")
+        .iter()
+        .map(|e| (e["id"].as_str().unwrap(), e["titre"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        etapes,
+        [
+            ("reperage", "Repérage"),
+            ("tests", "Tests"),
+            ("exigences", "Exigences"),
+            ("version", "Version"),
+            ("cloture", "Clôture"),
+        ]
+    );
+    // Les poids : 20, 30, 40, 5 et 5.
+    for ((id, _), progression) in etapes.iter().zip([20, 50, 90, 95, 100]) {
+        projet.pas(&["étape", id, "fait"]);
+        assert_eq!(projet.json()["progression"], progression, "{id}");
+    }
+    projet.a("10:05", &["fin", "terminé"]);
+    assert_eq!(champs(&projet.demandes(), "commande"), ["adopt"]);
+    historique_valide(&projet);
 }
 
 // L'historique : `historique.js` et la reprise des commandes passées.
@@ -1553,7 +1585,7 @@ fn REQ031_AC6_AC8_ni_la_commande_qui_demarre_ni_une_active_et_une_seule_fois() {
     );
     assert_eq!(
         projet.refus(&["début", "inconnue"]),
-        "commande inconnue : inconnue (build, improve, release, review, security, ideate)"
+        "commande inconnue : inconnue (build, improve, release, review, security, ideate, adopt)"
     );
     assert!(!projet.memoire.chemin(&nom(historique::FICHIER)).exists());
 

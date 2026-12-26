@@ -80,6 +80,13 @@ fn etapes_de(commande: &str) -> Option<Catalogue> {
             ("relecture", 10, "Relecture"),
             ("cloture", 5, "Clôture"),
         ],
+        "adopt" => &[
+            ("reperage", 20, "Repérage"),
+            ("tests", 30, "Tests"),
+            ("exigences", 40, "Exigences"),
+            ("version", 5, "Version"),
+            ("cloture", 5, "Clôture"),
+        ],
         _ => return None,
     })
 }
@@ -405,7 +412,7 @@ fn lire_action(arguments: &[String], suivi_present: bool) -> Result<Action, Erre
                     commande
                 };
                 Erreur::refus(format!(
-                    "commande inconnue : {recue} (build, improve, release, review, security, ideate)"
+                    "commande inconnue : {recue} (build, improve, release, review, security, ideate, adopt)"
                 ))
             })?;
             Action::Debut {

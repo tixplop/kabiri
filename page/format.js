@@ -78,4 +78,5 @@ export const COMMANDES = {
   release: 'Livraison',
   review: 'Revue',
   security: 'Audit de sécurité',
+  adopt: 'Prise en charge',
 };

@@ -2,7 +2,7 @@
 # Suivi de la commande en cours dans .kabiri/factory/suivis/suivi.json, tenu par Kabiri (« kabiri suivi »).
 # Se lance depuis une session de Kabiri. Les autres scripts y consignent leurs messages (fonction suivi de
 # lib.sh), seulement si un suivi existe déjà.
-# Usage : suivi.sh début <build|improve|release|review|security|ideate> [arguments…]   nouveau suivi, ou reprise d'un suivi en cours
+# Usage : suivi.sh début <build|improve|release|review|security|ideate|adopt> [arguments…]   nouveau suivi, ou reprise d'un suivi en cours
 #         suivi.sh étape <id> <en-cours|fait|ignorée|bloquée|échec> ["<détail>"]
 #         suivi.sh avancement <id> <faits> <total> ["<détail>"]
 #         suivi.sh tâche <T-nnn> <développement|contrôles|relecture|correction> ["<détail>"]

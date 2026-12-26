@@ -688,3 +688,24 @@ test('REQ009 : vues vides, commande finie ou en échec, écran étroit', async (
   await page.getByRole('link', { name: '← Tous les rapports' }).click();
   await expect(liste).toBeVisible();
 });
+
+test('REQ036_AC8 : la prise en charge et ses étapes ont leur nom à l’écran', async ({ page }) => {
+  const etapes = ['reperage', 'tests', 'exigences', 'version', 'cloture'];
+  const noms = ['Repérage', 'Tests', 'Exigences', 'Version', 'Clôture'];
+  const passee = commande('05', 'adopt', {
+    agents: [agent('developer', 5)],
+    etapes: etapes.map((id) => ({ id, usd: 1, actif: 60 })),
+  });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  kabiri.ecrire('factory/suivis/historique.js', historique([passee]));
+  kabiri.ecrire('factory/suivis/suivi.json', { ...SUIVI, commande: 'adopt', taches: [] });
+
+  await page.goto(`${kabiri.adresse}/#/en-cours`);
+  const titre = page.getByRole('heading', { level: 1, name: 'Prise en charge · recettes' });
+  await expect(titre).toBeVisible();
+
+  await page.goto(`${kabiri.adresse}/#/d/${passee.debut}`);
+  await expect(page.locator('.contenu')).toContainText(/Prise en charge du .+ · terminée/);
+  const cout = page.locator('h2:text-is("Où passe le coût") + .carte .rep > span:not([class])');
+  await expect(cout).toHaveText(noms);
+});

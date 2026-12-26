@@ -52,6 +52,10 @@ const ETAPES = {
   interface: 'Interface',
   relecture: 'Relecture',
   cloture: 'Clôture',
+  reperage: 'Repérage',
+  tests: 'Tests',
+  exigences: 'Exigences',
+  version: 'Version',
 };
 const PHASES = {
   développement: ['Développement', 'Reprise'],
