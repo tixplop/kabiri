@@ -270,3 +270,161 @@ fn REQ030_AC10_suivi_sh_relaie_vers_kabiri_suivi_depuis_un_sous_dossier() {
     assert!(!relais.contains("awk"), "{relais}");
     assert!(!scripts.join("importer-historique.sh").exists());
 }
+
+/// Le texte d'une consigne du plugin.
+fn texte_de(nom: &str) -> String {
+    let chemin = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("factory/plugin")
+        .join(nom);
+    std::fs::read_to_string(chemin).expect("consigne")
+}
+
+fn contient(texte: &str, attendus: &[&str]) {
+    for attendu in attendus {
+        assert!(texte.contains(attendu), "consigne sans « {attendu} »");
+    }
+}
+
+/// La section « ## Mode prise en charge » de l'architecte.
+fn mode_prise_en_charge() -> String {
+    let architecte = texte_de("agents/architect.md");
+    let (_, suite) = architecte
+        .split_once("\n## Mode prise en charge\n")
+        .expect("section de l'architecte");
+    suite.split("\n## ").next().unwrap_or_default().to_owned()
+}
+
+/// Les étapes que `kabiri suivi début adopt` ouvre, dans l'ordre.
+fn etapes_du_suivi() -> Vec<String> {
+    let projet = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-data/scripts/etapes-adopt");
+    let memoire = projet.join(".kabiri/factory");
+    std::fs::create_dir_all(&memoire).expect("mémoire");
+    let sortie = Command::new(env!("CARGO_BIN_EXE_kabiri"))
+        .args(["suivi", "début", "adopt"])
+        .current_dir(&projet)
+        .env("CLAUDE_CONFIG_DIR", projet.join("claude"))
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .output()
+        .expect("kabiri suivi");
+    assert!(sortie.status.success(), "{sortie:?}");
+    let json = std::fs::read(memoire.join("suivis/suivi.json")).expect("suivi.json");
+    let suivi: serde_json::Value = serde_json::from_slice(&json).expect("JSON");
+    let etapes = suivi["etapes"].as_array().expect("étapes");
+    etapes
+        .iter()
+        .map(|e| e["id"].as_str().expect("id").to_owned())
+        .collect()
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ036_AC1_la_commande_adopt_suit_ses_etapes_et_n_ecrit_que_la_memoire() {
+    let skill = texte_de("skills/adopt/SKILL.md");
+    assert!(skill.starts_with("---\nname: adopt\n"), "{skill}");
+
+    // Un titre « ## n. Nom — `id` » par étape, dans l'ordre du suivi.
+    let citees: Vec<String> = skill
+        .lines()
+        .filter(|l| l.starts_with("## "))
+        .filter_map(|l| l.split_once(" — `"))
+        .map(|(_, id)| id.trim_end_matches('`').to_owned())
+        .collect();
+    let etapes = etapes_du_suivi();
+    assert_eq!(
+        etapes,
+        ["reperage", "tests", "exigences", "version", "cloture"]
+    );
+    assert_eq!(citees, etapes);
+    contient(&skill, &["adopt.sh etat", "suivi.sh début adopt"]);
+
+    // Les sous-commandes citées sont celles d'adopt.sh.
+    let script = texte_de("scripts/adopt.sh");
+    let connues: Vec<&str> = script
+        .lines()
+        .find(|l| l.trim_start().starts_with("1:etat"))
+        .expect("aiguillage d'adopt.sh")
+        .split(')')
+        .next()
+        .unwrap_or_default()
+        .split('|')
+        .filter_map(|cas| cas.trim().split_once(':'))
+        .map(|(_, nom)| nom)
+        .collect();
+    let mode = mode_prise_en_charge();
+    let citees: Vec<&str> = [skill.as_str(), mode.as_str()]
+        .iter()
+        .flat_map(|texte| texte.split("adopt.sh ").skip(1))
+        .map(|suite| {
+            suite
+                .split(|c: char| !c.is_ascii_lowercase())
+                .next()
+                .unwrap_or_default()
+        })
+        .collect();
+    for citee in &citees {
+        assert!(connues.contains(citee), "adopt.sh {citee} n'existe pas");
+    }
+    for connue in &connues {
+        assert!(citees.contains(connue), "adopt.sh {connue} jamais cité");
+    }
+
+    // Seule la mémoire est écrite, rien n'est commité ni poussé.
+    contient(&mode, &["Tu n'écris que dans `.kabiri/factory/`"]);
+    for fichier in [
+        "spec.md",
+        "decisions.md",
+        "plan.md",
+        "plan-archive.md",
+        "preparation.md",
+    ] {
+        contient(&mode, &[fichier]);
+        contient(&skill, &[fichier]);
+    }
+    contient(&skill, &["Tu ne commites ni ne pousses rien"]);
+    for interdit in ["git commit", "git push", "commit-tache"] {
+        assert!(!skill.contains(interdit), "{interdit}");
+        assert!(!mode.contains(interdit), "{interdit}");
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ036_AC9_les_consignes_disent_comment_decrire_un_projet_existant() {
+    let mode = mode_prise_en_charge();
+    contient(
+        &mode,
+        &[
+            "une REQ par fonctionnalité observée",
+            "sans inventaire détaillé",
+            "Un doute se note en `Hypothèse:`",
+            "La stack est constatée, jamais remise en question",
+            "Un bug apparent est signalé à part, sous `## Bugs apparents`, jamais changé en exigence",
+            "les chiffres réels de `full-test.log`",
+            "traiter ce ticket en premier",
+        ],
+    );
+    contient(
+        &texte_de("skills/adopt/SKILL.md"),
+        &["bugs apparents", "« Préparer le projet »", "en premier"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ038_AC5_une_seule_question_puis_le_tag() {
+    let skill = texte_de("skills/adopt/SKILL.md");
+    let questions: Vec<usize> = skill
+        .match_indices("AskUserQuestion")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(questions.len(), 1, "{skill}");
+    let tag = skill.find("adopt.sh tag").expect("pose du tag");
+    assert!(questions[0] < tag);
+    contient(
+        &skill,
+        &[
+            "Un seul AskUserQuestion, 4 questions au plus, version comprise",
+            "Le tag n'est posé qu'après la réponse de l'humain",
+        ],
+    );
+}

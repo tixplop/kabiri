@@ -70,9 +70,9 @@ Une ligne par fonctionnalité : REQ → fichiers.
   - guide (REQ-034) : bouton d'aide de l'en-tête (`surAide`), variante `guide` du panneau, variante `capture` des images — entete(), maquettes()
 
 ## Factory jointe
-- factory/plugin/ — copie du plugin simple-factory 0.38.0, hors du lint : agents et skills adaptés à Kabiri (build, ideate, improve, release, review, security) ; scripts bash : mémoire dans `.kabiri/`, code à la racine ; suivi.sh et kanban.sh relaient vers `kabiri suivi` et `kabiri kanban` — scripts/lib.sh, scripts/suivi.sh
+- factory/plugin/ — copie du plugin simple-factory 0.38.0, hors du lint : agents et skills adaptés à Kabiri (adopt, build, ideate, improve, release, review, security) ; scripts bash : mémoire dans `.kabiri/`, code à la racine ; suivi.sh et kanban.sh relaient vers `kabiri suivi` et `kabiri kanban` — scripts/lib.sh, scripts/suivi.sh
 - factory/plugin/scripts/adopt.sh — prise en charge d'un projet existant (REQ-036, REQ-037, REQ-038) : `etat` (arrêts au départ, première étape non finie), `tests` (installation puis suite une fois, exclusions), `version` et `tag` (version de départ), `verifier` (après verifier-plan.sh), `clore` ; faits dans `.kabiri/factory/prise-en-charge.tsv`
-- factory/tests/ — tests des scripts : blocs de run.sh, un test Rust par bloc dans scripts.rs (cible `scripts_factory`), qui teste aussi le relais suivi.sh ; run.sh impose le Kabiri compilé (`KABIRI_TESTE`), jamais le `KABIRI_PROGRAMME` reçu
+- factory/tests/ — tests des scripts : blocs de run.sh, un test Rust par bloc dans scripts.rs (cible `scripts_factory`), qui teste aussi le relais suivi.sh et le texte des consignes ; run.sh impose le Kabiri compilé (`KABIRI_TESTE`), jamais le `KABIRI_PROGRAMME` reçu
 - factory/schemas/ — schémas JSON des fichiers de suivi
 
 ## Tests et outils
@@ -128,6 +128,6 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-032 mises à jour poussées vers la page → src/serveur/changements.rs, src/serveur/mod.rs, src/serveur/connexion.rs, src/serveur/page.rs, page/donnees.js, tests/changements.rs, e2e/page.spec.js, e2e/connexion.spec.js
 - REQ-033 son des annonces → page/son.js, page/notifications.js, src/serveur/page.rs, e2e/notifications.spec.js
 - REQ-034 guide utilisateur → page/vues/guide.js, page/app.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, docs/captures/, e2e/guide.spec.js, e2e/composants.spec.js, e2e/galerie.html
-- REQ-036 projet existant décrit dans la mémoire (contrôles) → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
+- REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
-- REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
+- REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs
