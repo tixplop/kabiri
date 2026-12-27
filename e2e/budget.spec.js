@@ -38,7 +38,7 @@ async function simuler(page, premier) {
   };
 }
 
-test("REQ026_AC1_AC2_AC7_AC8 : les limites lues par Kabiri, sous l'en-tête des sept onglets", async ({
+test("REQ026_AC1_AC2_AC7_AC8 : les limites lues par Kabiri, sous l'en-tête des huit onglets", async ({
   page,
 }) => {
   await page.goto(kabiri.adresse);
@@ -51,6 +51,7 @@ test("REQ026_AC1_AC2_AC7_AC8 : les limites lues par Kabiri, sous l'en-tête des 
     'Versions',
     'En cours',
     'Durée des tests',
+    'Configuration',
   ]) {
     await vues.getByRole('link', { name: nom, exact: true }).click();
     await expect(vues.getByRole('link', { name: nom, exact: true })).toHaveAttribute('aria-current', 'page');

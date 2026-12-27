@@ -4,6 +4,7 @@ import { budget, cacherBulle, entete, h } from './composants.js';
 import { suivre } from './donnees.js';
 import { demanderAccord, notifier } from './notifications.js';
 import { vueAtelier } from './vues/atelier.js';
+import { vueConfiguration } from './vues/configuration.js';
 import { vueEnCours } from './vues/en-cours.js';
 import { ouvrirGuide } from './vues/guide.js';
 import { vueImport } from './vues/import.js';
@@ -26,6 +27,7 @@ const VUES = {
   versions: vueVersions,
   'en-cours': vueEnCours,
   tests: vueTests,
+  configuration: vueConfiguration,
 };
 const ETROITES = ['versions', 'd'];
 

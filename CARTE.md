@@ -57,7 +57,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/son.js — REQ-033 : le son des annonces, deux notes en Web Audio, abandonné s'il est bloqué — jouer()
 - page/toasts.js — C-021 : pile `.toasts`, trois toasts de 8 s (arrêt au survol, au focus, page masquée), focus rendu (REQ-010) — toast()
 - page/notification.png — icône des notifications du navigateur, servie par src/serveur/page.rs (REQ-010)
-- page/donnees.js — lecture de `/donnees/…` à chaque changement annoncé par `/donnees/changements`, dessin chaque seconde, flux rouvert, arrêt de Kabiri, envoi des actions et ticket qu'elles visent (REQ-010, REQ-011, REQ-032), refus de `traitement.json` gardé à part (REQ-015), lecture du journal d'un ticket (REQ-045) — suivre(), agir(), viseIci(), lireJournal()
+- page/donnees.js — lecture de `/donnees/…` à chaque changement annoncé par `/donnees/changements`, dessin chaque seconde, flux rouvert, arrêt de Kabiri, envoi des actions et ticket qu'elles visent (REQ-010, REQ-011, REQ-032), refus de `traitement.json` gardé à part (REQ-015) — suivre(), agir(), viseIci()
+- page/donnees.js, à la demande — journal d'un ticket (REQ-045), liste et choix des MCP (REQ-046, REQ-047) — lireJournal(), lireMcp(), choisirMcp()
 - page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane, noms des agents — lireCommandes(), demandesFaites(), grouper()
 - page/format.js — dates, heures, durées, montants de toutes les vues — duree(), dureeActive(), montant()
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer (son échec oublié sous l'avis REQ-015) — vueKanban(), outilsKanban()
@@ -72,6 +73,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/tests.js — V-012 : durée des tests (REQ-035), dernière suite verte, tests en hausse et les plus lents, cases à cocher et « Créer le ticket » pour les alléger ; tableau stylé sous `#direct` — vueTests(), section()
 - page/vues/revues.js — V-007 : liste et lecture des rapports, constats et leurs tickets — vueRevues(), compte()
 - page/vues/statistiques.js — V-008 : filtres, chiffres, graphiques, demandes, détail d'une demande ou d'une tâche (`#/d/…`) — vueStatistiques(), vueDetail()
+- page/vues/configuration.js — V-014 : MCP du projet, choix des sessions et des agents, un envoi à la fois ; liste lue à l'ouverture et par « Réessayer » ; illisible, vide, Kabiri arrêté (REQ-046, REQ-047) — vueConfiguration()
 - page/vues/versions.js — V-009 : coût et temps par tâche, par version de la factory et modèles — vueVersions()
 - page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; sans mot de passe, le même gabarit renvoie à l'adresse du terminal (REQ-020) ; inclus dans le programme
 - page/logo.svg — REQ-023 : icône de l'onglet (C-018), couleurs fixes, servie sans connexion par src/serveur/connexion.rs
@@ -121,7 +123,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-008 importer un projet simple-factory → src/import.rs, src/projet.rs, src/traitement.rs, src/serveur/api.rs, src/serveur/page.rs, page/vues/import.js, page/app.js, tests/import.rs, e2e/import.spec.js
 - REQ-007 questions et autorisations des sessions → src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, tests/sessions.rs
 - REQ-007 sur la page → page/vues/question.js, page/avis.js, src/serveur/page.rs, tests/maquettes.rs, e2e/question.spec.js
-- REQ-009 les cinq vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, src/rapports.rs, e2e/page.spec.js, e2e/kanban.spec.js, e2e/vues.spec.js
+- REQ-009 les vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, src/rapports.rs, e2e/page.spec.js, e2e/kanban.spec.js, e2e/vues.spec.js
 - REQ-035 écran de la durée des tests → page/vues/tests.js, page/vues/ticket.js, page/app.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, e2e/tests.spec.js
 - REQ-018 atelier d'évolution et son ticket → src/activites.rs, src/tickets.rs, src/serveur/api.rs, page/vues/atelier.js, tests/evolution.rs, e2e/evolution.spec.js
 - REQ-019 construire depuis la page, reprendre → src/activites.rs, src/tickets.rs, src/traitement.rs, src/serveur/api.rs, page/vues/atelier.js, page/avis.js, tests/construction.rs, e2e/construction.spec.js
@@ -142,8 +144,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-043 premières évolutions d'un projet pris en charge (tests réparés d'abord, échecs anciens, « RIEN À FAIRE ») → factory/plugin/agents/architect.md, factory/plugin/skills/improve/SKILL.md, factory/plugin/scripts/archiver-plan.sh, factory/plugin/scripts/suite.sh, factory/plugin/scripts/lib.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-044 interface en place d'un projet pris en charge (relevée avant la première évolution, sans rien redessiner) → factory/plugin/agents/ux-designer.md, factory/plugin/agents/architect.md, factory/tests/scripts.rs
 - REQ-045 journal d'un ticket en cours (lecture, route, composant) → src/journal.rs, src/traitement.rs, src/serveur/api.rs, src/suivi.rs, src/suivi/couts.rs, tests/journal.rs, page/composants.js, e2e/composants.spec.js, page/vues/journal.js, page/vues/ticket.js, page/donnees.js, src/serveur/page.rs, e2e/journal.spec.js
-- REQ-046 choisir les MCP des sessions → src/mcp.rs, src/claude.rs, src/traitement.rs, src/activites.rs, page/avis.js, page/composants.js, src/serveur/api.rs, tests/mcp.rs, tests/sessions.rs, tests/attente.rs, tests/atelier.rs, e2e/avis.spec.js, e2e/composants.spec.js
-- REQ-047 choisir les MCP des agents → src/mcp.rs, src/factory.rs, src/claude.rs, src/serveur/api.rs, page/composants.js, tests/mcp.rs, tests/sessions.rs, e2e/composants.spec.js
+- REQ-046 choisir les MCP des sessions → src/mcp.rs, src/claude.rs, src/traitement.rs, src/activites.rs, page/avis.js, page/composants.js, page/vues/configuration.js, page/donnees.js, src/serveur/api.rs, tests/mcp.rs, tests/sessions.rs, tests/attente.rs, tests/atelier.rs, e2e/avis.spec.js, e2e/composants.spec.js, e2e/configuration.spec.js
+- REQ-047 choisir les MCP des agents → src/mcp.rs, src/factory.rs, src/claude.rs, src/serveur/api.rs, page/composants.js, page/vues/configuration.js, tests/mcp.rs, tests/sessions.rs, e2e/composants.spec.js, e2e/configuration.spec.js
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs

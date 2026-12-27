@@ -10,6 +10,7 @@ const ONGLETS = [
   'Versions',
   'En cours',
   'Durée des tests',
+  'Configuration',
 ];
 
 let kabiri;
@@ -130,7 +131,7 @@ const TESTS = {
   lents: [{ nom: 'tests::long', duree: 4000 }],
 };
 
-test('REQ009_AC1_AC5_AC7_AC10_AC19_AC20 REQ024_AC1_AC3_AC4_AC6 : sept onglets, ouverture selon le produit, thème retenu, version en pied', async ({
+test('REQ009_AC1_AC5_AC7_AC10_AC19_AC20 REQ024_AC1_AC3_AC4_AC6 : huit onglets, ouverture selon le produit, thème retenu, version en pied', async ({
   page,
 }) => {
   // Le thème sombre ne vient pas du réglage du système.
@@ -138,7 +139,8 @@ test('REQ009_AC1_AC5_AC7_AC10_AC19_AC20 REQ024_AC1_AC3_AC4_AC6 : sept onglets, o
   await page.goto(kabiri.adresse);
   const nav = page.getByRole('navigation', { name: 'Vues' });
   await expect(nav.getByRole('link')).toHaveText(ONGLETS);
-  await expect(nav.getByRole('link').last()).toHaveAttribute('href', '#/tests');
+  await expect(nav.getByRole('link').nth(6)).toHaveAttribute('href', '#/tests');
+  await expect(nav.getByRole('link').last()).toHaveAttribute('href', '#/configuration');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('recettes');
   await ouvert(page, 'Atelier');
   await expect(page.getByLabel('Ton idée')).toBeVisible();
@@ -156,10 +158,10 @@ test('REQ009_AC1_AC5_AC7_AC10_AC19_AC20 REQ024_AC1_AC3_AC4_AC6 : sept onglets, o
       await expect(pied.locator('*')).toHaveCount(0);
     }
   }
-  // Les sept onglets entiers dans la fenêtre, sans défilement de côté.
+  // Les huit onglets entiers dans la fenêtre, sans défilement de côté.
   for (const largeur of [390, 768, 1280]) {
     await page.setViewportSize({ width: largeur, height: 720 });
-    await expect(nav.getByRole('link')).toHaveCount(7);
+    await expect(nav.getByRole('link')).toHaveCount(8);
     for (const onglet of await nav.getByRole('link').all()) {
       await expect(onglet).toBeInViewport({ ratio: 1 });
     }

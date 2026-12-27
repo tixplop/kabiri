@@ -12,6 +12,7 @@ const ONGLETS = [
   'Versions',
   'En cours',
   'Durée des tests',
+  'Configuration',
 ];
 const TITRE = 'Importer une recette depuis un lien';
 const MAQUETTE = '.kabiri/factory/maquettes/atelier/recettes/accueil.png';

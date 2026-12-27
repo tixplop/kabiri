@@ -369,6 +369,7 @@ const ONGLETS = [
   ['versions', '#/versions', 'Versions'],
   ['en-cours', '#/en-cours', 'En cours'],
   ['tests', '#/tests', 'Durée des tests'],
+  ['configuration', '#/configuration', 'Configuration'],
 ];
 export const entete = (projet, actif, { surTheme, surAide, onglets = true } = {}) =>
   h(

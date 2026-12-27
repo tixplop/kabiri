@@ -23,7 +23,8 @@ const SOURCES = {
 };
 // Ce que rend aussi une action : une lecture partie avant elle ne le défait pas.
 const RENDUES = ['projet', 'kanban', 'traitement', 'atelier'];
-const ARRET = 'Kabiri ne répond pas. Relance kabiri, puis réessaie.';
+export const SANS_REPONSE = 'Kabiri ne répond pas';
+const ARRET = `${SANS_REPONSE}. Relance kabiri, puis réessaie.`;
 // L'envoi attend le verrou des tickets : plus longtemps qu'une lecture.
 const DELAI_ENVOI = 30_000;
 
@@ -39,10 +40,11 @@ function commandes(texte) {
   return historique.commandes;
 }
 
-async function chercher(chemin) {
+// `delai` : `null` pour attendre la réponse aussi longtemps qu'il le faut.
+async function chercher(chemin, delai = DELAI) {
   const reponse = await fetch(`/donnees/${chemin}`, {
     cache: 'no-store',
-    signal: AbortSignal.timeout(DELAI),
+    signal: delai === null ? undefined : AbortSignal.timeout(delai),
   });
   // L'appareil n'est plus connecté : la page de saisie le remplace.
   if (reponse.status === 401) location.reload();
@@ -63,6 +65,16 @@ export async function lireJournal(parametres) {
   }
   if (!reponse.ok) throw new Error(recu.erreur);
   return recu;
+}
+
+// Les MCP du projet et leurs choix. Kabiri interroge Claude Code : jusqu'à 30 s, sans limite ici.
+// `perdue` quand Kabiri ne répond pas.
+export async function lireMcp() {
+  try {
+    return await (await chercher('mcp.json', null)).json();
+  } catch {
+    return { etat: 'perdue', cause: SANS_REPONSE };
+  }
 }
 
 // La valeur d'un fichier, `null` s'il n'existe pas, `undefined` s'il est illisible.
@@ -175,11 +187,13 @@ export async function agir(corps, options) {
   }
 }
 
-async function envoyer(corps, { delai = DELAI_ENVOI } = {}) {
+// Envoie une action et rend la réponse. Un refus est une erreur ; `sansReponse` la distingue quand
+// Kabiri n'a rien répondu.
+async function poster(chemin, corps, delai = DELAI_ENVOI) {
   let reponse;
   let recu;
   try {
-    reponse = await fetch('/api/kanban', {
+    reponse = await fetch(chemin, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(corps),
@@ -191,6 +205,14 @@ async function envoyer(corps, { delai = DELAI_ENVOI } = {}) {
     throw Object.assign(new Error(ARRET), { sansReponse: true });
   }
   if (!reponse.ok) throw new Error(recu.erreur);
+  return recu;
+}
+
+// Le choix d'un MCP : `{ nom, sessions, agents }`, ses deux cases ensemble.
+export const choisirMcp = (ligne) => poster('/api/mcp', ligne);
+
+async function envoyer(corps, { delai } = {}) {
+  const recu = await poster('/api/kanban', corps, delai);
   actions += 1;
   for (const cle of RENDUES) if (cle in recu) etat[cle] = recu[cle];
   if ('traitement' in recu) delete etat.empechement;
