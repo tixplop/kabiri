@@ -11,8 +11,8 @@
 <main></main>
 <div class="toasts" role="status"></div>
 <script type="module">
-// Page réservée aux tests : des exemplaires de C-001 à C-009, C-012, C-017, C-021 et C-022, et le
-// journal de leurs actions.
+// Page réservée aux tests : des exemplaires de C-001 à C-009, C-012, C-014 (variante
+// `choix`), C-017, C-021 et C-022, et le journal de leurs actions.
 import * as C from '../page/composants.js';
 import { toast } from '../page/toasts.js';
 import { suivreQuestion } from '../page/vues/question.js';
@@ -109,6 +109,38 @@ const entete = () => C.entete('recettes', 'kanban', {
 });
 const refaireEntete = () => document.querySelector('.haut').replaceWith(entete());
 
+// C-014, variante `choix`. Comme le ferait son appelant : la seconde case d'une ligne dépend de la
+// première.
+const ligne = (nom, texte, variante, [actif, agents], erreur) => ({
+  nom,
+  pastille: { texte, variante },
+  cases: [
+    { nom: `Activer ${nom} dans les sessions`, coche: actif },
+    { nom: `Rendre ${nom} utilisable par les agents`, coche: agents, raison: actif ? null : 'Désactivé dans les sessions' },
+  ],
+  erreur,
+});
+const lignes = [
+  ligne('context7', 'Connecté', 'fait', [true]),
+  ligne('claude.ai Notion', 'À connecter', 'alerte', [true]),
+  ligne('postgres-recettes', 'En échec', 'erreur', [true], 'Choix non enregistré : le fichier .kabiri/mcp.json ne peut pas être écrit. Réessaie.'),
+  ligne('figma', 'Désactivé dans Claude Code', 'neutre', [false]),
+  ligne('n'.repeat(60), 'Connexion en cours', 'information', [true, true]),
+  ligne(HTML, 'État inconnu', 'neutre', [true]),
+];
+const tableau = C.tableauChoix({
+  colonnes: ['MCP', 'Actif dans les sessions', 'Utilisable par les agents'],
+  lignes,
+  action(i, j, coche) {
+    journal.push([i, j, coche]);
+    const [actif, agents] = lignes[i].cases;
+    lignes[i].cases[j].coche = coche;
+    if (!actif.coche) agents.coche = false;
+    agents.raison = actif.coche ? null : 'Désactivé dans les sessions';
+    tableau.maj(i, lignes[i]);
+  },
+});
+
 document.querySelector('main').append(...[
   entete(),
   section('boutons',
@@ -151,6 +183,7 @@ document.querySelector('main').append(...[
     C.barre(130, { libelle: 'Échec', variante: 'échec' }),
     C.barre(Number.NaN, { libelle: 'Inconnu', texte: 'à venir' }),
     C.barre(20, { libelle: 'Ticket', jauge: true, texte: '' })),
+  section('choix', C.h('div', { class: 'carte' }, tableau.element)),
   section('panneaux',
     C.bouton('Ouvrir le ticket', { action: () => panneau.ouvrir() }),
     C.bouton('Lire la spec', { action: () => ample.ouvrir() })),
@@ -167,7 +200,7 @@ document.querySelector('main').append(...[
 
 window.galerie = { journal, titre, partage, usages, panneau, envoyer, refaireEntete, chargement: C.chargement,
   toast, montrer, envoyerDuPanneau, suivreQuestion, bouton: C.bouton, champ: C.champ,
-  lecture, lire, journaux, entrees };
+  lecture, lire, journaux, entrees, tableau, lignes };
 </script>
 </body>
 </html>

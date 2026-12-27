@@ -307,3 +307,18 @@ dialog.panneau.journal[open] { display:flex; flex-direction:column; overflow:hid
 @media (max-width:640px) { .journal .corps { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); } .journal .agents { max-height:30dvh; } .panneau.journal .entree { grid-template-columns:minmax(0,1fr); gap:var(--e-2); } }
 /* En plus de la maquette : un nom d'outil sans espace (`mcp__…`) passe à la ligne (AC-045-18). */
 .entree .genre.outil { overflow-wrap:anywhere; }
+/* REQ-046, REQ-047 (C-014, variante choix) : une ligne par MCP, une case par colonne. */
+table.choix { width:100%; border-collapse:collapse; font-size:var(--t-m); margin-top:var(--e-16); }
+table.choix th, table.choix td { padding:var(--e-8); vertical-align:middle; white-space:normal; border-top:1px solid var(--trait); text-align:center; width:200px; }
+table.choix thead th { border-top:0; color:var(--doux); font-size:var(--t-s); font-weight:600; vertical-align:bottom; }
+table.choix th:first-child { width:auto; text-align:left; padding-left:0; overflow-wrap:anywhere; }
+table.choix tbody th { font-weight:600; }
+table.choix .nom { display:flex; flex-wrap:wrap; align-items:center; gap:var(--e-4) var(--e-12); }
+table.choix .nom .pastille-s { align-self:center; white-space:normal; }
+table.choix .erreur { margin:var(--e-4) 0 0; font-weight:400; }
+table.choix label { display:flex; justify-content:center; align-items:center; min-height:var(--h-controle); border-radius:var(--r-s); cursor:pointer; }
+table.choix label:hover { background:var(--survol); }
+table.choix label:has(:disabled) { cursor:default; background:none; }
+table.choix input { width:18px; height:18px; margin:0; accent-color:var(--accent); }
+table.choix td .aide { margin:0; }
+@media (max-width:640px) { table.choix th, table.choix td { width:96px; padding:var(--e-8) var(--e-4); } }

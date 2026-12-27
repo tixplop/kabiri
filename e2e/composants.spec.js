@@ -1,4 +1,4 @@
-// Composants C-001 à C-009, C-012, C-017, C-021 et C-022 du design system (et leurs variantes du guide,
+// Composants C-001 à C-009, C-012, C-014 (`choix`), C-017, C-021 et C-022 du design system (et leurs variantes du guide,
 // REQ-034) : états, clavier, accessibilité et mise en page, sur e2e/galerie.html.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -509,6 +509,132 @@ test('REQ034_AC14 C-017 maquettes et captures : lien dans un nouvel onglet, imag
   await expect(captures.getByText('Image introuvable : les statistiques')).toBeVisible();
   await expect(captures.getByText('La suite du guide.')).toBeVisible();
   await expect(captures.getByRole('link')).toHaveCount(2);
+});
+
+test('REQ046_AC11_AC16_AC18_REQ047_AC7_AC8 C-014 tableau à cocher : noms, états, clavier, raison, erreur, 390px', async ({
+  page,
+}) => {
+  const tableau = zone(page, 'choix').getByRole('table');
+  const rangee = (i) => tableau.locator('tbody tr').nth(i);
+  const sessions = (nom) => tableau.getByRole('checkbox', { name: `Activer ${nom} dans les sessions` });
+  const agents = (nom) => tableau.getByRole('checkbox', { name: `Rendre ${nom} utilisable par les agents` });
+  await expect(tableau).toHaveClass('choix');
+  await expect(tableau.getByRole('columnheader')).toHaveText(['MCP', 'Actif dans les sessions', 'Utilisable par les agents']);
+
+  // L'état en mots, à côté du nom, avec sa variante ; un nom reste du texte.
+  const html = '<img src=x onerror="window.injecte=1">';
+  const noms = ['context7', 'claude.ai Notion', 'postgres-recettes', 'figma', 'n'.repeat(60), html];
+  await expect(tableau.getByRole('rowheader').locator('.nom')).toHaveText(
+    ['Connecté', 'À connecter', 'En échec', 'Désactivé dans Claude Code', 'Connexion en cours', 'État inconnu']
+      .map((etat, i) => `${noms[i]} ${etat}`),
+  );
+  const classes = await tableau.locator('.pastille-s').evaluateAll((p) => p.map((e) => e.className));
+  expect(classes).toEqual(['oui', 'majeure', 'critique', '', 'mineure', ''].map((c) => `pastille-s ${c}`.trim()));
+  await expect(tableau.locator('img')).toHaveCount(0);
+
+  // Chaque case porte son nom ; sans choix, celle des agents n'est pas cochée.
+  for (const nom of noms) {
+    await expect(sessions(nom)).toHaveCount(1);
+    await expect(agents(nom)).toBeChecked({ checked: nom === 'n'.repeat(60) });
+    await expect(sessions(nom)).toBeChecked({ checked: nom !== 'figma' });
+  }
+  await expect(agents('figma')).toBeDisabled();
+  await expect(agents('figma')).toHaveAccessibleDescription('Désactivé dans les sessions');
+  await expect(rangee(3).locator('td').nth(1).locator('.aide')).toHaveText('Désactivé dans les sessions');
+  await expect(tableau.locator('.aide')).toHaveCount(1);
+  await expect(tableau.locator('input:disabled')).toHaveCount(1);
+
+  // L'erreur d'une ligne, sous son nom.
+  const erreur = rangee(2).getByRole('rowheader').getByRole('alert');
+  await expect(erreur).toHaveText('Choix non enregistré : le fichier .kabiri/mcp.json ne peut pas être écrit. Réessaie.');
+  await expect(tableau.getByRole('alert')).toHaveCount(1);
+  expect((await erreur.boundingBox()).y).toBeGreaterThan((await rangee(2).locator('.nom').boundingBox()).y);
+
+  // Au clavier : Tab atteint chaque case active, Espace la change, le focus reste.
+  await sessions('context7').focus();
+  for (const nom of noms) {
+    await expect(sessions(nom)).toBeFocused();
+    await page.keyboard.press('Tab');
+    if (nom === 'figma') continue;
+    await expect(agents(nom)).toBeFocused();
+    await page.keyboard.press('Tab');
+  }
+  await sessions('context7').focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Space');
+  await expect(agents('context7')).toBeChecked();
+  await expect(agents('context7')).toBeFocused();
+  expect(await style(agents('context7'), 'outline-style')).not.toBe('none');
+
+  // Décocher « sessions » décoche et désactive la case des agents ; recocher la rend utilisable.
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Space');
+  await expect(sessions('context7')).not.toBeChecked();
+  await expect(sessions('context7')).toBeFocused();
+  await expect(agents('context7')).not.toBeChecked();
+  await expect(agents('context7')).toBeDisabled();
+  await expect(agents('context7')).toHaveAccessibleDescription('Désactivé dans les sessions');
+  await page.keyboard.press('Space');
+  await expect(sessions('context7')).toBeChecked();
+  await expect(agents('context7')).toBeEnabled();
+  await expect(agents('context7')).not.toBeChecked();
+  await expect(agents('context7')).not.toHaveAttribute('aria-describedby');
+  await expect(rangee(0).locator('.aide')).toHaveCount(0);
+  expect(await journal(page)).toEqual([[0, 1, true], [0, 0, false], [0, 0, true]]);
+
+  // Une mise à jour refait cases et erreur sans refaire la ligne : le focus reste.
+  await sessions('context7').focus();
+  await page.evaluate((texte) => {
+    const { tableau, lignes } = window.galerie;
+    tableau.maj(0, { ...lignes[0], erreur: texte });
+    tableau.maj(2, { ...lignes[2], erreur: null });
+  }, html);
+  await expect(sessions('context7')).toBeFocused();
+  await expect(tableau.getByRole('alert')).toHaveText(html);
+  await expect(tableau.locator('img')).toHaveCount(0);
+
+  // Cases de 18px dans une cellule cliquable, dans les deux thèmes.
+  const cellule = rangee(1).locator('label').first();
+  await expect(sessions('claude.ai Notion')).toHaveCSS('width', '18px');
+  await expect(sessions('claude.ai Notion')).toHaveCSS('height', '18px');
+  await expect(cellule).toHaveCSS('min-height', '44px');
+  await cellule.click({ position: { x: 4, y: 4 } });
+  await expect(sessions('claude.ai Notion')).not.toBeChecked();
+  await cellule.click({ position: { x: 4, y: 4 } });
+  for (const [accent, survol] of [
+    ['rgb(92, 200, 255)', 'rgb(29, 40, 71)'],
+    ['rgb(10, 102, 204)', 'rgb(238, 244, 255)'],
+  ]) {
+    await cellule.hover();
+    await expect(cellule).toHaveCSS('background-color', survol);
+    await expect(sessions('claude.ai Notion')).toHaveCSS('accent-color', accent);
+    const desactivee = rangee(3).locator('label').nth(1);
+    await desactivee.hover();
+    await expect(desactivee).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+
+    // À 1280px, colonnes de 200px ; à 390px, 96px, tout visible et aucun défilement de côté.
+    for (const [width, colonne] of [[1280, 200], [390, 96]]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const entete of (await tableau.getByRole('columnheader').all()).slice(1)) {
+        expect(Math.round((await entete.boundingBox()).width)).toBe(colonne);
+      }
+    }
+    for (const saisie of await tableau.getByRole('checkbox').all()) {
+      await saisie.scrollIntoViewIfNeeded();
+      await expect(saisie).toBeInViewport({ ratio: 1 });
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    // La pastille passe alors sous le nom, à gauche ; en large, elle est à côté.
+    const places = () =>
+      Promise.all(['.nom', '.pastille-s'].map((s) => rangee(1).locator(s).boundingBox()));
+    const [nom, dessous] = await places();
+    expect(dessous.x).toBe(nom.x);
+    expect(dessous.y).toBeGreaterThan(nom.y + 10);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const [large, aCote] = await places();
+    expect(aCote.x).toBeGreaterThan(large.x + 10);
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'jour'));
+  }
 });
 
 // C-021. `toast()` ajoute un toast ; son action est notée au journal.

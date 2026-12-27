@@ -543,6 +543,63 @@ export function enTete(texte, { classe, colonnes, trier, sens, cle } = {}) {
 export const tableau = (tetes, lignes, classe) =>
   h('table', { class: classe }, h('thead', null, h('tr', null, tetes)), h('tbody', null, lignes));
 
+// C-014, variante `choix` : une ligne par élément, une case par colonne. `colonnes` : les titres,
+// celui des noms d'abord. Une ligne : `{ nom, pastille: { texte, variante }, cases: [{ nom, coche,
+// raison }], erreur }` ; une case qui a une `raison` est désactivée. `action(ligne, colonne,
+// coche)` suit chaque clic. `maj(i, ligne)` change les cases et l'erreur d'une ligne sans la
+// refaire : le focus reste.
+export function tableauChoix({ colonnes, lignes, action }) {
+  const rangees = lignes.map(({ nom, pastille: etat, cases }, i) => {
+    const erreur = zoneErreur();
+    const controles = cases.map((c, j) => {
+      const saisie = h('input', {
+        type: 'checkbox',
+        'aria-label': c.nom,
+        on: { change: () => action(i, j, saisie.checked) },
+      });
+      const aide = h('p', { class: 'aide', id: identifiant('raison') });
+      return { saisie, aide, cellule: h('td', null, h('label', null, saisie)) };
+    });
+    const montrer = (ligne) => {
+      erreur.textContent = ligne.erreur ?? '';
+      controles.forEach(({ saisie, aide, cellule }, j) => {
+        const { coche, raison } = ligne.cases[j];
+        saisie.checked = Boolean(coche);
+        saisie.disabled = Boolean(raison);
+        aide.textContent = raison ?? '';
+        if (raison) {
+          cellule.append(aide);
+          saisie.setAttribute('aria-describedby', aide.id);
+        } else {
+          aide.remove();
+          saisie.removeAttribute('aria-describedby');
+        }
+      });
+    };
+    montrer(lignes[i]);
+    const element = h(
+      'tr',
+      null,
+      h(
+        'th',
+        { scope: 'row' },
+        h('span', { class: 'nom' }, nom, ' ', pastille(etat.texte, { variante: etat.variante })),
+        erreur,
+      ),
+      controles.map((c) => c.cellule),
+    );
+    return { element, montrer };
+  });
+  return {
+    element: tableau(
+      colonnes.map((c) => enTete(c)),
+      rangees.map((r) => r.element),
+      'choix',
+    ),
+    maj: (i, ligne) => rangees[i].montrer(ligne),
+  };
+}
+
 // C-016. Le texte d'un rapport mis en forme : `code`, **gras**, titres, listes, tables, blocs de
 // code, paragraphes. Tout reste du texte.
 export const enLigne = (texte) =>

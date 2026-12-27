@@ -75,7 +75,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/versions.js — V-009 : coût et temps par tâche, par version de la factory et modèles — vueVersions()
 - page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; sans mot de passe, le même gabarit renvoie à l'adresse du terminal (REQ-020) ; inclus dans le programme
 - page/logo.svg — REQ-023 : icône de l'onglet (C-018), couleurs fixes, servie sans connexion par src/serveur/connexion.rs
-- page/composants.js — composants du design system (dont tableau, graphique, texte de rapport, journal d'un panneau, REQ-045), en nœuds DOM sans HTML interprété ; logo, « Kabiri » et nom du projet de l'en-tête et de la connexion (REQ-023) — h(), bouton(), marque(), panneau(), journal()
+- page/composants.js — composants du design system (dont tableau et tableau à cocher, REQ-046, REQ-047, graphique, texte de rapport, journal d'un panneau, REQ-045), en nœuds DOM sans HTML interprété ; logo, « Kabiri » et nom du projet de l'en-tête et de la connexion (REQ-023) — h(), bouton(), marque(), panneau(), journal()
   - panneau (C-009) : il porte la pile des toasts tant qu'il est ouvert et rend le focus sans défiler (REQ-010) — panneau(), placerPile(), rendreFocus()
   - guide (REQ-034) : bouton d'aide de l'en-tête (`surAide`), variante `guide` du panneau, variante `capture` des images — entete(), maquettes()
 
@@ -97,7 +97,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - e2e/aides.js — aides des tests Playwright
   - Kabiri : lancement avec ou sans mot de passe, ouverture de l'adresse à jeton (connecter()), arrêt (le projet n'est effacé qu'une fois Kabiri fini), relance, écriture dans `.kabiri/`, relecture provoquée, changement du mot de passe — lancerKabiri()
   - page : bouton par son nom, boutons d'un panneau sans ses toasts, contrôles du logo avec les noms et du pied de page — bouton(), boutonsDe(), verifierLogo(), verifierPied()
-- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012, C-017, C-021 et C-022 (journal, REQ-045), variantes du guide comprises (REQ-034) ; essayée par composants.spec.js
+- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012, C-014 (à cocher, REQ-046, REQ-047), C-017, C-021 et C-022 (journal, REQ-045), variantes du guide comprises (REQ-034) ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
 - README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, projet qui a déjà du code (REQ-022), import, téléphone et WSL, limites connues
@@ -142,8 +142,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-043 premières évolutions d'un projet pris en charge (tests réparés d'abord, échecs anciens, « RIEN À FAIRE ») → factory/plugin/agents/architect.md, factory/plugin/skills/improve/SKILL.md, factory/plugin/scripts/archiver-plan.sh, factory/plugin/scripts/suite.sh, factory/plugin/scripts/lib.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-044 interface en place d'un projet pris en charge (relevée avant la première évolution, sans rien redessiner) → factory/plugin/agents/ux-designer.md, factory/plugin/agents/architect.md, factory/tests/scripts.rs
 - REQ-045 journal d'un ticket en cours (lecture, route, composant) → src/journal.rs, src/traitement.rs, src/serveur/api.rs, src/suivi.rs, src/suivi/couts.rs, tests/journal.rs, page/composants.js, e2e/composants.spec.js, page/vues/journal.js, page/vues/ticket.js, page/donnees.js, src/serveur/page.rs, e2e/journal.spec.js
-- REQ-046 choisir les MCP des sessions → src/mcp.rs, src/claude.rs, src/traitement.rs, src/activites.rs, page/avis.js, src/serveur/api.rs, tests/mcp.rs, tests/sessions.rs, tests/attente.rs, tests/atelier.rs, e2e/avis.spec.js
-- REQ-047 choisir les MCP des agents → src/mcp.rs, src/factory.rs, src/claude.rs, src/serveur/api.rs, tests/mcp.rs, tests/sessions.rs
+- REQ-046 choisir les MCP des sessions → src/mcp.rs, src/claude.rs, src/traitement.rs, src/activites.rs, page/avis.js, page/composants.js, src/serveur/api.rs, tests/mcp.rs, tests/sessions.rs, tests/attente.rs, tests/atelier.rs, e2e/avis.spec.js, e2e/composants.spec.js
+- REQ-047 choisir les MCP des agents → src/mcp.rs, src/factory.rs, src/claude.rs, src/serveur/api.rs, page/composants.js, tests/mcp.rs, tests/sessions.rs, e2e/composants.spec.js
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs
