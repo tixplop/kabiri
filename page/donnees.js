@@ -21,9 +21,10 @@ const SOURCES = {
   atelier: 'atelier.json',
   budget: 'budget.json',
   modeles: 'modeles.json',
+  reglages: 'reglages.json',
 };
 // Ce que rend aussi une action : une lecture partie avant elle ne le défait pas.
-const RENDUES = ['projet', 'kanban', 'traitement', 'atelier', 'modeles'];
+const RENDUES = ['projet', 'kanban', 'traitement', 'atelier', 'modeles', 'reglages'];
 export const SANS_REPONSE = 'Kabiri ne répond pas';
 const ARRET = `${SANS_REPONSE}. Relance kabiri, puis réessaie.`;
 // L'envoi attend le verrou des tickets : plus longtemps qu'une lecture.
@@ -212,17 +213,20 @@ async function poster(chemin, corps, delai = DELAI_ENVOI) {
 // Le choix d'un MCP : `{ nom, sessions, agents }`, ses deux cases ensemble.
 export const choisirMcp = (ligne) => poster('/api/mcp', ligne);
 
-// Un changement des modèles : la liste rendue remplace aussitôt l'ancienne.
-async function changerModeles(chemin, corps) {
+// Un changement d'une valeur lue : celle que rend Kabiri remplace aussitôt l'ancienne.
+async function remplacer(cle, chemin, corps) {
   const recu = await poster(chemin, corps);
   actions += 1;
-  etat.modeles = recu;
+  etat[cle] = recu;
   recevoir(etat);
 }
 
 // Un modèle créé ou modifié : `{ ancien, modele }`.
-export const enregistrerModele = (corps) => changerModeles('/api/modeles', corps);
-export const supprimerModele = (nom) => changerModeles('/api/modeles/supprimer', { nom });
+export const enregistrerModele = (corps) => remplacer('modeles', '/api/modeles', corps);
+export const supprimerModele = (nom) => remplacer('modeles', '/api/modeles/supprimer', { nom });
+
+// Les réglages du projet : `{ accepterRecommandations }`.
+export const enregistrerReglages = (corps) => remplacer('reglages', '/api/reglages', corps);
 
 async function envoyer(corps, { delai } = {}) {
   const recu = await poster('/api/kanban', corps, delai);

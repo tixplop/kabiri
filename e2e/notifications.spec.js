@@ -1,7 +1,7 @@
 // REQ-010, REQ-033 — les notifications du navigateur, les toasts sans accord et le son.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { bouton, lancerTraitement } from './aides.js';
+import { annonces, bouton, espionner, lancerTraitement } from './aides.js';
 
 const TITRE = 'Importer une recette depuis un lien';
 const SUIVANT = 'Copier la liste de courses';
@@ -15,43 +15,6 @@ test.afterEach(() => kabiri?.arreter());
 // #1 en cours dans le projet « recettes ».
 async function preparer(context) {
   kabiri = await lancerTraitement(context, TITRE);
-}
-
-// Dans la page : note les notifications, leurs fermetures, les retours à la page et les demandes
-// d'accord, et laisse le test la mettre en arrière-plan, ce qu'un navigateur sans fenêtre ne fait
-// pas. `reglage` : `refusees`, `absentes`, `interdites` (Chrome Android, qui refuse d'en créer).
-function espionner(reglage) {
-  window.annonces = [];
-  window.fermees = [];
-  window.retours = 0;
-  window.focus = () => {
-    window.retours += 1;
-  };
-  window.cachee = false;
-  Object.defineProperty(document, 'hidden', { get: () => window.cachee });
-  if (reglage === 'absentes') {
-    delete window.Notification;
-    return;
-  }
-  window.Notification = class extends window.Notification {
-    constructor(titre, options) {
-      if (reglage === 'interdites') throw new TypeError('Illegal constructor');
-      super(titre, options);
-      window.annonces.push(this);
-    }
-    close() {
-      window.fermees.push(this.title);
-      super.close();
-    }
-    // Sans réponse de l'humain : l'accord reste à demander.
-    static requestPermission() {
-      sessionStorage.setItem('demandes', Number(sessionStorage.getItem('demandes')) + 1);
-      return Promise.resolve('default');
-    }
-  };
-  if (reglage === 'refusees') {
-    Object.defineProperty(window.Notification, 'permission', { get: () => 'denied' });
-  }
 }
 
 const demandes = (page) => page.evaluate(() => Number(sessionStorage.getItem('demandes')));
@@ -124,7 +87,6 @@ const toasts = (page) =>
     );
 // Le titre d'une annonce, écrit seul dans la page : les avis le font suivre d'un point.
 const titreEcrit = (page, titre) => page.getByText(titre, { exact: true });
-const annonces = (page) => page.evaluate(() => window.annonces.map((n) => [n.title, n.body]));
 const cacher = (page) =>
   page.evaluate(() => {
     window.cachee = true;

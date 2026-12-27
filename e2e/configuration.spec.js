@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { AVIS_MCP_ILLISIBLE, bouton, lancerKabiri } from './aides.js';
+import { annonces, AVIS_MCP_ILLISIBLE, bouton, espionner, lancerKabiri } from './aides.js';
 
 const MESSAGE = AVIS_MCP_ILLISIBLE.replace('Aucun ticket ne démarre. ', '');
 const LECTURE = 'Lecture des MCP dans Claude Code…';
@@ -18,6 +18,10 @@ const RECETTES = [
   mcp('context7'),
 ];
 const NOMS = ['claude.ai Notion', 'context7', 'playwright', 'plugin:figma:figma', 'postgres-recettes'];
+
+// Les titres des cartes au-dessus des MCP.
+const CARTES = ['Questions des sessions', 'Modèles de tickets'];
+const REGLAGE = 'Accepter automatiquement les recommandations';
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
@@ -42,6 +46,19 @@ const liberer = async () => {
 };
 const lectures = () => readFileSync(fauxChemin('appels'), 'utf8').trim().split('\n').length;
 
+// Retient les envois à `url` : `envoye(rang)` attend celui de ce rang, seul parti, et rend son corps.
+async function retenirEnvois(page, url) {
+  const retenus = [];
+  await page.route(url, (route) => {
+    retenus.push(route);
+  });
+  const envoye = async (rang) => {
+    await expect.poll(() => retenus.length).toBe(rang + 1);
+    return retenus[rang].request().postDataJSON();
+  };
+  return { retenus, envoye };
+}
+
 const sessions = (page, nom) =>
   page.getByRole('checkbox', { name: `Activer ${nom} dans les sessions`, exact: true });
 const agents = (page, nom) =>
@@ -49,6 +66,9 @@ const agents = (page, nom) =>
 const onglet = (page, nom) =>
   page.getByRole('navigation', { name: 'Vues' }).getByRole('link', { name: nom, exact: true });
 const titre = (page) => page.getByRole('heading', { level: 2, name: 'Configuration du projet' });
+const carteQuestions = (page) =>
+  page.locator('.contenu .carte').filter({ has: page.getByRole('heading', { name: CARTES[0] }) });
+const caseReglage = (page) => page.getByRole('checkbox', { name: REGLAGE, exact: true });
 const lignes = (page) => page.locator('table.choix tbody tr');
 const nomsDesLignes = (page) =>
   lignes(page).locator('.nom').evaluateAll((l) => l.map((n) => n.firstChild.textContent));
@@ -112,7 +132,9 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9 : choisir les 
   await expect(carte.getByText(DESIGNER, { exact: true })).toBeVisible();
   await expect(carte.getByRole('button')).toHaveCount(0);
 
-  // Chaque case s'atteint avec Tab, après le bouton de la carte des modèles.
+  // Chaque case s'atteint avec Tab, après le réglage des questions et le bouton des modèles.
+  await page.keyboard.press('Tab');
+  await expect(caseReglage(page)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(bouton(page, 'Nouveau modèle')).toBeFocused();
   for (const nom of NOMS) {
@@ -197,8 +219,9 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisi
     }),
   ).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(0);
-  // La seule carte est celle des modèles.
-  await expect(page.locator('.contenu .carte')).toHaveCount(1);
+  // Les seules cartes sont celles des questions et des modèles.
+  await expect(page.locator('.contenu .carte h3')).toHaveText(CARTES);
+  await expect(page.locator('.contenu .carte')).toHaveCount(2);
 
   const long = 'recettes-'.padEnd(60, 'x');
   faux('liste', [mcp('context7'), mcp('notion'), mcp(long)]);
@@ -233,14 +256,7 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisi
   await expect(erreur).toHaveText('');
 
   // Un envoi à la fois : les suivants attendent, avec les deux cases de leur ligne.
-  const retenus = [];
-  await page.route('**/api/mcp', (route) => {
-    retenus.push(route);
-  });
-  const envoye = async (rang) => {
-    await expect.poll(() => retenus.length).toBe(rang + 1);
-    return retenus[rang].request().postDataJSON();
-  };
+  const { retenus, envoye } = await retenirEnvois(page, '**/api/mcp');
   await sessions(page, 'notion').click();
   await agents(page, 'context7').click();
   await sessions(page, 'notion').click();
@@ -305,7 +321,7 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisi
   await sessions(page, 'notion').uncheck();
   await enregistre(page, 'notion');
   await kabiri.couper();
-  const cases = page.getByRole('checkbox');
+  const cases = page.getByRole('table').getByRole('checkbox');
   await expect(sessions(page, 'context7')).toBeDisabled();
   await expect(lignes(page)).toHaveCount(3);
   await expect(cases).toHaveCount(6);
@@ -314,7 +330,7 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisi
   await onglet(page, 'Kanban').click();
   await onglet(page, 'Configuration').click();
   await expect(titre(page)).toBeVisible();
-  // Le titre et la carte des modèles, rien des MCP : leur partie, sous la carte, est vide.
+  // Le titre et les deux cartes, rien des MCP : leur partie, sous les cartes, est vide.
   await expect(page.locator('.contenu section > .pile > :not(.carte)')).toBeEmpty();
   await kabiri.relancer();
   await expect(lignes(page)).toHaveCount(3);
@@ -335,7 +351,7 @@ const modelesEcrits = () =>
   JSON.parse(readFileSync(join(kabiri.dossier, '.kabiri', FICHIER), 'utf8')).modeles;
 
 const carteModeles = (page) =>
-  page.locator('.contenu .carte').filter({ has: page.getByRole('heading', { level: 3 }) });
+  page.locator('.contenu .carte.modeles');
 const elements = (page) => carteModeles(page).getByRole('listitem');
 const modifier = (page, nom) => bouton(page, `Modifier le modèle ${nom}`);
 const confirmation = (page) => carteModeles(page).getByRole('status');
@@ -385,7 +401,7 @@ test('REQ048_AC1_AC4_AC11_AC12_AC13_AC14_AC15 : créer puis modifier un modèle 
   retenir();
   await page.goto(`${kabiri.adresse}/#/configuration`);
 
-  // La carte est là avant que les MCP soient lus, puis au-dessus d'eux.
+  // La carte est là avant que les MCP soient lus, puis au-dessus d'eux, sous celle des questions.
   const carte = carteModeles(page);
   await expect(page.getByText(LECTURE)).toBeVisible();
   await expect(carte.getByRole('heading', { level: 3 })).toHaveText('Modèles de tickets');
@@ -403,9 +419,7 @@ test('REQ048_AC1_AC4_AC11_AC12_AC13_AC14_AC15 : créer puis modifier un modèle 
   await expect(carte.getByRole('button').last()).toHaveText('Nouveau modèle');
   await liberer();
   await expect(lignes(page)).toHaveCount(1);
-  await expect(page.locator('.contenu .carte').first().getByRole('heading', { level: 3 })).toHaveText(
-    'Modèles de tickets',
-  );
+  await expect(page.locator('.contenu .carte h3')).toHaveText(CARTES);
 
   // Le panneau d'un nouveau modèle.
   await bouton(page, 'Nouveau modèle').click();
@@ -751,4 +765,212 @@ test('REQ048_AC12_AC19_AC22_AC23_AC24_AC25 : supprimer un modèle (P-016)', asyn
   await expect(carteModeles(page)).toContainText("Aucun modèle pour l'instant.");
   await expect(bouton(page, 'Nouveau modèle')).toBeFocused();
   expect(modelesEcrits()).toEqual([]);
+});
+
+// Le réglage des recommandations (REQ-050).
+const REGLAGES = 'reglages.json';
+const ACTIVE = 'Réglage activé. Kabiri suit les recommandations dès la prochaine question.';
+const DESACTIVE = 'Réglage désactivé. Kabiri te pose toutes les prochaines questions.';
+const ILLISIBLE =
+  'Le fichier de ce réglage est illisible : toutes les questions te sont posées. Coche la case pour activer de nouveau le réglage : le fichier sera remplacé.';
+const poserReglage = (accepterRecommandations) =>
+  kabiri.ecrire(REGLAGES, { accepterRecommandations });
+const reglageEcrit = () =>
+  JSON.parse(readFileSync(join(kabiri.dossier, '.kabiri', REGLAGES), 'utf8'));
+
+test('REQ050_AC1_AC2_AC5_AC10_AC11_AC12_AC15 : accepter les recommandations (P-017)', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['notifications'], { origin: kabiri.adresse });
+  await page.addInitScript(espionner);
+  faux('liste', [mcp('context7')]);
+  retenir();
+  await page.goto(`${kabiri.adresse}/#/configuration`);
+  const carte = carteQuestions(page);
+  const boite = caseReglage(page);
+  const confirmation = carte.getByRole('status');
+
+  // La première carte, avant que les MCP soient lus.
+  await expect(page.getByText(LECTURE)).toBeVisible();
+  await expect(page.locator('.contenu .carte h3')).toHaveText(CARTES);
+  await expect(boite).toHaveAccessibleName(REGLAGE);
+  await expect(boite).not.toBeChecked();
+  await expect(boite).toBeEnabled();
+  await expect(boite).toHaveAccessibleDescription(
+    'Kabiri choisit pour toi la réponse marquée « (Recommandé) », sans te montrer la question. Cela vaut aussi pour les choix techniques et les maquettes.',
+  );
+  await expect(carte.locator('p.aide:not([role])')).toHaveText([
+    "Ce choix vaut pour toutes les sessions du projet. Il est enregistré tout de suite et s'applique dès la prochaine question, même dans une session en cours.",
+    "Les questions sans recommandation claire et les demandes d'autorisation te sont toujours posées.",
+  ]);
+  await expect(confirmation).toHaveText('');
+  await expect(carte.getByRole('alert')).toHaveCount(0);
+  await expect(carte.getByRole('button')).toHaveCount(0);
+  await liberer();
+  await expect(lignes(page)).toHaveCount(1);
+  await expect(page.locator('.contenu .carte h3')).toHaveText(CARTES);
+
+  // Un clic sur le texte, puis sur la case : enregistré aussitôt.
+  await carte.getByText(REGLAGE, { exact: true }).click();
+  await expect(boite).toBeChecked();
+  await expect(confirmation).toHaveText(ACTIVE);
+  expect(reglageEcrit()).toEqual({ accepterRecommandations: true });
+  await boite.click();
+  await expect(boite).not.toBeChecked();
+  await expect(confirmation).toHaveText(DESACTIVE);
+  expect(reglageEcrit()).toEqual({ accepterRecommandations: false });
+
+  // Au clavier : Tab, Espace, et le focus reste.
+  await titre(page).focus();
+  await page.keyboard.press('Tab');
+  await expect(boite).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(confirmation).toHaveText(ACTIVE);
+  await expect(boite).toBeChecked();
+  await expect(boite).toBeFocused();
+
+  // Quitter l'onglet retire la confirmation, pas le choix.
+  await onglet(page, 'Kanban').click();
+  await onglet(page, 'Configuration').click();
+  await expect(boite).toBeChecked();
+  await expect(confirmation).toHaveText('');
+
+  // Le choix reste après un redémarrage.
+  await kabiri.couper();
+  await kabiri.relancer();
+  await page.reload();
+  await expect(boite).toBeChecked();
+
+  // La question recommandée est répondue sans la page ; l'autorisation s'y affiche.
+  const question = {
+    question: 'Quelle bibliothèque pour lire les pages ?',
+    header: 'Bibliothèque',
+    options: [{ label: 'scraper (Recommandé)' }, { label: 'select' }],
+  };
+  const reponse = await kabiri.demander('7', 'AskUserQuestion', { questions: [question] });
+  expect(reponse.updatedInput.answers).toEqual({ [question.question]: 'scraper (Recommandé)' });
+  kabiri.demander('7', 'Bash', { command: 'curl https://exemple.fr' });
+  const avis = page.getByRole('status').filter({ hasText: '#7' });
+  await expect(avis).toContainText('#7 demande une autorisation. Bash');
+  await expect(avis).toHaveCount(1);
+  await expect(page.getByText(question.question)).toHaveCount(0);
+  // Une seule notification, celle de l'autorisation.
+  await expect.poll(async () => (await annonces(page)).length).toBe(1);
+  expect((await annonces(page))[0].join(' ')).toContain('autorisation');
+});
+
+test('REQ050_AC8_AC13_AC14_AC15_AC16 : choix refusé, fichier illisible, Kabiri arrêté, autre appareil et téléphone', async ({
+  page,
+}) => {
+  faux('liste', [mcp('context7')]);
+  await page.goto(`${kabiri.adresse}/#/configuration`);
+  const carte = carteQuestions(page);
+  const boite = caseReglage(page);
+  const confirmation = carte.getByRole('status');
+  const alerte = carte.getByRole('alert');
+  await expect(lignes(page)).toHaveCount(1);
+
+  // Un envoi à la fois : les clics attendent.
+  const { retenus, envoye } = await retenirEnvois(page, '**/api/reglages');
+
+  // Refusé : la case revient, le clic en attente est abandonné.
+  await boite.click();
+  await boite.click();
+  await boite.click();
+  // Une mise à jour de la page pendant l'envoi ne remet pas la case en arrière.
+  poserModeles(modele('Ailleurs'));
+  await expect(elements(page)).toHaveCount(1);
+  await expect(boite).toBeChecked();
+  expect(await envoye(0)).toEqual({ accepterRecommandations: true });
+  await retenus[0].fulfill({ status: 500, json: { erreur: 'disque plein.' } });
+  await expect(alerte).toHaveText('Choix non enregistré : disque plein. Réessaie.');
+  await expect(boite).not.toBeChecked();
+  await expect(confirmation).toHaveText('');
+
+  // Le message part au choix suivant ; deux clics, deux envois, l'un après l'autre.
+  await boite.click();
+  await expect(alerte).toHaveCount(0);
+  await boite.click();
+  expect(await envoye(1)).toEqual({ accepterRecommandations: true });
+  expect(retenus).toHaveLength(2);
+  await retenus[1].continue();
+  expect(await envoye(2)).toEqual({ accepterRecommandations: false });
+  await retenus[2].continue();
+  await expect(confirmation).toHaveText(DESACTIVE);
+  await expect(boite).not.toBeChecked();
+
+  // Sans réponse.
+  await boite.click();
+  await envoye(3);
+  await retenus[3].abort();
+  await expect(alerte).toHaveText('Choix non enregistré : Kabiri ne répond pas. Réessaie.');
+  await expect(boite).not.toBeChecked();
+  await expect(confirmation).toHaveText('');
+  await page.unroute('**/api/reglages');
+  await boite.click();
+  await expect(confirmation).toHaveText(ACTIVE);
+  await expect(alerte).toHaveCount(0);
+
+  // Changé sur un autre appareil : la case suit, la confirmation devenue fausse part. La
+  // surveillance doit d'abord avoir vu le choix fait ici : un autre changement l'atteste.
+  poserModeles(modele('Ailleurs'), modele('Encore'));
+  await expect(elements(page)).toHaveCount(2);
+  await expect(confirmation).toHaveText(ACTIVE);
+  poserReglage(false);
+  await expect(boite).not.toBeChecked();
+  await expect(confirmation).toHaveText('');
+  poserReglage(true);
+  await expect(boite).toBeChecked();
+  await expect(confirmation).toHaveText('');
+
+  // Fichier illisible : décochée, utilisable ; le message part une fois le fichier supprimé…
+  kabiri.ecrire(REGLAGES, 'abîmé');
+  await expect(alerte).toHaveText(ILLISIBLE);
+  await expect(boite).not.toBeChecked();
+  await expect(boite).toBeEnabled();
+  retirer(REGLAGES);
+  await expect(alerte).toHaveCount(0);
+  // … ou réparé…
+  kabiri.ecrire(REGLAGES, 'abîmé');
+  await expect(alerte).toHaveText(ILLISIBLE);
+  poserReglage(true);
+  await expect(alerte).toHaveCount(0);
+  await expect(boite).toBeChecked();
+  // … ou après un choix réussi, qui le remplace. Refusé, seul l'échec s'affiche.
+  kabiri.ecrire(REGLAGES, 'abîmé');
+  await expect(alerte).toHaveText(ILLISIBLE);
+  await page.route('**/api/reglages', (route) => route.abort());
+  await boite.click();
+  await expect(alerte).toHaveText('Choix non enregistré : Kabiri ne répond pas. Réessaie.');
+  await expect(boite).not.toBeChecked();
+  await page.unroute('**/api/reglages');
+  await boite.click();
+  await expect(confirmation).toHaveText(ACTIVE);
+  await expect(alerte).toHaveCount(0);
+  await expect(boite).toBeChecked();
+  expect(reglageEcrit()).toEqual({ accepterRecommandations: true });
+
+  // La carte reste quand les modèles et les MCP ne peuvent pas être lus.
+  kabiri.ecrire(FICHIER, 'abîmé');
+  kabiri.ecrire('mcp.json', 'abîmé');
+  await onglet(page, 'Kanban').click();
+  await onglet(page, 'Configuration').click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Aucune session' })).toBeVisible();
+  await expect(carteModeles(page).getByRole('alert')).toBeVisible();
+  await expect(page.locator('.contenu .carte h3')).toHaveText(CARTES);
+  await expect(boite).toBeChecked();
+
+  // Kabiri arrêté : la case garde son état, désactivée.
+  await kabiri.couper();
+  await expect(boite).toHaveAttribute('disabled', '');
+  await expect(boite).toBeChecked();
+  await kabiri.relancer();
+  await expect(boite).toBeEnabled();
+
+  // Sur téléphone.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await carte.scrollIntoViewIfNeeded();
+  await expect(carte).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });

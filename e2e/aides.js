@@ -123,6 +123,45 @@ export async function verifierLogo(page, nom) {
   return { logo, produit, titre };
 }
 
+// Dans la page : note les notifications, leurs fermetures, les retours à la page et les demandes
+// d'accord, et laisse le test la mettre en arrière-plan, ce qu'un navigateur sans fenêtre ne fait
+// pas. `reglage` : `refusees`, `absentes`, `interdites` (Chrome Android, qui refuse d'en créer).
+export function espionner(reglage) {
+  window.annonces = [];
+  window.fermees = [];
+  window.retours = 0;
+  window.focus = () => {
+    window.retours += 1;
+  };
+  window.cachee = false;
+  Object.defineProperty(document, 'hidden', { get: () => window.cachee });
+  if (reglage === 'absentes') {
+    delete window.Notification;
+    return;
+  }
+  window.Notification = class extends window.Notification {
+    constructor(titre, options) {
+      if (reglage === 'interdites') throw new TypeError('Illegal constructor');
+      super(titre, options);
+      window.annonces.push(this);
+    }
+    close() {
+      window.fermees.push(this.title);
+      super.close();
+    }
+    // Sans réponse de l'humain : l'accord reste à demander.
+    static requestPermission() {
+      sessionStorage.setItem('demandes', Number(sessionStorage.getItem('demandes')) + 1);
+      return Promise.resolve('default');
+    }
+  };
+  if (reglage === 'refusees') {
+    Object.defineProperty(window.Notification, 'permission', { get: () => 'denied' });
+  }
+}
+// Le titre et le texte de chaque notification que la page a créée.
+export const annonces = (page) => page.evaluate(() => window.annonces.map((n) => [n.title, n.body]));
+
 // Une commande passée, et `historique.js` qui les garde.
 export const commande = (jour, nom, autres) => ({
   debut: `2026-12-${jour}T10:00:00Z`,

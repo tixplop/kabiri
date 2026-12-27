@@ -1,5 +1,5 @@
-// V-014 — Configuration : les modèles de tickets du projet, puis les MCP chargés dans ses
-// sessions, et ceux des agents.
+// V-014 — Configuration : les recommandations que Kabiri suit seul, les modèles de tickets du
+// projet, puis les MCP chargés dans ses sessions, et ceux des agents.
 import {
   attente,
   avis,
@@ -7,9 +7,10 @@ import {
   h,
   indisponible,
   listeElements,
+  reglage,
   tableauChoix,
 } from '../composants.js';
-import { choisirMcp, lireMcp, SANS_REPONSE } from '../donnees.js';
+import { choisirMcp, enregistrerReglages, lireMcp, SANS_REPONSE } from '../donnees.js';
 import { pluriel, sansPoint } from '../format.js';
 import { parNom } from '../modeles.js';
 import { ouvrirModeleDeTicket } from './modele.js';
@@ -31,6 +32,23 @@ const INCONNU = { texte: 'État inconnu', variante: 'neutre' };
 
 // Les envois des choix, un à la fois.
 let envois = Promise.resolve();
+
+// Envoie un choix de `suivi` (une ligne des MCP, ou le réglage) après les précédents. Refusé ou
+// sans réponse, `echoue` reçoit le message, et ses choix demandés avant l'échec sont abandonnés :
+// ce qui les montre est revenu en arrière.
+function envoyerChoix(suivi, envoi, echoue) {
+  const { echecs } = suivi;
+  envois = envois.then(async () => {
+    if (echecs !== suivi.echecs) return;
+    try {
+      await envoi();
+    } catch (erreur) {
+      const cause = erreur.sansReponse ? SANS_REPONSE : sansPoint(erreur.message);
+      suivi.echecs += 1;
+      echoue(`Choix non enregistré\u00a0: ${cause}. Réessaie.`);
+    }
+  });
+}
 
 // Le tableau des MCP, et de quoi redessiner ses lignes ; `figees` quand Kabiri est arrêté.
 function choix(mcp, figees) {
@@ -81,23 +99,21 @@ function choix(mcp, figees) {
   }
   function envoyer(i) {
     const rangee = rangees[i];
-    const { voulu, echecs } = rangee;
-    envois = envois.then(async () => {
-      // Demandé avant un échec de la ligne : ses cases sont revenues en arrière.
-      if (echecs !== rangee.echecs) return;
-      confirmation.textContent = '';
-      try {
+    const { voulu } = rangee;
+    envoyerChoix(
+      rangee,
+      async () => {
+        confirmation.textContent = '';
         await choisirMcp({ nom: rangee.nom, ...voulu });
         rangee.garde = voulu;
         confirmation.textContent = `Choix enregistré pour ${rangee.nom}.`;
-      } catch (erreur) {
-        const cause = erreur.sansReponse ? SANS_REPONSE : sansPoint(erreur.message);
-        rangee.echecs += 1;
+      },
+      (message) => {
         rangee.voulu = rangee.garde;
-        rangee.erreur = `Choix non enregistré\u00a0: ${cause}. Réessaie.`;
+        rangee.erreur = message;
         dessiner(i);
-      }
-    });
+      },
+    );
   }
   return {
     carte: h(
@@ -113,6 +129,99 @@ function choix(mcp, figees) {
       for (const i of rangees.keys()) dessiner(i);
     },
   };
+}
+
+const ILLISIBLE =
+  'Le fichier de ce réglage est illisible\u00a0: toutes les questions te sont posées. Coche la case pour activer de nouveau le réglage\u00a0: le fichier sera remplacé.';
+
+// La carte des questions, toujours là. La case montre le réglage lu, sauf pendant un envoi.
+function carteQuestions() {
+  // `echecs` : voir `envoyerChoix` ; `attendus` : les choix pas encore enregistrés.
+  const suivi = { echecs: 0, attendus: 0 };
+  let lu;
+  // Le dernier choix fait ici : sa valeur confirmée, ou le message de son échec.
+  let confirme = null;
+  let echec = '';
+  // Le message affiché : réécrit à chaque dessin, il serait annoncé de nouveau.
+  let affiche = 'null';
+  const { elements, maj } = reglage({
+    libelle: 'Accepter automatiquement les recommandations',
+    description:
+      'Kabiri choisit pour toi la réponse marquée «\u00a0(Recommandé)\u00a0», sans te montrer la question. Cela vaut aussi pour les choix techniques et les maquettes.',
+    suite: [
+      h(
+        'p',
+        { class: 'aide' },
+        "Les questions sans recommandation claire et les demandes d'autorisation te sont toujours posées.",
+      ),
+    ],
+    surChoix: choisir,
+  });
+  const element = h(
+    'div',
+    { class: 'carte' },
+    h('h3', null, 'Questions des sessions'),
+    h(
+      'p',
+      { class: 'aide' },
+      "Ce choix vaut pour toutes les sessions du projet. Il est enregistré tout de suite et s'applique dès la prochaine question, même dans une session en cours.",
+    ),
+    ...elements,
+  );
+
+  function message(illisible) {
+    if (echec) return { texte: echec, echec: true };
+    if (illisible) return { texte: ILLISIBLE, echec: true };
+    if (confirme === null || suivi.attendus) return null;
+    const texte = confirme
+      ? 'Réglage activé. Kabiri suit les recommandations dès la prochaine question.'
+      : 'Réglage désactivé. Kabiri te pose toutes les prochaines questions.';
+    return { texte };
+  }
+
+  function dessiner() {
+    const illisible = lu.reglages?.etat === 'illisible';
+    const coche = lu.reglages?.accepterRecommandations === true;
+    // Changé ailleurs, le choix confirmé ici n'est plus vrai.
+    if (!suivi.attendus && (illisible || coche !== confirme)) confirme = null;
+    const neuf = message(illisible);
+    const cle = JSON.stringify(neuf);
+    maj({
+      coche: suivi.attendus ? undefined : coche,
+      desactive: lu.arrete,
+      message: cle === affiche ? undefined : neuf,
+    });
+    affiche = cle;
+  }
+
+  function choisir(coche) {
+    suivi.attendus += 1;
+    confirme = null;
+    echec = '';
+    dessiner();
+    envoyerChoix(
+      suivi,
+      async () => {
+        await enregistrerReglages({ accepterRecommandations: coche });
+        suivi.attendus -= 1;
+        confirme = coche;
+        dessiner();
+      },
+      (texte) => {
+        suivi.attendus = 0;
+        echec = texte;
+        dessiner();
+      },
+    );
+  }
+
+  // `etat` est toujours le même objet : il est gardé pour les dessins entre deux lectures.
+  function suivre(etat) {
+    lu = etat;
+    dessiner();
+  }
+
+  return { element, suivre };
 }
 
 // La carte des modèles, toujours là. `suivre` la redessine quand ce qu'elle montre change.
@@ -207,10 +316,16 @@ function carteModeles() {
 // arrivée après un changement d'onglet, ne dessine que dans les nœuds quittés.
 function ouvrir() {
   const titre = h('h2', { tabindex: '-1' }, 'Configuration du projet');
+  const questions = carteQuestions();
   const modeles = carteModeles();
-  // Tout ce qui concerne les MCP, sous la carte des modèles.
+  // Tout ce qui concerne les MCP, sous les deux cartes.
   const zone = h('div');
-  const element = h('section', null, titre, h('div', { class: 'pile' }, modeles.element, zone));
+  const element = h(
+    'section',
+    null,
+    titre,
+    h('div', { class: 'pile' }, questions.element, modeles.element, zone),
+  );
   let arrete = false;
   // `à lire`, `lecture`, `perdue` (Kabiri n'a pas répondu) ou `montrée`.
   let liste = 'à lire';
@@ -265,6 +380,7 @@ function ouvrir() {
   // À chaque dessin de la page. Kabiri arrêté, la liste affichée reste, sans rien à actionner ;
   // pas encore lue, il n'en reste que le titre et elle part à son retour.
   function suivre(etat) {
+    questions.suivre(etat);
     modeles.suivre(etat);
     const arretee = etat.arrete;
     const change = arretee !== arrete;
