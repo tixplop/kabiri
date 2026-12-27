@@ -5,6 +5,9 @@
 # reste en cours si `attendre` y est, et échoue sinon.
 # /usage : la lecture du budget, quatre limites ; avec FAUX_CLAUDE_BUDGET, de même que pour un
 # titre, le fichier `budget` de ce dossier.
+# /usage en `stream-json` : la liste des MCP, vide ; avec .kabiri/faux-mcp/ dans le dossier courant,
+# le fichier `liste` de ce dossier (le tableau `mcp_servers`), une erreur si `erreur` y est, et
+# l'appel reste en cours si `attendre` y est.
 # .kabiri/faux/ dans le dossier courant : une session, en cours jusqu'à ce que le test y pose
 # `fin`, sa sortie JSON.
 # .kabiri/sessions/ : de même, chaque session notée dans son dossier 1, 2, 3…
@@ -39,7 +42,26 @@ patienter() {
   kill "$!"
 }
 
-# Avant les sessions : la lecture du budget n'en est jamais une.
+# Avant les sessions : ni la liste des MCP ni la lecture du budget n'en sont une.
+if [[ "$1" == -p && "$2" == /usage && " $* " == *" stream-json "* ]]; then
+  mcp=.kabiri/faux-mcp
+  liste='[]'
+  if [[ -d "$mcp" ]]; then
+    noter "$mcp" "$@"
+    [[ -e "$mcp/attendre" ]] && patienter "$mcp"
+    if [[ -e "$mcp/erreur" ]]; then
+      echo 'jeton-secret refusé' >&2
+      echo '{"type": "result", "is_error": true, "result": "jeton-secret refusé"}'
+      exit 1
+    fi
+    [[ -e "$mcp/liste" ]] && liste=$(<"$mcp/liste")
+  fi
+  # Comme Claude Code avec des crochets : un autre message avant `init`.
+  echo '{"type": "system", "subtype": "hook_started"}'
+  printf '{"type": "system", "subtype": "init", "mcp_servers": %s}\n' "$liste"
+  echo '{"type": "result", "is_error": false, "result": ""}'
+  exit
+fi
 if [[ "$1" == -p && "$2" == /usage ]]; then
   if [[ -z "${FAUX_CLAUDE_BUDGET:-}" ]]; then
     echo '{"is_error": false, "result": "Current session: 5% used\nCurrent week (all models): 38% used\nCurrent week (Fable): 12% used\nCurrent week (Opus): 12% used"}'

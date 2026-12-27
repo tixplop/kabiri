@@ -159,7 +159,14 @@ pub async fn servir(
     let surveillee = surveillance.clone();
     tokio::spawn(async move { surveillee.surveiller(sources).await });
     let routes = page::routes(memoire.clone(), remis.clone())
-        .merge(api::routes(memoire.clone(), etat, remis, activites, budget))
+        .merge(api::routes(
+            memoire.clone(),
+            etat,
+            remis,
+            activites,
+            budget,
+            claude.clone(),
+        ))
         .merge(changements::routes(surveillance.clone()));
     let routes = connexion::proteger(routes, memoire.clone()).layer(
         middleware::from_fn_with_state(memoire.clone(), filtrer_le_reseau),

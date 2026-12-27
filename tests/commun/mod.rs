@@ -1118,8 +1118,13 @@ pub const FICHIER_KANBAN: &str = "factory/suivis/kanban.json";
 
 /// Une action de la page : statut et réponse.
 pub fn page(projet: &Projet, corps: &str) -> (u16, Value) {
-    let origine = format!("Origin: https://localhost:{}", projet.base);
-    let reponse = projet.requete_retenue("/api/kanban", &["-H", &origine, "--data-raw", corps]);
+    poster(projet, "/api/kanban", corps)
+}
+
+/// Un envoi de la page à `chemin` : statut et réponse.
+pub fn poster(projet: &Projet, chemin: &str, corps: &str) -> (u16, Value) {
+    let origine = origine(projet);
+    let reponse = projet.requete_retenue(chemin, &["-H", &origine, "--data-raw", corps]);
     let valeur = serde_json::from_str(&reponse.corps).unwrap_or(Value::Null);
     (reponse.statut, valeur)
 }

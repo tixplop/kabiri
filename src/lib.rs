@@ -10,6 +10,7 @@ pub mod connus;
 pub mod factory;
 pub mod import;
 mod journal;
+mod mcp;
 pub mod memoire;
 mod prise_en_charge;
 pub mod projet;

@@ -1,5 +1,5 @@
 //! Le programme Claude Code du poste : seul endroit qui lance `claude`, pour les tickets, les
-//! titres, le budget, l'atelier et la construction.
+//! titres, le budget, la liste des MCP, l'atelier et la construction.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -45,8 +45,9 @@ const POUR_TITRE: &str = "Tu donnes un titre à un ticket de logiciel. Le messag
 /// Ce que les outils d'une session n'ont pas le droit de toucher, dans tous les modes : les
 /// réponses de l'humain sont dans les suivis, le reste ouvre la page à sa place. `Edit` couvre
 /// aussi Write ; les chemins partent du projet, où la session est lancée.
-const REFUSES: [&str; 6] = [
+const REFUSES: [&str; 7] = [
     "Edit(.kabiri/factory/suivis/**)",
+    "Edit(.kabiri/mcp.json)",
     "Edit(.kabiri/acces)",
     "Edit(.kabiri/jeton)",
     "Read(.kabiri/acces)",
@@ -295,6 +296,27 @@ impl Claude {
         resultat["result"].as_str().map(str::to_string)
     }
 
+    /// Les MCP que Claude Code voit dans le projet, nom et état, lus au démarrage de `/usage` qui
+    /// ne lance aucun modèle ; sinon la cause, sans rien de ce que Claude Code a écrit. Les
+    /// réglages et les MCP sont ceux d'une session de travail, mais ce n'en est pas une.
+    pub(crate) async fn mcp(
+        &self,
+        limite: Duration,
+    ) -> Result<Vec<(String, String)>, &'static str> {
+        const ERREUR: &str = "Claude Code a rendu une erreur";
+        let mut commande = self.commande();
+        commande
+            .current_dir(self.memoire.projet())
+            .args(["-p", "/usage", "--output-format", "stream-json"])
+            .args(["--verbose", "--no-session-persistence"]);
+        let sortie = self.lancer(commande, "", Some(limite), None).await;
+        let sortie = sortie.map_err(|e| match e.kind() {
+            io::ErrorKind::TimedOut => "Claude Code n'a pas répondu à temps",
+            _ => ERREUR,
+        })?;
+        mcp_annonces(&String::from_utf8_lossy(&sortie.stdout)).ok_or(ERREUR)
+    }
+
     fn commande(&self) -> Command {
         let mut commande = Command::new(&self.claude);
         for variable in HERITEES {
@@ -464,6 +486,23 @@ fn signaler(signal: &str, groupe: u32) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|statut| statut.success())
+}
+
+/// Le `mcp_servers` du message `init` de cette sortie ; rien d'autre n'en est gardé.
+fn mcp_annonces(sortie: &str) -> Option<Vec<(String, String)>> {
+    let init = sortie
+        .lines()
+        .filter_map(|ligne| serde_json::from_str::<Value>(ligne).ok())
+        .find(|message| message["type"] == "system" && message["subtype"] == "init")?;
+    let serveurs = init["mcp_servers"].as_array()?.iter();
+    Some(
+        serveurs
+            .filter_map(|serveur| {
+                let etat = serveur["status"].as_str().unwrap_or_default();
+                Some((serveur["name"].as_str()?.to_string(), etat.to_string()))
+            })
+            .collect(),
+    )
 }
 
 /// Ce que dit la sortie JSON d'une session.

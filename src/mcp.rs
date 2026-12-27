@@ -1,0 +1,246 @@
+//! Les MCP du projet : la liste que Claude Code en donne et les choix de l'humain, gardés dans
+//! `.kabiri/mcp.json` (les MCP désactivés dans les sessions, ceux donnés aux agents).
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::budget::duree_reglee;
+use crate::claude::Claude;
+use crate::memoire::Memoire;
+use crate::relais;
+use crate::tickets::Erreur;
+
+const FICHIER: &str = "mcp.json";
+/// Tenu de la lecture à l'écriture des choix : deux pages peuvent cliquer en même temps.
+const VERROU: &str = "mcp.lock";
+/// Le message de tout ce qu'un fichier de choix illisible empêche.
+const ILLISIBLE: &str = "Le fichier .kabiri/mcp.json est illisible. Corrige-le ou supprime-le : sans lui, tous les MCP sont actifs dans les sessions et aucun n'est donné aux agents.";
+/// Temps laissé à Claude Code pour donner la liste.
+const LIMITE: Duration = Duration::from_secs(30);
+const REGLAGE_LIMITE: &str = "KABIRI_DELAI_MCP";
+
+/// Les choix enregistrés ; par défaut, aucun.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Choix {
+    desactives: BTreeSet<String>,
+    agents: BTreeSet<String>,
+}
+
+impl Choix {
+    /// Chargé dans les sessions : tout MCP que l'humain n'a pas désactivé.
+    fn sessions(&self, nom: &str) -> bool {
+        !self.desactives.contains(nom)
+    }
+
+    /// Utilisable par les agents : jamais s'il est désactivé, même écrit ainsi à la main.
+    fn agent(&self, nom: &str) -> bool {
+        self.sessions(nom) && self.agents.contains(nom)
+    }
+}
+
+/// L'état voulu pour un MCP.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct Ligne {
+    nom: String,
+    sessions: bool,
+    agents: bool,
+}
+
+/// Ce que la page lit.
+#[derive(Debug, Serialize)]
+#[serde(tag = "etat", rename_all = "lowercase")]
+pub(crate) enum Vue {
+    Lu { mcp: Vec<Value> },
+    Echec { cause: &'static str },
+    Illisible { cause: String },
+}
+
+/// L'objet JSON que donne ce texte ; serde accepterait aussi un tableau à la place.
+fn objet<T: DeserializeOwned>(texte: &str) -> Option<T> {
+    let valeur: Value = serde_json::from_str(texte).ok()?;
+    valeur
+        .is_object()
+        .then(|| serde_json::from_value(valeur).ok())?
+}
+
+/// Les choix du projet ; refusés si le fichier est là sans pouvoir être compris.
+pub(crate) fn lire(memoire: &Memoire) -> Result<Choix, Erreur> {
+    match memoire.lire(FICHIER) {
+        Ok(None) => Some(Choix::default()),
+        Ok(Some(texte)) => objet(&texte),
+        Err(_) => None,
+    }
+    .ok_or_else(|| Erreur::refus(ILLISIBLE))
+}
+
+/// Enregistre le choix envoyé par la page, et le rend ; celui d'un MCP absent de la liste est
+/// gardé.
+pub(crate) fn choisir(memoire: &Memoire, demande: &str) -> Result<Ligne, Erreur> {
+    let ligne: Ligne = objet(demande).ok_or_else(|| Erreur::refus("requête illisible"))?;
+    let Ligne {
+        nom,
+        sessions,
+        agents,
+    } = &ligne;
+    if nom.is_empty() || nom.chars().any(char::is_control) {
+        return Err(Erreur::refus("nom de MCP invalide"));
+    }
+    if nom == relais::SERVEUR {
+        return Err(Erreur::refus("ce MCP est réservé à Kabiri"));
+    }
+    if *agents && !sessions {
+        return Err(Erreur::refus(
+            "un MCP désactivé dans les sessions ne peut pas être donné aux agents",
+        ));
+    }
+    let panne = |e| Erreur::Panne(format!("Impossible d'enregistrer le choix : {e}"));
+    let _verrou = memoire.attendre_verrou(VERROU).map_err(panne)?;
+    let mut choix = lire(memoire)?;
+    retenir(&mut choix.desactives, nom, !sessions);
+    retenir(&mut choix.agents, nom, *agents);
+    memoire
+        .ecrire(FICHIER, &format!("{}\n", json!(choix)), 0o600)
+        .map_err(panne)?;
+    Ok(ligne)
+}
+
+/// Met le nom dans la liste, ou l'en retire.
+fn retenir(noms: &mut BTreeSet<String>, nom: &str, dedans: bool) {
+    if dedans {
+        noms.insert(nom.to_string());
+    } else {
+        noms.remove(nom);
+    }
+}
+
+/// La liste des MCP du projet avec les choix, sans celui de Kabiri.
+pub(crate) async fn vue(memoire: &Memoire, claude: &Claude) -> Vue {
+    let illisible = |e: Erreur| Vue::Illisible {
+        cause: e.to_string(),
+    };
+    // Des choix illisibles se disent sans attendre Claude Code.
+    if let Err(e) = lire(memoire) {
+        return illisible(e);
+    }
+    let serveurs = match claude.mcp(duree_reglee(REGLAGE_LIMITE, LIMITE)).await {
+        Ok(serveurs) => serveurs,
+        Err(cause) => return Vue::Echec { cause },
+    };
+    // Relus : un choix a pu être fait pendant la lecture de la liste.
+    let choix = match lire(memoire) {
+        Ok(choix) => choix,
+        Err(e) => return illisible(e),
+    };
+    let mcp = serveurs
+        .into_iter()
+        .filter(|(nom, _)| nom != relais::SERVEUR)
+        .map(|(nom, etat)| {
+            let (sessions, agents) = (choix.sessions(&nom), choix.agent(&nom));
+            json!({"nom": nom, "etat": etat, "sessions": sessions, "agents": agents})
+        })
+        .collect();
+    Vue::Lu { mcp }
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use std::fs;
+    use std::thread;
+
+    use super::*;
+
+    fn memoire(cas: &str) -> Memoire {
+        Memoire::ouvrir(&crate::dossier_de_test(cas)).expect("mémoire")
+    }
+
+    fn envoyer(memoire: &Memoire, nom: &str, sessions: bool, agents: bool) -> Result<(), String> {
+        let demande = json!({"nom": nom, "sessions": sessions, "agents": agents});
+        choisir(memoire, &demande.to_string())
+            .map(drop)
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn REQ046_AC4_sans_choix_enregistre_tous_les_mcp_sont_actifs() {
+        let memoire = memoire("mcp-sans-choix");
+        let choix = lire(&memoire).expect("aucun choix");
+        assert!(choix.sessions("notion"));
+        assert!(!choix.agent("notion"));
+        assert!(!memoire.chemin(FICHIER).exists());
+    }
+
+    #[test]
+    fn REQ046_AC19_un_fichier_de_choix_illisible_est_refuse_et_reste_tel_quel() {
+        let memoire = memoire("mcp-illisible");
+        let fichier = memoire.chemin(FICHIER);
+        let formes: [&[u8]; 9] = [
+            b"",
+            b"{",
+            b"null",
+            b"[[], []]",
+            br#"{"desactives": []}"#,
+            br#"{"agents": []}"#,
+            br#"{"desactives": "notion", "agents": []}"#,
+            br#"{"desactives": [], "agents": [], "actifs": []}"#,
+            b"\xff\xfe",
+        ];
+        for forme in formes {
+            fs::write(&fichier, forme).expect("fichier");
+            assert_eq!(lire(&memoire).expect_err("lu").to_string(), ILLISIBLE);
+            assert_eq!(
+                envoyer(&memoire, "notion", false, false),
+                Err(ILLISIBLE.to_string())
+            );
+            assert_eq!(fs::read(&fichier).expect("fichier"), forme);
+        }
+        // Une lecture en échec : un dossier à la place du fichier.
+        fs::remove_file(&fichier).expect("fichier");
+        fs::create_dir(&fichier).expect("dossier");
+        assert_eq!(lire(&memoire).expect_err("lu").to_string(), ILLISIBLE);
+    }
+
+    #[test]
+    fn REQ047_AC4_un_mcp_desactive_dans_les_sessions_n_est_pas_donne_aux_agents() {
+        let memoire = memoire("mcp-agents");
+        let refus = "un MCP désactivé dans les sessions ne peut pas être donné aux agents";
+        assert_eq!(
+            envoyer(&memoire, "notion", false, true),
+            Err(refus.to_string())
+        );
+        assert!(!memoire.chemin(FICHIER).exists());
+
+        envoyer(&memoire, "notion", true, true).expect("choix");
+        assert!(lire(&memoire).expect("choix").agent("notion"));
+        envoyer(&memoire, "notion", false, false).expect("choix");
+        let choix = lire(&memoire).expect("choix");
+        assert!(!choix.sessions("notion") && !choix.agents.contains("notion"));
+        // Réactivé, il n'est pas rendu aux agents.
+        envoyer(&memoire, "notion", true, false).expect("choix");
+        assert!(!lire(&memoire).expect("choix").agent("notion"));
+
+        // Écrit à la main dans les deux listes : les agents ne l'ont pas.
+        let deux = r#"{"desactives": ["notion"], "agents": ["notion"]}"#;
+        memoire.ecrire(FICHIER, deux, 0o600).expect("fichier");
+        assert!(!lire(&memoire).expect("choix").agent("notion"));
+    }
+
+    #[test]
+    fn REQ046_AC2_des_choix_faits_en_meme_temps_sont_tous_gardes() {
+        let memoire = memoire("mcp-ensemble");
+        thread::scope(|portee| {
+            for n in 0..8 {
+                let memoire = &memoire;
+                portee.spawn(move || {
+                    envoyer(memoire, &format!("mcp{n}"), false, false).expect("choix")
+                });
+            }
+        });
+        assert_eq!(lire(&memoire).expect("choix").desactives.len(), 8);
+    }
+}

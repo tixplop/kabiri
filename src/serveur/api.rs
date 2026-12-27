@@ -3,7 +3,8 @@
 //! l'arrêt d'un ticket en cours ;
 //! l'import d'un projet simple-factory ; commencer, arrêter et reprendre l'atelier ; construire ;
 //! lancer ou reprendre la prise en charge ;
-//! l'état du traitement, de l'atelier et du budget qu'elle lit, et le journal d'un ticket en cours.
+//! l'état du traitement, de l'atelier et du budget qu'elle lit, et le journal d'un ticket en cours ;
+//! la liste des MCP du projet et les choix faits pour chacun.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,8 +21,10 @@ use serde_json::json;
 use super::{oublier_les_questions, page};
 use crate::activites::Activites;
 use crate::budget::Budget;
+use crate::claude::Claude;
 use crate::import;
 use crate::journal;
+use crate::mcp;
 use crate::memoire::Memoire;
 use crate::questions::{self, Reponse};
 use crate::tickets::{self, Erreur, Saisie};
@@ -56,7 +59,13 @@ pub(super) fn routes(
     remis: Arc<AtomicBool>,
     activites: Arc<Activites>,
     budget: Arc<Budget>,
+    claude: Arc<Claude>,
 ) -> Router {
+    let configuration = Router::new()
+        .route("/donnees/mcp.json", get(lire_les_mcp))
+        .route("/api/mcp", post(choisir_un_mcp))
+        .layer(DefaultBodyLimit::max(CORPS_MAX))
+        .with_state((memoire.clone(), claude));
     let lecture = Router::new()
         .route("/donnees/budget.json", get(budget_restant))
         .with_state(budget);
@@ -68,6 +77,21 @@ pub(super) fn routes(
         .layer(DefaultBodyLimit::max(CORPS_MAX))
         .with_state((memoire, etat, remis, activites))
         .merge(lecture)
+        .merge(configuration)
+}
+
+/// Les MCP que Claude Code voit dans le projet, lus à chaque demande, avec les choix faits.
+async fn lire_les_mcp(State((memoire, claude)): State<(Arc<Memoire>, Arc<Claude>)>) -> Response {
+    Json(mcp::vue(&memoire, &claude).await).into_response()
+}
+
+/// Enregistre le choix d'un MCP et le rend.
+async fn choisir_un_mcp(
+    State((memoire, _)): State<(Arc<Memoire>, Arc<Claude>)>,
+    corps: String,
+) -> Response {
+    let fait = hors_des_requetes(move || mcp::choisir(&memoire, &corps)).await;
+    repondre(fait.map(|ligne| json!(ligne)))
 }
 
 /// La dernière lecture du budget de Claude Code.

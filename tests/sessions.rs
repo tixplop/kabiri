@@ -210,10 +210,15 @@ async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn REQ007_AC10_la_session_ne_peut_ni_toucher_aux_reponses_ni_aux_secrets() {
-    for (travail, reprise) in [(TICKET_7, false), (Travail::Atelier, true)] {
+async fn REQ007_AC10_REQ046_AC8_la_session_ne_peut_ni_toucher_aux_reponses_ni_aux_secrets() {
+    // Les trois modes d'autorisation.
+    for (travail, reprise, mode) in [
+        (TICKET_7, false, "auto"),
+        (Travail::Atelier, true, "acceptEdits"),
+        (Travail::Construction, false, "manual"),
+    ] {
         let projet = Projet::nouveau();
-        let session = demarrer(&lanceur(&projet, &[]), travail, reprise);
+        let session = demarrer(&lanceur(&projet, &["--mode", mode]), travail, reprise);
         let appel = appel_de_session(&projet);
 
         let reglages: Value = serde_json::from_str(&appel.option("--settings")).expect("JSON");
@@ -221,6 +226,7 @@ async fn REQ007_AC10_la_session_ne_peut_ni_toucher_aux_reponses_ni_aux_secrets()
             reglages["permissions"]["deny"],
             json!([
                 "Edit(.kabiri/factory/suivis/**)",
+                "Edit(.kabiri/mcp.json)",
                 "Edit(.kabiri/acces)",
                 "Edit(.kabiri/jeton)",
                 "Read(.kabiri/acces)",
@@ -228,6 +234,7 @@ async fn REQ007_AC10_la_session_ne_peut_ni_toucher_aux_reponses_ni_aux_secrets()
                 "Read(.kabiri/cle.pem)",
             ])
         );
+        assert_eq!(appel.option("--permission-mode"), mode);
 
         appel.finir(REUSSIE);
         session.await.expect("session");
