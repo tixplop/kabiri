@@ -1,0 +1,84 @@
+//! Le réglage « accepter automatiquement les recommandations » : lu et enregistré par la page,
+//! gardé d'un lancement à l'autre.
+#![allow(non_snake_case)]
+
+mod commun;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use commun::{
+    Connexion, attendre_que, donnees, ecrire, exiger_la_connexion, poster, projet, refus,
+};
+
+const FICHIER: &str = ".kabiri/reglages.json";
+
+#[test]
+fn REQ050_AC1_AC8_AC9_le_reglage_du_projet() {
+    let projet = projet();
+    let claude = projet.cache.join("claude");
+    let environnement = [
+        ("KABIRI_SURVEILLANCE", "50"),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().expect("chemin")),
+        ("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR")),
+    ];
+    let kabiri = projet.lancer_avec(&environnement);
+    let lu = |accepter: bool| json!({"etat": "lu", "accepterRecommandations": accepter});
+    let choix = |accepter: Value| json!({"accepterRecommandations": accepter}).to_string();
+    let enregistrer = |corps: &str| poster(&projet, "/api/reglages", corps);
+    let fichier = projet.dossier.join(FICHIER);
+    let ecrit = || fs::read_to_string(&fichier).expect("reglages.json");
+
+    // Sans choix enregistré : désactivé, et rien n'est écrit.
+    assert_eq!(donnees(&projet, "reglages"), lu(false));
+    assert!(!fichier.exists());
+
+    // Une page ouverte suit le choix fait ailleurs, un fichier abîmé, puis réparé.
+    attendre_que("budget lu", || {
+        donnees(&projet, "budget")["etat"] != "lecture"
+    });
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    let silence = Duration::from_millis(150);
+    // Le flux ne rend la main qu'après son premier message.
+    page.calme(silence);
+    let mut annonce = |quoi: &str| {
+        assert!(page.message(Duration::from_secs(5)), "{quoi}");
+        page.calme(silence);
+    };
+    assert_eq!(enregistrer(&choix(json!(true))), (200, lu(true)));
+    annonce("choix d'un autre appareil");
+    assert_eq!(donnees(&projet, "reglages"), lu(true));
+    assert_eq!(ecrit(), "{\"accepterRecommandations\":true}\n");
+    let droits = fs::metadata(&fichier).expect("droits").permissions();
+    assert_eq!(droits.mode() & 0o777, 0o600);
+    ecrire(&projet, FICHIER, "{abîmé");
+    annonce("fichier abîmé");
+    assert_eq!(donnees(&projet, "reglages"), json!({"etat": "illisible"}));
+    fs::remove_file(&fichier).expect("supprimé");
+    annonce("fichier supprimé");
+    assert_eq!(donnees(&projet, "reglages"), lu(false));
+
+    // Une valeur invalide ne s'enregistre pas ; illisible, le choix suivant remplace le fichier.
+    refus(enregistrer(&choix(json!("non"))), "requête illisible");
+    assert!(!fichier.exists());
+    ecrire(&projet, FICHIER, "{abîmé");
+    assert_eq!(enregistrer(&choix(json!(true))), (200, lu(true)));
+    assert_eq!(ecrit(), "{\"accepterRecommandations\":true}\n");
+
+    // Gardé dans la mémoire du projet, il reste après un redémarrage.
+    drop(kabiri);
+    let _kabiri = projet.lancer_avec(&environnement);
+    assert_eq!(donnees(&projet, "reglages"), lu(true));
+
+    // Avec un mot de passe, il faut être connecté pour lire comme pour changer.
+    let voulu = choix(json!(false));
+    let lus = "/donnees/reglages.json";
+    let active = r#""accepterRecommandations":true"#;
+    exiger_la_connexion(&projet, lus, "/api/reglages", &voulu, active, || {
+        assert_eq!(ecrit(), "{\"accepterRecommandations\":true}\n");
+    });
+    assert_eq!(ecrit(), "{\"accepterRecommandations\":false}\n");
+}

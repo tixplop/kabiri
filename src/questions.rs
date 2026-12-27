@@ -96,6 +96,32 @@ fn textes(entree: &Value) -> Option<Vec<&str>> {
     textes.filter(|t| !t.is_empty())
 }
 
+/// La mention d'une option recommandée, en minuscules.
+const RECOMMANDE: [&str; 3] = ["(recommandé)", "(recommandée)", "(recommended)"];
+
+/// Les réponses recommandées d'un `AskUserQuestion`, si chacune de ses questions a une seule
+/// option recommandée ; `None` sinon, ou si l'entrée est mal formée.
+pub(crate) fn recommandees(entree: &Value) -> Option<HashMap<String, String>> {
+    let textes = textes(entree)?;
+    let questions = entree["questions"].as_array()?;
+    textes
+        .into_iter()
+        .zip(questions)
+        .map(|(texte, question)| {
+            let options = question["options"].as_array()?;
+            let libelles: Option<Vec<&str>> = options.iter().map(|o| o["label"].as_str()).collect();
+            let mut recommandes = libelles?.into_iter().filter(|libelle| {
+                let libelle = libelle.to_lowercase();
+                RECOMMANDE.iter().any(|mention| libelle.contains(mention))
+            });
+            match (recommandes.next(), recommandes.next()) {
+                (Some(seul), None) => Some((texte.to_string(), seul.to_string())),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 /// Pose une question sur la page, et rend son identifiant.
 pub fn poser(
     memoire: &Memoire,
@@ -213,6 +239,8 @@ fn effacer_les_reponses(memoire: &Memoire) -> Result<(), Erreur> {
 mod tests {
     #![allow(non_snake_case)]
 
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -226,5 +254,66 @@ mod tests {
             serde_json::from_value::<Sujet>(ecrit).expect("sujet"),
             sujet
         );
+    }
+
+    fn question(texte: &str, libelles: &[&str]) -> Value {
+        let options: Vec<Value> = libelles.iter().map(|l| json!({"label": l})).collect();
+        json!({"question": texte, "options": options})
+    }
+
+    #[test]
+    fn REQ050_AC3_l_option_recommandee_est_reconnue_a_sa_mention() {
+        for libelle in [
+            "SQLite (Recommandé)",
+            "Oui (Recommandée)",
+            "SQLite (Recommended)",
+            "(recommandé) SQLite",
+            "SQLite (RECOMMANDÉE) et JSON",
+            "SQLite (recommended)",
+        ] {
+            let entree = json!({"questions": [question("Base ?", &["Aucune", libelle])]});
+            let attendue = HashMap::from([("Base ?".to_string(), libelle.to_string())]);
+            assert_eq!(recommandees(&entree), Some(attendue), "{libelle}");
+        }
+        for libelle in [
+            "SQLite",
+            "Recommandé",
+            "SQLite (conseillé)",
+            "(Non recommandé)",
+        ] {
+            let entree = json!({"questions": [question("Base ?", &["Aucune", libelle])]});
+            assert_eq!(recommandees(&entree), None, "{libelle}");
+        }
+    }
+
+    #[test]
+    fn REQ050_AC4_chaque_question_doit_avoir_une_seule_option_recommandee() {
+        let base = question("Base ?", &["SQLite (Recommandé)", "Aucune"]);
+        let langue = question("Langue ?", &["Anglais", "Français (Recommandé)"]);
+        let mut plusieurs_choix = langue.clone();
+        plusieurs_choix["multiSelect"] = json!(true);
+        let attendues = HashMap::from([
+            ("Base ?".to_string(), "SQLite (Recommandé)".to_string()),
+            ("Langue ?".to_string(), "Français (Recommandé)".to_string()),
+        ]);
+        for seconde in [langue.clone(), plusieurs_choix] {
+            let entree = json!({"questions": [base, seconde]});
+            assert_eq!(recommandees(&entree), Some(attendues.clone()), "{entree}");
+        }
+        for seconde in [
+            question("Nom ?", &["Kabiri", "Autre"]),
+            question("Nom ?", &["Kabiri (Recommandé)", "Autre (Recommandé)"]),
+            question("Nom ?", &[]),
+            json!({"question": "Nom ?"}),
+            json!({"question": "Nom ?", "options": "Kabiri (Recommandé)"}),
+            json!({"question": "Nom ?", "options": [{"label": "A (Recommandé)"}, {}]}),
+            json!({"options": [{"label": "A (Recommandé)"}]}),
+        ] {
+            let entree = json!({"questions": [base, seconde]});
+            assert_eq!(recommandees(&entree), None, "{entree}");
+        }
+        for entree in [json!({}), json!({"questions": []}), json!(null)] {
+            assert_eq!(recommandees(&entree), None, "{entree}");
+        }
     }
 }

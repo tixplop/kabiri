@@ -28,6 +28,7 @@ use crate::mcp;
 use crate::memoire::Memoire;
 use crate::modeles;
 use crate::questions::{self, Reponse};
+use crate::reglages;
 use crate::tickets::{self, Erreur, Saisie};
 use crate::traitement::{Etat, hors_des_requetes};
 
@@ -67,10 +68,12 @@ pub(super) fn routes(
         .route("/api/mcp", post(choisir_un_mcp))
         .layer(DefaultBodyLimit::max(CORPS_MAX))
         .with_state((memoire.clone(), claude));
-    let des_modeles = Router::new()
+    let de_la_memoire = Router::new()
         .route("/donnees/modeles.json", get(lire_les_modeles))
         .route("/api/modeles", post(enregistrer_un_modele))
         .route("/api/modeles/supprimer", post(supprimer_un_modele))
+        .route("/donnees/reglages.json", get(lire_les_reglages))
+        .route("/api/reglages", post(enregistrer_les_reglages))
         .layer(DefaultBodyLimit::max(CORPS_MAX))
         .with_state(memoire.clone());
     let lecture = Router::new()
@@ -85,7 +88,7 @@ pub(super) fn routes(
         .with_state((memoire, etat, remis, activites))
         .merge(lecture)
         .merge(configuration)
-        .merge(des_modeles)
+        .merge(de_la_memoire)
 }
 
 /// Les MCP que Claude Code voit dans le projet, lus à chaque demande, avec les choix faits.
@@ -117,6 +120,18 @@ async fn enregistrer_un_modele(State(memoire): State<Arc<Memoire>>, corps: Strin
 /// Supprime un modèle et rend les modèles.
 async fn supprimer_un_modele(State(memoire): State<Arc<Memoire>>, corps: String) -> Response {
     let fait = hors_des_requetes(move || modeles::supprimer(&memoire, &corps)).await;
+    repondre(fait.map(|vue| json!(vue)))
+}
+
+/// Les réglages du projet.
+async fn lire_les_reglages(State(memoire): State<Arc<Memoire>>) -> Response {
+    let lue = hors_des_requetes(move || Ok(reglages::vue(&memoire))).await;
+    repondre(lue.map(|vue| json!(vue)))
+}
+
+/// Enregistre les réglages et les rend.
+async fn enregistrer_les_reglages(State(memoire): State<Arc<Memoire>>, corps: String) -> Response {
+    let fait = hors_des_requetes(move || reglages::enregistrer(&memoire, &corps)).await;
     repondre(fait.map(|vue| json!(vue)))
 }
 

@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::memoire::Memoire;
 use crate::questions::{self, DEMANDER, Reponse, Sujet};
+use crate::reglages;
 use crate::tickets::Erreur;
 
 /// Nom du serveur et de son outil, tels que la session les désigne.
@@ -90,13 +91,25 @@ fn envoyer(mut message: Value) {
     let _ = writeln!(sortie, "{message}").and_then(|()| sortie.flush());
 }
 
-/// Ce que Claude Code doit faire, d'après la réponse de l'humain.
+/// Ce que Claude Code doit faire, d'après la réponse de l'humain, ou la recommandation acceptée
+/// à sa place.
 fn decider(memoire: &Memoire, sujet: Sujet, parametres: &Value) -> Value {
     let arguments = &parametres["arguments"];
     let outil = arguments["tool_name"].as_str().unwrap_or_default();
     let mut entree = arguments["input"].clone();
     let jeton = &parametres["_meta"]["progressToken"];
-    match attendre(memoire, sujet, outil, &entree, jeton) {
+    // Réglage relu à chaque question ; une demande d'autorisation est toujours posée.
+    let automatiques = (outil == DEMANDER && reglages::accepter(memoire))
+        .then(|| questions::recommandees(&entree))
+        .flatten();
+    let recue = match automatiques {
+        Some(reponses) => Ok(Reponse {
+            reponses,
+            ..Reponse::default()
+        }),
+        None => attendre(memoire, sujet, outil, &entree, jeton),
+    };
+    match recue {
         Ok(reponse) if outil == DEMANDER => {
             entree["answers"] = json!(reponse.reponses);
             json!({"behavior": "allow", "updatedInput": entree})

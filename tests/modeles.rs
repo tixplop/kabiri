@@ -10,8 +10,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use commun::{
-    Connexion, REUSSIE, agir, attendre_que, changer_le_reseau, connecter, demande, donnees, ecrire,
-    origine, poster, projet, refus, session,
+    Connexion, REUSSIE, agir, attendre_que, demande, donnees, ecrire, exiger_la_connexion, origine,
+    poster, projet, refus, session,
 };
 
 const FICHIER: &str = ".kabiri/modeles.json";
@@ -119,28 +119,13 @@ fn REQ048_AC1_AC2_AC7_AC9_AC10_AC19_les_modeles_du_projet() {
     assert_eq!(donnees(&projet, "modeles"), lus(&[&site]));
 
     // Avec un mot de passe, il faut être connecté pour lire comme pour enregistrer.
-    changer_le_reseau(&projet, "courgette farcie");
-    let origine = origine(&projet);
     let voulu = envoi(None, &bug);
-    let args = ["-H", origine.as_str(), "--data-raw", voulu.as_str()];
-    let lecture = projet.requete("localhost", "/donnees/modeles.json", &[]);
-    assert_eq!(lecture.statut, 401);
-    assert!(!lecture.corps.contains("Importer"), "{}", lecture.corps);
-    assert_eq!(
-        projet.requete("localhost", "/api/modeles", &args).statut,
-        401
-    );
-    let visee = json!({"nom": "Site"}).to_string();
-    let suppression = ["-H", origine.as_str(), "--data-raw", visee.as_str()];
-    let refusee = projet.requete("localhost", "/api/modeles/supprimer", &suppression);
-    assert_eq!(refusee.statut, 401);
-    let cookie = format!("Cookie: {}", connecter(&projet, "courgette farcie"));
-    let connecte = projet.requete("localhost", "/donnees/modeles.json", &["-H", &cookie]);
-    assert_eq!(connecte.statut, 200);
-    assert!(connecte.corps.contains("Importer"), "{}", connecte.corps);
-    let args = [args.as_slice(), &["-H", &cookie]].concat();
-    assert_eq!(
-        projet.requete("localhost", "/api/modeles", &args).statut,
-        200
-    );
+    let lus = "/donnees/modeles.json";
+    exiger_la_connexion(&projet, lus, "/api/modeles", &voulu, "Importer", || {
+        let origine = origine(&projet);
+        let visee = json!({"nom": "Site"}).to_string();
+        let suppression = ["-H", origine.as_str(), "--data-raw", visee.as_str()];
+        let refusee = projet.requete("localhost", "/api/modeles/supprimer", &suppression);
+        assert_eq!(refusee.statut, 401);
+    });
 }

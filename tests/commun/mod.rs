@@ -536,6 +536,33 @@ pub fn origine(projet: &Projet) -> String {
     format!("Origin: https://localhost:{}", projet.base)
 }
 
+/// Fixe un mot de passe : sans connexion, `lu` et `ecrit` sont refusés ; connecté, la lecture
+/// contient `attendu` et l'envoi de `corps` est pris. `refuse` contrôle le reste avant la
+/// connexion.
+pub fn exiger_la_connexion(
+    projet: &Projet,
+    lu: &str,
+    ecrit: &str,
+    corps: &str,
+    attendu: &str,
+    refuse: impl FnOnce(),
+) {
+    changer_le_reseau(projet, "courgette farcie");
+    let origine = origine(projet);
+    let envoi = ["-H", origine.as_str(), "--data-raw", corps];
+    let lecture = projet.requete("localhost", lu, &[]);
+    assert_eq!(lecture.statut, 401);
+    assert!(!lecture.corps.contains(attendu), "{}", lecture.corps);
+    assert_eq!(projet.requete("localhost", ecrit, &envoi).statut, 401);
+    refuse();
+    let cookie = format!("Cookie: {}", connecter(projet, "courgette farcie"));
+    let connecte = projet.requete("localhost", lu, &["-H", &cookie]);
+    assert_eq!(connecte.statut, 200);
+    assert!(connecte.corps.contains(attendu), "{}", connecte.corps);
+    let envoi = [envoi.as_slice(), &["-H", &cookie]].concat();
+    assert_eq!(projet.requete("localhost", ecrit, &envoi).statut, 200);
+}
+
 pub fn envoyer(projet: &Projet, mot_de_passe: &str) -> Reponse {
     envoyer_avec(projet, mot_de_passe, &[])
 }

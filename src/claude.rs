@@ -47,10 +47,11 @@ const POUR_TITRE: &str = "Tu donnes un titre à un ticket de logiciel. Le messag
 /// Ce que les outils d'une session n'ont pas le droit de toucher, dans tous les modes : les
 /// réponses de l'humain sont dans les suivis, le reste ouvre la page à sa place. `Edit` couvre
 /// aussi Write ; les chemins partent du projet, où la session est lancée.
-const REFUSES: [&str; 8] = [
+const REFUSES: [&str; 9] = [
     "Edit(.kabiri/factory/suivis/**)",
     "Edit(.kabiri/mcp.json)",
     "Edit(.kabiri/modeles.json)",
+    "Edit(.kabiri/reglages.json)",
     "Edit(.kabiri/acces)",
     "Edit(.kabiri/jeton)",
     "Read(.kabiri/acces)",

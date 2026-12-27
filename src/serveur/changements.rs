@@ -24,6 +24,7 @@ use crate::activites::Activites;
 use crate::budget::{Budget, duree_reglee};
 use crate::memoire::Memoire;
 use crate::modeles;
+use crate::reglages;
 use crate::tickets;
 use crate::traitement::{Etat, hors_des_requetes};
 
@@ -66,6 +67,7 @@ impl Sources {
                 lue(self.activites.vue()),
                 self.budget.vue(),
                 modeles::vue(memoire),
+                reglages::vue(memoire),
             ]),
             suivis: page::SUIVIS
                 .iter()

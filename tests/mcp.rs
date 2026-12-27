@@ -9,8 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, MCP_ILLISIBLE, Projet, attendre_que, changer_le_reseau, connecter, donnees, ecrire,
-    origine, poster, vit,
+    Appel, MCP_ILLISIBLE, Projet, attendre_que, donnees, ecrire, exiger_la_connexion, poster, vit,
 };
 
 const FICHIER: &str = ".kabiri/mcp.json";
@@ -181,20 +180,11 @@ fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_la_liste_et_les_choix() {
     assert_eq!(liste(&projet), attendue(false, true));
 
     // Avec un mot de passe, il faut être connecté pour lire comme pour changer.
-    changer_le_reseau(&projet, "courgette farcie");
-    let origine = origine(&projet);
     let voulu = choix("notion", true, false).to_string();
-    let envoi = ["-H", origine.as_str(), "--data-raw", voulu.as_str()];
-    let lecture = projet.requete("localhost", "/donnees/mcp.json", &[]);
-    assert_eq!(lecture.statut, 401);
-    assert!(!lecture.corps.contains("context7"), "{}", lecture.corps);
-    assert_eq!(projet.requete("localhost", "/api/mcp", &envoi).statut, 401);
-    assert_eq!(enregistre(&projet), gardes);
-    let cookie = format!("Cookie: {}", connecter(&projet, "courgette farcie"));
-    let connecte = projet.requete("localhost", "/donnees/mcp.json", &["-H", &cookie]);
-    assert_eq!(connecte.statut, 200);
-    let envoi = [envoi.as_slice(), &["-H", &cookie]].concat();
-    assert_eq!(projet.requete("localhost", "/api/mcp", &envoi).statut, 200);
+    let lus = "/donnees/mcp.json";
+    exiger_la_connexion(&projet, lus, "/api/mcp", &voulu, "context7", || {
+        assert_eq!(enregistre(&projet), gardes);
+    });
     assert_eq!(
         enregistre(&projet),
         json!({"desactives": ["disparu"], "agents": ["context7"]})

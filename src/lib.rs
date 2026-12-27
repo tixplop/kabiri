@@ -17,6 +17,7 @@ mod prise_en_charge;
 pub mod projet;
 pub mod questions;
 pub mod rapports;
+mod reglages;
 pub mod relais;
 pub mod serveur;
 pub mod suivi;

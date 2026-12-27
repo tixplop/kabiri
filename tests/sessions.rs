@@ -18,7 +18,8 @@ use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use commun::{
-    Appel, MCP_ILLISIBLE, Projet, Relais, attendre_que, ecrire, kanban, page, reussie, ticket, vit,
+    Appel, MCP_ILLISIBLE, Projet, Relais, attendre_que, ecrire, kanban, page, poster, reussie,
+    texte, ticket, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -213,7 +214,7 @@ async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn REQ007_AC10_REQ046_AC8_REQ048_AC10_la_session_ne_peut_ni_toucher_aux_reponses_ni_aux_secrets()
+async fn REQ007_AC10_REQ046_AC8_REQ048_AC10_REQ050_AC7_la_session_ne_peut_ni_toucher_aux_reponses_ni_aux_secrets()
  {
     // Les trois modes d'autorisation.
     for (travail, reprise, mode) in [
@@ -232,6 +233,7 @@ async fn REQ007_AC10_REQ046_AC8_REQ048_AC10_la_session_ne_peut_ni_toucher_aux_re
                 "Edit(.kabiri/factory/suivis/**)",
                 "Edit(.kabiri/mcp.json)",
                 "Edit(.kabiri/modeles.json)",
+                "Edit(.kabiri/reglages.json)",
                 "Edit(.kabiri/acces)",
                 "Edit(.kabiri/jeton)",
                 "Read(.kabiri/acces)",
@@ -416,6 +418,76 @@ async fn REQ007_AC5_les_questions_d_une_session_terminee_disparaissent() {
     // L'arrêt de Kabiri met fin à toutes les sessions.
     assert_eq!(kabiri.arreter_par("TERM"), Some(0));
     assert_eq!(questions(&projet), Vec::<Value>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn REQ050_AC2_AC4_AC5_AC6_REQ007_AC1_les_recommandations_sont_acceptees_sans_question() {
+    let projet = Projet::nouveau();
+    let claude = lanceur(&projet, &[]);
+    let _kabiri = projet.lancer(&[]);
+    let session = demarrer(&claude, TICKET_7, false);
+    let appel = appel_de_session(&projet);
+    let mut relais = Relais::de_la_session(&projet, &appel);
+    let recommandee = json!({"questions": [{
+        "question": "Quelle base ?",
+        "header": "Stack",
+        "multiSelect": false,
+        "options": [
+            {"label": "Aucune", "description": "Des fichiers JSON."},
+            {"label": "SQLite (Recommandé)", "description": "Un fichier."},
+        ],
+    }]});
+    let mut choisie = recommandee.clone();
+    choisie["answers"] = json!({"Quelle base ?": "SQLite (Recommandé)"});
+    let automatique = json!({"behavior": "allow", "updatedInput": choisie});
+
+    // Désactivé : la question est posée.
+    relais.appeler(1, "AskUserQuestion", recommandee.clone());
+    let premiere = attendre_questions(&projet, 1);
+    assert_eq!(premiere[0]["entree"], recommandee);
+
+    // Activé en cours de session : la suivante reçoit sa réponse sans entrer dans le kanban, et
+    // la question déjà affichée attend toujours.
+    let active = r#"{"accepterRecommandations": true}"#;
+    assert_eq!(poster(&projet, "/api/reglages", active).0, 200);
+    let avant = texte(&projet);
+    relais.appeler(2, "AskUserQuestion", recommandee.clone());
+    assert_eq!(relais.decision(2), automatique);
+    assert_eq!(texte(&projet), avant);
+    assert_eq!(questions(&projet), premiere);
+    let (statut, _) = repondre(
+        &projet,
+        &premiere[0],
+        json!({"reponses": {"Quelle base ?": "Aucune"}}),
+    );
+    assert_eq!(statut, 200);
+    assert_eq!(
+        relais.decision(1)["updatedInput"]["answers"],
+        json!({"Quelle base ?": "Aucune"})
+    );
+
+    // Un envoi dont une question n'a pas de recommandation est posé en entier.
+    let mut mixte = recommandee.clone();
+    let liste = mixte["questions"].as_array_mut().expect("questions");
+    liste.push(une_question()["questions"][0].clone());
+    liste[1]["question"] = json!("Quel format ?");
+    relais.appeler(3, "AskUserQuestion", mixte.clone());
+    let posees = attendre_questions(&projet, 1);
+    assert_eq!(posees[0]["entree"], mixte);
+
+    // Une autorisation aussi, même quand son entrée ressemble à une question recommandée.
+    relais.appeler(4, "Bash", recommandee.clone());
+    let posees = attendre_questions(&projet, 2);
+    assert_eq!(posees[1]["outil"], "Bash");
+
+    // Fichier abîmé : la question est posée.
+    ecrire(&projet, ".kabiri/reglages.json", "{abîmé");
+    relais.appeler(5, "AskUserQuestion", recommandee.clone());
+    let posees = attendre_questions(&projet, 3);
+    assert_eq!(posees[2]["entree"], recommandee);
+
+    appel.finir(REUSSIE);
+    session.await.expect("session");
 }
 
 const CHOIX_MCP: &str = ".kabiri/mcp.json";

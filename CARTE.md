@@ -17,7 +17,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/activites.rs, réservations — refusées à l'atelier, à la construction et à la prise en charge si les choix de MCP sont illisibles (REQ-046)
 - src/activites.rs, construction — dépôt créé, session `build`, construction interrompue (`factory/suivis/construction`) — Activites::construire(), construction_interrompue()
 - src/questions.rs — questions et autorisations des sessions, dans le kanban, et leurs réponses — poser(), repondre(), oublier()
-- src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) — executer()
+- src/questions.rs, recommandations (REQ-050) — réponses recommandées d'un envoi — recommandees()
+- src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) ; répond seul par les recommandations si le réglage le demande (REQ-050) — executer()
 - src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri, et ses copies où les agents ont les outils des MCP choisis (REQ-047) ; dossier XDG de l'utilisateur — installer(), avec_mcp(), dossier_xdg()
 - build.rs — inclut `factory/plugin/` dans le programme
 - installer-kabiri.sh — installe la dernière version publiée sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
@@ -27,6 +28,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, dossier en droits 700, verrou, notes d'un travail pas fini (construction, prise en charge) — Memoire
 - src/mcp.rs — REQ-046, REQ-047 : MCP du projet, choix de `.kabiri/mcp.json` (désactivés, donnés aux agents ; lecture, contrôles, écriture sous verrou, message du fichier illisible) et liste avec ces choix, sans le MCP de Kabiri — lire(), choisir(), vue()
 - src/modeles.rs — REQ-048 : modèles de tickets du projet (`.kabiri/modeles.json`) : lecture ou « illisible », contrôles d'un enregistrement, suppression, paramètres `${…}` relus du titre et du texte, écriture sous verrou — vue(), enregistrer(), supprimer()
+- src/reglages.rs — REQ-050 : réglages du projet (`.kabiri/reglages.json`) : accepter les recommandations, lecture ou « illisible » (vaut désactivé), écriture sous verrou — vue(), accepter(), enregistrer()
 - src/connus.rs — REQ-028 : projets connus (`kabiri/projets` dans le dossier d'état), accord demandé dans `/dev/tty` avant d'ouvrir un `.kabiri/` inconnu, nettoyage à l'accord — Inscription::accueil(), preparer(), demander_accord()
 - src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, retrait, vérification ; essais comptés par adresse (256 retenues) et plafond commun (REQ-021) ; jeton de l'adresse sans mot de passe (`.kabiri/jeton`, REQ-020) et adresse du terminal — appliquer(), tirer_jeton(), adresse(), Acces, EssaisParAdresse
 - src/projet.rs — type de dossier, emplacement de la mémoire simple-factory, port retenu (`.kabiri/port`) et instance unique (`.kabiri/instance`) ; refus du code sans dépôt à la racine ou sans commit (REQ-004) — verifier_dossier(), prendre_instance(), port_retenu()
@@ -44,6 +46,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
 - src/serveur/api.rs, MCP (REQ-046, REQ-047) — `GET /donnees/mcp.json`, `POST /api/mcp`
 - src/serveur/api.rs, modèles (REQ-048) — `GET /donnees/modeles.json`, `POST /api/modeles`, `POST /api/modeles/supprimer`
+- src/serveur/api.rs, réglages (REQ-050) — `GET /donnees/reglages.json`, `POST /api/reglages`
 - src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, connexions lentes fermées, page d'attente, arrêt sur signal (REQ-021) — ouvrir(), servir(), demande_d_arret()
 - src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes, en erreur pour un `kanban.json` qui n'est pas un kanban (REQ-015) ; sert aussi l'icône des notifications et les captures du guide, incluses dans le programme (`/captures/<nom>.png`) — routes(), statiques()
 - src/serveur/connexion.rs — page de connexion (saisie, ou renvoi au terminal sans mot de passe), envoi du mot de passe (4096 octets au plus), échange du jeton de l'adresse, cookie (REQ-020) ; contrôle de toute requête (hôte, origine, connexion) et en-têtes de sécurité de toute réponse (REQ-021) ; fichiers servis sans connexion, dont l'icône (REQ-023) — proteger()
@@ -92,7 +95,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - factory/schemas/ — schémas JSON des fichiers de suivi
 
 ## Tests et outils
-- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, changements.rs, installation.rs, budget.rs, accord.rs, prise_en_charge.rs, journal.rs, mcp.rs, modeles.rs
+- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, changements.rs, installation.rs, budget.rs, accord.rs, prise_en_charge.rs, journal.rs, mcp.rs, modeles.rs, reglages.rs
 - tests/suivi.rs — `kabiri suivi` avec un vrai processus : variables d'environnement, sous-dossier, sans programme `git`, projet ouvert par un lien (`$PWD`) (REQ-030, REQ-031)
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session, un titre, la lecture du budget et la liste des MCP
 - tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (inscrit d'avance dans sa liste des projets connus ; lancer_installe(), oublier()), Kabiri (abandonné, il attend que son port soit libre), Terminal (pseudo-terminal), Connexion (https gardée ouverte, ou flux des changements), Reponse, fixer(), connecter(), changer_le_reseau()
@@ -152,6 +155,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-047 choisir les MCP des agents → src/mcp.rs, src/factory.rs, src/claude.rs, src/serveur/api.rs, page/composants.js, page/vues/configuration.js, tests/mcp.rs, tests/sessions.rs, e2e/composants.spec.js, e2e/configuration.spec.js
 - REQ-048 modèles de tickets → src/modeles.rs, src/serveur/api.rs, src/serveur/changements.rs, src/claude.rs, tests/modeles.rs, tests/sessions.rs, page/modeles.js, page/vues/modele.js, page/vues/configuration.js, page/donnees.js, page/modeles.test.mjs, e2e/configuration.spec.js
 - REQ-049 créer un ticket à partir d'un modèle → page/modeles.js, page/vues/ticket.js, page/composants.js, page/styles/composants.css, page/modeles.test.mjs, e2e/modeles.spec.js, e2e/tests.spec.js, e2e/composants.spec.js
+- REQ-050 accepter les recommandations → src/reglages.rs, src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, src/serveur/changements.rs, tests/reglages.rs, tests/sessions.rs
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs
