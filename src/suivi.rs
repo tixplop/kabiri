@@ -17,6 +17,7 @@ mod historique;
 mod reprise;
 
 use couts::{Appel, Cout, Modele};
+pub(crate) use couts::{lire_les_lignes, sous_agents, transcriptions};
 
 const FICHIER: &str = "suivi.json";
 const DOUBLE: &str = "suivi.js";
@@ -102,8 +103,8 @@ pub(crate) struct Contexte {
 }
 
 impl Contexte {
-    /// `SUIVI_MAINTENANT`, `SUIVI_SOURCE`, `CLAUDE_CODE_SESSION_ID`, et `CLAUDE_CONFIG_DIR`,
-    /// sinon `~/.claude`.
+    /// `SUIVI_MAINTENANT`, `SUIVI_SOURCE`, `CLAUDE_CODE_SESSION_ID`, et le dossier de Claude
+    /// Code.
     pub(crate) fn de_l_environnement() -> Self {
         Self {
             date: tickets::maintenant(),
@@ -111,10 +112,15 @@ impl Contexte {
                 &variable("SUIVI_SOURCE").unwrap_or_else(|| "orchestrateur".to_string()),
             ),
             session: variable("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
-            claude: variable("CLAUDE_CONFIG_DIR")
-                .unwrap_or_else(|| format!("{}/.claude", variable("HOME").unwrap_or_default())),
+            claude: dossier_de_claude(),
         }
     }
+}
+
+/// Le dossier de Claude Code : `CLAUDE_CONFIG_DIR`, sinon `~/.claude`.
+pub(crate) fn dossier_de_claude() -> String {
+    variable("CLAUDE_CONFIG_DIR")
+        .unwrap_or_else(|| format!("{}/.claude", variable("HOME").unwrap_or_default()))
 }
 
 /// Une demande lue dans les arguments. Les textes libres n'ont plus de caractère de contrôle.

@@ -9,6 +9,7 @@ pub mod commandes;
 pub mod connus;
 pub mod factory;
 pub mod import;
+mod journal;
 pub mod memoire;
 mod prise_en_charge;
 pub mod projet;

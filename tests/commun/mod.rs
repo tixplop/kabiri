@@ -1152,6 +1152,32 @@ pub fn refusee(sortie: Output) -> String {
     String::from_utf8(sortie.stderr).expect("erreur en UTF-8")
 }
 
+/// Le `kanban.sh` que la consigne donne à la session.
+pub fn script(appel: &Appel) -> PathBuf {
+    let consigne = appel.option("--append-system-prompt");
+    let (_, suite) = consigne.split_once("bash \"").expect("kanban.sh cité");
+    PathBuf::from(suite.split_once('"').expect("fin du chemin").0)
+}
+
+/// `kanban.sh …` comme la session le lance : son environnement, à la racine du projet.
+pub fn kanban_sh(projet: &Projet, appel: &Appel, arguments: &[&str]) -> String {
+    let environnement = appel.lire("environnement");
+    let mut commande = Command::new("bash");
+    commande
+        .arg(script(appel))
+        .args(arguments)
+        .current_dir(&projet.dossier)
+        .env_clear()
+        .envs(environnement.lines().filter_map(|l| l.split_once('=')));
+    reussie(commande.output().expect("kanban.sh"))
+}
+
+/// Le verdict de la session, puis sa fin.
+pub fn verdict(projet: &Projet, appel: &Appel, arguments: &[&str]) {
+    kanban_sh(projet, appel, arguments);
+    appel.finir(REUSSIE);
+}
+
 /// Ce qu'une session du faux claude répond quand elle réussit.
 pub const REUSSIE: &str = r#"{"is_error": false, "result": "fini"}"#;
 /// Plusieurs relectures du kanban : assez pour voir partir une session qui ne doit pas.

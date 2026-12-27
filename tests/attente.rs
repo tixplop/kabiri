@@ -50,7 +50,10 @@ fn statut_du_suivi(projet: &Projet) -> Value {
 fn REQ015_AC2_une_evolution_inachevee_retient_les_tickets_jusqu_a_terminer() {
     let projet = projet();
     let _kabiri = lancer(&projet, "0");
-    assert_eq!(traitement(&projet), json!({"pause": null, "attente": null}));
+    assert_eq!(
+        traitement(&projet),
+        json!({"pause": null, "attente": null, "session": null})
+    );
     let (statut, corps) = terminer(&projet);
     assert_eq!(
         (statut, &corps["erreur"]),
@@ -152,6 +155,7 @@ fn REQ015_AC2_terminer_leve_la_pause() {
             "pause": {"ticket": 1, "genre": "echec", "cause": "test rouge"},
             // L'évolution du ticket bloqué : le suivi vient de la fermer.
             "attente": {"genre": "evolution", "demande": "export"},
+            "session": null,
         })
     );
     assert_eq!(terminer(&projet).0, 200);

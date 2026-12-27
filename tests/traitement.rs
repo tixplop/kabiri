@@ -5,46 +5,18 @@ mod commun;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, Projet, REUSSIE, Relais, agir, attendre_que, aucune_session, continuer, demande,
-    donnees, dossier_de_session, git, kanban, lancer, lever_la_pause, page, pas_de_session, pret,
-    projet, refus, reussie, revue, session, suivi, texte, ticket, vit,
+    Projet, REUSSIE, Relais, agir, attendre_que, aucune_session, continuer, demande, donnees,
+    dossier_de_session, git, kanban, kanban_sh, lancer, lever_la_pause, page, pas_de_session, pret,
+    projet, refus, reussie, revue, script, session, suivi, texte, ticket, verdict, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
-
-/// Le `kanban.sh` que la consigne donne à la session.
-fn script(appel: &Appel) -> PathBuf {
-    let consigne = appel.option("--append-system-prompt");
-    let (_, suite) = consigne.split_once("bash \"").expect("kanban.sh cité");
-    PathBuf::from(suite.split_once('"').expect("fin du chemin").0)
-}
-
-/// `kanban.sh …` comme la session le lance : son environnement, à la racine du projet.
-fn kanban_sh(projet: &Projet, appel: &Appel, arguments: &[&str]) -> String {
-    let environnement = appel.lire("environnement");
-    let mut commande = Command::new("bash");
-    commande
-        .arg(script(appel))
-        .args(arguments)
-        .current_dir(&projet.dossier)
-        .env_clear()
-        .envs(environnement.lines().filter_map(|l| l.split_once('=')));
-    reussie(commande.output().expect("kanban.sh"))
-}
-
-/// Le verdict de la session, puis sa fin.
-fn verdict(projet: &Projet, appel: &Appel, arguments: &[&str]) {
-    kanban_sh(projet, appel, arguments);
-    appel.finir(REUSSIE);
-}
 
 fn attendre_statut(projet: &Projet, id: u64, statut: &str) {
     attendre_que(&format!("#{id} {statut}"), || {
@@ -478,7 +450,7 @@ fn arreter_et_verifier(projet: &Projet, id: u64, a_trier: &[u64]) {
     assert_eq!(corps["kanban"], kanban(projet));
     assert_eq!(
         corps["traitement"],
-        json!({"pause": arret, "attente": null})
+        json!({"pause": arret, "attente": null, "session": null})
     );
     assert_eq!(donnees(projet, "traitement"), corps["traitement"]);
     assert_eq!(kanban(projet)["questions"][0], Value::Null);

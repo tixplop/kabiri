@@ -109,6 +109,8 @@ struct Interne {
     pause: Option<Pause>,
     /// « Terminer » demandé ; vrai jusqu'à la fin de sa session.
     terminer: bool,
+    /// Le ticket mené et l'identifiant de sa session, dont le journal se lit.
+    session: Option<(u64, String)>,
 }
 
 /// L'état du traitement, partagé avec la page.
@@ -194,13 +196,24 @@ impl Etat {
         Ok(())
     }
 
-    /// La pause et l'attente, telles que la page les montre ; un kanban illisible est une erreur.
+    /// L'identifiant de la session qui mène ce ticket, s'il y en a une.
+    pub fn session_de(&self, ticket: u64) -> Option<String> {
+        match &self.interne().session {
+            Some((mene, session)) if *mene == ticket => Some(session.clone()),
+            _ => None,
+        }
+    }
+
+    /// La pause, l'attente et le ticket dont la session tourne, tels que la page les montre ; un
+    /// kanban illisible est une erreur.
     pub fn vue(&self, memoire: &Memoire, activites: &Activites) -> Result<Value, Erreur> {
         // Lu d'abord : pendant un atelier, une construction ou un « Terminer », l'attente ne le
         // lit pas.
         tickets::lire(memoire).map_err(|_| Erreur::refus(KANBAN_ILLISIBLE))?;
         let attente = self.attente(memoire, activites)?;
-        Ok(json!({"pause": self.interne().pause, "attente": attente}))
+        let interne = self.interne();
+        let session = interne.session.as_ref().map(|(ticket, _)| ticket);
+        Ok(json!({"pause": interne.pause, "attente": attente, "session": session}))
     }
 
     /// Aucune attente tant qu'un ticket est en cours, ou pendant qu'une évolution se finit.
@@ -441,6 +454,7 @@ impl Traitement {
             Err(_) if !matches!(self.statut(id), Some(Statut::Pret | Statut::EnCours)) => return,
             Err(e) => return self.interrompre(id, &e.to_string()).await,
         };
+        self.etat.interne().session = Some((id, session.clone()));
         let lancer = |texte, reprise| {
             self.claude.session(Session {
                 travail: Travail::Ticket { id, genre, repris },
@@ -457,6 +471,8 @@ impl Traitement {
         {
             (fin, arretee) = reservation.mener(lancer(RELANCE, true)).await;
         }
+        // Avant de publier l'issue : la page ne propose plus de lire le journal.
+        self.etat.interne().session = None;
         // Arrêté pendant le ticket : il reste « En cours » et sera repris au lancement suivant.
         if self.claude.arrete() {
             return;

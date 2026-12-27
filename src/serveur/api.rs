@@ -3,12 +3,13 @@
 //! l'arrêt d'un ticket en cours ;
 //! l'import d'un projet simple-factory ; commencer, arrêter et reprendre l'atelier ; construire ;
 //! lancer ou reprendre la prise en charge ;
-//! l'état du traitement, de l'atelier et du budget qu'elle lit.
+//! l'état du traitement, de l'atelier et du budget qu'elle lit, et le journal d'un ticket en cours.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -20,6 +21,7 @@ use super::{oublier_les_questions, page};
 use crate::activites::Activites;
 use crate::budget::Budget;
 use crate::import;
+use crate::journal;
 use crate::memoire::Memoire;
 use crate::questions::{self, Reponse};
 use crate::tickets::{self, Erreur, Saisie};
@@ -62,6 +64,7 @@ pub(super) fn routes(
         .route("/api/kanban", post(kanban))
         .route("/donnees/traitement.json", get(traitement))
         .route("/donnees/atelier.json", get(atelier))
+        .route("/donnees/journal.json", get(lire_le_journal))
         .layer(DefaultBodyLimit::max(CORPS_MAX))
         .with_state((memoire, etat, remis, activites))
         .merge(lecture)
@@ -80,6 +83,42 @@ async fn traitement(State((memoire, etat, _, activites)): State<Contexte>) -> Re
 /// L'atelier : son état, sa phase et son coût.
 async fn atelier(State((.., activites)): State<Contexte>) -> Response {
     repondre(hors_des_requetes(move || activites.vue()).await)
+}
+
+/// Ce que la page demande du journal d'un ticket.
+#[derive(Deserialize)]
+struct Lecture {
+    ticket: u64,
+    /// Le sous-agent ; absent, la session principale.
+    agent: Option<String>,
+    /// La position rendue par la lecture précédente ; 0, l'ouverture.
+    #[serde(default)]
+    depuis: u64,
+}
+
+/// Le journal de la session du ticket en cours, lu sans y toucher.
+async fn lire_le_journal(
+    State((memoire, etat, ..)): State<Contexte>,
+    lecture: Result<Query<Lecture>, QueryRejection>,
+) -> Response {
+    let Ok(Query(Lecture {
+        ticket,
+        agent,
+        depuis,
+    })) = lecture
+    else {
+        return repondre(Err(Erreur::refus("requête illisible")));
+    };
+    let Some(session) = etat.session_de(ticket) else {
+        let erreur = json!({"erreur": "Ce ticket n'a pas de session qui tourne."});
+        return (StatusCode::NOT_FOUND, Json(erreur)).into_response();
+    };
+    repondre(
+        hors_des_requetes(move || {
+            journal::du_ticket(&memoire, ticket, &session, agent.as_deref(), depuis)
+        })
+        .await,
+    )
 }
 
 /// Le ticket touché et le kanban à jour.

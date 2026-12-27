@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::Path;
 
 use serde::Serialize;
@@ -209,6 +210,49 @@ pub(super) fn entrees(dossier: &Path) -> Vec<String> {
     noms
 }
 
+/// La transcription de `session`, sans son `.jsonl`, dans chaque projet du dossier de Claude
+/// Code `claude` ; un dossier relatif part de `racine`, et le reste dans les chemins rendus.
+pub(crate) fn transcriptions(racine: &Path, claude: &str, session: &str) -> Vec<String> {
+    entrees(&racine.join(format!("{claude}/projects")))
+        .into_iter()
+        .map(|projet| format!("{claude}/projects/{projet}/{session}"))
+        .filter(|base| racine.join(format!("{base}.jsonl")).is_file())
+        .collect()
+}
+
+/// Les transcriptions des sous-agents de la session dont `base` vient de `transcriptions`.
+pub(crate) fn sous_agents(racine: &Path, base: &str) -> Vec<String> {
+    entrees(&racine.join(format!("{base}/subagents")))
+        .into_iter()
+        .filter(|n| n.ends_with(".jsonl"))
+        .map(|n| format!("{base}/subagents/{n}"))
+        .collect()
+}
+
+/// Passe à `lire` chaque ligne complète écrite après la position `notee`, sans son saut de ligne.
+/// Un fichier plus court que cette position a été réécrit : il est relu en entier. Rend la
+/// position d'où la lecture est partie et celle qui suit la dernière ligne lue.
+pub(crate) fn lire_les_lignes(
+    fichier: &Path,
+    notee: u64,
+    mut lire: impl FnMut(&[u8]),
+) -> io::Result<Range<u64>> {
+    let mut transcription = fs::File::open(fichier)?;
+    let taille = transcription.metadata()?.len();
+    let debut = if taille < notee { 0 } else { notee };
+    let mut lue = debut;
+    transcription.seek(SeekFrom::Start(debut))?;
+    let mut suite = BufReader::new(transcription.take(taille - debut));
+    let mut ligne = Vec::new();
+    while suite.read_until(b'\n', &mut ligne)? > 0 && ligne.ends_with(b"\n") {
+        lue += ligne.len() as u64;
+        ligne.pop();
+        lire(&ligne);
+        ligne.clear();
+    }
+    Ok(debut..lue)
+}
+
 /// Ajoute à `.usage.tsv` l'usage que les transcriptions des sessions ont reçu depuis la
 /// dernière lecture, et note jusqu'où chacune est lue.
 pub(super) fn extraire(
@@ -224,16 +268,9 @@ pub(super) fn extraire(
     let mut positions = String::new();
     // Un dossier relatif part de la racine, et reste relatif dans les chemins notés.
     for session in sessions.lines() {
-        for projet in entrees(&racine.join(format!("{claude}/projects"))) {
-            let base = format!("{claude}/projects/{projet}/{session}");
+        for base in transcriptions(racine, claude, session) {
             let principale = format!("{base}.jsonl");
-            if !racine.join(&principale).is_file() {
-                continue;
-            }
-            let sous_agents = entrees(&racine.join(format!("{base}/subagents")))
-                .into_iter()
-                .filter(|n| n.ends_with(".jsonl"))
-                .map(|n| format!("{base}/subagents/{n}"));
+            let sous_agents = sous_agents(racine, &base);
             for chemin in std::iter::once(principale.clone()).chain(sous_agents) {
                 let fichier = racine.join(&chemin);
                 if !fichier.is_file() {
@@ -278,23 +315,13 @@ pub(super) fn agent(meta: &Path) -> String {
     }
 }
 
-/// L'usage des lignes complètes après la position notée, et la nouvelle position. Une
-/// transcription plus courte que cette position a été réécrite : elle est relue en entier.
+/// L'usage des lignes complètes après la position notée, et la nouvelle position.
 fn lire_la_suite(fichier: &Path, notee: u64, agent: &str) -> io::Result<(String, u64)> {
-    let mut transcription = fs::File::open(fichier)?;
-    let taille = transcription.metadata()?.len();
-    let mut lue = if taille < notee { 0 } else { notee };
-    transcription.seek(SeekFrom::Start(lue))?;
-    let mut suite = BufReader::new(transcription.take(taille - lue));
     let mut usage = String::new();
-    let mut ligne = Vec::new();
-    while suite.read_until(b'\n', &mut ligne)? > 0 && ligne.ends_with(b"\n") {
-        lue += ligne.len() as u64;
-        ligne.pop();
-        usage.extend(usage_de(&String::from_utf8_lossy(&ligne), agent));
-        ligne.clear();
-    }
-    Ok((usage, lue))
+    let lue = lire_les_lignes(fichier, notee, |ligne| {
+        usage.extend(usage_de(&String::from_utf8_lossy(ligne), agent));
+    })?;
+    Ok((usage, lue.end))
 }
 
 /// La ligne de `.usage.tsv` d'une ligne de transcription qui rapporte un appel.

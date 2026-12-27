@@ -1,0 +1,194 @@
+//! Le journal d'un ticket en cours, lu par la page pendant que sa session tourne.
+#![allow(non_snake_case)]
+
+mod commun;
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use serde_json::{Value, json};
+
+use commun::{
+    Appel, Projet, REUSSIE, attendre_que, changer_le_reseau, connecter, demande, donnees, git,
+    kanban_sh, lancer, pret, projet, revue, session, ticket, verdict,
+};
+
+fn lire(projet: &Projet, parametres: &str) -> (u16, Value) {
+    let chemin = format!("/donnees/journal.json?{parametres}");
+    let reponse = projet.requete_retenue(&chemin, &[]);
+    let valeur = serde_json::from_str(&reponse.corps).unwrap_or(Value::Null);
+    (reponse.statut, valeur)
+}
+
+fn journal(projet: &Projet, parametres: &str) -> Value {
+    let (statut, corps) = lire(projet, parametres);
+    assert_eq!(statut, 200, "{corps}");
+    corps
+}
+
+/// Ajoute un message à un fichier des transcriptions de cette session, `""` étant la principale.
+fn ecrire_message(projet: &Projet, session: &Appel, suffixe: &str, message: &str) -> PathBuf {
+    let id = session.option("--session-id");
+    let fichier = projet
+        .cache
+        .join(format!("claude/projects/p/{id}{suffixe}"));
+    fs::create_dir_all(fichier.parent().expect("parent")).expect("dossier");
+    let ligne = json!({"type": "assistant", "timestamp": "2026-01-02T10:00:00Z",
+        "message": {"content": [{"type": "text", "text": message}]}});
+    let avant = fs::read_to_string(&fichier).unwrap_or_default();
+    fs::write(&fichier, format!("{avant}{ligne}\n")).expect("transcription");
+    fichier
+}
+
+fn textes(reponse: &Value) -> Vec<&str> {
+    let entrees = reponse["entrees"].as_array().expect("entrées");
+    entrees.iter().filter_map(|e| e["texte"].as_str()).collect()
+}
+
+fn session_montree(projet: &Projet) -> Value {
+    donnees(projet, "traitement")["session"].clone()
+}
+
+#[test]
+fn REQ045_AC1_le_journal_de_la_session_se_lit_pour_les_quatre_types_de_ticket() {
+    let projet = projet();
+    git(&projet, &["init", "--quiet"]);
+    git(
+        &projet,
+        &["commit", "--quiet", "--allow-empty", "-m", "socle"],
+    );
+    fs::create_dir_all(projet.memoire("factory")).expect("factory");
+    fs::write(projet.memoire("factory/plan.md"), "Produit: demo\n").expect("plan");
+    revue(&projet, "bon.md", "livrable", &[], &[]);
+    let rapport = projet.memoire("reviews/bon.md");
+    let rapport = rapport.to_str().expect("chemin");
+    let _kabiri = lancer(&projet, "0");
+    assert_eq!(session_montree(&projet), Value::Null);
+    demande(&projet, "tri");
+    pret(&projet, json!({"type": "revue"}));
+    pret(&projet, json!({"type": "audit"}));
+    pret(
+        &projet,
+        json!({"type": "livraison", "version": "minor", "local": true}),
+    );
+
+    let taches = [
+        "tri",
+        "Revue : ce qui n'est pas livré",
+        "Audit de sécurité : tout le projet",
+        "Livraison minor local",
+    ];
+    for (rang, tache) in taches.iter().enumerate() {
+        let id = rang as u64 + 1;
+        let appel = session(&projet, rang + 1);
+        assert_eq!(session_montree(&projet), id);
+        ecrire_message(&projet, &appel, ".jsonl", &format!("session {id}"));
+        let reponse = journal(&projet, &format!("ticket={id}"));
+        assert_eq!(textes(&reponse), [format!("session {id}")]);
+        // Le titre, une fois trouvé, remplace la demande.
+        if id > 1 {
+            assert_eq!(reponse["journaux"][0]["tache"], *tache);
+        } else {
+            let titre = ticket(&projet, 1)["titre"].clone();
+            let attendue = titre.as_str().unwrap_or(tache);
+            assert_eq!(reponse["journaux"][0]["tache"], attendue);
+        }
+        if id == 2 || id == 3 {
+            kanban_sh(&projet, &appel, &["rapport", rapport]);
+        }
+        verdict(&projet, &appel, &["fait", &id.to_string()]);
+        attendre_que("session finie", || session_montree(&projet) != id);
+        assert_eq!(lire(&projet, &format!("ticket={id}")).0, 404);
+    }
+}
+
+#[test]
+fn REQ045_AC4_AC5_AC7_la_suite_se_lit_sans_toucher_et_seul_le_ticket_en_cours_est_admis() {
+    let projet = projet();
+    let _kabiri = lancer(&projet, "0");
+    demande(&projet, "tri");
+    demande(&projet, "filtre");
+    let premiere = session(&projet, 1);
+    let principale = ecrire_message(&projet, &premiere, ".jsonl", "un");
+
+    // AC-045-4 : la suite à partir de la position, et les nouveaux sous-agents.
+    let reponse = journal(&projet, "ticket=1");
+    assert_eq!(textes(&reponse), ["un"]);
+    assert_eq!(reponse["journaux"].as_array().map(Vec::len), Some(1));
+    let position = reponse["position"].as_u64().expect("position");
+    ecrire_message(&projet, &premiere, ".jsonl", "deux");
+    let agent = ecrire_message(&projet, &premiere, "/subagents/agent-a1.jsonl", "aide");
+    let suite = journal(&projet, &format!("ticket=1&depuis={position}"));
+    assert_eq!(textes(&suite), ["deux"]);
+    assert_eq!(suite["journaux"][1]["id"], "a1");
+    assert_eq!(textes(&journal(&projet, "ticket=1&agent=a1")), ["aide"]);
+
+    // AC-045-5 : plusieurs lectures ne touchent à rien.
+    let suivis = |nom: &str| projet.memoire(&format!("factory/suivis/{nom}"));
+    let observes = [
+        principale,
+        agent,
+        suivis("kanban.json"),
+        suivis("suivi.json"),
+    ];
+    let etat = || -> Vec<(Vec<u8>, SystemTime)> {
+        let lu = |f: &PathBuf| {
+            let date = fs::metadata(f).and_then(|m| m.modified()).expect("date");
+            (fs::read(f).expect("contenu"), date)
+        };
+        observes.iter().map(lu).collect()
+    };
+    let sessions = || fs::read_dir(projet.memoire("sessions")).map(Iterator::count);
+    attendre_que("suivi", || observes[3].is_file());
+    let avant = (etat(), sessions().expect("sessions"));
+    for parametres in ["ticket=1", "ticket=1&agent=a1", "ticket=1&depuis=3"] {
+        journal(&projet, parametres);
+    }
+    assert_eq!((etat(), sessions().expect("sessions")), avant);
+    assert_eq!(premiere.lire("appels"), "appel\n");
+
+    // AC-045-7 : un autre ticket, un sous-agent inconnu, un chemin.
+    let pas_de_session = json!({"erreur": "Ce ticket n'a pas de session qui tourne."});
+    assert_eq!(lire(&projet, "ticket=2"), (404, pas_de_session.clone()));
+    assert_eq!(lire(&projet, "ticket=9"), (404, pas_de_session.clone()));
+    let absolu = format!("ticket=1&agent={}", observes[1].display());
+    for parametres in [
+        "ticket=1&agent=b2",
+        "ticket=1&agent=",
+        "ticket=1&agent=../agent-a1",
+        "ticket=1&agent=../../../kanban.json",
+        "ticket=1&agent=/etc/passwd",
+        absolu.as_str(),
+    ] {
+        let attendu = json!({"erreur": "sous-agent inconnu"});
+        assert_eq!(lire(&projet, parametres), (400, attendu), "{parametres}");
+    }
+    for parametres in ["", "ticket=../1", "ticket=1&depuis=-1", "agent=a1"] {
+        let attendu = json!({"erreur": "requête illisible"});
+        assert_eq!(lire(&projet, parametres), (400, attendu), "{parametres}");
+    }
+
+    // Avec un mot de passe, il faut être connecté.
+    changer_le_reseau(&projet, "courgette farcie");
+    let chemin = "/donnees/journal.json?ticket=1";
+    let refus = projet.requete("localhost", chemin, &[]);
+    assert_eq!(
+        (refus.statut, refus.corps.as_str()),
+        (401, "Connexion requise.")
+    );
+    let cookie = format!("Cookie: {}", connecter(&projet, "courgette farcie"));
+    let admis = projet.requete("localhost", chemin, &["-H", &cookie]);
+    assert_eq!(admis.statut, 200, "{}", admis.corps);
+    changer_le_reseau(&projet, "");
+
+    // Un ticket en cours dont la session est coupée : pendant la relance il se lit encore.
+    premiere.finir(REUSSIE);
+    let relance = session(&projet, 2);
+    assert_eq!(textes(&journal(&projet, "ticket=1")), ["un", "deux"]);
+    relance.finir(REUSSIE);
+    attendre_que("coupure", || ticket(&projet, 1)["cause"].is_string());
+    attendre_que("session finie", || session_montree(&projet).is_null());
+    assert_eq!(ticket(&projet, 1)["statut"], "en-cours");
+    assert_eq!(lire(&projet, "ticket=1"), (404, pas_de_session));
+}
