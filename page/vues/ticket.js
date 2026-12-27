@@ -174,12 +174,13 @@ function ouLeMettre(etat, coche) {
   };
 }
 
+export const EXEMPLE_TITRE = "Trouvé d'après la demande si tu le laisses vide";
 const champTitre = (valeur) =>
   champ({
     libelle: 'Titre',
     valeur,
     max: 80,
-    exemple: "Trouvé d'après la demande si tu le laisses vide",
+    exemple: EXEMPLE_TITRE,
   });
 const champDemande = (libelle, valeur, aide) =>
   champ({

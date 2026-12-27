@@ -102,7 +102,7 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9 : choisir les 
   ]);
   // Sans choix : tout est actif dans les sessions, rien pour les agents.
   for (const nom of NOMS) await coches(page, nom, true, false);
-  const carte = page.locator('.contenu .carte');
+  const carte = page.locator('.contenu .carte').filter({ has: page.getByRole('table') });
   await expect(carte.locator('p').first()).toHaveText(
     'Choisis les MCP chargés dans les sessions de ce projet, et ceux que les agents de la factory peuvent utiliser.',
   );
@@ -112,7 +112,9 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9 : choisir les 
   await expect(carte.getByText(DESIGNER, { exact: true })).toBeVisible();
   await expect(carte.getByRole('button')).toHaveCount(0);
 
-  // Chaque case s'atteint avec Tab.
+  // Chaque case s'atteint avec Tab, après le bouton de la carte des modèles.
+  await page.keyboard.press('Tab');
+  await expect(bouton(page, 'Nouveau modèle')).toBeFocused();
   for (const nom of NOMS) {
     for (const boite of [sessions(page, nom), agents(page, nom)]) {
       await page.keyboard.press('Tab');
@@ -195,7 +197,8 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisi
     }),
   ).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(0);
-  await expect(page.locator('.contenu .carte')).toHaveCount(0);
+  // La seule carte est celle des modèles.
+  await expect(page.locator('.contenu .carte')).toHaveCount(1);
 
   const long = 'recettes-'.padEnd(60, 'x');
   faux('liste', [mcp('context7'), mcp('notion'), mcp(long)]);
@@ -311,9 +314,306 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisi
   await onglet(page, 'Kanban').click();
   await onglet(page, 'Configuration').click();
   await expect(titre(page)).toBeVisible();
-  await expect(page.locator('.contenu section > *')).toHaveCount(1);
+  // Le titre et la carte des modèles, rien des MCP : leur partie, sous la carte, est vide.
+  await expect(page.locator('.contenu section > .pile > :not(.carte)')).toBeEmpty();
   await kabiri.relancer();
   await expect(lignes(page)).toHaveCount(3);
   await expect(sessions(page, 'context7')).toBeEnabled();
   await expect(agents(page, 'notion')).toBeDisabled();
+});
+
+// Les modèles (REQ-048).
+const FICHIER = 'modeles.json';
+const modele = (nom, parametres = {}, { titre = '' } = {}) => ({
+  nom,
+  titre,
+  texte: ['Demande', ...Object.keys(parametres).map((p) => `\${${p}}`)].join(' '),
+  parametres: Object.entries(parametres).map(([p, type]) => ({ nom: p, type })),
+});
+const poserModeles = (...modeles) => kabiri.ecrire(FICHIER, JSON.stringify({ modeles }));
+const modelesEcrits = () =>
+  JSON.parse(readFileSync(join(kabiri.dossier, '.kabiri', FICHIER), 'utf8')).modeles;
+
+const carteModeles = (page) =>
+  page.locator('.contenu .carte').filter({ has: page.getByRole('heading', { level: 3 }) });
+const elements = (page) => carteModeles(page).getByRole('listitem');
+const modifier = (page, nom) => bouton(page, `Modifier le modèle ${nom}`);
+const confirmation = (page) => carteModeles(page).getByRole('status');
+const panneauModele = (page) => page.getByRole('dialog');
+const saisies = (page) => {
+  const p = panneauModele(page);
+  return {
+    nom: p.getByRole('textbox', { name: 'Nom du modèle', exact: true }),
+    titre: p.getByRole('textbox', { name: 'Titre du ticket (facultatif)', exact: true }),
+    demande: p.getByRole('textbox', { name: 'Demande', exact: true }),
+    // La pile des toasts est aussi un `status`.
+    trouves: p.locator('p[role="status"]'),
+    enregistrer: p.getByRole('button', { name: 'Enregistrer le modèle', exact: true }),
+    type: (nom) => p.getByRole('combobox', { name: `Type de ${nom}`, exact: true }),
+    noms: p.locator('ul.elements code'),
+  };
+};
+const enErreur = async (saisie, message) => {
+  await expect(saisie).toHaveAttribute('aria-invalid', 'true');
+  await expect(saisie.locator('..').getByRole('alert')).toHaveText(message);
+};
+const malEcrit = (passage) =>
+  `« ${passage} » est mal écrit. Utilise des lettres sans accent, des chiffres et _, sans commencer par un chiffre.`;
+
+test('REQ048_AC1_AC4_AC11_AC12_AC13_AC14_AC15 : créer puis modifier un modèle (P-014)', async ({
+  page,
+}) => {
+  poserModeles(
+    modele('Nettoyer', { quoi: 'court' }),
+    modele('mettre à jour les bibliothèques'),
+    modele('Corriger un bug', { ecran: 'court', effet: 'long', date: 'date' }),
+  );
+  faux('liste', [mcp('context7')]);
+  retenir();
+  await page.goto(`${kabiri.adresse}/#/configuration`);
+
+  // La carte est là avant que les MCP soient lus, puis au-dessus d'eux.
+  const carte = carteModeles(page);
+  await expect(page.getByText(LECTURE)).toBeVisible();
+  await expect(carte.getByRole('heading', { level: 3 })).toHaveText('Modèles de tickets');
+  await expect(carte).toContainText(
+    'Un modèle garde une demande que tu fais souvent. Tu le choisis dans « Nouveau ticket ».',
+  );
+  await expect(elements(page).locator('span')).toHaveText([
+    'Corriger un bug3 paramètres',
+    'mettre à jour les bibliothèquesAucun paramètre',
+    'Nettoyer1 paramètre',
+  ]);
+  for (const nom of ['Corriger un bug', 'mettre à jour les bibliothèques', 'Nettoyer']) {
+    await expect(modifier(page, nom)).toHaveText('Modifier');
+  }
+  await expect(carte.getByRole('button').last()).toHaveText('Nouveau modèle');
+  await liberer();
+  await expect(lignes(page)).toHaveCount(1);
+  await expect(page.locator('.contenu .carte').first().getByRole('heading', { level: 3 })).toHaveText(
+    'Modèles de tickets',
+  );
+
+  // Le panneau d'un nouveau modèle.
+  await bouton(page, 'Nouveau modèle').click();
+  const p = panneauModele(page);
+  const s = saisies(page);
+  await expect(p.getByRole('heading', { level: 1 })).toHaveText('Nouveau modèle');
+  await expect(s.nom).toBeFocused();
+  await expect(p.getByRole('heading', { level: 2 })).toHaveText('Paramètres');
+  await expect(s.trouves).toHaveText('Aucun paramètre.');
+  await expect(s.noms).toHaveCount(0);
+  await expect(s.enregistrer).toBeEnabled();
+  await expect(s.titre).toHaveAttribute(
+    'placeholder',
+    "Trouvé d'après la demande si tu le laisses vide",
+  );
+  await expect(s.demande).toHaveAccessibleDescription(
+    "Écris ${nom_du_parametre} à la place de ce qui change d'un ticket à l'autre. Le nom prend des lettres sans accent, des chiffres et _.",
+  );
+
+  // Les paramètres suivent la saisie, le titre d'abord, sans prendre le focus.
+  await s.demande.fill('Importe ');
+  await s.demande.pressSequentially('${max}');
+  await expect(s.demande).toBeFocused();
+  await expect(s.trouves).toHaveText('1 paramètre trouvé. Choisis son type.');
+  await expect(s.type('max')).toHaveValue('court');
+  await expect(s.type('max').getByRole('option')).toHaveText([
+    'Texte court',
+    'Texte long',
+    'Nombre',
+    'Date',
+  ]);
+  await s.type('max').selectOption({ label: 'Nombre' });
+  await s.titre.fill('Importer les recettes de ${site}');
+  await expect(s.titre).toBeFocused();
+  await expect(s.noms).toHaveText(['site', 'max']);
+  await expect(s.trouves).toHaveText('2 paramètres trouvés. Choisis le type de chacun.');
+  await expect(s.type('max')).toHaveValue('nombre');
+  // Retiré puis réécrit, il retrouve son type.
+  await s.demande.fill('Importe ');
+  await expect(s.noms).toHaveText(['site']);
+  await s.demande.fill('Importe ${max} avant le ${date limite}.');
+  await expect(s.type('max')).toHaveValue('nombre');
+  await expect(s.noms).toHaveText(['site', 'max']);
+
+  // Refusé : chaque champ en faute a son message, le focus va au premier, rien n'est écrit.
+  const avant = modelesEcrits();
+  await s.nom.fill('corriger un bug');
+  await s.enregistrer.click();
+  await enErreur(s.nom, 'Ce nom est déjà pris. Choisis-en un autre.');
+  await enErreur(s.demande, malEcrit('${date limite}'));
+  await expect(s.titre).not.toHaveAttribute('aria-invalid');
+  await expect(s.nom).toBeFocused();
+  await expect(s.nom).toHaveValue('corriger un bug');
+  await expect(s.demande).toHaveValue('Importe ${max} avant le ${date limite}.');
+  // Trop long : le texte reste entier.
+  const long = { nom: 'n'.repeat(81), titre: 't'.repeat(81), demande: 'd'.repeat(4001) };
+  for (const [champ, texte] of Object.entries(long)) {
+    await s[champ].fill('');
+    await s[champ].focus();
+    await page.keyboard.insertText(texte);
+    await expect(s[champ]).toHaveValue(texte);
+  }
+  await s.enregistrer.click();
+  await enErreur(s.nom, 'Nom trop long : 80 caractères au plus.');
+  await enErreur(s.titre, 'Titre trop long : 80 caractères au plus.');
+  await enErreur(s.demande, 'Demande trop longue : 4 000 caractères au plus.');
+  await s.nom.fill('Importer un site');
+  await s.titre.fill('');
+  await s.demande.fill(' ');
+  await s.enregistrer.click();
+  await enErreur(s.demande, 'Écris la demande du modèle.');
+  await expect(s.demande).toBeFocused();
+  await expect(s.nom).not.toHaveAttribute('aria-invalid');
+  await expect(s.titre).not.toHaveAttribute('aria-invalid');
+  await s.nom.fill('');
+  await s.enregistrer.click();
+  await enErreur(s.nom, 'Donne un nom au modèle.');
+  expect(modelesEcrits()).toEqual(avant);
+
+  // Corrigé : le modèle est enregistré avec ses types, sans le paramètre retiré.
+  await s.nom.fill('Importer un site');
+  await s.titre.fill('Importer les recettes de ${site}');
+  const texte = 'Au plus ${recettes_max}, avant le ${date_limite}. ${remarques}';
+  await s.demande.fill(texte);
+  await s.type('recettes_max').selectOption({ label: 'Nombre' });
+  await s.type('date_limite').selectOption({ label: 'Date' });
+  await s.type('remarques').selectOption({ label: 'Texte long' });
+  await expect(s.trouves).toHaveText('4 paramètres trouvés. Choisis le type de chacun.');
+  await s.enregistrer.click();
+  await expect(p).toHaveCount(0);
+  await expect(confirmation(page)).toHaveText('Modèle « Importer un site » enregistré.');
+  await expect(bouton(page, 'Nouveau modèle')).toBeFocused();
+  await expect(elements(page).filter({ hasText: 'Importer un site' }).locator('small')).toHaveText(
+    '4 paramètres',
+  );
+  const site = {
+    nom: 'Importer un site',
+    titre: 'Importer les recettes de ${site}',
+    texte,
+    parametres: [
+      { nom: 'site', type: 'court' },
+      { nom: 'recettes_max', type: 'nombre' },
+      { nom: 'date_limite', type: 'date' },
+      { nom: 'remarques', type: 'long' },
+    ],
+  };
+  expect(modelesEcrits()).toEqual([...avant, site]);
+
+  // Modifier : le panneau est rempli ; fermé, rien ne change et le focus revient.
+  await modifier(page, 'Importer un site').click();
+  await expect(p.getByRole('heading', { level: 1 })).toHaveText('Modifier le modèle');
+  await expect(s.nom).toBeFocused();
+  await expect(s.nom).toHaveValue('Importer un site');
+  await expect(s.titre).toHaveValue(site.titre);
+  await expect(s.demande).toHaveValue(texte);
+  await expect(s.noms).toHaveText(['site', 'recettes_max', 'date_limite', 'remarques']);
+  await expect(s.type('date_limite')).toHaveValue('date');
+  await expect(s.type('remarques')).toHaveValue('long');
+  await s.nom.fill('Autre chose');
+  await bouton(page, 'Fermer').click();
+  await expect(modifier(page, 'Importer un site')).toBeFocused();
+  expect(modelesEcrits()).toEqual([...avant, site]);
+
+  // Renommé : le focus va à son bouton « Modifier », sous son nouveau nom.
+  await modifier(page, 'Importer un site').click();
+  await s.nom.fill('  Zéro import ');
+  await s.enregistrer.click();
+  await expect(p).toHaveCount(0);
+  await expect(confirmation(page)).toHaveText('Modèle « Zéro import » enregistré.');
+  await expect(modifier(page, 'Zéro import')).toBeFocused();
+  await expect(elements(page)).toHaveCount(4);
+  expect(modelesEcrits()).toEqual([...avant, { ...site, nom: 'Zéro import' }]);
+
+  // Enregistré depuis un autre appareil : la liste suit, le focus reste.
+  poserModeles(...modelesEcrits(), modele('Ailleurs'));
+  await expect(elements(page)).toHaveCount(5);
+  await expect(modifier(page, 'Zéro import')).toBeFocused();
+});
+
+test('REQ048_AC16_AC17_AC18 : fichier illisible, Kabiri arrêté et téléphone', async ({ page }) => {
+  kabiri.ecrire(FICHIER, 'abîmé');
+  faux('liste', [mcp('context7')]);
+  await page.goto(`${kabiri.adresse}/#/configuration`);
+  const carte = carteModeles(page);
+  const nouveau = bouton(page, 'Nouveau modèle');
+  const illisible = carte.getByRole('alert');
+  await expect(illisible).toHaveText(
+    "Les modèles de tickets ne peuvent pas être lus. Le fichier .kabiri/modeles.json est illisible. Kabiri n'y touche pas : répare-le ou supprime-le. Tes tickets se créent et se traitent comme avant.",
+  );
+  await expect(nouveau).toHaveAttribute('disabled', '');
+  await expect(nouveau).toHaveAccessibleDescription(
+    "Répare ou supprime d'abord le fichier des modèles.",
+  );
+  await expect(lignes(page)).toHaveCount(1);
+  await expect(sessions(page, 'context7')).toBeEnabled();
+  // Supprimé : l'avis part sans recharger.
+  retirer(FICHIER);
+  await expect(illisible).toHaveCount(0);
+  await expect(carte.getByText("Aucun modèle pour l'instant.", { exact: true })).toBeVisible();
+  await expect(nouveau).toBeEnabled();
+
+  // Devenu illisible panneau ouvert : le refus de Kabiri, et la saisie reste.
+  await nouveau.click();
+  const p = panneauModele(page);
+  const s = saisies(page);
+  await s.nom.fill('Site');
+  await s.demande.fill('Importer ${site}');
+  kabiri.ecrire(FICHIER, 'abîmé');
+  await s.enregistrer.click();
+  const refus = p.getByRole('alert').filter({ hasText: 'Modèle non enregistré' });
+  await expect(refus).toHaveText(
+    'Modèle non enregistré : le fichier .kabiri/modeles.json est illisible. Répare-le ou supprime-le, puis réessaie.',
+  );
+  await expect(s.nom).toHaveValue('Site');
+  await expect(s.demande).toHaveValue('Importer ${site}');
+  retirer(FICHIER);
+  await expect(illisible).toHaveCount(0);
+
+  // Kabiri ne répond pas.
+  await page.route('**/api/modeles', (route) => route.abort());
+  await s.enregistrer.click();
+  await expect(refus).toHaveText('Modèle non enregistré : Kabiri ne répond pas. Réessaie.');
+  await page.unroute('**/api/modeles');
+
+  // Kabiri arrêté, panneau ouvert : le bouton suit l'arrêt et le retour.
+  await kabiri.couper();
+  await expect(s.enregistrer).toHaveAttribute('disabled', '');
+  await expect(s.demande).toHaveValue('Importer ${site}');
+  await kabiri.relancer();
+  await expect(s.enregistrer).toBeEnabled();
+  await s.enregistrer.click();
+  await expect(p).toHaveCount(0);
+
+  // Kabiri arrêté : la liste reste, plus rien à actionner.
+  await kabiri.couper();
+  await expect(nouveau).toHaveAttribute('disabled', '');
+  await expect(modifier(page, 'Site')).toHaveAttribute('disabled', '');
+  await expect(elements(page)).toHaveCount(1);
+  await kabiri.relancer();
+  await expect(nouveau).toBeEnabled();
+  await expect(modifier(page, 'Site')).toBeEnabled();
+
+  // Sur téléphone, avec des noms longs sans espace.
+  const nom = 'n'.repeat(80);
+  const parametre = 'p'.repeat(60);
+  poserModeles(modele(nom, { [parametre]: 'court' }), modele('Site', { site: 'date' }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(modifier(page, nom)).toBeVisible();
+  const sansDefiler = async () =>
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  const entier = async (element) => {
+    await element.scrollIntoViewIfNeeded();
+    await expect(element).toBeInViewport({ ratio: 1 });
+  };
+  await sansDefiler();
+  for (const n of [nom, 'Site']) await entier(modifier(page, n));
+  await modifier(page, nom).click();
+  await entier(s.type(parametre));
+  expect(await p.evaluate((d) => d.scrollWidth - d.clientWidth)).toBe(0);
+  // La confirmation cite le nom long.
+  await s.enregistrer.click();
+  await expect(confirmation(page)).toHaveText(`Modèle « ${nom} » enregistré.`);
+  await sansDefiler();
 });

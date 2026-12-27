@@ -1,7 +1,17 @@
-// V-014 — Configuration : les MCP chargés dans les sessions du projet, et ceux des agents.
-import { attente, avis, bouton, h, tableauChoix } from '../composants.js';
+// V-014 — Configuration : les modèles de tickets du projet, puis les MCP chargés dans ses
+// sessions, et ceux des agents.
+import {
+  attente,
+  avis,
+  bouton,
+  h,
+  indisponible,
+  listeElements,
+  tableauChoix,
+} from '../composants.js';
 import { choisirMcp, lireMcp, SANS_REPONSE } from '../donnees.js';
-import { sansPoint } from '../format.js';
+import { pluriel, sansPoint } from '../format.js';
+import { ouvrirModeleDeTicket } from './modele.js';
 
 const INTRO =
   'Choisis les MCP chargés dans les sessions de ce projet, et ceux que les agents de la factory peuvent utiliser.';
@@ -104,11 +114,99 @@ function choix(mcp, figees) {
   };
 }
 
+// La carte des modèles, toujours là. `suivre` la redessine quand ce qu'elle montre change.
+function carteModeles() {
+  const corps = h('div');
+  const confirmation = h('p', { class: 'aide', role: 'status' });
+  const element = h(
+    'div',
+    { class: 'carte modeles' },
+    h('h3', null, 'Modèles de tickets'),
+    h(
+      'p',
+      { class: 'aide' },
+      'Un modèle garde une demande que tu fais souvent. Tu le choisis dans « Nouveau ticket ».',
+    ),
+    corps,
+    confirmation,
+  );
+  // Ce que la carte montre.
+  let montre;
+
+  // Le focus va à « Nouveau modèle » après une création, à « Modifier » après une modification.
+  const ouvrir = (etat, modele) =>
+    ouvrirModeleDeTicket(etat, modele, (nom) => {
+      confirmation.textContent = `Modèle « ${nom} » enregistré.`;
+      const cle = modele ? `modele-${nom}` : 'nouveau-modele';
+      corps.querySelector(`[data-cle="${CSS.escape(cle)}"]`)?.focus();
+    });
+  const boutonModele = (etat, texte, cle, modele, nom) => {
+    const b = bouton(texte, { nom, action: () => ouvrir(etat, modele) });
+    b.dataset.cle = cle;
+    b.disabled = etat.arrete;
+    return b;
+  };
+
+  function liste(etat, modeles) {
+    if (!modeles.length) return h('p', null, "Aucun modèle pour l'instant.");
+    return listeElements(
+      [...modeles]
+        .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'))
+        .map((modele) => {
+          const n = modele.parametres.length;
+          return {
+            nom: modele.nom,
+            detail: n ? pluriel(n, 'paramètre') : 'Aucun paramètre',
+            controle: boutonModele(
+              etat,
+              'Modifier',
+              `modele-${modele.nom}`,
+              modele,
+              `Modifier le modèle ${modele.nom}`,
+            ),
+          };
+        }),
+    );
+  }
+
+  function suivre(etat) {
+    const { modeles } = etat.modeles;
+    const neuf = JSON.stringify([etat.modeles, etat.arrete]);
+    if (neuf === montre) return;
+    montre = neuf;
+    const nouveau = boutonModele(etat, 'Nouveau modèle', 'nouveau-modele');
+    const focus = corps.contains(document.activeElement) && document.activeElement.dataset.cle;
+    if (modeles) {
+      corps.replaceChildren(liste(etat, modeles), h('div', { class: 'actions' }, nouveau));
+    } else {
+      corps.replaceChildren(
+        avis({
+          debut: 'Les modèles de tickets ne peuvent pas être lus.',
+          texte:
+            "Le fichier .kabiri/modeles.json est illisible. Kabiri n'y touche pas\u00a0: répare-le ou supprime-le. Tes tickets se créent et se traitent comme avant.",
+          echec: true,
+        }),
+        h(
+          'div',
+          { class: 'actions' },
+          indisponible(nouveau, "Répare ou supprime d'abord le fichier des modèles."),
+        ),
+      );
+    }
+    if (focus) corps.querySelector(`[data-cle="${CSS.escape(focus)}"]`)?.focus();
+  }
+
+  return { element, suivre };
+}
+
 // Une ouverture de l'onglet : la liste est lue une fois, puis à chaque « Réessayer ». Sa réponse,
 // arrivée après un changement d'onglet, ne dessine que dans les nœuds quittés.
 function ouvrir() {
   const titre = h('h2', { tabindex: '-1' }, 'Configuration du projet');
-  const element = h('section', null, titre);
+  const modeles = carteModeles();
+  // Tout ce qui concerne les MCP, sous la carte des modèles.
+  const zone = h('div');
+  const element = h('section', null, titre, h('div', { class: 'pile' }, modeles.element, zone));
   let arrete = false;
   // `à lire`, `lecture`, `perdue` (Kabiri n'a pas répondu) ou `montrée`.
   let liste = 'à lire';
@@ -118,8 +216,7 @@ function ouvrir() {
 
   const montrer = (...blocs) => {
     redessiner = () => {};
-    while (titre.nextSibling) titre.nextSibling.remove();
-    element.append(...blocs);
+    zone.replaceChildren(...blocs);
   };
   const reessayer = (texte) =>
     avis({
@@ -163,7 +260,9 @@ function ouvrir() {
 
   // À chaque dessin de la page. Kabiri arrêté, la liste affichée reste, sans rien à actionner ;
   // pas encore lue, il n'en reste que le titre et elle part à son retour.
-  function suivre(arretee) {
+  function suivre(etat) {
+    modeles.suivre(etat);
+    const arretee = etat.arrete;
     const change = arretee !== arrete;
     arrete = arretee;
     if (arrete && liste !== 'montrée') {
@@ -173,7 +272,7 @@ function ouvrir() {
     } else if (!arrete && liste === 'à lire') {
       lire();
     } else if (change) {
-      for (const b of element.querySelectorAll('button')) b.disabled = arrete;
+      for (const b of zone.querySelectorAll('button')) b.disabled = arrete;
       redessiner();
     }
   }
@@ -187,6 +286,6 @@ let ouverte;
 export function vueConfiguration(etat) {
   // Ses nœuds sortis de la page, l'onglet a été quitté : il est rouvert.
   if (!ouverte?.element.isConnected) ouverte = ouvrir();
-  ouverte.suivre(etat.arrete);
+  ouverte.suivre(etat);
   return [ouverte.element];
 }

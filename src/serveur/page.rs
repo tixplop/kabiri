@@ -29,7 +29,7 @@ pub(super) type Fichier = (&'static str, &'static str, &'static str);
 /// La page, servie à `/` avec la version du programme.
 const ACCUEIL: &str = include_str!("../../page/index.html");
 
-const PAGE: [Fichier; 21] = [
+const PAGE: [Fichier; 23] = [
     ("/app.js", JS, include_str!("../../page/app.js")),
     ("/avis.js", JS, include_str!("../../page/avis.js")),
     ("/toasts.js", JS, include_str!("../../page/toasts.js")),
@@ -41,6 +41,12 @@ const PAGE: [Fichier; 21] = [
         include_str!("../../page/notifications.js"),
     ),
     ("/commandes.js", JS, include_str!("../../page/commandes.js")),
+    ("/modeles.js", JS, include_str!("../../page/modeles.js")),
+    (
+        "/vues/modele.js",
+        JS,
+        include_str!("../../page/vues/modele.js"),
+    ),
     (
         "/vues/journal.js",
         JS,

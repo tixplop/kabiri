@@ -227,6 +227,7 @@ code { font-family:var(--mono); font-size:.93em; }
 .aide { font-size:var(--t-s); color:var(--doux); margin:var(--e-8) 0 0; }
 nav.onglets a { padding:var(--e-8) var(--e-12); }
 textarea.saisie.courte { min-height:64px; }
+textarea.saisie.haute { min-height:190px; }
 .jeton { border-radius:var(--r-s); }
 .attente { display:flex; align-items:center; gap:var(--e-12); color:var(--doux); margin:var(--e-16) 0 0; }
 .attente::before { content:""; width:10px; height:10px; flex:none; border-radius:50%; background:var(--accent); animation:pulse 1.6s ease-in-out infinite; }
@@ -323,6 +324,7 @@ table.choix input { width:18px; height:18px; margin:0; accent-color:var(--accent
 table.choix td .aide { margin:0; }
 @media (max-width:640px) { table.choix th, table.choix td { width:96px; padding:var(--e-8) var(--e-4); } }
 /* REQ-048 (C-023) : liste d'éléments, un contrôle par ligne. */
+.carte.modeles .avis { margin:var(--e-16) 0 0; }
 ul.elements { list-style:none; margin:var(--e-16) 0 0; padding:0; }
 ul.elements li { display:flex; align-items:center; justify-content:space-between; gap:var(--e-12); padding:var(--e-8) 0; border-top:1px solid var(--trait); font-size:var(--t-m); }
 ul.elements li > :first-child { flex:1; min-width:0; overflow-wrap:anywhere; font-weight:600; color:var(--texte); }
@@ -330,6 +332,6 @@ ul.elements small { display:block; font-weight:400; font-size:var(--t-s); color:
 ul.elements li > :last-child { flex:none; width:auto; font-size:var(--t-m); color:var(--texte); white-space:nowrap; }
 ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var(--e-12); }
 /* REQ-048, REQ-049 : le texte d'un modèle à lire (C-009), et un nom de paramètre sans espace, dans
-   un libellé ou une erreur, qui passe à la ligne. */
+   un libellé, une aide ou une erreur, qui passe à la ligne. */
 .panneau pre.modele-texte { font:var(--t-m)/1.5 var(--texte-famille); }
-.lib, .erreur { overflow-wrap:anywhere; }
+.lib, .erreur, .aide { overflow-wrap:anywhere; }

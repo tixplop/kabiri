@@ -20,9 +20,10 @@ const SOURCES = {
   traitement: 'traitement.json',
   atelier: 'atelier.json',
   budget: 'budget.json',
+  modeles: 'modeles.json',
 };
 // Ce que rend aussi une action : une lecture partie avant elle ne le défait pas.
-const RENDUES = ['projet', 'kanban', 'traitement', 'atelier'];
+const RENDUES = ['projet', 'kanban', 'traitement', 'atelier', 'modeles'];
 export const SANS_REPONSE = 'Kabiri ne répond pas';
 const ARRET = `${SANS_REPONSE}. Relance kabiri, puis réessaie.`;
 // L'envoi attend le verrou des tickets : plus longtemps qu'une lecture.
@@ -210,6 +211,14 @@ async function poster(chemin, corps, delai = DELAI_ENVOI) {
 
 // Le choix d'un MCP : `{ nom, sessions, agents }`, ses deux cases ensemble.
 export const choisirMcp = (ligne) => poster('/api/mcp', ligne);
+
+// Un modèle créé ou modifié : `{ ancien, modele }`. La liste rendue remplace aussitôt l'ancienne.
+export async function enregistrerModele(corps) {
+  const recu = await poster('/api/modeles', corps);
+  actions += 1;
+  etat.modeles = recu;
+  recevoir(etat);
+}
 
 async function envoyer(corps, { delai } = {}) {
   const recu = await poster('/api/kanban', corps, delai);

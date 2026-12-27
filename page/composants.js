@@ -108,7 +108,7 @@ export function boutonTheme(surTheme) {
   return element;
 }
 
-// C-002. Variantes : ligne, motdepasse, zone, courte, liste (libellé sur la même ligne),
+// C-002. Variantes : ligne, motdepasse, zone, courte, haute (la demande d'un modèle, V-015), liste (libellé sur la même ligne),
 // liste-large (en pleine largeur, sous son libellé), recherche, date. Une option de liste est un
 // texte, ou `{ valeur, libelle }`. `montrer` affiche une erreur sans prendre le focus.
 export function champ({
@@ -141,8 +141,8 @@ export function champ({
           : h('option', { value: o.valeur }, o.libelle),
       ),
     );
-  } else if (variante === 'zone' || variante === 'courte') {
-    const classe = variante === 'courte' ? 'saisie courte' : 'saisie';
+  } else if (['zone', 'courte', 'haute'].includes(variante)) {
+    const classe = variante === 'zone' ? 'saisie' : `saisie ${variante}`;
     saisie = h('textarea', { ...communs, class: classe });
   } else {
     const type = { motdepasse: 'password', recherche: 'search', date: 'date' }[variante] ?? 'text';
@@ -183,14 +183,10 @@ export function champ({
 
 // C-023. Une ligne par élément : `nom` (texte ou nœud), `detail` facultatif, et son `controle`,
 // un bouton ou une liste de choix dont le nom accessible contient celui de l'élément.
+export const elementDeListe = ({ nom, detail, controle }) =>
+  h('li', null, h('span', null, nom, detail ? h('small', null, detail) : null), controle);
 export const listeElements = (elements) =>
-  h(
-    'ul',
-    { class: 'elements' },
-    elements.map(({ nom, detail, controle }) =>
-      h('li', null, h('span', null, nom, detail ? h('small', null, detail) : null), controle),
-    ),
-  );
+  h('ul', { class: 'elements' }, elements.map(elementDeListe));
 
 // Une ligne à cocher : toute la ligne est cliquable.
 const option = (saisie, { libelle, description, apercu }) =>
