@@ -52,7 +52,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 ## Page
 - page/ — page web (HTML, CSS, JS sans étape de construction) ; ses tests `*.test.mjs` sont à côté
 - page/styles/tokens.css — tokens du design system : thème sombre sur `:root`, clair sur `data-theme=jour` — tokens.test.mjs vérifie les contrastes
-- page/styles/composants.css — styles des composants C-001 à C-022 (dont le pied de page, REQ-024, et le budget, REQ-026, et le journal, REQ-045) et des vues de simple-factory, repris des maquettes ; kanban ajusté à la fenêtre dès 801 px, chaque colonne défile seule (REQ-009)
+- page/styles/composants.css — styles des composants C-001 à C-023 (dont le pied de page, REQ-024, et le budget, REQ-026, et le journal, REQ-045) et des vues de simple-factory, repris des maquettes ; kanban ajusté à la fenêtre dès 801 px, chaque colonne défile seule (REQ-009)
 - page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis, vue de l'adresse ; un bloc redessiné garde focus et défilements (colonnes du kanban comprises) — dessiner()
 - page/avis.js — tous les avis : questions, pause, attentes des tickets, construction ou prise en charge interrompue, kanban illisible ou attente que Kabiri ne peut pas lire (REQ-015, REQ-040, REQ-042), choix de MCP illisibles (REQ-046), arrêt de Kabiri — lesAvis()
 - page/notifications.js — ce qui est arrivé entre deux lectures (questions, colonnes des tickets, pause) : son, notification du navigateur ou, sans accord, toast, clic sur une annonce, fermeture quand une question n'attend plus, accord au premier bouton (REQ-010, REQ-033) — aAnnoncer(), notifier(), demanderAccord()
@@ -79,7 +79,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/versions.js — V-009 : coût et temps par tâche, par version de la factory et modèles — vueVersions()
 - page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; sans mot de passe, le même gabarit renvoie à l'adresse du terminal (REQ-020) ; inclus dans le programme
 - page/logo.svg — REQ-023 : icône de l'onglet (C-018), couleurs fixes, servie sans connexion par src/serveur/connexion.rs
-- page/composants.js — composants du design system (dont tableau et tableau à cocher, REQ-046, REQ-047, graphique, texte de rapport, journal d'un panneau, REQ-045), en nœuds DOM sans HTML interprété ; logo, « Kabiri » et nom du projet de l'en-tête et de la connexion (REQ-023) — h(), bouton(), marque(), panneau(), journal()
+- page/composants.js — composants du design system (dont tableau et tableau à cocher, REQ-046, REQ-047, graphique, texte de rapport, journal d'un panneau, REQ-045, liste d'éléments et champs d'un modèle, REQ-048, REQ-049), en nœuds DOM sans HTML interprété ; logo, « Kabiri » et nom du projet de l'en-tête et de la connexion (REQ-023) — h(), bouton(), marque(), panneau(), journal()
   - panneau (C-009) : il porte la pile des toasts tant qu'il est ouvert et rend le focus sans défiler (REQ-010) — panneau(), placerPile(), rendreFocus()
   - guide (REQ-034) : bouton d'aide de l'en-tête (`surAide`), variante `guide` du panneau, variante `capture` des images — entete(), maquettes()
 
@@ -101,7 +101,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - e2e/aides.js — aides des tests Playwright
   - Kabiri : lancement avec ou sans mot de passe, ouverture de l'adresse à jeton (connecter()), arrêt (le projet n'est effacé qu'une fois Kabiri fini), relance, écriture dans `.kabiri/`, relecture provoquée, changement du mot de passe — lancerKabiri()
   - page : bouton par son nom, boutons d'un panneau sans ses toasts, contrôles du logo avec les noms et du pied de page — bouton(), boutonsDe(), verifierLogo(), verifierPied()
-- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012, C-014 (à cocher, REQ-046, REQ-047), C-017, C-021 et C-022 (journal, REQ-045), variantes du guide comprises (REQ-034) ; essayée par composants.spec.js
+- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012, C-014 (à cocher, REQ-046, REQ-047), C-017, C-021, C-022 (journal, REQ-045) et C-023 (REQ-048, REQ-049), variantes du guide comprises (REQ-034) ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
 - README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, projet qui a déjà du code (REQ-022), import, téléphone et WSL, limites connues

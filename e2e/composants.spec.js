@@ -1,4 +1,4 @@
-// Composants C-001 à C-009, C-012, C-014 (`choix`), C-017, C-021 et C-022 du design system (et leurs variantes du guide,
+// Composants C-001 à C-009, C-012, C-014 (`choix`), C-017, C-021, C-022 et C-023 du design system (et leurs variantes du guide,
 // REQ-034) : états, clavier, accessibilité et mise en page, sur e2e/galerie.html.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -1248,4 +1248,156 @@ test('REQ045_AC18 C-022 journal en 390px : liste au-dessus, deux zones qui défi
   expect(await dialogue.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0);
   const bouton = await dialogue.getByRole('button', { name: 'Voir la suite (3)' }).boundingBox();
   expect(bouton.x + bouton.width).toBeLessThanOrEqual(390);
+});
+
+test('REQ048_AC11_AC13_AC18_REQ049_AC2_AC14 C-023 liste d’éléments, listes en pleine largeur, date, texte à lire, 390px', async ({
+  page,
+}) => {
+  const nomLong = 'm'.repeat(80);
+  const parametreLong = 'p'.repeat(60);
+  const html = '<img src=x onerror="window.injecte=1">';
+
+  // C-023 avec un bouton : nom et détail en texte, bouton nommé d'après l'élément, désactivable.
+  const liste = zone(page, 'modèles').getByRole('list');
+  await expect(liste).toHaveClass('elements');
+  const lignes = liste.getByRole('listitem');
+  await expect(lignes.locator(':scope > span')).toHaveText(
+    [
+      'Corriger un bug3 paramètres',
+      'ArrêtéAucun paramètre',
+      `${nomLong}1 paramètre`,
+      `${html}2 paramètres`,
+    ],
+  );
+  await expect(lignes.locator('small')).toHaveText([
+    '3 paramètres',
+    'Aucun paramètre',
+    '1 paramètre',
+    '2 paramètres',
+  ]);
+  await expect(liste.locator('img')).toHaveCount(0);
+  const modifier = liste.getByRole('button', { name: 'Modifier le modèle Corriger un bug' });
+  await expect(modifier).toHaveText('Modifier');
+  expect((await modifier.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await expect(lignes.nth(0)).toHaveCSS('font-size', '14px');
+  await expect(lignes.locator('small').first()).toHaveCSS('font-size', '13px');
+  await expect(lignes.locator(':scope > span').first()).toHaveCSS('font-weight', '600');
+  await expect(liste.getByRole('button', { name: 'Modifier le modèle Arrêté' })).toBeDisabled();
+  await modifier.focus();
+  await page.keyboard.press('Enter');
+  expect(await journal(page)).toEqual(['modifier Corriger un bug']);
+  await expect(liste.getByRole('button', { name: `Modifier le modèle ${nomLong}` })).toHaveCount(1);
+
+  // Une liste existante garde son libellé sur la même ligne.
+  const periode = zone(page, 'champs').getByRole('combobox', { name: 'Période' });
+  await expect(periode).not.toHaveClass('saisie');
+  await expect(periode.locator('xpath=..')).toHaveJSProperty('tagName', 'LABEL');
+
+  await page.getByRole('button', { name: 'Remplir un modèle' }).click();
+  const dialogue = page.getByRole('dialog', { name: 'Nouveau ticket' });
+
+  // Liste de choix en pleine largeur sous son libellé ; valeur et libellé séparés.
+  const modele = dialogue.getByRole('combobox', { name: 'Modèle', exact: true });
+  await expect(modele).toHaveClass('saisie');
+  await expect(modele.locator('option')).toHaveText(['Sans modèle', 'Sans modèle', nomLong]);
+  await expect(modele).toHaveValue('');
+  await modele.selectOption('m1');
+  await expect(modele).toHaveValue('m1');
+  const libelle = await dialogue.locator('label.lib', { hasText: 'Modèle' }).boundingBox();
+  const cadre = await modele.boundingBox();
+  expect(cadre.y).toBeGreaterThanOrEqual(libelle.y + libelle.height);
+  expect(cadre.width).toBe((await modele.locator('xpath=..').boundingBox()).width);
+
+  // AC-048-13 : une liste nommée par paramètre, ses quatre types, le nom en `code`.
+  const types = dialogue.getByRole('list');
+  await expect(types.locator('code')).toHaveText(['site', 'date_limite', parametreLong]);
+  for (const [nom, type] of [['site', 'court'], ['date_limite', 'date'], [parametreLong, 'court']]) {
+    const choix = types.getByRole('combobox', { name: `Type de ${nom}` });
+    await expect(choix).toHaveValue(type);
+    await expect(choix.locator('option')).toHaveText(['Texte court', 'Texte long', 'Nombre', 'Date']);
+    expect((await choix.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  }
+
+  // AC-049-2 : un champ par type ; un nombre négatif ou à virgule est gardé tel quel.
+  const court = dialogue.getByRole('textbox', { name: 'site', exact: true });
+  await expect(court).toHaveJSProperty('tagName', 'INPUT');
+  const long = dialogue.getByRole('textbox', { name: 'ingredients' });
+  await expect(long).toHaveJSProperty('tagName', 'TEXTAREA');
+  await long.fill('farine\nœufs');
+  await expect(long).toHaveValue('farine\nœufs');
+  const nombre = dialogue.getByRole('textbox', { name: parametreLong });
+  for (const valeur of ['-2,5', '3.14']) {
+    await nombre.fill(valeur);
+    await expect(nombre).toHaveValue(valeur);
+  }
+  const date = dialogue.getByLabel('date_limite', { exact: true });
+  await expect(date).toHaveAttribute('type', 'date');
+  await expect(date).toHaveClass('saisie');
+  await date.fill('2027-01-15');
+  await expect(date).toHaveValue('2027-01-15');
+
+  // Plusieurs champs en faute : les erreurs se montrent sans déplacer le focus.
+  await modele.focus();
+  await page.evaluate(() => {
+    const { court, date } = window.galerie.saisies;
+    court.montrer('Remplis « site ».');
+    date.montrer('Remplis « date_limite ».');
+  });
+  await expect(dialogue.getByRole('alert')).toHaveText([
+    'Remplis « site ».',
+    'Remplis « date_limite ».',
+  ]);
+  for (const [champ, message] of [[court, 'Remplis « site ».'], [date, 'Remplis « date_limite ».']]) {
+    await expect(champ).toHaveAttribute('aria-invalid', 'true');
+    await expect(champ).toHaveAccessibleDescription(message);
+    await expect(champ).toHaveCSS('border-top-color', 'rgb(255, 133, 147)');
+  }
+  await expect(modele).toBeFocused();
+  await page.evaluate(() => window.galerie.saisies.date.montrer());
+  await expect(date).not.toHaveAttribute('aria-invalid');
+  await expect(dialogue.getByRole('alert')).toHaveCount(1);
+
+  // Le texte du modèle : dans la police du texte, avec ses `${…}`, jamais interprété.
+  const texte = dialogue.locator('pre.modele-texte');
+  await expect(texte).toContainText('Importer ${site} avant le ${date_limite}.');
+  await expect(texte).toContainText(html);
+  await expect(dialogue.locator('img')).toHaveCount(0);
+  await expect(texte).toHaveCSS('font-size', '14px');
+  expect(await style(texte, 'font-family')).toBe(await style(page.locator('body'), 'font-family'));
+
+  // À 390px, dans les deux thèmes : ni la page ni le panneau ne défilent de côté, et chaque
+  // contrôle est visible en entier.
+  await page.setViewportSize({ width: 390, height: 740 });
+  const sansDefilement = async (lieux) => {
+    for (const lieu of lieux) {
+      expect(await lieu.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    }
+  };
+  const entiers = async (controles) => {
+    for (const controle of controles) {
+      await controle.scrollIntoViewIfNeeded();
+      await expect(controle).toBeInViewport({ ratio: 1 });
+    }
+  };
+  // L'erreur d'un nom de 60 caractères passe aussi à la ligne.
+  await page.evaluate((nom) => window.galerie.saisies.nombre.montrer(`Remplis « ${nom} ».`), parametreLong);
+  for (const theme of ['nuit', 'jour']) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await sansDefilement([page.locator('html'), dialogue]);
+    await entiers([modele, court, long, nombre, date, ...(await types.getByRole('combobox').all())]);
+  }
+  await dialogue.getByRole('button', { name: 'Fermer' }).click();
+  for (const theme of ['nuit', 'jour']) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await sansDefilement([page.locator('html')]);
+    const boutons = await liste.getByRole('button').all();
+    expect(boutons).toHaveLength(4);
+    await entiers(boutons);
+    // Le bouton garde sa largeur à côté du nom long, qui passe à la ligne.
+    const [large, etroit] = await Promise.all([0, 2].map((i) => boutons[i].boundingBox()));
+    expect(etroit.width).toBe(large.width);
+    expect((await lignes.nth(2).boundingBox()).height).toBeGreaterThan(
+      (await lignes.nth(0).boundingBox()).height,
+    );
+  }
 });

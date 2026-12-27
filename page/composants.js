@@ -23,11 +23,16 @@ const identifiant = (prefixe) => `${prefixe}-${++compteur}`;
 // Message d'erreur, vide tant qu'il n'y a rien à dire.
 export const zoneErreur = () => h('p', { class: 'erreur', role: 'alert', id: identifiant('erreur') });
 
-// C-001
-export const bouton = (texte, { action, principal = false } = {}) =>
+// C-001. `nom` : le nom accessible, quand le texte ne dit pas sur quoi le bouton agit.
+export const bouton = (texte, { action, principal = false, nom } = {}) =>
   h(
     'button',
-    { type: 'button', class: principal ? 'bouton fort' : 'bouton', on: { click: action } },
+    {
+      type: 'button',
+      class: principal ? 'bouton fort' : 'bouton',
+      'aria-label': nom,
+      on: { click: action },
+    },
     texte,
   );
 
@@ -103,7 +108,9 @@ export function boutonTheme(surTheme) {
   return element;
 }
 
-// C-002. Variantes : ligne, motdepasse, zone, courte, liste, recherche.
+// C-002. Variantes : ligne, motdepasse, zone, courte, liste (libellé sur la même ligne),
+// liste-large (en pleine largeur, sous son libellé), recherche, date. Une option de liste est un
+// texte, ou `{ valeur, libelle }`. `montrer` affiche une erreur sans prendre le focus.
 export function champ({
   libelle,
   libelleCache = false,
@@ -124,17 +131,21 @@ export function champ({
     'aria-label': libelleCache ? libelle : null,
   };
   let saisie;
-  if (variante === 'liste') {
+  if (variante === 'liste' || variante === 'liste-large') {
     saisie = h(
       'select',
-      communs,
-      options.map((o) => h('option', null, o)),
+      { ...communs, class: variante === 'liste-large' ? 'saisie' : null },
+      options.map((o) =>
+        typeof o === 'string'
+          ? h('option', null, o)
+          : h('option', { value: o.valeur }, o.libelle),
+      ),
     );
   } else if (variante === 'zone' || variante === 'courte') {
     const classe = variante === 'courte' ? 'saisie courte' : 'saisie';
     saisie = h('textarea', { ...communs, class: classe });
   } else {
-    const type = { motdepasse: 'password', recherche: 'search' }[variante] ?? 'text';
+    const type = { motdepasse: 'password', recherche: 'search', date: 'date' }[variante] ?? 'text';
     const classe = variante === 'recherche' ? null : 'saisie';
     saisie = h('input', { ...communs, type, class: classe });
   }
@@ -162,12 +173,24 @@ export function champ({
   return {
     element: h('div', null, controle, texteAide, texteErreur),
     saisie,
+    montrer,
     signaler(message) {
       montrer(message);
       if (message) saisie.focus();
     },
   };
 }
+
+// C-023. Une ligne par élément : `nom` (texte ou nœud), `detail` facultatif, et son `controle`,
+// un bouton ou une liste de choix dont le nom accessible contient celui de l'élément.
+export const listeElements = (elements) =>
+  h(
+    'ul',
+    { class: 'elements' },
+    elements.map(({ nom, detail, controle }) =>
+      h('li', null, h('span', null, nom, detail ? h('small', null, detail) : null), controle),
+    ),
+  );
 
 // Une ligne à cocher : toute la ligne est cliquable.
 const option = (saisie, { libelle, description, apercu }) =>

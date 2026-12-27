@@ -12,7 +12,7 @@
 <div class="toasts" role="status"></div>
 <script type="module">
 // Page réservée aux tests : des exemplaires de C-001 à C-009, C-012, C-014 (variante
-// `choix`), C-017, C-021 et C-022, et le journal de leurs actions.
+// `choix`), C-017, C-021, C-022 et C-023, et le journal de leurs actions.
 import * as C from '../page/composants.js';
 import { toast } from '../page/toasts.js';
 import { suivreQuestion } from '../page/vues/question.js';
@@ -103,6 +103,49 @@ const lire = () => {
   choisir(null);
 };
 
+// C-023 et les champs d'un modèle : une carte de modèles, et un panneau avec les types de ses
+// paramètres (le premier nom fait 80 caractères, le second paramètre 60, sans espace).
+const NOM_LONG = 'm'.repeat(80);
+const PARAMETRE_LONG = 'p'.repeat(60);
+const modeles = [
+  ['Corriger un bug', '3 paramètres'],
+  ['Arrêté', 'Aucun paramètre'],
+  [NOM_LONG, '1 paramètre'],
+  [HTML, '2 paramètres'],
+].map(([nom, detail]) => ({
+  nom,
+  detail,
+  controle: C.bouton('Modifier', { nom: `Modifier le modèle ${nom}`, action: noter(`modifier ${nom}`) }),
+}));
+modeles[1].controle.disabled = true;
+const types = [['court', 'Texte court'], ['long', 'Texte long'], ['nombre', 'Nombre'], ['date', 'Date']]
+  .map(([valeur, libelle]) => ({ valeur, libelle }));
+const parametres = ['site', 'date_limite', PARAMETRE_LONG].map((nom) => ({
+  nom: C.h('code', null, nom),
+  controle: C.champ({ libelle: `Type de ${nom}`, libelleCache: true, variante: 'liste-large', options: types,
+    valeur: nom === 'date_limite' ? 'date' : 'court' }).saisie,
+}));
+const modele = C.champ({ libelle: 'Modèle', variante: 'liste-large', options: [
+  { valeur: '', libelle: 'Sans modèle' },
+  { valeur: 'm1', libelle: 'Sans modèle' },
+  { valeur: 'm2', libelle: NOM_LONG },
+] });
+const saisies = {
+  court: C.champ({ libelle: 'site' }),
+  long: C.champ({ libelle: 'ingredients', variante: 'zone' }),
+  nombre: C.champ({ libelle: PARAMETRE_LONG }),
+  date: C.champ({ libelle: 'date_limite', variante: 'date' }),
+};
+const panneauModele = C.panneau({
+  titre: 'Nouveau ticket',
+  contenu: [
+    modele.element,
+    ...Object.values(saisies).map((c) => c.element),
+    C.h('pre', { class: 'modele-texte' }, `Importer \${site} avant le \${date_limite}.\n${HTML} ${PARAMETRE_LONG}`),
+    C.listeElements(parametres),
+  ],
+});
+
 const entete = () => C.entete('recettes', 'kanban', {
   surTheme: (t) => journal.push(t),
   surAide: () => guide.ouvrir(),
@@ -184,6 +227,9 @@ document.querySelector('main').append(...[
     C.barre(Number.NaN, { libelle: 'Inconnu', texte: 'à venir' }),
     C.barre(20, { libelle: 'Ticket', jauge: true, texte: '' })),
   section('choix', C.h('div', { class: 'carte' }, tableau.element)),
+  section('modèles',
+    C.h('div', { class: 'carte' }, C.listeElements(modeles)),
+    C.bouton('Remplir un modèle', { action: () => panneauModele.ouvrir() })),
   section('panneaux',
     C.bouton('Ouvrir le ticket', { action: () => panneau.ouvrir() }),
     C.bouton('Lire la spec', { action: () => ample.ouvrir() })),
@@ -200,7 +246,7 @@ document.querySelector('main').append(...[
 
 window.galerie = { journal, titre, partage, usages, panneau, envoyer, refaireEntete, chargement: C.chargement,
   toast, montrer, envoyerDuPanneau, suivreQuestion, bouton: C.bouton, champ: C.champ,
-  lecture, lire, journaux, entrees, tableau, lignes };
+  lecture, lire, journaux, entrees, tableau, lignes, modele, saisies };
 </script>
 </body>
 </html>
