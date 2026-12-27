@@ -295,6 +295,8 @@ fn REQ021_AC1_sans_connexion_la_page_de_saisie_seulement() {
     for (chemin, genre) in [
         ("/connexion.js", "text/javascript"),
         ("/composants.js", "text/javascript"),
+        // Importé par `composants.js`.
+        ("/format.js", "text/javascript"),
         ("/styles/tokens.css", "text/css"),
         ("/styles/composants.css", "text/css"),
     ] {

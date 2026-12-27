@@ -282,3 +282,28 @@ dialog.panneau.guide { scroll-padding-top:calc(var(--e-48) * 2); }
 .panneau.guide .texte-md h2 { margin:var(--e-32) 0 var(--e-8); } .panneau.guide .texte-md > h2:first-child { margin-top:0; }
 /* REQ-034 — capture (C-017, variante capture). */
 .images.capture { grid-template-columns:minmax(0,1fr); margin:var(--e-16) 0; } .images.capture img { display:block; width:100%; height:auto; border:1px solid var(--trait); border-radius:var(--r-s); } .images.capture figcaption { margin-top:var(--e-4); }
+
+/* C-022 — Journal (REQ-045) : dans un panneau ample. La tête, la liste et la barre restent en place ; seules la liste et les entrées défilent. */
+dialog.panneau.journal[open] { display:flex; flex-direction:column; overflow:hidden; }
+.journal > * { flex:none; } .panneau.journal > .avis { margin:0 0 var(--e-16); }
+.journal .corps { flex:1 1 0; min-height:0; display:grid; grid-template-columns:260px minmax(0,1fr); grid-template-rows:minmax(0,1fr); gap:var(--e-16); }
+.journal .agents, .journal .entrees { overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--neutre) transparent; }
+.journal .agents { padding:var(--e-4); } .journal .agents ul { display:flex; flex-direction:column; gap:var(--e-8); } .journal .agents li { display:block; padding:0; border:0; }
+.panneau.journal .agent { white-space:normal; color:var(--texte); font-size:var(--t-s); }
+.agent { font:inherit; font-size:var(--t-s); text-align:left; width:100%; min-height:var(--h-controle); display:flex; flex-direction:column; gap:var(--e-4); padding:var(--e-12); color:var(--texte); background:var(--carte); border:1px solid var(--trait); border-radius:var(--r-s); cursor:pointer; }
+.agent:hover { border-color:var(--neutre); } .agent[aria-current] { border-color:var(--accent); background:var(--fond-attente); } .agent:disabled { opacity:.5; cursor:not-allowed; }
+.agent .rang { flex-wrap:nowrap; justify-content:space-between; } .agent b { font-size:var(--t-m); min-width:0; overflow-wrap:anywhere; }
+.agent .tache { color:var(--doux); display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
+.agent[aria-current] .pastille-s.mineure { background:var(--carte); }
+.journal .lecture { min-width:0; min-height:0; display:flex; flex-direction:column; gap:var(--e-8); }
+.journal .barre-j { flex:none; display:flex; align-items:center; justify-content:space-between; gap:var(--e-12); min-height:var(--h-controle); } .journal .barre-j h2 { margin:0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .journal .barre-j .bouton { flex:none; }
+.journal .entrees { flex:1 1 0; min-height:0; background:var(--fond); border-radius:var(--r-s); padding:var(--e-4) var(--e-16) var(--e-16); } .journal .entrees > .note { margin:var(--e-12) 0; }
+.journal .entrees ol { list-style:none; margin:0; padding:0; }
+.panneau.journal .entree { display:grid; grid-template-columns:64px minmax(0,1fr); gap:var(--e-12); justify-content:normal; padding:var(--e-12) 0; font-size:var(--t-m); } .journal .entree:first-child { border-top:0; }
+.panneau.journal .entree > time { color:var(--doux); font-size:var(--t-s); font-variant-numeric:tabular-nums; }
+.panneau.journal .entree > div { color:var(--texte); font-size:var(--t-m); white-space:normal; min-width:0; } .entree .genre { font-size:var(--t-s); font-weight:600; } .entree .genre.outil { color:var(--accent); } .entree .genre.rate { color:var(--erreur); }
+.entree p { margin:var(--e-2) 0 0; white-space:pre-wrap; overflow-wrap:anywhere; } .panneau.journal .entree pre { margin:var(--e-4) 0 0; padding:var(--e-8) var(--e-12); background:var(--carte); } .entree .note { margin:var(--e-4) 0 0; }
+.entree summary { cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--t-s); color:var(--doux); } .entree summary .genre { color:var(--texte); } .entree summary .genre.rate { color:var(--erreur); }
+@media (max-width:640px) { .journal .corps { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); } .journal .agents { max-height:30dvh; } .panneau.journal .entree { grid-template-columns:minmax(0,1fr); gap:var(--e-2); } }
+/* En plus de la maquette : un nom d'outil sans espace (`mcp__…`) passe à la ligne (AC-045-18). */
+.entree .genre.outil { overflow-wrap:anywhere; }

@@ -1,4 +1,4 @@
-// Composants C-001 à C-009, C-012, C-017 et C-021 du design system (et leurs variantes du guide,
+// Composants C-001 à C-009, C-012, C-017, C-021 et C-022 du design system (et leurs variantes du guide,
 // REQ-034) : états, clavier, accessibilité et mise en page, sur e2e/galerie.html.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -911,4 +911,213 @@ test('REQ010_AC23_AC21 : en bas à gauche, en haut dans 390px, titre entier et t
   expect(panneau.width).toBe(900);
   const { x, width } = await pile(page).boundingBox();
   expect(x + width).toBeLessThanOrEqual(panneau.x);
+});
+
+test('REQ045_AC8_AC12_AC13_AC15 C-022 journal : genres, textes exacts, HTML montré comme du texte, clavier, mise à jour en place', async ({
+  page,
+}) => {
+  await page.evaluate(() => window.galerie.lire());
+  const dialogue = page.getByRole('dialog', { name: 'Journal du ticket #38' });
+  const liste = dialogue.getByRole('navigation', { name: 'Journaux de la session' });
+  const agents = liste.getByRole('button');
+  const zoneEntrees = (nom) => dialogue.getByRole('region', { name: `Journal : ${nom}` });
+  const principale = zoneEntrees('Session principale');
+  const entrees = principale.getByRole('listitem');
+  const html = '<img src=x onerror="window.injecte=1">';
+  const fermer = dialogue.getByRole('button', { name: 'Fermer' });
+  await expect(fermer).toBeFocused();
+
+  // La liste : la session principale, puis les sous-agents, chacun avec son état et sa tâche.
+  await expect(agents).toHaveText([
+    'Session principaleEn coursImporter une recette',
+    `ExploreFiniChercher ${html}`,
+    'factory:architecteEn cours',
+  ]);
+  await expect(agents.nth(0)).toHaveAttribute('aria-current', 'true');
+  await expect(liste.locator('[aria-current]')).toHaveCount(1);
+  await expect(dialogue.getByRole('heading', { level: 2 })).toHaveText('Session principale');
+
+  // Chaque entrée : son heure avec les secondes, son genre en mots, son contenu.
+  await expect(entrees.locator('.genre')).toHaveText([
+    'Consigne',
+    'Message',
+    'Outil · Bash',
+    'Résultat',
+    'Résultat en erreur',
+    'Outil · TodoWrite',
+    'Résultat',
+    'Résultat',
+  ]);
+  const heure = await page.evaluate(() => new Date('2026-12-25T14:20:51Z').toTimeString().slice(0, 8));
+  await expect(entrees.locator('time')).toHaveText(Array(8).fill(heure));
+  await expect(entrees.nth(0).locator('time')).toHaveAttribute('datetime', '2026-12-25T14:20:51Z');
+  await expect(entrees.nth(0).locator('p')).toHaveText(`Lire la page ${html}`);
+  await expect(entrees.nth(1).locator('p')).toContainText('<script>window.injecte=1</script>');
+  await expect(entrees.nth(2).locator('pre')).toHaveText('node lire.js');
+  await expect(entrees.nth(5).locator('pre')).toHaveCount(0);
+
+  // Résultat replié sur sa première ligne ; en erreur, déplié ; vide, rien à déplier.
+  const resultat = entrees.nth(3).locator('details');
+  const erreur = entrees.nth(4).locator('details');
+  await expect(resultat).not.toHaveAttribute('open');
+  await expect(resultat.locator('summary')).toHaveText('Résultat · Sept ingrédients');
+  await expect(resultat.locator('pre')).toBeHidden();
+  await expect(erreur).toHaveAttribute('open');
+  await expect(erreur.locator('summary')).toHaveText('Résultat en erreur · TypeError: null');
+  await expect(erreur.locator('pre')).toHaveText('TypeError: null\n    at lire.js:18', {
+    useInnerText: true,
+  });
+  await expect(entrees.nth(6)).toContainText('Résultat vide');
+  await expect(entrees.nth(6).locator('details')).toHaveCount(0);
+
+  // Textes exacts.
+  await expect(principale.locator('.note').first()).toHaveText(
+    '112 entrées plus anciennes ne sont pas montrées.',
+  );
+  await entrees.nth(7).locator('summary').click();
+  await expect(entrees.nth(7).locator('.note')).toHaveText(
+    'Texte coupé : 2 000 caractères montrés sur 48 213.',
+  );
+  await expect(entrees.nth(7).locator('.note')).toBeVisible();
+  await entrees.nth(7).locator('summary').click();
+
+  // Rien de ce texte n'est devenu un élément ni un script.
+  await expect(dialogue.locator('img, script, b:has-text("Cinq étapes")')).toHaveCount(0);
+  expect(await page.evaluate(() => window.injecte)).toBeUndefined();
+
+  // Tab : « Fermer », la liste, les entrées et leurs résultats, puis retour à « Fermer ».
+  const tab = async (lieux, touche = 'Tab') => {
+    for (const lieu of lieux) {
+      await page.keyboard.press(touche);
+      await expect(lieu).toBeFocused();
+    }
+  };
+  const resumes = principale.locator('summary');
+  await fermer.focus();
+  await tab([agents.nth(0), agents.nth(1), agents.nth(2), principale]);
+  await tab([resumes.nth(0), resumes.nth(1), resumes.nth(2), fermer]);
+  await tab([resumes.nth(2)], 'Shift+Tab');
+
+  // Entrée et Espace déplient et replient un résultat.
+  await resumes.nth(0).press('Enter');
+  await expect(resultat).toHaveAttribute('open');
+  await expect(resultat.locator('pre')).toContainText('<b>Cinq étapes</b>');
+  await page.keyboard.press('Space');
+  await expect(resultat).not.toHaveAttribute('open');
+  await page.keyboard.press('Space');
+
+  // Ajouter à la fin : ce qui est affiché reste tel quel, et « Voir la suite (3) » vient avant
+  // les entrées dans l'ordre de Tab.
+  await resumes.nth(0).focus();
+  const premiere = await page.evaluate(() => {
+    const { lecture, entrees } = window.galerie;
+    const nouvelle = lecture.ajouter(entrees.slice(0, 3));
+    lecture.suite(3);
+    return nouvelle === lecture.zone.querySelectorAll('li')[8];
+  });
+  expect(premiere).toBe(true);
+  await expect(entrees).toHaveCount(11);
+  await expect(resultat).toHaveAttribute('open');
+  await expect(resumes.nth(0)).toBeFocused();
+  const suite = dialogue.getByRole('button', { name: 'Voir la suite (3)' });
+  await agents.nth(2).focus();
+  await tab([suite, principale]);
+  await suite.press('Enter');
+  await suite.press('Space');
+  expect(await journal(page)).toEqual(['suite', 'suite']);
+  // Le compte change sur le même bouton, qui garde le focus.
+  await suite.focus();
+  await page.evaluate(() => window.galerie.lecture.suite(4));
+  await expect(dialogue.getByRole('button', { name: 'Voir la suite (4)' })).toBeFocused();
+  await page.evaluate(() => window.galerie.lecture.suite(0));
+  await expect(dialogue.getByRole('button', { name: /Voir la suite/ })).toHaveCount(0);
+
+  // La liste se met à jour en place : mêmes boutons, focus gardé, un nouveau à la fin.
+  await agents.nth(2).focus();
+  await page.evaluate(() => {
+    const { lecture, journaux } = window.galerie;
+    journaux[2].fini = true;
+    journaux.push({ id: 'a3', nom: 'Sous-agent', fini: false });
+    lecture.lister(journaux, null);
+  });
+  await expect(agents.nth(2)).toBeFocused();
+  await expect(agents.nth(2)).toHaveText('factory:architecteFini');
+  await expect(agents.nth(3)).toHaveText('Sous-agentEn cours');
+
+  // Entrée choisit un journal qui n'existe pas encore ; Espace, un journal en cours de lecture.
+  await agents.nth(1).press('Enter');
+  await expect(agents.nth(1)).toHaveAttribute('aria-current', 'true');
+  await expect(liste.locator('[aria-current]')).toHaveCount(1);
+  const absent = 'Pas encore de journal. Il s\'affichera ici dès que la session commencera à écrire.';
+  await expect(zoneEntrees('Explore')).toHaveText(absent);
+  await expect(dialogue.getByRole('heading', { level: 2 })).toHaveText('Explore');
+  // Les premières entrées remplacent le texte.
+  await page.evaluate(() => window.galerie.lecture.ajouter(window.galerie.entrees.slice(0, 1)));
+  await expect(zoneEntrees('Explore')).not.toContainText(absent);
+  await expect(zoneEntrees('Explore').getByRole('listitem')).toHaveCount(1);
+  await agents.nth(2).press('Space');
+  await expect(agents.nth(2)).toHaveAttribute('aria-current', 'true');
+  await expect(zoneEntrees('factory:architecte').getByRole('status')).toHaveText(
+    'Lecture du journal…',
+  );
+
+  // Une seule entrée non montrée, au singulier.
+  await page.evaluate(() =>
+    window.galerie.lecture.ouvrir('Explore', { existe: true, avant: 1, entrees: [] }),
+  );
+  await expect(zoneEntrees('Explore').locator('.note')).toHaveText(
+    "1 entrée plus ancienne n'est pas montrée.",
+  );
+
+  // Session terminée : les autres journaux ne se choisissent plus.
+  await page.evaluate(() => {
+    const { lecture, journaux } = window.galerie;
+    lecture.lister(journaux, 'a2', { termine: true });
+  });
+  await expect(agents.nth(2)).toBeEnabled();
+  for (const autre of [0, 1, 3]) await expect(agents.nth(autre)).toBeDisabled();
+  await expect(liste.locator('.pastille-s')).toHaveText(Array(4).fill('Fini'));
+});
+
+test('REQ045_AC18 C-022 journal en 390px : liste au-dessus, deux zones qui défilent, aucun défilement horizontal', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 740 });
+  await page.evaluate(() => {
+    const { lecture, lire } = window.galerie;
+    const long = `https://exemple.test/${'recettes'.repeat(60)}`;
+    lire();
+    const journaux = Array.from({ length: 12 }, (_, i) => ({
+      id: i || null,
+      nom: long,
+      tache: long,
+      fini: i > 0,
+    }));
+    lecture.lister(journaux, null);
+    const entree = (genre, outil) => ({ heure: '2026-12-25T14:20:51Z', genre, outil, texte: long });
+    const entrees = [entree('message'), entree('outil', long), entree('resultat'), entree('erreur')];
+    lecture.ouvrir(long, { existe: true, avant: 0, entrees: [...entrees, ...entrees, ...entrees] });
+    lecture.suite(3);
+  });
+  const dialogue = page.getByRole('dialog');
+  const liste = dialogue.locator('.agents');
+  const entrees = dialogue.locator('.entrees');
+
+  const hautes = await liste.boundingBox();
+  const basses = await entrees.boundingBox();
+  expect(hautes.y + hautes.height).toBeLessThanOrEqual(basses.y);
+  expect(hautes.height).toBeLessThanOrEqual(0.3 * 740 + 1);
+  for (const lieu of [liste, entrees]) {
+    expect(await lieu.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+    await lieu.evaluate((e) => e.scrollTo(0, 100));
+    expect(await lieu.evaluate((e) => e.scrollTop)).toBe(100);
+  }
+  const zones = { page: page.locator('html'), dialogue, liste, entrees };
+  for (const [nom, lieu] of Object.entries(zones)) {
+    expect(await lieu.evaluate((e) => e.scrollWidth - e.clientWidth), nom).toBeLessThanOrEqual(0);
+  }
+  // Le panneau ne défile pas : seules ses deux zones le font.
+  expect(await dialogue.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0);
+  const bouton = await dialogue.getByRole('button', { name: 'Voir la suite (3)' }).boundingBox();
+  expect(bouton.x + bouton.width).toBeLessThanOrEqual(390);
 });

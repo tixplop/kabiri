@@ -39,7 +39,7 @@ const ENVOI: &str = "/connexion";
 /// La taille la plus grande, en octets, d'un mot de passe envoyé.
 const ENVOI_AU_PLUS: usize = 4096;
 /// Ce qu'il faut à la page de connexion : servi sans connexion.
-const FICHIERS: [Fichier; 5] = [
+const FICHIERS: [Fichier; 6] = [
     (
         "/logo.svg",
         "image/svg+xml",
@@ -51,6 +51,8 @@ const FICHIERS: [Fichier; 5] = [
         JS,
         include_str!("../../page/composants.js"),
     ),
+    // Importé par `composants.js`.
+    ("/format.js", JS, include_str!("../../page/format.js")),
     (
         "/styles/tokens.css",
         CSS,

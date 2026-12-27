@@ -57,6 +57,9 @@ export const dateHeure = (iso, second) =>
     minute: '2-digit',
     second,
   });
+// « 14:20:51 », à l'heure de l'appareil.
+export const heureSeconde = (iso) => new Date(iso).toLocaleTimeString('fr-FR');
+
 export const dateHeureSeconde = (iso) => dateHeure(iso, '2-digit');
 
 // « 12 décembre à 14:03 ».

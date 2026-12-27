@@ -1,5 +1,6 @@
 // Composants du design system (design-system.md). Tout texte passe par des nœuds texte :
 // rien n'est interprété comme du HTML. Styles : styles/tokens.css et styles/composants.css.
+import { heureSeconde, nombre } from './format.js';
 
 const poser = (element, attributs, enfants) => {
   for (const [nom, valeur] of Object.entries(attributs ?? {})) {
@@ -813,6 +814,151 @@ export function placerPile(parent, actif = toastActif()) {
   actif?.focus({ preventScroll: true });
 }
 
+// C-022. Le genre d'une entrée en mots ; un outil ajoute son nom.
+const GENRES = {
+  consigne: 'Consigne',
+  message: 'Message',
+  outil: 'Outil',
+  resultat: 'Résultat',
+  erreur: 'Résultat en erreur',
+};
+
+const texteCoupe = ({ texte, longueur }) =>
+  longueur
+    ? h(
+        'p',
+        { class: 'note' },
+        `Texte coupé : ${nombre([...texte].length)} caractères montrés sur ${nombre(longueur)}.`,
+      )
+    : null;
+
+function contenuDEntree(entree) {
+  const { genre, outil, texte } = entree;
+  const resultat = genre === 'resultat' || genre === 'erreur';
+  const mots = h(
+    'span',
+    { class: { outil: 'genre outil', erreur: 'genre rate' }[genre] ?? 'genre' },
+    outil ? `${GENRES[genre]} · ${outil}` : GENRES[genre],
+  );
+  if (resultat && !texte.trim()) return [mots, h('p', null, 'Résultat vide')];
+  if (resultat) {
+    return h(
+      'details',
+      { open: genre === 'erreur' },
+      h('summary', null, mots, ` · ${texte.trim().split('\n', 1)[0]}`),
+      h('pre', null, texte),
+      texteCoupe(entree),
+    );
+  }
+  const corps = texte ? h(genre === 'outil' ? 'pre' : 'p', null, texte) : null;
+  return [mots, corps, texteCoupe(entree)];
+}
+
+const entreeDeJournal = (entree) =>
+  h(
+    'li',
+    { class: 'entree' },
+    h('time', { datetime: entree.heure }, entree.heure ? heureSeconde(entree.heure) : null),
+    h('div', null, contenuDEntree(entree)),
+  );
+
+const plusAnciennes = (n) =>
+  n === 1
+    ? "1 entrée plus ancienne n'est pas montrée."
+    : `${nombre(n)} entrées plus anciennes ne sont pas montrées.`;
+
+// Le choix d'un journal et ses entrées, le corps d'un panneau `journal`. Il ne lit rien : la vue lui
+// donne les journaux `{ id, nom, tache, fini }`, le choix et les entrées. Liste et entrées changent
+// en place : focus, dépliages et défilement restent.
+export function journal({ surChoix, surSuite }) {
+  const liste = h('ul');
+  const agents = new Map();
+  const titre = h('h2');
+  const suite = bouton('', { action: surSuite });
+  const barre = h('div', { class: 'barre-j' }, titre);
+  const zone = h('section', { class: 'entrees', tabindex: '0' });
+  // La liste des entrées affichées ; aucune tant que la zone dit autre chose.
+  let affichees = null;
+  const agent = (id) => {
+    if (!agents.has(id)) {
+      const element = h('button', {
+        type: 'button',
+        class: 'agent',
+        on: { click: () => surChoix(id) },
+      });
+      agents.set(id, element);
+      liste.append(h('li', null, element));
+    }
+    return agents.get(id);
+  };
+  return {
+    element: h(
+      'div',
+      { class: 'corps' },
+      h('nav', { class: 'agents', 'aria-label': 'Journaux de la session' }, liste),
+      h('div', { class: 'lecture' }, barre, zone),
+    ),
+    zone,
+    // `termine` : la session est finie, seul le journal choisi se lit encore.
+    lister(journaux, choisi, { termine = false } = {}) {
+      for (const { id, nom, tache, fini } of journaux) {
+        const element = agent(id);
+        const lu = JSON.stringify([nom, tache, termine || fini]);
+        // Refait seulement s'il change : un clic en cours ne perd pas sa cible.
+        if (element.dataset.lu !== lu) {
+          element.dataset.lu = lu;
+          const etat =
+            termine || fini
+              ? pastille('Fini', { variante: 'fait' })
+              : pastille('En cours', { variante: 'information' });
+          element.replaceChildren(h('span', { class: 'rang' }, h('b', null, nom), etat));
+          if (tache) element.append(h('span', { class: 'tache' }, tache));
+        }
+        if (id === choisi) element.setAttribute('aria-current', 'true');
+        else element.removeAttribute('aria-current');
+        element.disabled = termine && id !== choisi;
+      }
+    },
+    // Change de journal. `lecture` : `{ existe, avant, entrees }` ; rien tant qu'elle est en route.
+    ouvrir(nom, lecture) {
+      titre.textContent = nom;
+      zone.setAttribute('aria-label', `Journal : ${nom}`);
+      suite.remove();
+      affichees = null;
+      if (!lecture) {
+        zone.replaceChildren(attente('Lecture du journal…'));
+      } else if (!lecture.existe) {
+        const absent =
+          "Pas encore de journal. Il s'affichera ici dès que la session commencera à écrire.";
+        zone.replaceChildren(h('p', { class: 'doux' }, absent));
+      } else {
+        affichees = h('ol', null, lecture.entrees.map(entreeDeJournal));
+        zone.replaceChildren(affichees);
+        if (lecture.avant)
+          affichees.before(h('p', { class: 'note' }, plusAnciennes(lecture.avant)));
+      }
+    },
+    // Ajoute à la fin, et rend la première entrée ajoutée.
+    ajouter(entrees) {
+      if (!entrees.length) return;
+      if (!affichees) {
+        affichees = h('ol');
+        zone.replaceChildren(affichees);
+      }
+      const nouvelles = entrees.map(entreeDeJournal);
+      affichees.append(...nouvelles);
+      return nouvelles[0];
+    },
+    // « Voir la suite (n) » ; rien à 0.
+    suite(n) {
+      if (!n) return suite.remove();
+      suite.textContent = `Voir la suite (${nombre(n)})`;
+      // Déjà là, il ne bouge pas : il garde le focus.
+      if (!suite.isConnected) barre.append(suite);
+    },
+  };
+}
+
 // C-009. Fermeture : « Fermer », Échap, clic sur le voile ; le focus revient à l'origine.
 export function panneau({
   titre,
@@ -822,6 +968,7 @@ export function panneau({
   pied = [],
   ample = false,
   guide = false,
+  journal = false,
 }) {
   const idTitre = identifiant('panneau');
   const erreur = zoneErreur();
@@ -829,7 +976,9 @@ export function panneau({
   const element = h(
     'dialog',
     {
-      class: ['panneau', ample && 'ample', guide && 'guide'].filter(Boolean).join(' '),
+      class: ['panneau', ample && 'ample', guide && 'guide', journal && 'journal']
+        .filter(Boolean)
+        .join(' '),
       'aria-labelledby': idTitre,
     },
     h(
@@ -865,7 +1014,9 @@ export function panneau({
   element.addEventListener('keydown', (e) => {
     if (e.key !== 'Tab') return;
     const atteignables = [
-      ...element.querySelectorAll('a[href], button, input, select, textarea'),
+      ...element.querySelectorAll(
+        'a[href], button, input, select, textarea, summary, [tabindex="0"]',
+      ),
     ].filter((x) => !x.disabled);
     const bords = [atteignables[0], atteignables.at(-1)];
     const [bord, autre] = e.shiftKey ? bords : bords.reverse();
