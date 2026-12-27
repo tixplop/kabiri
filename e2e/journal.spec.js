@@ -282,8 +282,13 @@ test('REQ045_AC1_AC10_AC15_AC17 : ouvrir le journal des quatre types de ticket, 
   await pause.getByRole('button', { name: 'Continuer' }).click();
   await kabiri.attendreSession(2);
   kabiri.transcrire(2, [message('je reprends')]);
-  await carte(page).click();
-  await expect(lire).toBeEnabled();
+  // La page apprend la nouvelle session après elle, et le panneau garde l'état lu à son
+  // ouverture : il est rouvert jusqu'à ce qu'elle la connaisse.
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await carte(page).click();
+    await expect(lire).toBeEnabled({ timeout: 100 });
+  }).toPass({ timeout: 5000 });
   await lire.click();
   await expect(entrees).toHaveText([/je reprends/]);
   // La fin d'une session sans sous-agent : l'avis ne parle pas d'autres journaux.
@@ -302,6 +307,7 @@ test('REQ045_AC1_AC10_AC15_AC17 : ouvrir le journal des quatre types de ticket, 
   await expect(avis('Le journal')).toHaveText(PANNE);
   await expect(entrees).toHaveText([/je reprends/]);
   await fermer.click();
+  await expect(page.locator('.avis', { hasText: 'Kabiri est arrêté.' })).toBeVisible();
   await carte(page).click();
   await expect(lire).toBeDisabled();
 });
