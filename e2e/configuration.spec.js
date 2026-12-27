@@ -349,10 +349,23 @@ const saisies = (page) => {
     // La pile des toasts est aussi un `status`.
     trouves: p.locator('p[role="status"]'),
     enregistrer: p.getByRole('button', { name: 'Enregistrer le modèle', exact: true }),
+    supprimer: p.getByRole('button', { name: 'Supprimer le modèle', exact: true }),
     type: (nom) => p.getByRole('combobox', { name: `Type de ${nom}`, exact: true }),
     noms: p.locator('ul.elements code'),
   };
 };
+// Clique « Supprimer le modèle », répond à la confirmation et rend sa question.
+const supprimerModele = async (page, accepter) => {
+  const ouverte = page.waitForEvent('dialog');
+  const clic = saisies(page).supprimer.click();
+  const dialogue = await ouverte;
+  const question = dialogue.message();
+  await (accepter ? dialogue.accept() : dialogue.dismiss());
+  await clic;
+  return question;
+};
+const questionSuppression = (nom) =>
+  `Supprimer le modèle «\u00a0${nom}\u00a0» ? C'est définitif. Les tickets déjà créés ne changent pas.`;
 const enErreur = async (saisie, message) => {
   await expect(saisie).toHaveAttribute('aria-invalid', 'true');
   await expect(saisie.locator('..').getByRole('alert')).toHaveText(message);
@@ -532,7 +545,7 @@ test('REQ048_AC1_AC4_AC11_AC12_AC13_AC14_AC15 : créer puis modifier un modèle 
   await expect(modifier(page, 'Zéro import')).toBeFocused();
 });
 
-test('REQ048_AC16_AC17_AC18 : fichier illisible, Kabiri arrêté et téléphone', async ({ page }) => {
+test('REQ048_AC16_AC17_AC18_AC24 : fichier illisible, Kabiri arrêté et téléphone', async ({ page }) => {
   kabiri.ecrire(FICHIER, 'abîmé');
   faux('liste', [mcp('context7')]);
   await page.goto(`${kabiri.adresse}/#/configuration`);
@@ -586,6 +599,33 @@ test('REQ048_AC16_AC17_AC18 : fichier illisible, Kabiri arrêté et téléphone'
   await s.enregistrer.click();
   await expect(p).toHaveCount(0);
 
+  // La suppression refusée ou sans réponse : le panneau reste, avec la saisie.
+  await modifier(page, 'Site').click();
+  await s.demande.fill('Saisie gardée');
+  const nonSupprime = p.getByRole('alert').filter({ hasText: 'Modèle non supprimé' });
+  kabiri.ecrire(FICHIER, 'abîmé');
+  await supprimerModele(page, true);
+  await expect(nonSupprime).toHaveText(
+    'Modèle non supprimé : le fichier .kabiri/modeles.json est illisible. Répare-le ou supprime-le, puis réessaie.',
+  );
+  await expect(s.demande).toHaveValue('Saisie gardée');
+  expect(readFileSync(join(kabiri.dossier, '.kabiri', FICHIER), 'utf8')).toBe('abîmé');
+  // Réparé autrement qu'avant : remis à l'identique sans que la surveillance l'ait vu abîmé, il
+  // ne serait pas annoncé à une page qui l'a lu ainsi.
+  poserModeles(modele('Site', { site: 'court' }, { titre: 'Réparé' }));
+  await expect(illisible).toHaveCount(0);
+  await page.route('**/api/modeles/supprimer', (route) => route.abort());
+  await supprimerModele(page, true);
+  await expect(nonSupprime).toHaveText('Modèle non supprimé : Kabiri ne répond pas. Réessaie.');
+  await expect(s.demande).toHaveValue('Saisie gardée');
+  await page.unroute('**/api/modeles/supprimer');
+  await kabiri.couper();
+  await expect(s.supprimer).toHaveAttribute('disabled', '');
+  await expect(s.enregistrer).toHaveAttribute('disabled', '');
+  await kabiri.relancer();
+  await expect(s.supprimer).toBeEnabled();
+  await bouton(page, 'Fermer').click();
+
   // Kabiri arrêté : la liste reste, plus rien à actionner.
   await kabiri.couper();
   await expect(nouveau).toHaveAttribute('disabled', '');
@@ -611,9 +651,104 @@ test('REQ048_AC16_AC17_AC18 : fichier illisible, Kabiri arrêté et téléphone'
   for (const n of [nom, 'Site']) await entier(modifier(page, n));
   await modifier(page, nom).click();
   await entier(s.type(parametre));
+  await entier(s.supprimer);
   expect(await p.evaluate((d) => d.scrollWidth - d.clientWidth)).toBe(0);
   // La confirmation cite le nom long.
   await s.enregistrer.click();
   await expect(confirmation(page)).toHaveText(`Modèle « ${nom} » enregistré.`);
   await sansDefiler();
+});
+
+test('REQ048_AC12_AC19_AC22_AC23_AC24_AC25 : supprimer un modèle (P-016)', async ({ page }) => {
+  const site = modele('Importer un site', { site: 'court' });
+  const bug = modele('Corriger un bug', { effet: 'long' });
+  const biblio = modele('Mettre à jour les bibliothèques');
+  poserModeles(site, bug, biblio);
+  faux('liste', [mcp('context7')]);
+  const envois = [];
+  page.on('request', (r) => r.url().endsWith('/api/modeles/supprimer') && envois.push(r));
+  await page.goto(`${kabiri.adresse}/#/configuration`);
+  const p = panneauModele(page);
+  const s = saisies(page);
+
+  // « Nouveau modèle » ne propose pas de supprimer.
+  await bouton(page, 'Nouveau modèle').click();
+  await expect(s.enregistrer).toBeVisible();
+  await expect(s.supprimer).toHaveCount(0);
+  await bouton(page, 'Fermer').click();
+  // Un message précédent, que celui de la suppression remplacera.
+  await modifier(page, 'Corriger un bug').click();
+  await s.enregistrer.click();
+  await expect(confirmation(page)).toHaveText('Modèle « Corriger un bug » enregistré.');
+
+  // La confirmation cite le nom enregistré ; refusée, rien n'est envoyé et la saisie reste.
+  await modifier(page, 'Importer un site').click();
+  await expect(p.getByRole('button').filter({ hasText: 'le modèle' })).toHaveText([
+    'Enregistrer le modèle',
+    'Supprimer le modèle',
+  ]);
+  await s.nom.fill('Autre nom');
+  await s.demande.fill(' ');
+  await s.enregistrer.click();
+  await enErreur(s.demande, 'Écris la demande du modèle.');
+  expect(await supprimerModele(page, false)).toBe(questionSuppression('Importer un site'));
+  await expect(p).toBeVisible();
+  await expect(s.nom).toHaveValue('Autre nom');
+  await expect(s.demande).toHaveValue(' ');
+  expect(envois).toEqual([]);
+  expect(modelesEcrits()).toEqual([site, bug, biblio]);
+
+  // Acceptée, malgré le champ en faute.
+  expect(await supprimerModele(page, true)).toBe(questionSuppression('Importer un site'));
+  await expect(p).toHaveCount(0);
+  await expect(confirmation(page)).toHaveText('Modèle « Importer un site » supprimé.');
+  await expect(bouton(page, 'Nouveau modèle')).toBeFocused();
+  await expect(elements(page).locator('span')).toHaveText([
+    'Corriger un bug1 paramètre',
+    'Mettre à jour les bibliothèquesAucun paramètre',
+  ]);
+  expect(modelesEcrits()).toEqual([bug, biblio]);
+
+  // Il n'est plus proposé dans « Nouveau ticket ».
+  await page.goto(`${kabiri.adresse}/#/`);
+  await bouton(page, 'Nouveau ticket').click();
+  await expect(p.getByRole('combobox', { name: 'Modèle', exact: true }).locator('option')).toHaveText(
+    ['Sans modèle', 'Corriger un bug', 'Mettre à jour les bibliothèques'],
+  );
+  await bouton(page, 'Fermer').click();
+  await page.goto(`${kabiri.adresse}/#/configuration`);
+
+  // Retiré ailleurs pendant que son panneau est ouvert : deux refus, rien n'est créé.
+  await modifier(page, 'Corriger un bug').click();
+  await s.demande.fill('Ma phrase ${effet} ${neuf}');
+  await s.type('neuf').selectOption({ label: 'Date' });
+  poserModeles(biblio);
+  await expect(elements(page)).toHaveCount(1);
+  // Rien ne bouge avant une action.
+  await expect(p.getByRole('alert')).toHaveCount(0);
+  await supprimerModele(page, true);
+  const refus = p.getByRole('alert').filter({ hasText: 'Modèle non' });
+  await expect(refus).toHaveText(
+    'Modèle non supprimé : « Corriger un bug » a déjà été supprimé ou renommé ailleurs. Ferme ce panneau pour voir la liste à jour.',
+  );
+  // Le message est au-dessus des boutons.
+  expect((await refus.boundingBox()).y).toBeLessThan((await s.supprimer.boundingBox()).y);
+  await s.enregistrer.click();
+  await expect(refus).toHaveText(
+    'Modèle non enregistré : « Corriger un bug » a été supprimé ou renommé ailleurs. Ta saisie reste ici : copie-la dans un nouveau modèle pour la garder.',
+  );
+  await expect(s.nom).toHaveValue('Corriger un bug');
+  await expect(s.demande).toHaveValue('Ma phrase ${effet} ${neuf}');
+  await expect(s.type('effet')).toHaveValue('long');
+  await expect(s.type('neuf')).toHaveValue('date');
+  expect(modelesEcrits()).toEqual([biblio]);
+  await bouton(page, 'Fermer').click();
+
+  // Le dernier modèle.
+  await modifier(page, 'Mettre à jour les bibliothèques').click();
+  await supprimerModele(page, true);
+  await expect(p).toHaveCount(0);
+  await expect(carteModeles(page)).toContainText("Aucun modèle pour l'instant.");
+  await expect(bouton(page, 'Nouveau modèle')).toBeFocused();
+  expect(modelesEcrits()).toEqual([]);
 });

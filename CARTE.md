@@ -26,7 +26,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/journal.rs — REQ-045 : journal d'un ticket en cours, lu des transcriptions de sa session et de ses sous-agents sans y toucher : liste, entrées, 200 dernières à l'ouverture, suite depuis une position — du_ticket()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, dossier en droits 700, verrou, notes d'un travail pas fini (construction, prise en charge) — Memoire
 - src/mcp.rs — REQ-046, REQ-047 : MCP du projet, choix de `.kabiri/mcp.json` (désactivés, donnés aux agents ; lecture, contrôles, écriture sous verrou, message du fichier illisible) et liste avec ces choix, sans le MCP de Kabiri — lire(), choisir(), vue()
-- src/modeles.rs — REQ-048 : modèles de tickets du projet (`.kabiri/modeles.json`) : lecture ou « illisible », contrôles d'un enregistrement, paramètres `${…}` relus du titre et du texte, écriture sous verrou — vue(), enregistrer()
+- src/modeles.rs — REQ-048 : modèles de tickets du projet (`.kabiri/modeles.json`) : lecture ou « illisible », contrôles d'un enregistrement, suppression, paramètres `${…}` relus du titre et du texte, écriture sous verrou — vue(), enregistrer(), supprimer()
 - src/connus.rs — REQ-028 : projets connus (`kabiri/projets` dans le dossier d'état), accord demandé dans `/dev/tty` avant d'ouvrir un `.kabiri/` inconnu, nettoyage à l'accord — Inscription::accueil(), preparer(), demander_accord()
 - src/acces.rs — mot de passe du projet (`.kabiri/acces`, argon2 et jeton) : saisie, retrait, vérification ; essais comptés par adresse (256 retenues) et plafond commun (REQ-021) ; jeton de l'adresse sans mot de passe (`.kabiri/jeton`, REQ-020) et adresse du terminal — appliquer(), tirer_jeton(), adresse(), Acces, EssaisParAdresse
 - src/projet.rs — type de dossier, emplacement de la mémoire simple-factory, port retenu (`.kabiri/port`) et instance unique (`.kabiri/instance`) ; refus du code sans dépôt à la racine ou sans commit (REQ-004) — verifier_dossier(), prendre_instance(), port_retenu()
@@ -43,7 +43,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/serveur/changements.rs — `GET /donnees/changements` : flux qui prévient les pages ouvertes, fermé quand le réglage d'accès change ; surveillance unique qui compare ce qu'elles liraient, au repos sans page (REQ-032) — Changements, Sources, routes()
 - src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
 - src/serveur/api.rs, MCP (REQ-046, REQ-047) — `GET /donnees/mcp.json`, `POST /api/mcp`
-- src/serveur/api.rs, modèles (REQ-048) — `GET /donnees/modeles.json`, `POST /api/modeles`
+- src/serveur/api.rs, modèles (REQ-048) — `GET /donnees/modeles.json`, `POST /api/modeles`, `POST /api/modeles/supprimer`
 - src/serveur/mod.rs — serveur https : poste seul, ou réseau si un mot de passe est fixé ; choix du port libre, connexions lentes fermées, page d'attente, arrêt sur signal (REQ-021) — ouvrir(), servir(), demande_d_arret()
 - src/serveur/page.rs — la page incluse dans le programme, la liste fixe des fichiers de `.kabiri/` qu'elle lit (`/donnees/…`) et les images des maquettes, en erreur pour un `kanban.json` qui n'est pas un kanban (REQ-015) ; sert aussi l'icône des notifications et les captures du guide, incluses dans le programme (`/captures/<nom>.png`) — routes(), statiques()
 - src/serveur/connexion.rs — page de connexion (saisie, ou renvoi au terminal sans mot de passe), envoi du mot de passe (4096 octets au plus), échange du jeton de l'adresse, cookie (REQ-020) ; contrôle de toute requête (hôte, origine, connexion) et en-têtes de sécurité de toute réponse (REQ-021) ; fichiers servis sans connexion, dont l'icône (REQ-023) — proteger()
@@ -60,7 +60,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/toasts.js — C-021 : pile `.toasts`, trois toasts de 8 s (arrêt au survol, au focus, page masquée), focus rendu (REQ-010) — toast()
 - page/notification.png — icône des notifications du navigateur, servie par src/serveur/page.rs (REQ-010)
 - page/donnees.js — lecture de `/donnees/…` à chaque changement annoncé par `/donnees/changements`, dessin chaque seconde, flux rouvert, arrêt de Kabiri, envoi des actions et ticket qu'elles visent (REQ-010, REQ-011, REQ-032), refus de `traitement.json` gardé à part (REQ-015) — suivre(), agir(), viseIci()
-- page/donnees.js, à la demande — journal d'un ticket (REQ-045), liste et choix des MCP (REQ-046, REQ-047), envoi d'un modèle (REQ-048) — lireJournal(), lireMcp(), choisirMcp(), enregistrerModele()
+- page/donnees.js, à la demande — journal d'un ticket (REQ-045), liste et choix des MCP (REQ-046, REQ-047), envoi et suppression d'un modèle (REQ-048) — lireJournal(), lireMcp(), choisirMcp(), enregistrerModele(), supprimerModele()
 - page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane, noms des agents — lireCommandes(), demandesFaites(), grouper()
 - page/format.js — dates, heures, durées, montants de toutes les vues — duree(), dureeActive(), montant()
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer (son échec oublié sous l'avis REQ-015) — vueKanban(), outilsKanban()
@@ -77,7 +77,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/statistiques.js — V-008 : filtres, chiffres, graphiques, demandes, détail d'une demande ou d'une tâche (`#/d/…`) — vueStatistiques(), vueDetail()
 - page/vues/configuration.js — V-014 : carte des modèles de tickets, redessinée quand elle change (REQ-048) ; puis MCP du projet, choix des sessions et des agents, un envoi à la fois, liste lue à l'ouverture et par « Réessayer » ; illisible, vide, Kabiri arrêté (REQ-046, REQ-047) — vueConfiguration()
 - page/modeles.js — règles d'un modèle, sans DOM : paramètres `${…}`, erreurs champ par champ, types, les mêmes que src/modeles.rs (REQ-048) ; valeurs saisies et remplacement, ordre alphabétique (REQ-049) — parametresDe(), erreursModele(), lireValeur(), remplir(), parNom()
-- page/vues/modele.js — V-015 : panneau d'un modèle, à créer ou modifier, paramètres suivant la saisie (REQ-048) — ouvrirModeleDeTicket()
+- page/vues/modele.js — V-015 : panneau d'un modèle, à créer, modifier ou supprimer, paramètres suivant la saisie (REQ-048) — ouvrirModeleDeTicket()
 - page/vues/versions.js — V-009 : coût et temps par tâche, par version de la factory et modèles — vueVersions()
 - page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; sans mot de passe, le même gabarit renvoie à l'adresse du terminal (REQ-020) ; inclus dans le programme
 - page/logo.svg — REQ-023 : icône de l'onglet (C-018), couleurs fixes, servie sans connexion par src/serveur/connexion.rs

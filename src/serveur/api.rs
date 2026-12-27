@@ -70,6 +70,7 @@ pub(super) fn routes(
     let des_modeles = Router::new()
         .route("/donnees/modeles.json", get(lire_les_modeles))
         .route("/api/modeles", post(enregistrer_un_modele))
+        .route("/api/modeles/supprimer", post(supprimer_un_modele))
         .layer(DefaultBodyLimit::max(CORPS_MAX))
         .with_state(memoire.clone());
     let lecture = Router::new()
@@ -110,6 +111,12 @@ async fn lire_les_modeles(State(memoire): State<Arc<Memoire>>) -> Response {
 /// Enregistre un modèle et rend les modèles.
 async fn enregistrer_un_modele(State(memoire): State<Arc<Memoire>>, corps: String) -> Response {
     let fait = hors_des_requetes(move || modeles::enregistrer(&memoire, &corps)).await;
+    repondre(fait.map(|vue| json!(vue)))
+}
+
+/// Supprime un modèle et rend les modèles.
+async fn supprimer_un_modele(State(memoire): State<Arc<Memoire>>, corps: String) -> Response {
+    let fait = hors_des_requetes(move || modeles::supprimer(&memoire, &corps)).await;
     repondre(fait.map(|vue| json!(vue)))
 }
 

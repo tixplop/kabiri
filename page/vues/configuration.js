@@ -134,12 +134,17 @@ function carteModeles() {
   // Ce que la carte montre.
   let montre;
 
-  // Le focus va à « Nouveau modèle » après une création, à « Modifier » après une modification.
+  const annoncer = (message, cle) => {
+    confirmation.textContent = message;
+    corps.querySelector(`[data-cle="${CSS.escape(cle)}"]`)?.focus();
+  };
+  // Le focus va à « Modifier » après une modification, à « Nouveau modèle » après une création ou
+  // une suppression.
   const ouvrir = (etat, modele) =>
-    ouvrirModeleDeTicket(etat, modele, (nom) => {
-      confirmation.textContent = `Modèle « ${nom} » enregistré.`;
-      const cle = modele ? `modele-${nom}` : 'nouveau-modele';
-      corps.querySelector(`[data-cle="${CSS.escape(cle)}"]`)?.focus();
+    ouvrirModeleDeTicket(etat, modele, {
+      enregistre: (nom) =>
+        annoncer(`Modèle « ${nom} » enregistré.`, modele ? `modele-${nom}` : 'nouveau-modele'),
+      supprime: (nom) => annoncer(`Modèle « ${nom} » supprimé.`, 'nouveau-modele'),
     });
   const boutonModele = (etat, texte, cle, modele, nom) => {
     const b = bouton(texte, { nom, action: () => ouvrir(etat, modele) });

@@ -1,6 +1,6 @@
-// V-015 — le panneau d'un modèle de ticket : le créer ou le modifier (REQ-048).
+// V-015 — le panneau d'un modèle de ticket : le créer, le modifier ou le supprimer (REQ-048).
 import { bouton, champ, elementDeListe, h, listeElements } from '../composants.js';
-import { enregistrerModele, SANS_REPONSE } from '../donnees.js';
+import { enregistrerModele, SANS_REPONSE, supprimerModele } from '../donnees.js';
 import { pluriel } from '../format.js';
 import { erreursModele, memeNom, parametresDe, TYPES } from '../modeles.js';
 import { quandEnvoyable } from './question.js';
@@ -15,9 +15,9 @@ const compte = (n) => {
   return `${pluriel(n, 'paramètre')} ${n > 1 ? 'trouvés' : 'trouvé'}. ${choisir}`;
 };
 
-// `modele` : celui à modifier, absent pour un nouveau. `surEnregistre` : appelée avec son nom,
-// une fois le modèle enregistré et le panneau fermé.
-export function ouvrirModeleDeTicket(etat, modele, surEnregistre) {
+// `modele` : celui à modifier, absent pour un nouveau. `enregistre` et `supprime` : appelées avec
+// son nom, une fois le changement fait et le panneau fermé.
+export function ouvrirModeleDeTicket(etat, modele, { enregistre, supprime }) {
   const champs = {
     nom: champ({ libelle: 'Nom du modèle', valeur: modele?.nom }),
     titre: champ({
@@ -81,19 +81,42 @@ export function ouvrirModeleDeTicket(etat, modele, surEnregistre) {
     return !premier;
   }
 
-  async function enregistrer() {
-    const envoye = saisie();
-    const parametres = noms.map((nom) => ({ nom, type: rangee(nom).saisie.value }));
+  // Attend ce changement, puis appelle `fini` une fois le panneau fermé. `echec` : le début du
+  // message quand Kabiri n'a rien répondu.
+  async function changer(changement, echec, fini) {
     try {
-      await enregistrerModele({ ancien: modele?.nom, modele: { ...envoye, parametres } });
+      await changement;
     } catch (erreur) {
       if (!erreur.sansReponse) throw erreur;
-      throw new Error(`Modèle non enregistré\u00a0: ${SANS_REPONSE}. Réessaie.`);
+      throw new Error(`${echec}\u00a0: ${SANS_REPONSE}. Réessaie.`);
     }
-    const fini = () => surEnregistre(envoye.nom.trim());
     // Fermé par Échap pendant l'envoi, il n'annoncera plus sa fermeture.
     if (p.element.open) p.element.addEventListener('close', fini, { once: true });
     else fini();
+  }
+
+  function enregistrer() {
+    const envoye = saisie();
+    const parametres = noms.map((nom) => ({ nom, type: rangee(nom).saisie.value }));
+    return changer(
+      enregistrerModele({ ancien: modele?.nom, modele: { ...envoye, parametres } }),
+      'Modèle non enregistré',
+      () => enregistre(envoye.nom.trim()),
+    );
+  }
+
+  // Aucun champ n'est contrôlé : c'est le modèle enregistré qui part.
+  function boutonSupprimer() {
+    const envoi = envoyer(() =>
+      changer(supprimerModele(modele.nom), 'Modèle non supprimé', () => supprime(modele.nom)),
+    );
+    const question = `Supprimer le modèle «\u00a0${modele.nom}\u00a0» ? C'est définitif. Les tickets déjà créés ne changent pas.`;
+    return quandEnvoyable(
+      etat,
+      bouton('Supprimer le modèle', {
+        action: (evenement) => confirm(question) && envoi(evenement),
+      }),
+    );
   }
 
   const envoi = envoyer(enregistrer);
@@ -117,7 +140,7 @@ export function ouvrirModeleDeTicket(etat, modele, surEnregistre) {
       nombre,
       liste,
     ],
-    actions: [action],
+    actions: [action, modele ? boutonSupprimer() : null],
   });
   champs.nom.saisie.focus();
 }

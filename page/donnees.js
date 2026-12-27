@@ -212,13 +212,17 @@ async function poster(chemin, corps, delai = DELAI_ENVOI) {
 // Le choix d'un MCP : `{ nom, sessions, agents }`, ses deux cases ensemble.
 export const choisirMcp = (ligne) => poster('/api/mcp', ligne);
 
-// Un modèle créé ou modifié : `{ ancien, modele }`. La liste rendue remplace aussitôt l'ancienne.
-export async function enregistrerModele(corps) {
-  const recu = await poster('/api/modeles', corps);
+// Un changement des modèles : la liste rendue remplace aussitôt l'ancienne.
+async function changerModeles(chemin, corps) {
+  const recu = await poster(chemin, corps);
   actions += 1;
   etat.modeles = recu;
   recevoir(etat);
 }
+
+// Un modèle créé ou modifié : `{ ancien, modele }`.
+export const enregistrerModele = (corps) => changerModeles('/api/modeles', corps);
+export const supprimerModele = (nom) => changerModeles('/api/modeles/supprimer', { nom });
 
 async function envoyer(corps, { delai } = {}) {
   const recu = await poster('/api/kanban', corps, delai);

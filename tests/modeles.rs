@@ -25,7 +25,7 @@ fn envoi(ancien: Option<&str>, modele: &Value) -> String {
 }
 
 #[test]
-fn REQ048_AC1_AC2_AC7_AC9_AC10_les_modeles_du_projet() {
+fn REQ048_AC1_AC2_AC7_AC9_AC10_AC19_les_modeles_du_projet() {
     let projet = projet();
     let claude = projet.cache.join("claude");
     let reglages = [
@@ -69,6 +69,15 @@ fn REQ048_AC1_AC2_AC7_AC9_AC10_les_modeles_du_projet() {
     assert_eq!(donnees(&projet, "modeles"), lus(&[&neuf, &bug]));
     assert_eq!(kanban(), tickets);
 
+    // Supprimé : la liste rendue ne l'a plus, et aucun ticket ne change.
+    let supprimer = |nom: &str| {
+        let demande = json!({"nom": nom}).to_string();
+        poster(&projet, "/api/modeles/supprimer", &demande)
+    };
+    assert_eq!(supprimer("Bug"), (200, lus(&[&neuf])));
+    assert_eq!(donnees(&projet, "modeles"), lus(&[&neuf]));
+    assert_eq!(kanban(), tickets);
+
     // Une page ouverte suit un fichier abîmé, réparé, puis supprimé.
     attendre_que("budget lu", || {
         donnees(&projet, "budget")["etat"] != "lecture"
@@ -102,7 +111,9 @@ fn REQ048_AC1_AC2_AC7_AC9_AC10_les_modeles_du_projet() {
     attendre_que("aucun modèle", || donnees(&projet, "modeles") == lus(&[]));
     assert_eq!(enregistrer(None, &site), (200, lus(&[&site])));
 
-    // Les modèles restent après un redémarrage.
+    // Les modèles restent après un redémarrage, et un modèle supprimé n'y revient pas.
+    assert_eq!(enregistrer(None, &bug), (200, lus(&[&site, &bug])));
+    assert_eq!(supprimer("Bug"), (200, lus(&[&site])));
     drop(kabiri);
     let _kabiri = projet.lancer_avec(&reglages);
     assert_eq!(donnees(&projet, "modeles"), lus(&[&site]));
@@ -119,6 +130,10 @@ fn REQ048_AC1_AC2_AC7_AC9_AC10_les_modeles_du_projet() {
         projet.requete("localhost", "/api/modeles", &args).statut,
         401
     );
+    let visee = json!({"nom": "Site"}).to_string();
+    let suppression = ["-H", origine.as_str(), "--data-raw", visee.as_str()];
+    let refusee = projet.requete("localhost", "/api/modeles/supprimer", &suppression);
+    assert_eq!(refusee.statut, 401);
     let cookie = format!("Cookie: {}", connecter(&projet, "courgette farcie"));
     let connecte = projet.requete("localhost", "/donnees/modeles.json", &["-H", &cookie]);
     assert_eq!(connecte.statut, 200);

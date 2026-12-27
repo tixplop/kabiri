@@ -1,5 +1,5 @@
-//! Les modèles de tickets du projet, gardés dans `.kabiri/modeles.json` : leur lecture, et les
-//! contrôles d'un enregistrement.
+//! Les modèles de tickets du projet, gardés dans `.kabiri/modeles.json` : leur lecture, les
+//! contrôles d'un enregistrement et leur suppression.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -9,11 +9,11 @@ use crate::memoire::Memoire;
 use crate::tickets::{Erreur, TEXTE_MAX, TITRE_MAX, en_une_ligne, longueur};
 
 const FICHIER: &str = "modeles.json";
-/// Tenu de la lecture à l'écriture : deux pages peuvent enregistrer en même temps.
+/// Tenu de la lecture à l'écriture : deux pages peuvent enregistrer ou supprimer en même temps.
 const VERROU: &str = "modeles.lock";
-const ILLISIBLE: &str = "Modèle non enregistré : le fichier .kabiri/modeles.json est illisible. Répare-le ou supprime-le, puis réessaie.";
-const INTROUVABLE: &str =
-    "Modèle non enregistré : ce modèle a changé de nom entre-temps. Réessaie.";
+/// Le début de chaque refus.
+const NON_ENREGISTRE: &str = "Modèle non enregistré";
+const NON_SUPPRIME: &str = "Modèle non supprimé";
 /// Ce qui est cité d'un paramètre mal écrit, au plus.
 const PASSAGE_MAX: usize = 40;
 
@@ -61,6 +61,13 @@ struct Envoi {
     modele: Modele,
 }
 
+/// Le modèle que la page demande de supprimer.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Suppression {
+    nom: String,
+}
+
 /// Ce que la page lit.
 #[derive(Debug, Serialize)]
 #[serde(tag = "etat", rename_all = "lowercase")]
@@ -106,25 +113,59 @@ fn comprendre(texte: &str) -> Option<Vec<Modele>> {
 pub(crate) fn enregistrer(memoire: &Memoire, demande: &str) -> Result<Vue, Erreur> {
     let Envoi { ancien, modele } =
         objet(demande).ok_or_else(|| Erreur::refus("requête illisible"))?;
-    let panne = |e| Erreur::Panne(format!("Modèle non enregistré : {e}. Réessaie."));
+    changer(memoire, NON_ENREGISTRE, |modeles| {
+        let place = ancien
+            .map(|ancien| {
+                place_de(modeles, &ancien).ok_or_else(|| {
+                    Erreur::refus(format!(
+                        "{NON_ENREGISTRE} : « {ancien} » a été supprimé ou renommé ailleurs. Ta saisie reste ici : copie-la dans un nouveau modèle pour la garder."
+                    ))
+                })
+            })
+            .transpose()?;
+        let autres = modeles
+            .iter()
+            .enumerate()
+            .filter(|&(rang, _)| Some(rang) != place)
+            .map(|(_, autre)| autre);
+        let modele = controler(modele, autres)?;
+        match place {
+            Some(place) => modeles[place] = modele,
+            None => modeles.push(modele),
+        }
+        Ok(())
+    })
+}
+
+/// Supprime le modèle que la page nomme, et rend ce qu'elle lirait ensuite.
+pub(crate) fn supprimer(memoire: &Memoire, demande: &str) -> Result<Vue, Erreur> {
+    let Suppression { nom } = objet(demande).ok_or_else(|| Erreur::refus("requête illisible"))?;
+    changer(memoire, NON_SUPPRIME, |modeles| {
+        let place = place_de(modeles, &nom).ok_or_else(|| {
+            Erreur::refus(format!(
+                "{NON_SUPPRIME} : « {nom} » a déjà été supprimé ou renommé ailleurs. Ferme ce panneau pour voir la liste à jour."
+            ))
+        })?;
+        modeles.remove(place);
+        Ok(())
+    })
+}
+
+/// Relit les modèles, les change et les écrit, sous le verrou. `entete` : le début du refus d'un
+/// fichier illisible ou d'une panne.
+fn changer(
+    memoire: &Memoire,
+    entete: &str,
+    changement: impl FnOnce(&mut Vec<Modele>) -> Result<(), Erreur>,
+) -> Result<Vue, Erreur> {
+    let panne = |e| Erreur::Panne(format!("{entete} : {e}. Réessaie."));
     let _verrou = memoire.attendre_verrou(VERROU).map_err(panne)?;
-    let mut modeles = lire(memoire).ok_or_else(|| Erreur::refus(ILLISIBLE))?;
-    let place = ancien
-        .map(|ancien| {
-            let place = modeles.iter().position(|m| meme_nom(&m.nom, &ancien));
-            place.ok_or_else(|| Erreur::refus(INTROUVABLE))
-        })
-        .transpose()?;
-    let autres = modeles
-        .iter()
-        .enumerate()
-        .filter(|&(rang, _)| Some(rang) != place)
-        .map(|(_, autre)| autre);
-    let modele = controler(modele, autres)?;
-    match place {
-        Some(place) => modeles[place] = modele,
-        None => modeles.push(modele),
-    }
+    let mut modeles = lire(memoire).ok_or_else(|| {
+        Erreur::refus(format!(
+            "{entete} : le fichier .kabiri/modeles.json est illisible. Répare-le ou supprime-le, puis réessaie."
+        ))
+    })?;
+    changement(&mut modeles)?;
     memoire
         .ecrire(
             FICHIER,
@@ -133,6 +174,10 @@ pub(crate) fn enregistrer(memoire: &Memoire, demande: &str) -> Result<Vue, Erreu
         )
         .map_err(panne)?;
     Ok(Vue::Lu { modeles })
+}
+
+fn place_de(modeles: &[Modele], nom: &str) -> Option<usize> {
+    modeles.iter().position(|m| meme_nom(&m.nom, nom))
 }
 
 fn meme_nom(un: &str, autre: &str) -> bool {
@@ -239,6 +284,24 @@ mod tests {
 
     fn modele(nom: &str, titre: &str, texte: &str) -> Value {
         json!({"nom": nom, "titre": titre, "texte": texte})
+    }
+
+    /// Supprime ce modèle ; les modèles rendus, ou le message du refus.
+    fn retirer(memoire: &Memoire, nom: &str) -> Result<Value, String> {
+        supprimer(memoire, &json!({"nom": nom}).to_string())
+            .map(|vue| json!(vue)["modeles"].clone())
+            .map_err(|e| e.to_string())
+    }
+
+    fn noms(modeles: &Value) -> Vec<&str> {
+        let modeles = modeles.as_array().expect("liste");
+        modeles.iter().filter_map(|m| m["nom"].as_str()).collect()
+    }
+
+    fn introuvable(nom: &str) -> String {
+        format!(
+            "Modèle non enregistré : « {nom} » a été supprimé ou renommé ailleurs. Ta saisie reste ici : copie-la dans un nouveau modèle pour la garder."
+        )
     }
 
     /// Les paramètres enregistrés pour ce titre et ce texte, avec les types reçus.
@@ -382,7 +445,7 @@ mod tests {
         );
         assert_eq!(
             envoyer(&memoire, Some("Parti"), modele("n", "", "texte")),
-            Err(INTROUVABLE.to_string())
+            Err(introuvable("Parti"))
         );
         assert_eq!(fs::read(memoire.chemin(FICHIER)).expect("fichier"), avant);
 
@@ -437,6 +500,96 @@ mod tests {
     }
 
     #[test]
+    fn REQ048_AC8_une_suppression_pendant_des_enregistrements_ne_retire_que_le_modele_vise() {
+        let memoire = memoire("modeles-suppression-ensemble");
+        envoyer(&memoire, None, modele("visé", "", "texte")).expect("enregistré");
+        thread::scope(|portee| {
+            for n in 0..8 {
+                let memoire = &memoire;
+                portee.spawn(move || {
+                    envoyer(memoire, None, modele(&format!("m{n}"), "", "texte"))
+                        .expect("enregistré")
+                });
+                if n == 4 {
+                    portee.spawn(move || retirer(memoire, "visé").expect("supprimé"));
+                }
+            }
+        });
+        let mut restants = noms(&json!(vue(&memoire))["modeles"])
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        restants.sort();
+        assert_eq!(
+            restants,
+            (0..8).map(|n| format!("m{n}")).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn REQ048_AC19_une_suppression_laisse_les_autres_modeles_et_libere_le_nom() {
+        let memoire = memoire("modeles-suppression");
+        for nom in ["Un", "Été", "Trois"] {
+            envoyer(&memoire, None, modele(nom, "", "${p}")).expect("enregistré");
+        }
+        let avant = json!(vue(&memoire))["modeles"].clone();
+        let rendus = retirer(&memoire, "été").expect("supprimé");
+        assert_eq!(rendus, json!([avant[0], avant[2]]));
+        assert_eq!(json!(vue(&memoire))["modeles"], rendus);
+        let repris = envoyer(&memoire, None, modele("Été", "", "neuf")).expect("nom libre");
+        assert_eq!(noms(&repris), ["Un", "Trois", "Été"]);
+
+        for demande in ["", "{}", r#"{"nom": 1}"#, r#"{"nom": "Un", "x": 1}"#] {
+            assert_eq!(
+                supprimer(&memoire, demande)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+                Err("requête illisible".to_string()),
+                "{demande}"
+            );
+        }
+        assert_eq!(json!(vue(&memoire))["modeles"], repris);
+    }
+
+    #[test]
+    fn REQ048_AC20_un_modele_deja_supprime_ou_renomme_est_refuse() {
+        let memoire = memoire("modeles-absent");
+        envoyer(&memoire, None, modele("Un", "", "texte")).expect("enregistré");
+        envoyer(&memoire, None, modele("Deux", "", "texte")).expect("enregistré");
+        retirer(&memoire, "Un").expect("supprimé");
+        envoyer(&memoire, Some("Deux"), modele("Neuf", "", "texte")).expect("renommé");
+        let avant = fs::read(memoire.chemin(FICHIER)).expect("fichier");
+        for nom in ["Un", "Deux"] {
+            assert_eq!(
+                retirer(&memoire, nom),
+                Err(format!(
+                    "Modèle non supprimé : « {nom} » a déjà été supprimé ou renommé ailleurs. Ferme ce panneau pour voir la liste à jour."
+                ))
+            );
+            assert_eq!(
+                envoyer(&memoire, Some(nom), modele(nom, "", "saisie")),
+                Err(introuvable(nom))
+            );
+        }
+        assert_eq!(fs::read(memoire.chemin(FICHIER)).expect("fichier"), avant);
+    }
+
+    #[test]
+    fn REQ048_AC21_une_suppression_en_echec_est_dite_et_le_modele_reste() {
+        let memoire = memoire("modeles-suppression-echec");
+        envoyer(&memoire, None, modele("n", "", "texte")).expect("enregistré");
+        let avant = fs::read(memoire.chemin(FICHIER)).expect("fichier");
+        let provisoire = format!("{FICHIER}.tmp-{}", std::process::id());
+        fs::create_dir(memoire.chemin(&provisoire)).expect("dossier");
+        let message = retirer(&memoire, "n").expect_err("supprimé");
+        assert!(
+            message.starts_with("Modèle non supprimé : ") && message.ends_with(". Réessaie."),
+            "{message}"
+        );
+        assert_eq!(fs::read(memoire.chemin(FICHIER)).expect("fichier"), avant);
+    }
+
+    #[test]
     fn REQ048_AC9_un_fichier_illisible_est_dit_et_reste_tel_quel() {
         let memoire = memoire("modeles-illisible");
         let fichier = memoire.chemin(FICHIER);
@@ -472,7 +625,11 @@ mod tests {
             assert_eq!(json!(vue(&memoire)), json!({"etat": "illisible"}));
             assert_eq!(
                 envoyer(&memoire, None, modele("n", "", "texte")),
-                Err(ILLISIBLE.to_string())
+                Err("Modèle non enregistré : le fichier .kabiri/modeles.json est illisible. Répare-le ou supprime-le, puis réessaie.".to_string())
+            );
+            assert_eq!(
+                retirer(&memoire, "a"),
+                Err("Modèle non supprimé : le fichier .kabiri/modeles.json est illisible. Répare-le ou supprime-le, puis réessaie.".to_string())
             );
         };
         let formes = formes.iter().map(String::as_bytes);
