@@ -55,6 +55,10 @@ export const contenuKanban = (tickets = [], questions = []) => ({
 export const AVIS_ILLISIBLE =
   'Aucun ticket ne démarre. Le fichier .kabiri/factory/suivis/kanban.json est illisible. Corrige-le ou restaure-le\u00a0: la page se mettra à jour seule.';
 
+// L'avis quand les choix de MCP sont illisibles.
+export const AVIS_MCP_ILLISIBLE =
+  "Aucun ticket ne démarre. Le fichier .kabiri/mcp.json est illisible. Corrige-le ou supprime-le : sans lui, tous les MCP sont actifs dans les sessions et aucun n'est donné aux agents.";
+
 // Le bouton de ce nom exact.
 export const bouton = (page, nom) => page.getByRole('button', { name: nom, exact: true });
 

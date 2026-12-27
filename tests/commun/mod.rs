@@ -938,6 +938,9 @@ pub fn attente(projet: &Projet) -> Value {
 /// L'avis, sans son début en gras, quand le kanban est illisible.
 pub const KANBAN_ILLISIBLE: &str = "Le fichier .kabiri/factory/suivis/kanban.json est illisible. Corrige-le ou restaure-le\u{a0}: la page se mettra à jour seule.";
 
+/// Ce que dit Kabiri de choix de MCP illisibles.
+pub const MCP_ILLISIBLE: &str = "Le fichier .kabiri/mcp.json est illisible. Corrige-le ou supprime-le : sans lui, tous les MCP sont actifs dans les sessions et aucun n'est donné aux agents.";
+
 /// La réponse de ce que la page lit du traitement, refus compris.
 pub fn lire_traitement(projet: &Projet) -> (u16, Value) {
     let reponse = projet.requete_retenue("/donnees/traitement.json", &[]);

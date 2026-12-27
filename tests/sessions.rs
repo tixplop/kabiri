@@ -17,7 +17,9 @@ use kabiri::tickets::Genre;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
-use commun::{Appel, Projet, Relais, attendre_que, ecrire, kanban, page, reussie, ticket, vit};
+use commun::{
+    Appel, MCP_ILLISIBLE, Projet, Relais, attendre_que, ecrire, kanban, page, reussie, ticket, vit,
+};
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
 const FAUX_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/faux-claude/claude");
@@ -415,7 +417,6 @@ async fn REQ007_AC5_les_questions_d_une_session_terminee_disparaissent() {
 }
 
 const CHOIX_MCP: &str = ".kabiri/mcp.json";
-const MCP_ILLISIBLE: &str = "Le fichier .kabiri/mcp.json est illisible. Corrige-le ou supprime-le : sans lui, tous les MCP sont actifs dans les sessions et aucun n'est donné aux agents.";
 
 fn choisir_les_mcp(projet: &Projet, desactives: &[&str], agents: &[&str]) {
     let choix = json!({"desactives": desactives, "agents": agents});

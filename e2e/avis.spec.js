@@ -1,9 +1,17 @@
 // Les avis du kanban (V-004) : pause et attentes des tickets.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { AVIS_ILLISIBLE, bouton, boutonsDe, lancerKabiri, lancerTraitement } from './aides.js';
+import {
+  AVIS_ILLISIBLE,
+  AVIS_MCP_ILLISIBLE,
+  bouton,
+  boutonsDe,
+  contenuKanban,
+  lancerKabiri,
+  lancerTraitement,
+} from './aides.js';
 
 let kabiri;
 test.afterEach(() => kabiri?.arreter());
@@ -325,7 +333,7 @@ test('REQ014_AC16_AC17 : arrêt refusé si le ticket a fini ; bouton inactif qua
   await expect(arreter).toBeEnabled();
 });
 
-test('REQ015_AC5_AC6_AC7_AC8 : un kanban.json illisible se dit sur la page jusqu’à sa réparation (P-009)', async ({
+test('REQ015_AC5_AC6_AC7_AC8 REQ046_AC23 : un kanban.json ou des choix de MCP illisibles se disent sur la page jusqu’à leur réparation (P-009)', async ({
   page,
   context,
 }) => {
@@ -409,6 +417,22 @@ test('REQ015_AC5_AC6_AC7_AC8 : un kanban.json illisible se dit sur la page jusqu
     await expect(avis(page, debut)).toHaveCount(0);
   }
   await page.unroute('**/donnees/traitement.json');
+  kabiri.relire();
+  await expect(pause).toBeVisible();
+
+  // Choix de MCP illisibles, « Prêt » vide : l'avis sans bouton, la pause reste.
+  intact = readFileSync(fichier, 'utf8');
+  kabiri.ecrire('factory/suivis/kanban.json', contenuKanban());
+  await expect(pret).toHaveCount(0);
+  kabiri.ecrire('mcp.json', '{');
+  await expect(alertes).toHaveText(AVIS_MCP_ILLISIBLE);
+  await expect(alertes.getByRole('button')).toHaveCount(0);
+  await expect(pause).toBeVisible();
+  // Sans recharger la page, il part avec le fichier.
+  rmSync(join(kabiri.dossier, '.kabiri/mcp.json'));
+  await expect(alertes).toHaveCount(0);
+  reparer();
+  await expect(pret).toContainText(['Trier les notes']);
 
   // Une autre cause : le message de Kabiri.
   writeFileSync(join(kabiri.dossier, '.git'), 'sans valeur\n');

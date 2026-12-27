@@ -8,9 +8,10 @@ use std::fs;
 use serde_json::{Value, json};
 
 use commun::{
-    FICHIER_KANBAN, KANBAN_ILLISIBLE, Projet, REUSSIE, Relais, atelier, attendre_que, attente,
-    aucune_session, demande, depenser, ecrire, kanban, lancer, lire_traitement, page,
-    pas_de_session, projet, refus, reussie, session, suivi, suivi_sh, texte, ticket, vit,
+    FICHIER_KANBAN, KANBAN_ILLISIBLE, MCP_ILLISIBLE, Projet, REUSSIE, Relais, atelier,
+    attendre_que, attente, aucune_session, demande, depenser, ecrire, kanban, lancer,
+    lire_traitement, page, pas_de_session, projet, refus, reussie, session, suivi, suivi_sh, texte,
+    ticket, vit,
 };
 
 const IDEE: &str = "un carnet de recettes pour retrouver vite ce que je cuisine";
@@ -401,4 +402,23 @@ fn REQ017_AC4_une_idee_abandonnee_termine_l_atelier() {
         session(&projet, 2).lire("entree"),
         format!("/factory:ideate {IDEE}")
     );
+}
+
+#[test]
+fn REQ046_AC19_AC21_des_choix_de_mcp_illisibles_refusent_de_commencer_et_de_reprendre() {
+    let projet = projet();
+    let _kabiri = lancer(&projet, "0");
+    ecrire(&projet, ".kabiri/mcp.json", "");
+    refus(commencer(&projet), MCP_ILLISIBLE);
+    assert_eq!(atelier(&projet)["etat"], "aucun");
+    assert!(!projet.memoire("factory/suivis/suivi.json").exists());
+
+    spec(&projet, "en cours · Phase: 2");
+    refus(reprendre(&projet), MCP_ILLISIBLE);
+    assert!(!projet.memoire("factory/suivis/suivi.json").exists());
+    pas_de_session(&projet, 1);
+
+    fs::remove_file(projet.dossier.join(".kabiri/mcp.json")).expect("choix");
+    fait(reprendre(&projet));
+    session(&projet, 1);
 }

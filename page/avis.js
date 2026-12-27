@@ -103,6 +103,10 @@ function avisAttente(etat, attente, redessiner) {
       action: duTraitement(etat, 'Terminer', 'terminer', redessiner),
     });
   }
+  // Dit même sans ticket qui attend : aucune session ne démarre.
+  if (attente.genre === 'mcp') {
+    return avis({ debut: 'Aucun ticket ne démarre.', texte: attente.cause, echec: true });
+  }
   // Les autres attentes ne se disent que si un ticket attend.
   if (!colonneDe(etat, 'prêt').length) return null;
   if (attente.genre === 'atelier') {

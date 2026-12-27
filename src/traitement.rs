@@ -17,6 +17,7 @@ use crate::activites::{Activites, Reservation, construction_interrompue};
 use crate::claude::{Claude, Session, Travail};
 use crate::commandes;
 use crate::import;
+use crate::mcp;
 use crate::memoire::{self, Memoire, PRISE_EN_CHARGE};
 use crate::prise_en_charge;
 use crate::questions::{self, Activite, DEMANDER, Sujet};
@@ -73,6 +74,10 @@ struct Pause {
 #[derive(Serialize)]
 #[serde(tag = "genre", rename_all = "lowercase")]
 enum Attente {
+    /// Les choix de MCP sont illisibles : aucune session ne démarre.
+    Mcp {
+        cause: String,
+    },
     Atelier,
     Construction,
     /// La prise en charge est proposée : sans produit, un ticket n'aboutirait pas.
@@ -186,6 +191,7 @@ impl Etat {
 
     /// Demande à finir l'évolution inachevée ; les tickets repartent ensuite.
     pub fn terminer(&self, memoire: &Memoire, activites: &Activites) -> Result<(), Erreur> {
+        mcp::lire(memoire)?;
         let attente = self.attente(memoire, activites)?;
         let mut interne = self.interne();
         if interne.terminer || !matches!(attente, Some(Attente::Evolution { .. })) {
@@ -216,8 +222,15 @@ impl Etat {
         Ok(json!({"pause": interne.pause, "attente": attente, "session": session}))
     }
 
-    /// Aucune attente tant qu'un ticket est en cours, ou pendant qu'une évolution se finit.
+    /// Des choix de MCP illisibles passent avant tout, dès qu'aucune activité n'est menée. Sinon,
+    /// aucune attente tant qu'un ticket est en cours, ou pendant qu'une évolution se finit.
     fn attente(&self, memoire: &Memoire, activites: &Activites) -> Result<Option<Attente>, Erreur> {
+        if activites.libre()
+            && let Err(e) = mcp::lire(memoire)
+        {
+            let cause = e.to_string();
+            return Ok(Some(Attente::Mcp { cause }));
+        }
         // Sa session retient les tickets même son suivi clos, à la validation.
         if activites.mene_l_atelier() {
             return Ok(Some(Attente::Atelier));
@@ -338,6 +351,10 @@ impl Traitement {
     async fn avancer(&self) {
         // Tant que l'import est proposé, aucun ticket n'est traité.
         if import::possible(&self.memoire) {
+            return;
+        }
+        // Des choix de MCP illisibles retiennent tout, sans pause : la page le dit.
+        if mcp::lire(&self.memoire).is_err() {
             return;
         }
         if self.etat.interne().terminer {

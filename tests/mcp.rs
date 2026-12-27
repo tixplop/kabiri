@@ -9,12 +9,11 @@ use std::os::unix::fs::PermissionsExt;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, Projet, attendre_que, changer_le_reseau, connecter, donnees, ecrire, origine, poster,
-    vit,
+    Appel, MCP_ILLISIBLE, Projet, attendre_que, changer_le_reseau, connecter, donnees, ecrire,
+    origine, poster, vit,
 };
 
 const FICHIER: &str = ".kabiri/mcp.json";
-const ILLISIBLE: &str = "Le fichier .kabiri/mcp.json est illisible. Corrige-le ou supprime-le : sans lui, tous les MCP sont actifs dans les sessions et aucun n'est donné aux agents.";
 
 fn liste(projet: &Projet) -> Value {
     donnees(projet, "mcp")
@@ -165,12 +164,12 @@ fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_la_liste_et_les_choix() {
     let appels = Appel(faux.clone()).lire("appels");
     assert_eq!(
         liste(&projet),
-        json!({"etat": "illisible", "cause": ILLISIBLE})
+        json!({"etat": "illisible", "cause": MCP_ILLISIBLE})
     );
     assert_eq!(Appel(faux.clone()).lire("appels"), appels);
     assert_eq!(
         choisir(&projet, &choix("notion", true, false).to_string()),
-        (400, json!({"erreur": ILLISIBLE}))
+        (400, json!({"erreur": MCP_ILLISIBLE}))
     );
     let abime = fs::read_to_string(projet.dossier.join(FICHIER)).expect("mcp.json");
     assert_eq!(abime, "{abîmé");

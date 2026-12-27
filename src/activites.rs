@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use crate::claude::{Claude, Fin, Session, Travail};
+use crate::mcp;
 use crate::memoire::{self, Memoire, PRISE_EN_CHARGE};
 use crate::prise_en_charge;
 use crate::questions::{Activite, Sujet};
@@ -134,6 +135,11 @@ impl Activites {
         self.occupation().as_ref().map(|o| o.sujet)
     }
 
+    /// Aucune activité n'est menée.
+    pub fn libre(&self) -> bool {
+        self.occupee().is_none()
+    }
+
     /// Une session d'atelier lancée par Kabiri est en cours.
     pub fn mene_l_atelier(&self) -> bool {
         self.occupee() == Some(ATELIER)
@@ -217,12 +223,14 @@ impl Activites {
         }
     }
 
-    /// Réserve pour ce sujet, sauf si `raison` dit, de l'activité menée, pourquoi il ne peut pas.
+    /// Réserve pour ce sujet, sauf si les choix de MCP sont illisibles ou si `raison` dit, de
+    /// l'activité menée, pourquoi il ne peut pas.
     fn reserver_sauf(
         self: &Arc<Self>,
         sujet: Sujet,
         raison: impl FnOnce(&Memoire, Option<Sujet>) -> Result<Option<String>, Erreur>,
     ) -> Result<Reservation, Erreur> {
+        mcp::lire(&self.memoire)?;
         let mut occupation = self.occupation();
         let occupee = occupation.as_ref().map(|o| o.sujet);
         match raison(&self.memoire, occupee)? {

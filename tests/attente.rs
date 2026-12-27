@@ -9,9 +9,10 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use commun::{
-    FICHIER_KANBAN, KANBAN_ILLISIBLE, PLAN_FAIT, Projet, REUSSIE, agir, attendre_que, attente,
-    aucune_session, continuer, demande, donnees, ecrire, git, lancer, lire_traitement, page,
-    pas_de_session, projet, refus, reussie, session, suivi, suivi_sh, texte, ticket,
+    FICHIER_KANBAN, KANBAN_ILLISIBLE, MCP_ILLISIBLE, PLAN_FAIT, Projet, REUSSIE, agir,
+    attendre_que, attente, aucune_session, continuer, demande, donnees, ecrire, fichiers, git,
+    lancer, lire_traitement, page, pas_de_session, poster, projet, refus, reussie, session, suivi,
+    suivi_sh, texte, ticket, vit,
 };
 
 const PLAN: &str = "Produit: demo\n\n## Tâches\n\n### T-001 — socle\nStatut: fait\n\n### T-002 — tri par durée\nStatut: à-faire\n";
@@ -298,4 +299,92 @@ fn REQ013_AC4_une_livraison_refusee_met_en_pause_avec_sa_raison() {
         traitement(&projet)["pause"],
         json!({"ticket": 3, "genre": "refus", "cause": ""})
     );
+}
+
+#[test]
+fn REQ046_AC19_AC20_AC21_des_choix_de_mcp_illisibles_ne_font_rien_demarrer() {
+    const CHOIX: &str = ".kabiri/mcp.json";
+    const SANS_NOTION: &str = r#"{"desactives": ["notion"], "agents": []}"#;
+    let projet = projet();
+    let _kabiri = lancer(&projet, "0");
+    let mcp = json!({"genre": "mcp", "cause": MCP_ILLISIBLE});
+    demande(&projet, "export");
+    let export = session(&projet, 1);
+
+    // Abîmé pendant une session : elle continue, et aucun avis.
+    ecrire(&projet, CHOIX, "{");
+    demande(&projet, "tri");
+    assert_eq!(attente(&projet), Value::Null);
+    assert!(export.processus().iter().all(|pid| vit(pid)));
+    reussie(projet.kanban(&["fait", "1"], ""));
+    export.finir(REUSSIE);
+    attendre_que("tickets retenus", || attente(&projet) == mcp);
+    aucune_session(&projet, 2);
+    assert_eq!(ticket(&projet, 2)["statut"], "prêt");
+    assert_eq!(traitement(&projet)["pause"], Value::Null);
+
+    // Il passe avant l'évolution inachevée et les activités interrompues.
+    evolution_inachevee(&projet);
+    ecrire(
+        &projet,
+        ".kabiri/specs/produit.md",
+        "# Carnet\nAtelier: terminé\n",
+    );
+    let notes = ["construction", "prise-en-charge"].map(|nom| {
+        let note = projet.memoire("factory/suivis").join(nom);
+        fs::write(&note, "\ncoupée").expect("note");
+        note
+    });
+    assert_eq!(attente(&projet), mcp);
+
+    // Chaque action est refusée sans rien changer, le fichier de choix compris.
+    let avant = fichiers(&projet.dossier.join(".kabiri"));
+    for action in [
+        "terminer",
+        "construire",
+        "prendre-en-charge",
+        "reprendre-la-prise-en-charge",
+    ] {
+        let corps = json!({"action": action}).to_string();
+        refus(page(&projet, &corps), MCP_ILLISIBLE);
+    }
+    let choix = r#"{"nom": "notion", "sessions": false, "agents": false}"#;
+    refus(poster(&projet, "/api/mcp", choix), MCP_ILLISIBLE);
+    let mut apres = fichiers(&projet.dossier.join(".kabiri"));
+    // Le verrou des choix, vide, n'est pas un changement.
+    apres.remove("mcp.lock");
+    assert_eq!(apres, avant);
+    assert!(!projet.dossier.join(".git").exists());
+    pas_de_session(&projet, 2);
+
+    // Réparé, « Prêt » repart seul.
+    for note in notes {
+        fs::remove_file(note).expect("note");
+    }
+    plan_fini(&projet);
+    ecrire(&projet, CHOIX, SANS_NOTION);
+    let tri = session(&projet, 2);
+    assert_eq!(tri.lire("entree"), "/factory:improve tri");
+    assert!(tri.option("--settings").contains("notion"));
+    assert_eq!(attente(&projet), Value::Null);
+
+    // Une reprise aussi est retenue, sans pause.
+    tri.finir(r#"{"is_error": true, "result": "limite d'usage atteinte"}"#);
+    attendre_que("pause", || traitement(&projet)["pause"].is_object());
+    ecrire(&projet, CHOIX, "[]");
+    assert_eq!(continuer(&projet).0, 200);
+    assert_eq!(attente(&projet), mcp);
+    aucune_session(&projet, 3);
+    assert_eq!(ticket(&projet, 2)["statut"], "en-cours");
+    assert_eq!(traitement(&projet)["pause"], Value::Null);
+    assert_eq!(
+        fs::read_to_string(projet.dossier.join(CHOIX)).expect("choix"),
+        "[]"
+    );
+
+    // Supprimé, il vaut « aucun choix ».
+    fs::remove_file(projet.dossier.join(CHOIX)).expect("choix");
+    let reprise = session(&projet, 3);
+    assert_eq!(reprise.lire("entree"), "/factory:improve tri");
+    assert!(!reprise.option("--settings").contains("deniedMcpServers"));
 }
