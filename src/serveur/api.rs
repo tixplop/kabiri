@@ -4,7 +4,7 @@
 //! l'import d'un projet simple-factory ; commencer, arrêter et reprendre l'atelier ; construire ;
 //! lancer ou reprendre la prise en charge ;
 //! l'état du traitement, de l'atelier et du budget qu'elle lit, et le journal d'un ticket en cours ;
-//! la liste des MCP du projet et les choix faits pour chacun.
+//! la liste des MCP du projet et les choix faits pour chacun ; les modèles de tickets.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +26,7 @@ use crate::import;
 use crate::journal;
 use crate::mcp;
 use crate::memoire::Memoire;
+use crate::modeles;
 use crate::questions::{self, Reponse};
 use crate::tickets::{self, Erreur, Saisie};
 use crate::traitement::{Etat, hors_des_requetes};
@@ -66,6 +67,11 @@ pub(super) fn routes(
         .route("/api/mcp", post(choisir_un_mcp))
         .layer(DefaultBodyLimit::max(CORPS_MAX))
         .with_state((memoire.clone(), claude));
+    let des_modeles = Router::new()
+        .route("/donnees/modeles.json", get(lire_les_modeles))
+        .route("/api/modeles", post(enregistrer_un_modele))
+        .layer(DefaultBodyLimit::max(CORPS_MAX))
+        .with_state(memoire.clone());
     let lecture = Router::new()
         .route("/donnees/budget.json", get(budget_restant))
         .with_state(budget);
@@ -78,6 +84,7 @@ pub(super) fn routes(
         .with_state((memoire, etat, remis, activites))
         .merge(lecture)
         .merge(configuration)
+        .merge(des_modeles)
 }
 
 /// Les MCP que Claude Code voit dans le projet, lus à chaque demande, avec les choix faits.
@@ -92,6 +99,18 @@ async fn choisir_un_mcp(
 ) -> Response {
     let fait = hors_des_requetes(move || mcp::choisir(&memoire, &corps)).await;
     repondre(fait.map(|ligne| json!(ligne)))
+}
+
+/// Les modèles de tickets du projet.
+async fn lire_les_modeles(State(memoire): State<Arc<Memoire>>) -> Response {
+    let lue = hors_des_requetes(move || Ok(modeles::vue(&memoire))).await;
+    repondre(lue.map(|vue| json!(vue)))
+}
+
+/// Enregistre un modèle et rend les modèles.
+async fn enregistrer_un_modele(State(memoire): State<Arc<Memoire>>, corps: String) -> Response {
+    let fait = hors_des_requetes(move || modeles::enregistrer(&memoire, &corps)).await;
+    repondre(fait.map(|vue| json!(vue)))
 }
 
 /// La dernière lecture du budget de Claude Code.

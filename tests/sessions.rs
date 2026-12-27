@@ -213,7 +213,8 @@ async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn REQ007_AC10_REQ046_AC8_la_session_ne_peut_ni_toucher_aux_reponses_ni_aux_secrets() {
+async fn REQ007_AC10_REQ046_AC8_REQ048_AC10_la_session_ne_peut_ni_toucher_aux_reponses_ni_aux_secrets()
+ {
     // Les trois modes d'autorisation.
     for (travail, reprise, mode) in [
         (TICKET_7, false, "auto"),
@@ -230,6 +231,7 @@ async fn REQ007_AC10_REQ046_AC8_la_session_ne_peut_ni_toucher_aux_reponses_ni_au
             json!([
                 "Edit(.kabiri/factory/suivis/**)",
                 "Edit(.kabiri/mcp.json)",
+                "Edit(.kabiri/modeles.json)",
                 "Edit(.kabiri/acces)",
                 "Edit(.kabiri/jeton)",
                 "Read(.kabiri/acces)",

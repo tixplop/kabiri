@@ -32,7 +32,7 @@ const SCHEMA: &str =
 pub(crate) const TITRE_MAX: usize = 80;
 /// Une demande aussi courte est son propre titre.
 const TITRE_COURT: usize = 50;
-const TEXTE_MAX: usize = 4000;
+pub(crate) const TEXTE_MAX: usize = 4000;
 const PERIMETRES: &str = "périmètre attendu : tout, non-livré, ou une version vX.Y.Z";
 
 #[derive(Debug)]
@@ -702,7 +702,7 @@ fn remplir(ticket: &mut Ticket, saisie: &Saisie, projet: &Path) -> Result<(), Er
 }
 
 /// Comptée comme le champ de la page la compte.
-fn longueur(texte: &str) -> usize {
+pub(crate) fn longueur(texte: &str) -> usize {
     texte.encode_utf16().count()
 }
 

@@ -12,6 +12,7 @@ pub mod import;
 mod journal;
 mod mcp;
 pub mod memoire;
+mod modeles;
 mod prise_en_charge;
 pub mod projet;
 pub mod questions;
@@ -34,4 +35,10 @@ pub(crate) fn dossier_de_test(nom: &str) -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&dossier);
     std::fs::create_dir_all(&dossier).expect("dossier du cas");
     dossier
+}
+
+/// La mémoire d'un tel dossier.
+#[cfg(test)]
+pub(crate) fn memoire_de_test(nom: &str) -> memoire::Memoire {
+    memoire::Memoire::ouvrir(&dossier_de_test(nom)).expect("mémoire")
 }

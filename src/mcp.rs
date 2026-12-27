@@ -74,7 +74,7 @@ pub(crate) enum Vue {
 }
 
 /// L'objet JSON que donne ce texte ; serde accepterait aussi un tableau à la place.
-fn objet<T: DeserializeOwned>(texte: &str) -> Option<T> {
+pub(crate) fn objet<T: DeserializeOwned>(texte: &str) -> Option<T> {
     let valeur: Value = serde_json::from_str(texte).ok()?;
     valeur
         .is_object()
@@ -167,10 +167,7 @@ mod tests {
     use std::thread;
 
     use super::*;
-
-    fn memoire(cas: &str) -> Memoire {
-        Memoire::ouvrir(&crate::dossier_de_test(cas)).expect("mémoire")
-    }
+    use crate::memoire_de_test as memoire;
 
     fn envoyer(memoire: &Memoire, nom: &str, sessions: bool, agents: bool) -> Result<(), String> {
         let demande = json!({"nom": nom, "sessions": sessions, "agents": agents});

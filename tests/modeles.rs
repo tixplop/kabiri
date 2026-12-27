@@ -1,0 +1,131 @@
+//! Les modèles de tickets : lus et enregistrés par la page, gardés d'un lancement à l'autre.
+#![allow(non_snake_case)]
+
+mod commun;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use commun::{
+    Connexion, REUSSIE, agir, attendre_que, changer_le_reseau, connecter, demande, donnees, ecrire,
+    origine, poster, projet, refus, session,
+};
+
+const FICHIER: &str = ".kabiri/modeles.json";
+
+fn modele(nom: &str, texte: &str, parametres: Value) -> Value {
+    json!({"nom": nom, "titre": "", "texte": texte, "parametres": parametres})
+}
+
+fn envoi(ancien: Option<&str>, modele: &Value) -> String {
+    json!({"ancien": ancien, "modele": modele}).to_string()
+}
+
+#[test]
+fn REQ048_AC1_AC2_AC7_AC9_AC10_les_modeles_du_projet() {
+    let projet = projet();
+    let claude = projet.cache.join("claude");
+    let reglages = [
+        ("KABIRI_DELAI", "0"),
+        ("KABIRI_SURVEILLANCE", "50"),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().expect("chemin")),
+        ("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR")),
+    ];
+    let kabiri = projet.lancer_avec(&reglages);
+    let lus = |modeles: &[&Value]| json!({"etat": "lu", "modeles": modeles});
+    assert_eq!(donnees(&projet, "modeles"), lus(&[]));
+
+    // Créés, listés, modifiés ; chaque enregistrement rend la liste à jour.
+    let site = modele(
+        "Site",
+        "Importer ${site}",
+        json!([{"nom": "site", "type": "court"}]),
+    );
+    let bug = modele("Bug", "Corriger", json!([]));
+    let enregistrer = |ancien: Option<&str>, voulu: &Value| {
+        poster(&projet, "/api/modeles", &envoi(ancien, voulu))
+    };
+    assert_eq!(enregistrer(None, &site), (200, lus(&[&site])));
+    assert_eq!(enregistrer(None, &bug), (200, lus(&[&site, &bug])));
+    let droits = fs::metadata(projet.dossier.join(FICHIER)).expect("droits");
+    assert_eq!(droits.permissions().mode() & 0o777, 0o600);
+
+    // Modifier un modèle ne change aucun ticket déjà créé.
+    agir(
+        &projet,
+        json!({"action": "creer", "statut": "à-trier", "texte": "Importer a.example"}),
+    );
+    let kanban = || fs::read(projet.memoire("factory/suivis/kanban.json")).expect("kanban");
+    let tickets = kanban();
+    let neuf = modele(
+        "Site web",
+        "Reprendre ${site}",
+        json!([{"nom": "site", "type": "long"}]),
+    );
+    assert_eq!(enregistrer(Some("Site"), &neuf), (200, lus(&[&neuf, &bug])));
+    assert_eq!(donnees(&projet, "modeles"), lus(&[&neuf, &bug]));
+    assert_eq!(kanban(), tickets);
+
+    // Une page ouverte suit un fichier abîmé, réparé, puis supprimé.
+    attendre_que("budget lu", || {
+        donnees(&projet, "budget")["etat"] != "lecture"
+    });
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    let silence = Duration::from_millis(150);
+    // Le flux ne rend la main qu'après son premier message.
+    page.calme(silence);
+    let mut annonce = |quoi: &str| {
+        assert!(page.message(Duration::from_secs(5)), "{quoi}");
+        page.calme(silence);
+    };
+    ecrire(&projet, FICHIER, &json!({"modeles": [bug]}).to_string());
+    annonce("réparation à la main");
+    ecrire(&projet, FICHIER, "{abîmé");
+    annonce("fichier abîmé");
+    assert_eq!(donnees(&projet, "modeles"), json!({"etat": "illisible"}));
+    refus(
+        enregistrer(None, &site),
+        "Modèle non enregistré : le fichier .kabiri/modeles.json est illisible. Répare-le ou supprime-le, puis réessaie.",
+    );
+
+    // Les tickets se créent et se traitent comme avant, et le fichier reste tel quel.
+    demande(&projet, "Ajouter une recherche");
+    let travail = session(&projet, 1);
+    travail.finir(REUSSIE);
+    let abime = fs::read_to_string(projet.dossier.join(FICHIER)).expect("modeles.json");
+    assert_eq!(abime, "{abîmé");
+
+    fs::remove_file(projet.dossier.join(FICHIER)).expect("supprimé");
+    attendre_que("aucun modèle", || donnees(&projet, "modeles") == lus(&[]));
+    assert_eq!(enregistrer(None, &site), (200, lus(&[&site])));
+
+    // Les modèles restent après un redémarrage.
+    drop(kabiri);
+    let _kabiri = projet.lancer_avec(&reglages);
+    assert_eq!(donnees(&projet, "modeles"), lus(&[&site]));
+
+    // Avec un mot de passe, il faut être connecté pour lire comme pour enregistrer.
+    changer_le_reseau(&projet, "courgette farcie");
+    let origine = origine(&projet);
+    let voulu = envoi(None, &bug);
+    let args = ["-H", origine.as_str(), "--data-raw", voulu.as_str()];
+    let lecture = projet.requete("localhost", "/donnees/modeles.json", &[]);
+    assert_eq!(lecture.statut, 401);
+    assert!(!lecture.corps.contains("Importer"), "{}", lecture.corps);
+    assert_eq!(
+        projet.requete("localhost", "/api/modeles", &args).statut,
+        401
+    );
+    let cookie = format!("Cookie: {}", connecter(&projet, "courgette farcie"));
+    let connecte = projet.requete("localhost", "/donnees/modeles.json", &["-H", &cookie]);
+    assert_eq!(connecte.statut, 200);
+    assert!(connecte.corps.contains("Importer"), "{}", connecte.corps);
+    let args = [args.as_slice(), &["-H", &cookie]].concat();
+    assert_eq!(
+        projet.requete("localhost", "/api/modeles", &args).statut,
+        200
+    );
+}
