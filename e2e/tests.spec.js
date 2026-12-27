@@ -53,6 +53,9 @@ test('REQ035_AC1_AC2_AC3_AC4_AC5_AC6_AC7_AC8_AC9_AC10_AC11_AC12 : les durées da
 }) => {
   kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
   kabiri.ecrire('factory/suivis/kanban.json', contenuKanban());
+  // Le projet a un modèle : la demande écrite depuis cet onglet n'en propose pas (REQ-049).
+  const ranger = { nom: 'Ranger', titre: '', texte: 'Range.', parametres: [] };
+  kabiri.ecrire('modeles.json', JSON.stringify({ modeles: [ranger] }));
   await page.goto(`${kabiri.adresse}/#/tests`);
   await page.evaluate(() => {
     window.sansRechargement = true;
@@ -173,6 +176,7 @@ test('REQ035_AC1_AC2_AC3_AC4_AC5_AC6_AC7_AC8_AC9_AC10_AC11_AC12 : les durées da
   };
   await creer.click();
   await expect(panneau.getByLabel('Que veux-tu ?')).toHaveValue(demande);
+  await expect(panneau.getByRole('combobox', { name: 'Modèle', exact: true })).toHaveCount(0);
   await expect(panneau.getByRole('radio', { name: /^À trier/ })).toBeChecked();
   expect(tickets()).toEqual([]);
   await bouton(panneau, 'Fermer').click();

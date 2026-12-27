@@ -65,7 +65,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/format.js — dates, heures, durées, montants de toutes les vues — duree(), dureeActive(), montant()
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer (son échec oublié sous l'avis REQ-015) — vueKanban(), outilsKanban()
 - page/vues/guide.js — V-011 : le guide utilisateur (REQ-034), texte fixe (dont la prise en charge d'un projet existant, à la fin de la partie 1) et quatre captures, ouvert par le bouton « ? » de l'en-tête — ouvrirGuide()
-- page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, modifier, déplacer, supprimer, en cours, son arrêt et « Lire le journal »), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
+- page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, avec ou sans modèle, REQ-049, modifier, déplacer, supprimer, en cours, son arrêt et « Lire le journal »), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
 - page/vues/import.js — V-002 : import d'un projet simple-factory, ses chiffres, la copie, « Pas maintenant » — vueImport()
 - page/vues/journal.js — V-013 : journal de la session d'un ticket en cours, ouvert depuis V-010, relu chaque seconde tant que le panneau est là ; « Voir la suite (n) », session terminée, lecture échouée (REQ-045) — ouvrirJournal()
 - page/vues/question.js — V-005 : panneau d'une question (maquettes citées comprises) ou d'une autorisation, et sa réponse ; celles de l'atelier vont dans son onglet — ouvrirQuestion(), contenuDe(), suivreQuestion()
@@ -76,7 +76,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/revues.js — V-007 : liste et lecture des rapports, constats et leurs tickets — vueRevues(), compte()
 - page/vues/statistiques.js — V-008 : filtres, chiffres, graphiques, demandes, détail d'une demande ou d'une tâche (`#/d/…`) — vueStatistiques(), vueDetail()
 - page/vues/configuration.js — V-014 : carte des modèles de tickets, redessinée quand elle change (REQ-048) ; puis MCP du projet, choix des sessions et des agents, un envoi à la fois, liste lue à l'ouverture et par « Réessayer » ; illisible, vide, Kabiri arrêté (REQ-046, REQ-047) — vueConfiguration()
-- page/modeles.js — REQ-048 : règles d'un modèle, les mêmes que src/modeles.rs, sans DOM : paramètres `${…}`, erreurs champ par champ, types — parametresDe(), erreursModele()
+- page/modeles.js — règles d'un modèle, sans DOM : paramètres `${…}`, erreurs champ par champ, types, les mêmes que src/modeles.rs (REQ-048) ; valeurs saisies et remplacement, ordre alphabétique (REQ-049) — parametresDe(), erreursModele(), lireValeur(), remplir(), parNom()
 - page/vues/modele.js — V-015 : panneau d'un modèle, à créer ou modifier, paramètres suivant la saisie (REQ-048) — ouvrirModeleDeTicket()
 - page/vues/versions.js — V-009 : coût et temps par tâche, par version de la factory et modèles — vueVersions()
 - page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; sans mot de passe, le même gabarit renvoie à l'adresse du terminal (REQ-020) ; inclus dans le programme
@@ -151,6 +151,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-046 choisir les MCP des sessions → src/mcp.rs, src/claude.rs, src/traitement.rs, src/activites.rs, page/avis.js, page/composants.js, page/vues/configuration.js, page/donnees.js, src/serveur/api.rs, tests/mcp.rs, tests/sessions.rs, tests/attente.rs, tests/atelier.rs, e2e/avis.spec.js, e2e/composants.spec.js, e2e/configuration.spec.js
 - REQ-047 choisir les MCP des agents → src/mcp.rs, src/factory.rs, src/claude.rs, src/serveur/api.rs, page/composants.js, page/vues/configuration.js, tests/mcp.rs, tests/sessions.rs, e2e/composants.spec.js, e2e/configuration.spec.js
 - REQ-048 modèles de tickets → src/modeles.rs, src/serveur/api.rs, src/serveur/changements.rs, src/claude.rs, tests/modeles.rs, tests/sessions.rs, page/modeles.js, page/vues/modele.js, page/vues/configuration.js, page/donnees.js, page/modeles.test.mjs, e2e/configuration.spec.js
+- REQ-049 créer un ticket à partir d'un modèle → page/modeles.js, page/vues/ticket.js, page/composants.js, page/styles/composants.css, page/modeles.test.mjs, e2e/modeles.spec.js, e2e/tests.spec.js, e2e/composants.spec.js
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs

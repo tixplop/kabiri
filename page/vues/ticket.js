@@ -29,6 +29,7 @@ import {
   pluriel,
   quand,
 } from '../format.js';
+import { lireValeur, parNom, remplir } from '../modeles.js';
 import { ouvrirJournal } from './journal.js';
 import { ouvrirQuestion, questionsDe, quandEnvoyable, resume } from './question.js';
 
@@ -116,7 +117,7 @@ export const severite = (s) =>
 const titre2 = (texte) => h('h2', null, texte);
 const bloque = (debut, cause) => (cause ? avis({ debut, texte: cause }) : null);
 
-const MODELES = [
+const TYPES_DE_TICKET = [
   ['demande', 'Demande', 'Ajouter, modifier ou corriger quelque chose.'],
   ['revue', 'Revue', "Qualité, stabilité et sécurité. Le code n'est pas modifié."],
   ['audit', 'Audit de sécurité', "Failles du code et des bibliothèques. Le code n'est pas modifié."],
@@ -136,14 +137,14 @@ export function ouvrirModele(etat, modele, avant) {
   else ouvrirRevue(etat, modele, null, avant);
 }
 
-// Le choix du modèle remplace le panneau : le focus reste sur l'option choisie.
-function modeles(etat, actuel) {
+// Le choix du type remplace le panneau : le focus reste sur l'option choisie.
+function typesDeTicket(etat, actuel) {
   const groupe = choix({
-    legende: 'Modèle',
-    options: options(MODELES, actuel),
+    legende: 'Type de ticket',
+    options: options(TYPES_DE_TICKET, actuel),
     surChoix: (modele) => {
       ouvrirModele(etat, modele);
-      // « Livraison » n'a pas de groupe « Modèle ».
+      // « Livraison » n'a pas de groupe « Type de ticket ».
       courant.element.querySelector(`input[value="${modele}"]`)?.focus();
     },
   });
@@ -192,38 +193,126 @@ const champDemande = (libelle, valeur, aide) =>
     exemple: 'Une phrase suffit : la factory écrit la spec.',
   });
 
+const VARIANTES = { court: 'ligne', long: 'zone', nombre: 'ligne', date: 'date' };
+
+// Ce qu'un modèle choisi montre dans « Nouveau ticket » (REQ-049) : un champ par paramètre, puis
+// son texte à lire, suivi de la note `aide`.
+function champsDuModele(modele, aide) {
+  const champs = modele.parametres.map((parametre) => ({
+    parametre,
+    ...champ({
+      libelle: parametre.nom,
+      variante: VARIANTES[parametre.type],
+      exemple: parametre.type === 'nombre' ? '12 ou -2,5' : null,
+    }),
+  }));
+  return {
+    elements: [
+      ...champs.map((c) => c.element),
+      h(
+        'div',
+        null,
+        h('p', { class: 'lib' }, 'Texte du modèle'),
+        h(
+          'pre',
+          { class: 'modele-texte' },
+          modele.titre ? [h('b', null, modele.titre), '\n\n'] : null,
+          modele.texte,
+        ),
+        note(aide),
+      ),
+    ],
+    // Le titre et le texte remplis ; `null` si un champ est en faute : chacun montre son message
+    // et le premier a le focus.
+    lire() {
+      const valeurs = new Map();
+      let fautif;
+      for (const { parametre, saisie, montrer: dire } of champs) {
+        const lu = lireValeur(parametre, saisie.value, saisie.validity.badInput);
+        dire(lu.erreur);
+        if (lu.erreur) fautif ??= saisie;
+        else valeurs.set(parametre.nom, lu.valeur);
+      }
+      fautif?.focus();
+      return fautif ? null : remplir(modele, valeurs);
+    },
+  };
+}
+
+// La liste « Modèle », qui remplace `libres`, les champs d'une demande sans modèle, par ceux du
+// modèle choisi. Les modèles sont ceux lus à l'ouverture ; chacun garde ses champs, et sa saisie,
+// tant que le panneau est ouvert. `choisi()` : les champs montrés, `undefined` sans modèle.
+function choixDuModele(modeles, libres, aide) {
+  const liste = champ({
+    libelle: 'Modèle',
+    variante: 'liste-large',
+    options: [
+      { valeur: '', libelle: 'Sans modèle' },
+      ...modeles.map((m, i) => ({ valeur: i, libelle: m.nom })),
+    ],
+  });
+  const prepares = new Map();
+  let choisi;
+  let montres = libres;
+  liste.saisie.addEventListener('change', () => {
+    const { value } = liste.saisie;
+    if (value && !prepares.has(value)) prepares.set(value, champsDuModele(modeles[value], aide));
+    choisi = prepares.get(value);
+    for (const element of montres) element.remove();
+    montres = choisi?.elements ?? libres;
+    liste.element.after(...montres);
+  });
+  return { element: liste.element, choisi: () => choisi };
+}
+
 // `texte` : la demande déjà écrite. `surCree` : appelée une fois le ticket créé.
 export function ouvrirNouveau(etat, texte = '', surCree) {
   const faites = demandesFaites(commandesDe(etat));
   const habituel = faites.length
     ? ` Une demande coûte en général ${montant(mediane(faites.map((c) => c.usd)))} et ${dureeActive(mediane(faites.map((c) => c.actif)))} de travail.`
     : '';
-  const demande = champDemande(
-    'Que veux-tu ?',
-    texte,
-    `Si l'écran change, tu approuveras les maquettes avant tout code.${habituel}`,
-  );
+  const aide = `Si l'écran change, tu approuveras les maquettes avant tout code.${habituel}`;
+  const demande = champDemande('Que veux-tu ?', texte, aide);
   const titre = champTitre('');
   const ou = ouLeMettre(etat, 'trier');
+  const libres = [demande.element, titre.element];
+  // Une demande déjà écrite ne prend pas de modèle.
+  const { etat: lecture, modeles = [] } = (!texte && etat.modeles) || {};
+  const modele = modeles.length ? choixDuModele(parNom(modeles), libres, aide) : null;
+  const illisible =
+    lecture === 'illisible'
+      ? h(
+          'p',
+          { class: 'aide' },
+          'Tes modèles ne peuvent pas être lus. Le détail est dans « Configuration ».',
+        )
+      : null;
+  // Un champ du modèle en faute : rien n'est envoyé.
+  const creer = bouton('Créer le ticket', {
+    principal: true,
+    action: (evenement) => {
+      courant.signaler('');
+      const choisi = modele?.choisi();
+      const saisie = choisi
+        ? choisi.lire()
+        : { titre: titre.saisie.value, texte: demande.saisie.value };
+      if (!saisie) return;
+      envoyer(async () => {
+        await agir({ action: 'creer', type: 'demande', ...saisie, ...ou.place() });
+        surCree?.();
+      })(evenement);
+    },
+  });
   montrer({
     titre: 'Nouveau ticket',
-    contenu: [modeles(etat, 'demande'), demande.element, titre.element, ou.element],
-    actions: [
-      envoi(
-        'Créer le ticket',
-        async () => {
-          await agir({
-            action: 'creer',
-            type: 'demande',
-            titre: titre.saisie.value,
-            texte: demande.saisie.value,
-            ...ou.place(),
-          });
-          surCree?.();
-        },
-        true,
-      ),
+    contenu: [
+      typesDeTicket(etat, 'demande'),
+      illisible,
+      modele?.element,
+      ...libres,
+      ou.element,
     ],
+    actions: [creer],
   });
   demande.saisie.focus();
 }
@@ -320,7 +409,7 @@ function ouvrirRevue(etat, type, t, avant) {
     sousTitre: t ? etatDe(t) : "Le résultat est un rapport, dans l'onglet Revues.",
     contenu: [
       bloque('Bloqué.', t?.cause),
-      t || pose ? null : modeles(etat, type),
+      t || pose ? null : typesDeTicket(etat, type),
       relu.element,
       liste?.element,
       type === 'audit' ? note('Les bibliothèques sont toujours vérifiées en entier.') : null,

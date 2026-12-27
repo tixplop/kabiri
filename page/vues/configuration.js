@@ -11,6 +11,7 @@ import {
 } from '../composants.js';
 import { choisirMcp, lireMcp, SANS_REPONSE } from '../donnees.js';
 import { pluriel, sansPoint } from '../format.js';
+import { parNom } from '../modeles.js';
 import { ouvrirModeleDeTicket } from './modele.js';
 
 const INTRO =
@@ -150,22 +151,20 @@ function carteModeles() {
   function liste(etat, modeles) {
     if (!modeles.length) return h('p', null, "Aucun modèle pour l'instant.");
     return listeElements(
-      [...modeles]
-        .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'))
-        .map((modele) => {
-          const n = modele.parametres.length;
-          return {
-            nom: modele.nom,
-            detail: n ? pluriel(n, 'paramètre') : 'Aucun paramètre',
-            controle: boutonModele(
-              etat,
-              'Modifier',
-              `modele-${modele.nom}`,
-              modele,
-              `Modifier le modèle ${modele.nom}`,
-            ),
-          };
-        }),
+      parNom(modeles).map((modele) => {
+        const n = modele.parametres.length;
+        return {
+          nom: modele.nom,
+          detail: n ? pluriel(n, 'paramètre') : 'Aucun paramètre',
+          controle: boutonModele(
+            etat,
+            'Modifier',
+            `modele-${modele.nom}`,
+            modele,
+            `Modifier le modèle ${modele.nom}`,
+          ),
+        };
+      }),
     );
   }
 
