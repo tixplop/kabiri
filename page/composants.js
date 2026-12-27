@@ -189,7 +189,7 @@ export const listeElements = (elements) =>
   h('ul', { class: 'elements' }, elements.map(elementDeListe));
 
 // Une ligne à cocher : toute la ligne est cliquable.
-const option = (saisie, { libelle, description, apercu }) =>
+const option = (saisie, { libelle, description, apercu, idDescription }) =>
   h(
     'label',
     { class: 'option' },
@@ -198,7 +198,7 @@ const option = (saisie, { libelle, description, apercu }) =>
       'span',
       null,
       h('b', null, libelle),
-      description ? h('span', null, description) : null,
+      description ? h('span', { id: idDescription }, description) : null,
       apercu ? h('pre', null, apercu) : null,
     ),
   );
@@ -222,6 +222,41 @@ export function choix({ legende, options, type = 'radio', surChoix }) {
       cases.find((c) => c.value === valeur).checked = true;
     },
   };
+}
+
+// C-003, variante `réglage` : une case à cocher seule. `surChoix` reçoit son nouvel état au clic.
+// `message` : `{ texte, echec }`, confirmation ou erreur. `elements` se pose tel quel dans la
+// carte, `suite` (l'aide de la vue) entre la case et le message.
+export function reglage({
+  libelle,
+  description,
+  coche = false,
+  desactive = false,
+  message,
+  suite = [],
+  surChoix,
+}) {
+  const idDescription = identifiant('description');
+  const saisie = h('input', {
+    type: 'checkbox',
+    'aria-label': libelle,
+    'aria-describedby': idDescription,
+    on: { change: surChoix && ((e) => surChoix(e.target.checked)) },
+  });
+  const confirmation = h('p', { class: 'aide', role: 'status' });
+  const erreur = zoneErreur();
+  // Mise à jour en place, la case garde le focus : ce qui n'est pas donné ne change pas.
+  const maj = ({ coche, desactive, message }) => {
+    if (coche !== undefined) saisie.checked = coche;
+    if (desactive !== undefined) saisie.disabled = desactive;
+    if (message !== undefined) {
+      confirmation.textContent = message?.echec ? '' : (message?.texte ?? '');
+      erreur.textContent = message?.echec ? message.texte : '';
+    }
+  };
+  maj({ coche, desactive, message });
+  const ligne = option(saisie, { libelle, description, idDescription });
+  return { elements: [ligne, ...suite, confirmation, erreur], maj };
 }
 
 // C-017. `capture` : la variante du guide, dont le lien dit quelle image il ouvre.

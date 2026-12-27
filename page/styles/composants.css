@@ -335,3 +335,11 @@ ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var
    un libellé, une aide ou une erreur, qui passe à la ligne. */
 .panneau pre.modele-texte { font:var(--t-m)/1.5 var(--texte-famille); }
 .lib, .erreur, .aide { overflow-wrap:anywhere; }
+/* REQ-050 (C-003, variante réglage) : une option seule, case à cocher. La confirmation vide
+   reste dans la page, pour être annoncée quand elle arrive, sans prendre de place. */
+.option:has(:disabled) { cursor:default; }
+.carte > .option { margin-top:var(--e-16); }
+/* Le contour de focus sur la case seule, pas sur la ligne. */
+.carte > .option:has(:focus-visible) { outline:none; }
+.carte > .option input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.carte > .option ~ .aide[role=status]:empty { margin:0; }

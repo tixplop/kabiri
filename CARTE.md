@@ -85,6 +85,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; sans mot de passe, le même gabarit renvoie à l'adresse du terminal (REQ-020) ; inclus dans le programme
 - page/logo.svg — REQ-023 : icône de l'onglet (C-018), couleurs fixes, servie sans connexion par src/serveur/connexion.rs
 - page/composants.js — composants du design system (dont tableau et tableau à cocher, REQ-046, REQ-047, graphique, texte de rapport, journal d'un panneau, REQ-045, liste d'éléments et champs d'un modèle, REQ-048, REQ-049), en nœuds DOM sans HTML interprété ; logo, « Kabiri » et nom du projet de l'en-tête et de la connexion (REQ-023) — h(), bouton(), marque(), panneau(), journal()
+  - case de réglage (C-003, REQ-050) : mise à jour en place, confirmation ou erreur — reglage()
   - panneau (C-009) : il porte la pile des toasts tant qu'il est ouvert et rend le focus sans défiler (REQ-010) — panneau(), placerPile(), rendreFocus()
   - guide (REQ-034) : bouton d'aide de l'en-tête (`surAide`), variante `guide` du panneau, variante `capture` des images — entete(), maquettes()
 
@@ -106,7 +107,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - e2e/aides.js — aides des tests Playwright
   - Kabiri : lancement avec ou sans mot de passe, ouverture de l'adresse à jeton (connecter()), arrêt (le projet n'est effacé qu'une fois Kabiri fini), relance, écriture dans `.kabiri/`, relecture provoquée, changement du mot de passe — lancerKabiri()
   - page : bouton par son nom, boutons d'un panneau sans ses toasts, contrôles du logo avec les noms et du pied de page — bouton(), boutonsDe(), verifierLogo(), verifierPied()
-- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009, C-012, C-014 (à cocher, REQ-046, REQ-047), C-017, C-021, C-022 (journal, REQ-045) et C-023 (REQ-048, REQ-049), variantes du guide comprises (REQ-034) ; essayée par composants.spec.js
+- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009 (réglage de C-003 compris, REQ-050), C-012, C-014 (à cocher, REQ-046, REQ-047), C-017, C-021, C-022 (journal, REQ-045) et C-023 (REQ-048, REQ-049), variantes du guide comprises (REQ-034) ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
 - README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, projet qui a déjà du code (REQ-022), import, téléphone et WSL, limites connues
@@ -155,7 +156,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-047 choisir les MCP des agents → src/mcp.rs, src/factory.rs, src/claude.rs, src/serveur/api.rs, page/composants.js, page/vues/configuration.js, tests/mcp.rs, tests/sessions.rs, e2e/composants.spec.js, e2e/configuration.spec.js
 - REQ-048 modèles de tickets → src/modeles.rs, src/serveur/api.rs, src/serveur/changements.rs, src/claude.rs, tests/modeles.rs, tests/sessions.rs, page/modeles.js, page/vues/modele.js, page/vues/configuration.js, page/donnees.js, page/modeles.test.mjs, e2e/configuration.spec.js
 - REQ-049 créer un ticket à partir d'un modèle → page/modeles.js, page/vues/ticket.js, page/composants.js, page/styles/composants.css, page/modeles.test.mjs, e2e/modeles.spec.js, e2e/tests.spec.js, e2e/composants.spec.js
-- REQ-050 accepter les recommandations → src/reglages.rs, src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, src/serveur/changements.rs, tests/reglages.rs, tests/sessions.rs
+- REQ-050 accepter les recommandations → src/reglages.rs, src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, src/serveur/changements.rs, page/composants.js, page/styles/composants.css, tests/reglages.rs, tests/sessions.rs, e2e/composants.spec.js
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs

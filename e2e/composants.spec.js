@@ -1,4 +1,4 @@
-// Composants C-001 à C-009, C-012, C-014 (`choix`), C-017, C-021, C-022 et C-023 du design system (et leurs variantes du guide,
+// Composants C-001 à C-009 (C-003 : variante `réglage` comprise), C-012, C-014 (`choix`), C-017, C-021, C-022 et C-023 du design system (et leurs variantes du guide,
 // REQ-034) : états, clavier, accessibilité et mise en page, sur e2e/galerie.html.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -184,6 +184,106 @@ test('C-003 question : rien de coché, ligne cliquable, clavier, erreur si incom
   });
   expect(texte).toContain('Première ligne\n');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test('REQ050_AC10_AC12_AC13_AC15_AC16 C-003 réglage : nom, description, messages, clavier, désactivé, 390px', async ({
+  page,
+}) => {
+  const libelle = 'Accepter automatiquement les recommandations';
+  const description =
+    'Kabiri choisit pour toi la réponse marquée « (Recommandé) », sans te montrer la question. Cela vaut aussi pour les choix techniques et les maquettes.';
+  const carte = (nom) => zone(page, 'réglages').getByRole('group', { name: nom });
+  const repos = carte('repos');
+  const caseRepos = repos.getByRole('checkbox', { name: libelle, exact: true });
+  await expect(caseRepos).toHaveAccessibleName(libelle);
+  await expect(caseRepos).toHaveAccessibleDescription(description);
+  await expect(caseRepos).not.toBeChecked();
+  await expect(caseRepos).toBeEnabled();
+  await expect(repos.locator('fieldset, textarea, button')).toHaveCount(0);
+  // L'aide de la vue se place entre la case et le message.
+  expect(
+    await repos.evaluate((e) => [...e.children].map((x) => x.getAttribute('role') ?? x.className)),
+  ).toEqual(['option', 'aide', 'status', 'alert']);
+  await expect(repos.getByRole('status')).toHaveText('');
+
+  // Tab atteint la case, Espace la change ; la confirmation arrive sans la remplacer.
+  const noeud = await caseRepos.elementHandle();
+  await page.getByRole('button', { name: 'Avant les réglages' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(caseRepos).toBeFocused();
+  await expect(caseRepos).toHaveCSS('outline-style', 'solid');
+  await expect(caseRepos).toHaveCSS('outline-width', '2px');
+  await expect(caseRepos).toHaveCSS('outline-offset', '2px');
+  await expect(repos.locator('.option')).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Space');
+  await expect(caseRepos).toBeChecked();
+  await expect(repos.getByRole('status')).toHaveText(
+    'Réglage activé. Kabiri suit les recommandations dès la prochaine question.',
+  );
+  await expect(repos.getByRole('alert')).toHaveCount(0);
+  await expect(caseRepos).toBeFocused();
+  // Un clic sur le texte suffit, sans autre bouton.
+  await repos.getByText(libelle).click();
+  await expect(caseRepos).not.toBeChecked();
+  await expect(repos.getByRole('status')).toHaveText(
+    'Réglage désactivé. Kabiri te pose toutes les prochaines questions.',
+  );
+  expect(await journal(page)).toEqual([true, false]);
+  expect(await noeud.evaluate((e) => e.isConnected)).toBe(true);
+
+  // Une erreur remplace la confirmation, et la case revient à son état d'avant.
+  const erreur = 'Choix non enregistré : le fichier ne peut pas être écrit. Réessaie.';
+  await caseRepos.focus();
+  await page.evaluate(
+    (texte) => window.galerie.reglage.maj({ coche: true, message: { texte, echec: true } }),
+    erreur,
+  );
+  await expect(repos.getByRole('alert')).toHaveText(erreur);
+  await expect(repos.getByRole('status')).toHaveText('');
+  await expect(caseRepos).toBeChecked();
+  await expect(caseRepos).toBeFocused();
+  // Ce qui n'est pas donné ne change pas ; `null` retire le message.
+  await page.evaluate(() => window.galerie.reglage.maj({ coche: false }));
+  await expect(caseRepos).not.toBeChecked();
+  await expect(repos.getByRole('alert')).toHaveText(erreur);
+  await page.evaluate(() => window.galerie.reglage.maj({ message: null }));
+  await expect(repos.getByRole('alert')).toHaveCount(0);
+  await expect(repos.getByRole('status')).toHaveText('');
+
+  // Désactivée : attribut `disabled`, état gardé, curseur normal.
+  await page.evaluate(() => window.galerie.reglage.maj({ coche: true }));
+  await page.evaluate(() => window.galerie.reglage.maj({ desactive: true }));
+  await expect(caseRepos).toHaveAttribute('disabled', '');
+  await expect(caseRepos).toBeChecked();
+  await expect(repos.locator('.option')).toHaveCSS('cursor', 'default');
+  await page.evaluate(() => window.galerie.reglage.maj({ desactive: false }));
+  await expect(caseRepos).toBeEnabled();
+  await expect(repos.locator('.option')).toHaveCSS('cursor', 'pointer');
+
+  // Les autres états de la galerie.
+  const cochee = carte('cochée').getByRole('checkbox', { name: libelle });
+  await expect(cochee).toBeChecked();
+  await expect(carte('désactivée').getByRole('checkbox', { name: libelle })).toBeDisabled();
+  const echouee = carte('enregistrement échoué');
+  await expect(echouee.getByRole('checkbox', { name: libelle })).not.toBeChecked();
+  await expect(echouee.getByRole('alert')).toHaveText(erreur);
+  await expect(carte('cochée').locator('.option')).toHaveCSS('margin-top', '16px');
+
+  // Les deux thèmes, puis 390px : la carte s'affiche en entier, la page ne défile pas de côté.
+  for (const [theme, fond, bord, alerte] of [
+    ['nuit', 'rgb(18, 51, 90)', 'rgb(92, 200, 255)', 'rgb(255, 133, 147)'],
+    ['jour', 'rgb(220, 237, 255)', 'rgb(10, 102, 204)', 'rgb(194, 42, 69)'],
+  ]) {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await expect(carte('cochée').locator('.option')).toHaveCSS('background-color', fond);
+    await expect(carte('cochée').locator('.option')).toHaveCSS('border-top-color', bord);
+    await expect(echouee.getByRole('alert')).toHaveCSS('color', alerte);
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await echouee.scrollIntoViewIfNeeded();
+    await expect(echouee).toBeInViewport({ ratio: 1 });
+  }
 });
 
 test('C-004 avis : rôle, texte jamais interprété comme du HTML, fichiers, action', async ({
