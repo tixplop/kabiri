@@ -2,6 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -167,6 +168,8 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
       PATH: `${join(RACINE, 'tests', 'faux-claude')}${delimiter}${process.env.PATH}`,
       XDG_CACHE_HOME: join(base, 'cache'),
       XDG_STATE_HOME: join(base, 'etat'),
+      // Jamais le vrai `~/.claude` : les transcriptions des sessions sont ici.
+      CLAUDE_CONFIG_DIR: join(base, 'claude'),
       KABIRI_PREMIER_PORT: String(await portLibre()),
       SHELL: '/bin/sh',
       KABIRI_DELAI: String(delai),
@@ -302,9 +305,21 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
     ecrire(`sessions/${rang}/fin.tmp`, sortie);
     renameSync(session(rang, 'fin.tmp'), session(rang, 'fin'));
   };
+  // Ajoute des lignes à la transcription de la session de ce rang, ou à celle de son sous-agent
+  // `agent`, que `meta` décrit.
+  const transcrire = (rang, lignes, { agent, meta } = {}) => {
+    const appel = readFileSync(session(rang, 'arguments'), 'utf8').split('\0');
+    const id = appel[appel.indexOf('--session-id') + 1];
+    const suffixe = agent ? `/subagents/agent-${agent}` : '';
+    const base = join(options.env.CLAUDE_CONFIG_DIR, 'projects/p', `${id}${suffixe}`);
+    mkdirSync(dirname(base), { recursive: true });
+    if (meta) writeFileSync(`${base}.meta.json`, JSON.stringify(meta));
+    appendFileSync(`${base}.jsonl`, lignes.map((l) => `${JSON.stringify(l)}\n`).join(''));
+  };
   return {
     adresse,
     adresseComplete,
+    transcrire,
     connecter,
     dossier,
     ecrire,

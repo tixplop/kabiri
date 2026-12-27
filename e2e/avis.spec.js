@@ -218,10 +218,11 @@ test('REQ014_AC11_AC12_AC13_AC14_AC15_AC18 : arrêter un ticket en cours depuis 
     'Fermer',
     'Répondre : Quelle bibliothèque ?',
     'Voir la commande en cours',
+    'Lire le journal',
     ARRETER,
   ]);
   await expect(arreter).not.toHaveClass(/fort/);
-  for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
   await expect(arreter).toBeFocused();
   await expect(arreter).toBeInViewport({ ratio: 1 });
   expect(await panneau.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);

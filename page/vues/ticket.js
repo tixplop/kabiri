@@ -10,6 +10,7 @@ import {
   chiffres,
   choix,
   h,
+  indisponible,
   lignes,
   panneau,
   pastille,
@@ -28,6 +29,7 @@ import {
   pluriel,
   quand,
 } from '../format.js';
+import { ouvrirJournal } from './journal.js';
 import { ouvrirQuestion, questionsDe, quandEnvoyable, resume } from './question.js';
 
 export const REVUES = { revue: 'Revue', audit: 'Audit de sécurité' };
@@ -561,6 +563,17 @@ function arretDe(etat, t) {
   );
 }
 
+// « Lire le journal » ne sert que pendant que la session du ticket tourne ; sinon sa raison, à
+// écrire sous les boutons.
+function journalDe(etat, t, ticketOuvert) {
+  const element = bouton('Lire le journal', {
+    action: () => ouvrirJournal(t.id, ticketOuvert()),
+  });
+  if (etat.traitement?.session === t.id) return { element: quandEnvoyable(etat, element) };
+  const raison = 'Le journal se lit seulement pendant que la session tourne.';
+  return { element, raison: indisponible(element, raison).lastChild };
+}
+
 // Lecture seule : le suivi de sa commande, tant qu'elle avance.
 function ouvrirEnCours(etat, t) {
   const { suivi } = etat;
@@ -596,7 +609,8 @@ function ouvrirEnCours(etat, t) {
           : null,
       ]
     : h('p', { class: 'doux' }, 'Kabiri le reprendra en premier.');
-  montrer({
+  const lecture = journalDe(etat, t, () => ouvert);
+  const ouvert = montrer({
     titre: long ? `Ticket #${t.id}` : nomTicket(t),
     sousTitre: `Ticket #${t.id} · pris le ${quand(t.pris)}`,
     contenu: [
@@ -620,8 +634,10 @@ function ouvrirEnCours(etat, t) {
           location.hash = '#/en-cours';
         },
       }),
+      lecture.element,
       arretDe(etat, t),
     ],
+    pied: lecture.raison,
   });
 }
 

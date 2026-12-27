@@ -39,14 +39,35 @@ function commandes(texte) {
   return historique.commandes;
 }
 
-// La valeur d'un fichier, `null` s'il n'existe pas, `undefined` s'il est illisible.
-async function lire(nom) {
-  const reponse = await fetch(`/donnees/${nom}`, {
+async function chercher(chemin) {
+  const reponse = await fetch(`/donnees/${chemin}`, {
     cache: 'no-store',
     signal: AbortSignal.timeout(DELAI),
   });
   // L'appareil n'est plus connecté : la page de saisie le remplace.
   if (reponse.status === 401) location.reload();
+  return reponse;
+}
+
+// Le journal d'un ticket en cours (`ticket`, `agent`, `depuis`) ; `null` quand sa session ne
+// tourne plus. Un échec est une erreur.
+export async function lireJournal(parametres) {
+  let reponse;
+  let recu;
+  try {
+    reponse = await chercher(`journal.json?${new URLSearchParams(parametres)}`);
+    if (reponse.status === 404) return null;
+    recu = await reponse.json();
+  } catch {
+    throw new Error(ARRET);
+  }
+  if (!reponse.ok) throw new Error(recu.erreur);
+  return recu;
+}
+
+// La valeur d'un fichier, `null` s'il n'existe pas, `undefined` s'il est illisible.
+async function lire(nom) {
+  const reponse = await chercher(nom);
   if (reponse.status === 403) throw new Error('accès fermé');
   if (reponse.status === 204) return null;
   // Du traitement, le refus se lit aussi : il dit pourquoi Kabiri ne sait pas ce qui retient.

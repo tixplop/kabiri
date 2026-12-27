@@ -238,7 +238,7 @@ textarea.saisie.courte { min-height:64px; }
 /* Option (C-003) : le contour de focus entoure toute la ligne. */
 .option:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; } .option input:focus-visible { outline:none; }
 /* Panneau d'un ticket (V-010) : les champs sont espacés comme les groupes de choix. */
-.panneau > div:not(.tete, .actions, .avis, .toasts) { margin-top:var(--e-20); }
+.panneau > div:not(.tete, .actions, .avis, .toasts, .corps) { margin-top:var(--e-20); }
 
 /* Statistiques, versions et revues */
 .graphiques { margin-top:var(--e-16); } .revues summary .doux { font-weight:400; }
