@@ -7,14 +7,15 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/main.rs — commande `kabiri` : contrôles, accord si le projet est inconnu, puis lancement pour le dossier courant, mise à jour par le script d'installation inclus, messages du terminal — main(), lancer(), mettre_a_jour()
 - src/lib.rs — bibliothèque de Kabiri, dossier vide des tests unitaires — VERSION, dossier_de_test()
 - src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`), numéros de port et modes d'autorisation — lire(), port()
-- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, sessions, leur consigne et leurs règles de refus, titres des tickets, lecture du budget (`/usage`) et de la liste des MCP (REQ-046), arrêt des processus, note de la session en cours (`.kabiri/session`) et arrêt au lancement de celle restée en vie — verifier(), arreter_la_session_restee(), Claude::session(), Claude::arreter()
+- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, titres des tickets, lecture du budget (`/usage`) et de la liste des MCP (REQ-046), arrêt des processus, note de la session en cours (`.kabiri/session`) et arrêt au lancement de celle restée en vie — verifier(), arreter_la_session_restee(), Claude::arreter()
+- src/claude.rs, sessions — commande d'une session, sa consigne, ses règles de refus et les choix de MCP du moment (REQ-046, REQ-047) — Claude::session()
 - src/budget.rs — REQ-026 : budget restant de Claude Code, lu au lancement puis toutes les 5 minutes, limites tirées du texte (sans celle de Fable), état en mémoire pour la page ; durées réglables par les tests, partagées avec le serveur — Budget::suivre(), vue(), duree_reglee()
 - src/traitement.rs — traitement automatique de « Prêt » : délai, attentes, confirmation d'une livraison, session, relance, pause, reprise, « Terminer », arrêt d'un ticket en cours, session du ticket mené (`session` de la vue) ; `/donnees/traitement.json` en erreur quand le kanban est illisible (REQ-015) — Traitement::traiter(), Etat::vue(), session_de(), arreter_le_ticket()
 - src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution, prise en charge) ; session menée jusqu'à sa fin ou son arrêt ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) ; construction et prise en charge : lancement, fin, interruption (REQ-040, REQ-041, REQ-042) — Activites::reserver(), commencer(), vue()
 - src/activites.rs, construction — dépôt créé, session `build`, construction interrompue (`factory/suivis/construction`) — Activites::construire(), construction_interrompue()
 - src/questions.rs — questions et autorisations des sessions, dans le kanban, et leurs réponses — poser(), repondre(), oublier()
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) — executer()
-- src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri ; choix d'un dossier XDG de l'utilisateur — installer(), cache(), dossier_xdg()
+- src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri, et ses copies où les agents ont les outils des MCP choisis (REQ-047) ; dossier XDG de l'utilisateur — installer(), avec_mcp(), dossier_xdg()
 - build.rs — inclut `factory/plugin/` dans le programme
 - installer-kabiri.sh — installe la dernière version publiée sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
 - .github/workflows/livraison.yml — à chaque envoi, tests (Rust minimal de `Cargo.toml`) et programme (musl, sans dépendance, Rust fixé dans le fichier) ; seul un tag `v…` publie une release, marquée « Latest » (REQ-027) — tester, construire, publier
@@ -139,7 +140,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-044 interface en place d'un projet pris en charge (relevée avant la première évolution, sans rien redessiner) → factory/plugin/agents/ux-designer.md, factory/plugin/agents/architect.md, factory/tests/scripts.rs
 - REQ-045 journal d'un ticket en cours (lecture, route, composant) → src/journal.rs, src/traitement.rs, src/serveur/api.rs, src/suivi.rs, src/suivi/couts.rs, tests/journal.rs, page/composants.js, e2e/composants.spec.js, page/vues/journal.js, page/vues/ticket.js, page/donnees.js, src/serveur/page.rs, e2e/journal.spec.js
 - REQ-046 choisir les MCP des sessions → src/mcp.rs, src/claude.rs, src/serveur/api.rs, tests/mcp.rs, tests/sessions.rs
-- REQ-047 choisir les MCP des agents → src/mcp.rs, src/serveur/api.rs, tests/mcp.rs
+- REQ-047 choisir les MCP des agents → src/mcp.rs, src/factory.rs, src/claude.rs, src/serveur/api.rs, tests/mcp.rs, tests/sessions.rs
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs

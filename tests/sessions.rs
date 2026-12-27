@@ -5,6 +5,7 @@ mod commun;
 
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ use kabiri::tickets::Genre;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
-use commun::{Appel, Projet, Relais, attendre_que, kanban, page, reussie, ticket, vit};
+use commun::{Appel, Projet, Relais, attendre_que, ecrire, kanban, page, reussie, ticket, vit};
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
 const FAUX_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/faux-claude/claude");
@@ -411,6 +412,155 @@ async fn REQ007_AC5_les_questions_d_une_session_terminee_disparaissent() {
     // L'arrêt de Kabiri met fin à toutes les sessions.
     assert_eq!(kabiri.arreter_par("TERM"), Some(0));
     assert_eq!(questions(&projet), Vec::<Value>::new());
+}
+
+const CHOIX_MCP: &str = ".kabiri/mcp.json";
+const MCP_ILLISIBLE: &str = "Le fichier .kabiri/mcp.json est illisible. Corrige-le ou supprime-le : sans lui, tous les MCP sont actifs dans les sessions et aucun n'est donné aux agents.";
+
+fn choisir_les_mcp(projet: &Projet, desactives: &[&str], agents: &[&str]) {
+    let choix = json!({"desactives": desactives, "agents": agents});
+    ecrire(projet, CHOIX_MCP, &choix.to_string());
+}
+
+/// Lance la session, la finit, et rend ses arguments, avec la place libre pour la suivante.
+async fn arguments_de_session(
+    projet: &Projet,
+    claude: &Arc<Claude>,
+    travail: Travail,
+    reprise: bool,
+) -> Appel {
+    let session = demarrer(claude, travail, reprise);
+    let appel = appel_de_session(projet);
+    let garde = projet.cache.join("appel");
+    fs::create_dir_all(&garde).expect("dossier");
+    fs::copy(projet.memoire("faux/arguments"), garde.join("arguments")).expect("arguments");
+    appel.finir(REUSSIE);
+    assert!(session.await.expect("session").reussie);
+    fs::remove_dir_all(projet.memoire("faux")).expect("faux");
+    fs::create_dir(projet.memoire("faux")).expect("faux");
+    Appel(garde)
+}
+
+fn reglages(appel: &Appel) -> Value {
+    serde_json::from_str(&appel.option("--settings")).expect("JSON")
+}
+
+fn outils_du_developpeur(factory: &str) -> String {
+    let agent = fs::read_to_string(Path::new(factory).join("agents/developer.md")).expect("agent");
+    let ligne = agent.lines().find(|l| l.starts_with("tools:"));
+    ligne.expect("outils").to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn REQ046_AC3_AC4_REQ047_AC5_chaque_session_suit_les_mcp_desactives_du_moment() {
+    let projet = Projet::nouveau();
+    let claude = lanceur(&projet, &[]);
+    let factory = factory::installer(&projet.cache).expect("factory");
+    let sans_choix = arguments_de_session(&projet, &claude, TICKET_7, false).await;
+    let refus = reglages(&sans_choix);
+    assert_eq!(refus.as_object().expect("réglages").len(), 1, "{refus}");
+    assert_eq!(sans_choix.option("--plugin-dir"), factory.to_str().unwrap());
+    assert_eq!(
+        outils_du_developpeur(factory.to_str().unwrap()),
+        "tools: Read, Write, Edit, Grep, Glob, Bash"
+    );
+
+    // `kabiri` écrit à la main est ignoré : les questions passent par lui.
+    choisir_les_mcp(&projet, &["claude.ai Claude Docs", "kabiri", "notion"], &[]);
+    let desactives = json!([{"serverName": "claude.ai Claude Docs"}, {"serverName": "notion"}]);
+    for (travail, reprise) in [
+        (TICKET_7, false),
+        (TICKET_7, true),
+        (Travail::Atelier, false),
+        (Travail::Construction, false),
+        (Travail::Evolution, false),
+        (Travail::PriseEnCharge, true),
+    ] {
+        let appel = arguments_de_session(&projet, &claude, travail, reprise).await;
+        let mut attendus = refus.clone();
+        attendus["deniedMcpServers"] = desactives.clone();
+        assert_eq!(reglages(&appel), attendus);
+        // Les autres MCP et les questions de la page : comme avant.
+        let relais: Value = serde_json::from_str(&appel.option("--mcp-config")).expect("JSON");
+        assert_eq!(relais["mcpServers"]["kabiri"]["command"], KABIRI);
+        assert_eq!(
+            appel.option("--permission-prompt-tool"),
+            sans_choix.option("--permission-prompt-tool")
+        );
+        assert!(!appel.arguments().contains(&"--strict-mcp-config".into()));
+        // Aucun MCP pour les agents : la factory d'aujourd'hui.
+        assert_eq!(appel.option("--plugin-dir"), factory.to_str().unwrap());
+    }
+
+    // Réactivés : les réglages d'aujourd'hui.
+    choisir_les_mcp(&projet, &[], &[]);
+    let appel = arguments_de_session(&projet, &claude, TICKET_7, false).await;
+    assert_eq!(reglages(&appel), refus);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn REQ047_AC2_la_session_et_sa_consigne_citent_la_copie_des_mcp_des_agents() {
+    let projet = Projet::nouveau();
+    let claude = lanceur(&projet, &[]);
+    // Désactivé et donné aux agents à la main : ils ne l'ont pas.
+    choisir_les_mcp(&projet, &["notion"], &["context7", "kabiri", "notion"]);
+    for (travail, reprise) in [(TICKET_7, false), (Travail::Construction, true)] {
+        let appel = arguments_de_session(&projet, &claude, travail, reprise).await;
+        let copie = appel.option("--plugin-dir");
+        assert!(Path::new(&copie).starts_with(&projet.cache), "{copie}");
+        assert_eq!(
+            outils_du_developpeur(&copie),
+            "tools: Read, Write, Edit, Grep, Glob, Bash, mcp__context7__*"
+        );
+        if matches!(travail, Travail::Ticket { .. }) {
+            let kanban = format!("bash \"{copie}/scripts/kanban.sh\"");
+            let consigne = appel.option("--append-system-prompt");
+            assert!(consigne.contains(&kanban), "{consigne}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn REQ046_AC19_fichier_illisible_ou_copie_impossible_claude_n_est_pas_lance() {
+    let projet = Projet::nouveau();
+    let claude = lanceur(&projet, &[]);
+    let en_cours = demarrer(&claude, TICKET_7, false);
+    let appel = appel_de_session(&projet);
+    ecrire(&projet, CHOIX_MCP, "{abîmé");
+    // La session en cours continue.
+    assert!(vit(&appel.processus()[0]));
+    appel.finir(REUSSIE);
+    assert!(en_cours.await.expect("session").reussie);
+
+    let appels = appel.lire("appels");
+    for (travail, reprise) in [
+        (TICKET_7, false),
+        (TICKET_7, true),
+        (Travail::Atelier, false),
+        (Travail::Construction, false),
+        (Travail::Evolution, false),
+        (Travail::PriseEnCharge, false),
+    ] {
+        let fin = demarrer(&claude, travail, reprise).await.expect("session");
+        assert!(!fin.reussie);
+        assert_eq!(fin.cause, MCP_ILLISIBLE);
+    }
+    assert_eq!(appel.lire("appels"), appels);
+    let fichier = fs::read_to_string(projet.dossier.join(CHOIX_MCP)).expect("mcp.json");
+    assert_eq!(fichier, "{abîmé");
+
+    // La copie pour les agents ne peut pas être écrite.
+    choisir_les_mcp(&projet, &[], &["context7"]);
+    let copies = projet.cache.join("kabiri/factory");
+    let droits = |mode| fs::set_permissions(&copies, fs::Permissions::from_mode(mode));
+    droits(0o500).expect("lecture seule");
+    let fin = demarrer(&claude, TICKET_7, false).await;
+    droits(0o700).expect("droits rendus");
+    let fin = fin.expect("session");
+    assert!(!fin.reussie);
+    let attendu = "Impossible de copier la factory dans ";
+    assert!(fin.cause.starts_with(attendu), "{}", fin.cause);
+    assert_eq!(appel.lire("appels"), appels);
 }
 
 const DEMANDE_LONGUE: &str = "je voudrais pouvoir exporter toutes les recettes dans un fichier CSV";

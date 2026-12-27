@@ -32,6 +32,19 @@ pub(crate) struct Choix {
 }
 
 impl Choix {
+    /// Les MCP à refuser aux sessions. Celui de Kabiri, écrit à la main, est ignoré : les
+    /// questions de la page passent par lui.
+    pub(crate) fn refuses(&self) -> impl Iterator<Item = &str> {
+        let noms = self.desactives.iter().map(String::as_str);
+        noms.filter(|&nom| nom != relais::SERVEUR)
+    }
+
+    /// Les MCP dont les agents ont les outils, sans celui de Kabiri.
+    pub(crate) fn donnes(&self) -> impl Iterator<Item = &str> {
+        let noms = self.agents.iter().map(String::as_str);
+        noms.filter(|&nom| nom != relais::SERVEUR && self.agent(nom))
+    }
+
     /// Chargé dans les sessions : tout MCP que l'humain n'a pas désactivé.
     fn sessions(&self, nom: &str) -> bool {
         !self.desactives.contains(nom)

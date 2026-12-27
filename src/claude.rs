@@ -15,6 +15,8 @@ use tokio::process::Command;
 use tokio::time::MissedTickBehavior;
 
 use crate::cli;
+use crate::factory;
+use crate::mcp;
 use crate::memoire::Memoire;
 use crate::questions::{self, Activite, Sujet};
 use crate::relais;
@@ -171,11 +173,47 @@ impl Claude {
     /// Lance une session dans le projet et attend sa fin ; ses questions disparaissent avec elle.
     pub async fn session(&self, session: Session<'_>) -> Fin {
         let sujet = session.travail.sujet();
+        let lancee = match self.preparer(&session) {
+            Ok(commande) => self
+                .lancer(commande, session.texte, None, Some((sujet, session.id)))
+                .await
+                .map_err(|e| match e.kind() {
+                    io::ErrorKind::NotFound => "commande claude introuvable".to_string(),
+                    _ => e.to_string(),
+                }),
+            Err(cause) => Err(cause),
+        };
+        let fin = match lancee {
+            Ok(sortie) => fin(&sortie),
+            Err(cause) => Fin {
+                reussie: false,
+                cause,
+            },
+        };
+        if let Err(e) = questions::oublier(&self.memoire, Some(sujet)) {
+            eprintln!("Impossible de retirer les questions de la session : {e}");
+        }
+        fin
+    }
+
+    /// La commande d'une session, avec les choix de MCP relus à l'instant ; refusée, avec la
+    /// cause, s'ils sont illisibles ou si la factory des agents ne peut pas être copiée.
+    fn preparer(&self, session: &Session<'_>) -> Result<Command, String> {
+        let sujet = session.travail.sujet();
+        let choix = mcp::lire(&self.memoire).map_err(|e| e.to_string())?;
+        let factory = factory::avec_mcp(&self.factory, choix.donnes())?;
         let relais = json!({"mcpServers": {relais::SERVEUR: {
             "command": self.kabiri,
             "args": ["mcp", sujet.to_string()],
         }}});
-        let reglages = json!({"permissions": {"deny": REFUSES}});
+        let mut reglages = json!({"permissions": {"deny": REFUSES}});
+        let desactives: Vec<Value> = choix
+            .refuses()
+            .map(|nom| json!({"serverName": nom}))
+            .collect();
+        if !desactives.is_empty() {
+            reglages["deniedMcpServers"] = desactives.into();
+        }
         let mut commande = self.commande();
         commande
             .current_dir(self.memoire.projet())
@@ -190,14 +228,14 @@ impl Claude {
             ])
             .args(["--permission-mode", self.mode])
             .arg("--plugin-dir")
-            .arg(&self.factory)
+            .arg(&factory)
             .args(["--mcp-config", &relais.to_string()])
             .args(["--settings", &reglages.to_string()])
             .arg("--permission-prompt-tool")
             .arg(format!("mcp__{}__{}", relais::SERVEUR, relais::OUTIL))
             .args([
                 "--append-system-prompt",
-                &consigne(session.travail, &self.factory),
+                &consigne(session.travail, &factory),
             ])
             .args(["--output-format", "json"])
             .env(PROGRAMME, &self.kabiri)
@@ -211,23 +249,7 @@ impl Claude {
         if let Sujet::Ticket(id) = sujet {
             commande.env(SESSION_DE_TICKET, id.to_string());
         }
-        let fin = match self
-            .lancer(commande, session.texte, None, Some((sujet, session.id)))
-            .await
-        {
-            Ok(sortie) => fin(&sortie),
-            Err(e) => Fin {
-                reussie: false,
-                cause: match e.kind() {
-                    io::ErrorKind::NotFound => "commande claude introuvable".to_string(),
-                    _ => e.to_string(),
-                },
-            },
-        };
-        if let Err(e) = questions::oublier(&self.memoire, Some(sujet)) {
-            eprintln!("Impossible de retirer les questions de la session : {e}");
-        }
-        fin
+        Ok(commande)
     }
 
     /// Donne un titre aux demandes qui n'en ont pas, jusqu'à l'arrêt. Une demande restée sans
