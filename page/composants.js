@@ -417,6 +417,7 @@ const boutonAide = (action) =>
 // C-006. `surAide` : ouvre le guide ; sans elle, pas de bouton d'aide.
 const ONGLETS = [
   ['atelier', '#/atelier', 'Atelier'],
+  ['discussion', '#/discussion', 'Discussion'],
   ['kanban', '#/', 'Kanban'],
   ['revues', '#/revues', 'Revues'],
   ['statistiques', '#/statistiques', 'Statistiques'],
@@ -862,8 +863,9 @@ export function saisieCollee({ champ: saisie, actions }) {
   }).observe(element);
   return {
     element,
+    // Récrit à l'identique, un `role="status"` peut être annoncé à nouveau.
     dire(texte) {
-      etat.textContent = texte;
+      if (etat.textContent !== texte) etat.textContent = texte;
     },
   };
 }

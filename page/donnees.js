@@ -22,9 +22,18 @@ const SOURCES = {
   budget: 'budget.json',
   modeles: 'modeles.json',
   reglages: 'reglages.json',
+  discussion: 'discussion.json',
 };
 // Ce que rend aussi une action : une lecture partie avant elle ne le défait pas.
-const RENDUES = ['projet', 'kanban', 'traitement', 'atelier', 'modeles', 'reglages'];
+const RENDUES = [
+  'projet',
+  'kanban',
+  'traitement',
+  'atelier',
+  'modeles',
+  'reglages',
+  'discussion',
+];
 export const SANS_REPONSE = 'Kabiri ne répond pas';
 const ARRET = `${SANS_REPONSE}. Relance kabiri, puis réessaie.`;
 // L'envoi attend le verrou des tickets : plus longtemps qu'une lecture.
@@ -227,6 +236,9 @@ export const supprimerModele = (nom) => remplacer('modeles', '/api/modeles/suppr
 
 // Les réglages du projet : `{ accepterRecommandations }`.
 export const enregistrerReglages = (corps) => remplacer('reglages', '/api/reglages', corps);
+
+// Une action de la discussion : envoyer, renvoyer, arrêter, recommencer.
+export const agirSurLaDiscussion = (corps) => remplacer('discussion', '/api/discussion', corps);
 
 async function envoyer(corps, { delai } = {}) {
   const recu = await poster('/api/kanban', corps, delai);

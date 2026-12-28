@@ -6,6 +6,7 @@ import { boutonsDe, lancerKabiri } from './aides.js';
 
 const ONGLETS = [
   'Atelier',
+  'Discussion',
   'Kanban',
   'Revues',
   'Statistiques',

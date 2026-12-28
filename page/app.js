@@ -5,6 +5,7 @@ import { suivre } from './donnees.js';
 import { demanderAccord, notifier } from './notifications.js';
 import { vueAtelier } from './vues/atelier.js';
 import { vueConfiguration } from './vues/configuration.js';
+import { suivreDiscussion, vueDiscussion } from './vues/discussion.js';
 import { vueEnCours } from './vues/en-cours.js';
 import { ouvrirGuide } from './vues/guide.js';
 import { vueImport } from './vues/import.js';
@@ -20,6 +21,7 @@ import { vueVersions } from './vues/versions.js';
 // demande, dans l'onglet Statistiques.
 const VUES = {
   atelier: vueAtelier,
+  discussion: vueDiscussion,
   kanban: vueKanban,
   revues: vueRevues,
   statistiques: vueStatistiques,
@@ -166,5 +168,6 @@ demanderAccord();
 suivre((recu) => {
   etat = recu;
   notifier(recu);
+  suivreDiscussion(recu);
   dessiner();
 });

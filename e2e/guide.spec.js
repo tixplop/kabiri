@@ -6,6 +6,7 @@ import { bouton, lancerKabiri } from './aides.js';
 
 const ONGLETS = [
   'Atelier',
+  'Discussion',
   'Kanban',
   'Revues',
   'Statistiques',
@@ -90,7 +91,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19 : le guide depuis les huit onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19 : le guide depuis les neuf onglets (P-007)', async ({
   page,
   context,
   request,

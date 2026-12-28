@@ -38,13 +38,14 @@ async function simuler(page, premier) {
   };
 }
 
-test("REQ026_AC1_AC2_AC7_AC8 : les limites lues par Kabiri, sous l'en-tête des huit onglets", async ({
+test("REQ026_AC1_AC2_AC7_AC8 : les limites lues par Kabiri, sous l'en-tête des neuf onglets", async ({
   page,
 }) => {
   await page.goto(kabiri.adresse);
   const vues = page.getByRole('navigation', { name: 'Vues' });
   for (const nom of [
     'Atelier',
+    'Discussion',
     'Kanban',
     'Revues',
     'Statistiques',
