@@ -261,7 +261,7 @@ function graphe(P,W,f,fmt,unite){const H=150,G=46,w=W-G-8,b=w/P.length,ep=Math.m
   return S;}
 function bandes(P,W){const G=46,w=W-G-8,b=w/P.length,S=s("svg",{viewBox:`0 0 ${W} 74`,height:74,role:"img","aria-label":"Versions de la factory et modèles au fil des demandes"});
   let vu=-99;P.forEach((p,i)=>{const x=G+i*b+b/2,l=jourCourt(p.t);if(x-vu>58&&(!i||jourCourt(P[i-1].t)!==l)){S.append(s("text",{x,y:13,"text-anchor":"middle"},l));vu=x;}});
-  [[p=>derniere(p.L[p.L.length-1]),24,"Factory",x=>x.replace(/^0/,"0")],[p=>p.L[p.L.length-1].modeles||"inconnus",50,"Modèles",x=>x]].forEach(([f,y,n,lab])=>{
+  [[p=>derniere(p.L[p.L.length-1]),24,"Factory",x=>x],[p=>p.L[p.L.length-1].modeles||"inconnus",50,"Modèles",x=>x]].forEach(([f,y,n,lab])=>{
     S.append(s("text",{x:G-6,y:y+14,"text-anchor":"end"},n));let i=0;while(i<P.length){let j=i;const v=f(P[i]);while(j<P.length&&f(P[j])===v)j++;const X=G+i*b,L=(j-i)*b-2,T0=lab(v),t=L>T0.length*6.4+8?T0:n==="Modèles"?(T0.match(/[\d.]+/)||[""])[0]:T0;
       const g=s("g",null,s("rect",{x:X,y,width:Math.max(1,L),height:20,rx:3,fill:"var(--bande)"}));if(L>t.length*6.4+8)g.append(s("text",{x:X+L/2,y:y+14,"text-anchor":"middle",style:"fill:var(--texte)"},t));
       const k=j-i;g.addEventListener("pointermove",e=>bulle(e,[h("b",null,n+" "+v),h("div",{class:"doux"},k+" "+(F.gran==="demande"?"demande":F.gran)+(k>1&&F.gran!=="mois"?"s":""))]));g.addEventListener("pointerleave",cache);S.append(g);i=j;}});return S;}
