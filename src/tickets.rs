@@ -175,6 +175,9 @@ pub struct Ticket {
     /// La spec d'évolution dont la demande est née, par son nom dans `.kabiri/specs/`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec: Option<String>,
+    /// La discussion dont la demande est née : sa note, par son nom dans `.kabiri/discussions/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discussion: Option<String>,
 }
 
 /// Ce que la page ou une session donne d'un ticket.
@@ -372,6 +375,7 @@ impl Kanban {
             rapport: None,
             constat: None,
             spec: None,
+            discussion: None,
         };
         if let Some(source) = saisie
             .constat
@@ -417,6 +421,25 @@ impl Kanban {
         let id = self.creer(&saisie, projet)?;
         self.trouver_mut(id)?.spec = Some(nom.to_string());
         Ok(id)
+    }
+
+    /// Une demande née d'une discussion, à la fin de « Prêt », avec la note d'où elle vient.
+    pub fn creer_pour_la_discussion(
+        &mut self,
+        note: &str,
+        titre: &str,
+        texte: String,
+        projet: &Path,
+    ) -> Result<(), Erreur> {
+        let saisie = Saisie {
+            titre: Some(titre.to_string()),
+            texte: Some(texte),
+            statut: Some(Statut::Pret.nom().to_string()),
+            ..Saisie::default()
+        };
+        let id = self.creer(&saisie, projet)?;
+        self.trouver_mut(id)?.discussion = Some(note.to_string());
+        Ok(())
     }
 
     /// Le constat désigné, s'il est dans les rapports et n'a pas encore de ticket.

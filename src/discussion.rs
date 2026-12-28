@@ -16,7 +16,7 @@ use crate::activites;
 use crate::claude::{Claude, Replique};
 use crate::mcp::lire_objet;
 use crate::memoire::{self, Memoire};
-use crate::proposition::{self, Proposition};
+use crate::proposition::{self, Demande, Proposition};
 use crate::questions::{self, Activite, Reponse, Sujet};
 use crate::tickets::{self, Erreur};
 use crate::traitement::hors_des_requetes;
@@ -32,6 +32,10 @@ const REPRISE_MAX: usize = 100_000;
 const FIL_A_REPRENDRE: &str = "La session précédente de cette discussion est perdue. Voici le fil enregistré, du plus ancien au plus récent, pour que tu t'en souviennes ; n'y réponds pas.\n\n<fil>\n";
 const A_TRAITER: &str = "</fil>\n\nMessage à traiter :\n";
 const DEJA: &str = "Message non envoyé : l'agent répond déjà. Attends la fin de sa réponse.";
+const REMPLACEE: &str =
+    "Aucun ticket créé. Cette proposition a été remplacée. Relis la nouvelle avant de créer.";
+const EFFACEE: &str =
+    "Aucun ticket créé. Cette proposition a été effacée par une nouvelle discussion.";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Fil {
@@ -187,6 +191,31 @@ pub fn proposer(memoire: &Memoire, arguments: &Value) -> Result<usize, Erreur> {
     })
 }
 
+/// Crée les tickets de la proposition `id` avec ces demandes ; vrai s'ils existaient déjà. Le
+/// verrou du fil est pris avant celui du kanban, jamais l'inverse.
+pub fn creer(memoire: &Memoire, id: &str, demandes: Vec<Demande>) -> Result<bool, Erreur> {
+    let non_cree = |erreur| avec_cause("Aucun ticket créé", erreur);
+    let _verrou = verrouiller(memoire).map_err(|e| non_cree(panne(e)))?;
+    let mut fil = lire(memoire).map_err(non_cree)?;
+    let proposee = fil
+        .proposition
+        .as_mut()
+        .ok_or_else(|| Erreur::refus(EFFACEE))?;
+    if proposee.id != id {
+        return Err(Erreur::refus(REMPLACEE));
+    }
+    if proposee.tickets.is_some() {
+        return Ok(true);
+    }
+    let (crees, deja) = proposition::creer(memoire, proposee, demandes).map_err(non_cree)?;
+    proposee.tickets = Some(crees);
+    // Les tickets sont créés : sans leurs numéros dans le fil, la vue les prend au kanban.
+    if let Err(e) = ecrire(memoire, &fil) {
+        eprintln!("Les tickets de la discussion sont créés, mais le fil n'est pas écrit : {e}");
+    }
+    Ok(deja)
+}
+
 /// La réponse à cette question, une fois donnée ; refusée si plus rien ne la fera venir.
 pub fn recevoir(memoire: &Memoire, id: &str) -> Result<Option<Reponse>, Erreur> {
     let question = lire(memoire)?
@@ -290,19 +319,27 @@ impl Discussion {
         let fil = lire(&self.memoire).ok();
         let illisible = fil.is_none();
         let fil = fil.unwrap_or_default();
+        // Sans le contenu de sa note.
+        let proposee = fil.proposition.map(|p| {
+            // Fil pas à jour, après un arrêt brutal : le kanban, s'il est lisible, les a.
+            let crees = p.tickets.or_else(|| {
+                let kanban = tickets::lire(&self.memoire).ok()?;
+                Some(proposition::des_tickets(&kanban, &p.note)).filter(|t| !t.is_empty())
+            });
+            json!({
+                "id": p.id,
+                "message": p.message,
+                "texte_max": proposition::texte_max(),
+                "demandes": p.demandes,
+                "tickets": crees,
+            })
+        });
         Ok(json!({
             "produit": activites::livre(&self.memoire)?,
             "illisible": illisible,
             "cout": fil.cout_anterieur + fil.cout_session,
             "messages": fil.messages,
-            // Sans le contenu de sa note.
-            "proposition": fil.proposition.map(|p| json!({
-                "id": p.id,
-                "message": p.message,
-                "texte_max": proposition::texte_max(),
-                "demandes": p.demandes,
-                "tickets": p.tickets,
-            })),
+            "proposition": proposee,
         }))
     }
 
@@ -448,12 +485,17 @@ impl Discussion {
 
 /// Un échec d'envoi, avec sa cause.
 fn non_envoye(erreur: Erreur) -> Erreur {
+    avec_cause("Message non envoyé", erreur)
+}
+
+/// « <echec> : <cause>. Réessaie. », la cause sans majuscule ni point répété.
+fn avec_cause(echec: &str, erreur: Erreur) -> Erreur {
     let phrase = |cause: String| {
         let cause = cause.trim_end_matches('.');
         let mut lettres = cause.chars();
         let initiale = lettres.next().into_iter().flat_map(char::to_lowercase);
         let cause: String = initiale.chain(lettres).collect();
-        format!("Message non envoyé : {cause}. Réessaie.")
+        format!("{echec} : {cause}. Réessaie.")
     };
     match erreur {
         Erreur::Refus(cause) => Erreur::Refus(phrase(cause)),
@@ -730,6 +772,45 @@ mod tests {
 
         remplacer(&memoire).expect("remplacé");
         assert!(lire(&memoire).expect("relu").messages.is_empty());
+    }
+
+    #[test]
+    fn REQ058_AC4_les_tickets_restent_crees_si_le_fil_ne_s_ecrit_pas() {
+        let memoire = memoire_de_test("discussion-creation");
+        let id = "0123456789abcdef";
+        modifier(&memoire, |fil| {
+            fil.proposition = Some(Proposition {
+                id: id.to_string(),
+                message: "m1".to_string(),
+                note: format!("2026-01-01-{id}.md"),
+                besoin: "Le besoin".to_string(),
+                decisions: Vec::new(),
+                ecartees: Vec::new(),
+                sources: Vec::new(),
+                demandes: Vec::new(),
+                tickets: None,
+            });
+            Ok(())
+        })
+        .expect("proposition");
+        // Un dossier à la place du fichier provisoire : le fil ne s'écrit pas.
+        let provisoire = format!("{FICHIER}.tmp-{}", std::process::id());
+        fs::create_dir(memoire.chemin(&provisoire)).expect("dossier");
+        let demandes = vec![Demande {
+            titre: "Exporter".to_string(),
+            texte: "En CSV.".to_string(),
+        }];
+        assert!(!creer(&memoire, id, demandes).expect("créés"));
+        let kanban = tickets::lire(&memoire).expect("kanban");
+        assert_eq!(kanban.tickets.len(), 1);
+        assert!(
+            lire(&memoire)
+                .expect("fil")
+                .proposition
+                .expect("p")
+                .tickets
+                .is_none()
+        );
     }
 
     #[test]

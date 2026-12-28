@@ -6,6 +6,7 @@ mod commun;
 
 use std::collections::HashMap;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use kabiri::discussion;
@@ -15,8 +16,8 @@ use serde_json::{Value, json};
 
 use commun::{
     Connexion, FICHIER_KANBAN, KABIRI, Kabiri, Projet, REUSSIE, Relais, atelier, attendre_que,
-    demande, donnees, ecrire, exiger_la_connexion, fichiers, git, lancer, livrer, pas_de_session,
-    poster, projet, refus, session, texte, ticket, vit,
+    connecter, demande, donnees, ecrire, exiger_la_connexion, fichiers, git, kanban, lancer,
+    livrer, pas_de_session, poster, projet, refus, session, texte, ticket, vit,
 };
 
 const FIL: &str = ".kabiri/factory/suivis/discussion.json";
@@ -396,7 +397,7 @@ fn REQ054_AC6_AC7_la_discussion_vit_a_cote_du_travail_sans_suivi_ni_cout() {
 }
 
 #[test]
-fn REQ053_AC11_AC12_REQ055_AC8_sans_produit_fil_illisible_puis_mot_de_passe() {
+fn REQ053_AC11_AC12_REQ055_AC8_REQ058_AC10_sans_produit_fil_illisible_puis_mot_de_passe() {
     let projet = projet();
     git(&projet, &["init", "--quiet"]);
     let _kabiri = lancer(&projet, "0");
@@ -438,8 +439,13 @@ fn REQ053_AC11_AC12_REQ055_AC8_sans_produit_fil_illisible_puis_mot_de_passe() {
     faire(&projet, json!({"action": "nouvelle"}));
     envoyer(&projet, "secret de famille");
 
-    // Avec un mot de passe, lire, écrire, arrêter et recommencer demandent d'être connecté.
+    // Avec un mot de passe, lire, écrire, arrêter, recommencer et créer les tickets demandent
+    // d'être connecté.
     let session = session(&projet, 2);
+    let mut propose = fil(&projet);
+    propose["proposition"] = proposition_gardee();
+    ecrire(&projet, FIL, &propose.to_string());
+    let creation = creer(json!([{"titre": "Exporter", "texte": "En CSV."}])).to_string();
     exiger_la_connexion(
         &projet,
         "/donnees/discussion.json",
@@ -451,6 +457,7 @@ fn REQ053_AC11_AC12_REQ055_AC8_sans_produit_fil_illisible_puis_mot_de_passe() {
             for corps in [
                 r#"{"action":"envoyer","texte":"intrus"}"#,
                 r#"{"action":"nouvelle"}"#,
+                creation.as_str(),
             ] {
                 let args = ["-H", origine.as_str(), "--data-raw", corps];
                 let reponse = projet.requete("localhost", "/api/discussion", &args);
@@ -458,8 +465,22 @@ fn REQ053_AC11_AC12_REQ055_AC8_sans_produit_fil_illisible_puis_mot_de_passe() {
             }
             assert_eq!(fil(&projet)["messages"][0]["etat"], "en-cours");
             assert_eq!(fil(&projet)["messages"][0]["texte"], "secret de famille");
+            pas_de_ticket(&projet);
         },
     );
+    let cookie = format!("Cookie: {}", connecter(&projet, "courgette farcie"));
+    let origine = commun::origine(&projet);
+    let args = [
+        "-H",
+        origine.as_str(),
+        "-H",
+        &cookie,
+        "--data-raw",
+        &creation,
+    ];
+    let reponse = projet.requete("localhost", "/api/discussion", &args);
+    assert_eq!(reponse.statut, 200, "{}", reponse.corps);
+    assert_eq!(ticket(&projet, 1)["titre"], "Exporter");
     assert!(!session.processus().iter().any(|p| vit(p)));
     assert_eq!(fil(&projet)["messages"][0]["etat"], "arrete");
 }
@@ -759,7 +780,8 @@ fn REQ056_AC1_AC3_AC6_AC9_AC10_REQ053_AC10_une_proposition_se_garde_se_remplace_
         "{note}"
     );
     assert_eq!(reste, format!("-{id}.md"));
-    // Rien n'est créé : ni ticket, ni question, ni fichier hors de la discussion.
+    // Rien n'est créé : ni ticket, ni question, ni note, ni fichier hors de la discussion.
+    assert!(!projet.memoire("discussions").exists());
     assert_eq!(hors_discussion(&projet), avant);
 
     // Refusée : l'agent en apprend la cause, et la précédente reste.
@@ -869,4 +891,302 @@ fn REQ056_AC2_seule_la_discussion_recoit_l_outil_qui_propose() {
         }
     }
     assert_eq!(fil(&projet)["proposition"]["demandes"], demandes(&["Une"]));
+}
+
+const REMPLACEE: &str =
+    "Aucun ticket créé. Cette proposition a été remplacée. Relis la nouvelle avant de créer.";
+const EFFACEE: &str =
+    "Aucun ticket créé. Cette proposition a été effacée par une nouvelle discussion.";
+const NOTE: &str = "2026-01-02-0123456789abcdef.md";
+
+/// Une proposition d'une demande, telle que le fil la garde.
+fn proposition_gardee() -> Value {
+    json!({
+        "id": "0123456789abcdef", "message": "m1", "note": NOTE, "besoin": "Exporter",
+        "decisions": [], "ecartees": [], "sources": [],
+        "demandes": [{"titre": "Exporter", "texte": "En CSV."}], "tickets": null,
+    })
+}
+
+/// Un produit livré dont le fil porte cette proposition, sans session.
+fn propose() -> (Projet, Kabiri) {
+    let (projet, kabiri) = livre();
+    // Un fichier non commité : les tickets créés attendent dans « Prêt ».
+    ecrire(&projet, "brouillon.txt", "en cours");
+    let fil = json!({
+        "session": null, "cout_anterieur": 0.0, "cout_session": 0.0, "messages": [],
+        "proposition": proposition_gardee(),
+    });
+    ecrire(&projet, FIL, &fil.to_string());
+    (projet, kabiri)
+}
+
+fn creer(demandes: Value) -> Value {
+    json!({"action": "creer", "proposition": "0123456789abcdef", "demandes": demandes})
+}
+
+fn une_demande() -> Value {
+    creer(json!([{"titre": "Exporter", "texte": "En CSV."}]))
+}
+
+/// Les tickets du kanban ; aucun s'il n'existe pas.
+fn tickets_ecrits(projet: &Projet) -> Vec<Value> {
+    if !projet.memoire(FICHIER_KANBAN).exists() {
+        return Vec::new();
+    }
+    kanban(projet)["tickets"]
+        .as_array()
+        .expect("tickets")
+        .clone()
+}
+
+fn notes(projet: &Projet) -> Vec<String> {
+    let Ok(entrees) = fs::read_dir(projet.memoire("discussions")) else {
+        return Vec::new();
+    };
+    entrees
+        .map(|e| e.expect("note").file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+fn pas_de_ticket(projet: &Projet) {
+    assert_eq!(tickets_ecrits(projet), Vec::<Value>::new());
+    assert_eq!(notes(projet), Vec::<String>::new());
+}
+
+#[test]
+fn REQ058_AC1_AC3_AC6_AC8_AC9_les_tickets_sont_crees_dans_pret_avec_leur_note() {
+    let (projet, mut kabiri) = livre();
+    // Un fichier non commité : les tickets attendent dans « Prêt ».
+    ecrire(&projet, "brouillon.txt", "en cours");
+    demande(&projet, "déjà là");
+    envoyer(&projet, "Une idée");
+    let appel = session(&projet, 1);
+    let mut relais = Relais::de_la_session(&projet, &appel);
+    let longue = |lettre: &str, fois: usize| lettre.repeat(fois);
+    let (rendu, erreur) = relais.proposer(json!({
+        "besoin": "Exporter les recettes",
+        "decisions": ["CSV", "Une seule\n colonne"],
+        "sources": ["https://exemple.fr/csv"],
+        "demandes": vec![json!({"titre": "Avant", "texte": "Avant retouche"}); 10],
+    }));
+    assert!(!erreur, "{rendu}");
+    let proposition = vue(&projet)["proposition"].clone();
+    let texte_max =
+        usize::try_from(proposition["texte_max"].as_u64().expect("limite")).expect("usize");
+    // Sans le clic, rien n'est créé.
+    assert_eq!(tickets_ecrits(&projet).len(), 1);
+    assert_eq!(notes(&projet), Vec::<String>::new());
+
+    // Les retouches, dans l'ordre affiché : titres et textes accentués à la longueur maximale.
+    let lettres = ["é", "è", "à", "ù", "â", "ê", "î", "ô", "û", "ç"];
+    let demandes: Vec<Value> = lettres
+        .iter()
+        .map(|l| json!({"titre": longue(l, 80), "texte": longue(l, texte_max)}))
+        .collect();
+    // La réponse de l'agent n'est pas finie : créer reste permis.
+    let rendue = faire(
+        &projet,
+        json!({"action": "creer", "proposition": proposition["id"], "demandes": demandes}),
+    );
+    assert_eq!(rendue.get("deja"), None);
+    assert_eq!(rendue["messages"][0]["etat"], "en-cours");
+    let attendus: Vec<Value> = (2..)
+        .zip(lettres)
+        .map(|(id, l)| json!({"id": id, "titre": longue(l, 80)}))
+        .collect();
+    assert_eq!(rendue["proposition"]["tickets"], json!(attendus));
+
+    let note = fil(&projet)["proposition"]["note"]
+        .as_str()
+        .expect("note")
+        .to_string();
+    let ecrits = tickets_ecrits(&projet);
+    assert_eq!(ecrits.len(), 11);
+    assert_eq!(ecrits[0]["id"], 1);
+    assert_eq!(ecrits[0].get("discussion"), None);
+    for ((ticket, id), l) in ecrits[1..].iter().zip(2..).zip(lettres) {
+        assert_eq!(ticket["id"], id);
+        assert_eq!(ticket["type"], "demande");
+        assert_eq!(ticket["statut"], "prêt");
+        assert_eq!(ticket["titre"], longue(l, 80));
+        let entier = format!(
+            "{}\n\nNote de la discussion : .kabiri/discussions/{note}",
+            longue(l, texte_max)
+        );
+        assert_eq!(ticket["texte"], entier);
+        assert_eq!(entier.encode_utf16().count(), 4000);
+        assert_eq!(ticket["discussion"], note.as_str());
+    }
+
+    assert_eq!(notes(&projet), std::slice::from_ref(&note));
+    let lue = fs::read_to_string(projet.memoire("discussions").join(&note)).expect("note");
+    let crees: String = (2..)
+        .zip(lettres)
+        .map(|(id, l)| format!("- #{id} {}\n", longue(l, 80)))
+        .collect();
+    assert_eq!(
+        lue,
+        format!(
+            "# Note de la discussion\n\n## Besoin\n\nExporter les recettes\n\n\
+             ## Décisions prises\n\n- CSV\n- Une seule colonne\n\n\
+             ## Options écartées\n\nAucune.\n\n\
+             ## Sources\n\n- https://exemple.fr/csv\n\n\
+             ## Tickets créés\n\n{crees}"
+        )
+    );
+
+    // Le schéma décrit le champ, facultatif, et tous ceux des tickets écrits.
+    let schema: Value = serde_json::from_str(include_str!("../factory/schemas/kanban.schema.json"))
+        .expect("schéma");
+    let decrit = &schema["properties"]["tickets"]["items"];
+    assert_eq!(decrit["properties"]["discussion"]["type"], "string");
+    let requis = decrit["required"].as_array().expect("requis");
+    assert!(!requis.contains(&json!("discussion")));
+    for champ in ecrits
+        .iter()
+        .flat_map(|t| t.as_object().expect("ticket").keys())
+    {
+        assert!(decrit["properties"][champ].is_object(), "{champ}");
+    }
+
+    // La liste reste après un redémarrage, donc après un rechargement.
+    drop(relais);
+    appel.finir(REUSSIE);
+    attendre_etat(&projet, 0, "repondu");
+    kabiri.arreter_par("INT");
+    drop(kabiri);
+    let _kabiri = lancer(&projet, "0");
+    assert_eq!(vue(&projet)["proposition"]["tickets"], json!(attendus));
+}
+
+#[test]
+fn REQ058_AC2_AC5_une_demande_refusee_ou_une_proposition_perimee_ne_cree_rien() {
+    let (projet, _kabiri) = propose();
+    let limite = vue(&projet)["proposition"]["texte_max"].clone();
+    let trop = usize::try_from(limite.as_u64().expect("limite")).expect("usize") + 1;
+    let bonne = json!({"titre": "Titre", "texte": "Texte"});
+    let defauts = [
+        (
+            json!({"titre": " ", "texte": "Texte"}),
+            "Donne un titre à ce ticket".to_string(),
+        ),
+        (
+            json!({"titre": "é".repeat(81), "texte": "Texte"}),
+            "Titre trop long : 80 caractères au plus".to_string(),
+        ),
+        (
+            json!({"titre": "Titre", "texte": " \n"}),
+            "Écris le texte de ce ticket".to_string(),
+        ),
+        (
+            json!({"titre": "Titre", "texte": "é".repeat(trop)}),
+            format!("Texte trop long : {limite} caractères au plus"),
+        ),
+    ];
+    for (defaut, cause) in defauts {
+        let message = format!("Aucun ticket créé : demande 2 : {cause}. Réessaie.");
+        sans_effet(&projet, creer(json!([bonne, defaut])), &message);
+        pas_de_ticket(&projet);
+    }
+
+    // Remplacée entre-temps : un autre identifiant.
+    let mut perimee = une_demande();
+    perimee["proposition"] = json!("fedcba9876543210");
+    sans_effet(&projet, perimee, REMPLACEE);
+    pas_de_ticket(&projet);
+
+    // Effacée par une nouvelle discussion.
+    faire(&projet, json!({"action": "nouvelle"}));
+    sans_effet(&projet, une_demande(), EFFACEE);
+    pas_de_ticket(&projet);
+}
+
+#[test]
+fn REQ058_AC4_deux_envois_un_redemarrage_ou_un_arret_brutal_ne_creent_qu_une_fois() {
+    let (projet, mut kabiri) = propose();
+    // Tué entre la note et le kanban : la note est réécrite, et les tickets créés.
+    ecrire(&projet, &format!(".kabiri/discussions/{NOTE}"), "à moitié");
+    let envois = std::thread::scope(|portee| {
+        let envois = [(); 2].map(|()| portee.spawn(|| faire(&projet, une_demande())));
+        envois.map(|envoi| envoi.join().expect("envoi"))
+    });
+    let attendus = json!([{"id": 1, "titre": "Exporter"}]);
+    let deja: Vec<Option<&Value>> = envois.iter().map(|vue| vue.get("deja")).collect();
+    assert_eq!(deja.iter().filter(|d| d.is_none()).count(), 1, "{deja:?}");
+    assert!(deja.contains(&Some(&json!(true))), "{deja:?}");
+    for vue in &envois {
+        assert_eq!(vue["proposition"]["tickets"], attendus);
+    }
+    assert_eq!(tickets_ecrits(&projet).len(), 1);
+    let note = fs::read_to_string(projet.memoire("discussions").join(NOTE)).expect("note");
+    assert!(note.contains("- #1 Exporter"), "{note}");
+
+    // Arrêt brutal après le kanban : le fil n'a pas les numéros, la page les reçoit quand même.
+    kabiri.arreter_par("KILL");
+    drop(kabiri);
+    let mut coupe = fil(&projet);
+    coupe["proposition"]["tickets"] = Value::Null;
+    ecrire(&projet, FIL, &coupe.to_string());
+    let _kabiri = lancer(&projet, "0");
+    assert_eq!(vue(&projet)["proposition"]["tickets"], attendus);
+    let second = faire(&projet, une_demande());
+    assert_eq!(second["deja"], true);
+    assert_eq!(second["proposition"]["tickets"], attendus);
+    assert_eq!(tickets_ecrits(&projet).len(), 1);
+    assert_eq!(fil(&projet)["proposition"]["tickets"], attendus);
+}
+
+#[test]
+fn REQ058_AC7_note_ou_kanban_non_ecrit_aucun_ticket_puis_on_reessaie() {
+    let (projet, _kabiri) = propose();
+    let echec = |statut_attendu: u16, debut: &str| {
+        let (statut, corps) = demander(&projet, &une_demande());
+        assert_eq!(statut, statut_attendu, "{corps}");
+        let message = corps["erreur"].as_str().expect("erreur");
+        assert!(message.starts_with(debut), "{message}");
+        assert!(message.ends_with(". Réessaie."), "{message}");
+        assert_eq!(fil(&projet)["proposition"]["tickets"], Value::Null);
+    };
+
+    // La note ne s'écrit pas : un fichier tient la place de son dossier.
+    ecrire(&projet, ".kabiri/discussions", "");
+    let debut = format!("Aucun ticket créé : la note .kabiri/discussions/{NOTE} ne s'écrit pas (");
+    echec(500, &debut);
+    assert_eq!(tickets_ecrits(&projet), Vec::<Value>::new());
+    fs::remove_file(projet.memoire("discussions")).expect("fichier retiré");
+
+    // Le kanban est illisible.
+    let kanban = projet.memoire(FICHIER_KANBAN);
+    ecrire(&projet, &format!(".kabiri/{FICHIER_KANBAN}"), "{abîmé");
+    echec(
+        400,
+        "Aucun ticket créé : .kabiri/factory/suivis/kanban.json est illisible",
+    );
+    assert_eq!(texte(&projet), "{abîmé");
+    assert_eq!(notes(&projet), Vec::<String>::new());
+    fs::remove_file(&kanban).expect("kanban retiré");
+
+    // Le kanban ne s'écrit pas : la note écrite avant lui est retirée.
+    for verrou in [".kanban.lock", ".discussion.lock"] {
+        ecrire(&projet, &format!(".kabiri/factory/suivis/{verrou}"), "");
+    }
+    let suivis = projet.memoire("factory/suivis");
+    let droits =
+        |mode| fs::set_permissions(&suivis, fs::Permissions::from_mode(mode)).expect("droits");
+    droits(0o500);
+    echec(500, "Aucun ticket créé : le kanban ne s'écrit pas (");
+    droits(0o700);
+    pas_de_ticket(&projet);
+
+    // Réessayé, c'est créé. Son double `kanban.js` non écrit ne défait rien.
+    fs::create_dir_all(projet.memoire("factory/suivis/kanban.js")).expect("dossier");
+    let rendue = faire(&projet, une_demande());
+    assert_eq!(rendue.get("deja"), None);
+    assert_eq!(
+        rendue["proposition"]["tickets"],
+        json!([{"id": 1, "titre": "Exporter"}])
+    );
+    assert_eq!(tickets_ecrits(&projet).len(), 1);
+    assert_eq!(notes(&projet), [NOTE]);
 }

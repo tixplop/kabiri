@@ -1,11 +1,16 @@
 //! La proposition de tickets de la discussion : sa forme, le contrôle de ses demandes, la ligne
-//! qui cite sa note et la limite de leur texte.
+//! qui cite sa note, la limite de leur texte, et la création de sa note et de ses tickets.
+
+use std::fs;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::tickets::{self, Erreur, TEXTE_MAX, TITRE_MAX};
+use crate::memoire::Memoire;
+use crate::tickets::{self, Erreur, Kanban, TEXTE_MAX, TITRE_MAX};
 
+/// Le dossier des notes, dans la mémoire.
+const DOSSIER: &str = "discussions";
 const DEMANDES_MAX: usize = 10;
 /// Celui d'une proposition, en chiffres hexadécimaux.
 const LONGUEUR_ID: usize = 16;
@@ -105,7 +110,7 @@ pub fn controler(mut demandes: Vec<Demande>) -> Result<Vec<Demande>, Erreur> {
 
 /// La dernière ligne du texte d'un ticket : elle cite la note.
 pub fn citation(note: &str) -> String {
-    format!("Note de la discussion : .kabiri/discussions/{note}")
+    format!("Note de la discussion : .kabiri/{DOSSIER}/{note}")
 }
 
 /// La longueur permise au texte d'une demande : celle d'un ticket, moins la citation et la ligne
@@ -113,6 +118,96 @@ pub fn citation(note: &str) -> String {
 pub fn texte_max() -> usize {
     let note = format!("AAAA-MM-JJ-{}.md", "0".repeat(LONGUEUR_ID));
     TEXTE_MAX - tickets::longueur(&citation(&note)) - "\n\n".len()
+}
+
+/// Les tickets du kanban nés de cette note, dans l'ordre de leur création.
+pub fn des_tickets(kanban: &Kanban, note: &str) -> Vec<TicketCree> {
+    let nes = kanban
+        .tickets
+        .iter()
+        .filter(|t| t.discussion.as_deref() == Some(note));
+    let mut crees: Vec<TicketCree> = nes
+        .map(|t| TicketCree {
+            id: t.id,
+            titre: t.titre.clone().unwrap_or_default(),
+        })
+        .collect();
+    crees.sort_by_key(|ticket| ticket.id);
+    crees
+}
+
+/// Crée en une écriture les tickets de ces demandes, et la note ; vrai s'ils existaient déjà.
+/// En cas d'échec, les tickets présents dans le kanban font foi : sans eux, rien ne reste.
+pub fn creer(
+    memoire: &Memoire,
+    proposition: &Proposition,
+    demandes: Vec<Demande>,
+) -> Result<(Vec<TicketCree>, bool), Erreur> {
+    let note = &proposition.note;
+    let chemin = format!("{DOSSIER}/{note}");
+    let (mut deja, mut note_ecrite) = (false, false);
+    let fait = tickets::modifier(memoire, |kanban| {
+        let existants = des_tickets(kanban, note);
+        if !existants.is_empty() {
+            deja = true;
+            return Ok(existants);
+        }
+        for demande in controler(demandes)? {
+            let texte = format!("{}\n\n{}", demande.texte, citation(note));
+            kanban.creer_pour_la_discussion(note, &demande.titre, texte, memoire.projet())?;
+        }
+        let crees = des_tickets(kanban, note);
+        fs::create_dir_all(memoire.chemin(DOSSIER))
+            .and_then(|()| memoire.ecrire(&chemin, &rediger(proposition, &crees), 0o644))
+            .map_err(|e| Erreur::Panne(format!("la note .kabiri/{chemin} ne s'écrit pas ({e})")))?;
+        note_ecrite = true;
+        Ok(crees)
+    });
+    let erreur = match fait {
+        Ok(crees) => return Ok((crees, deja)),
+        Err(erreur) => erreur,
+    };
+    let presents = tickets::lire(memoire)
+        .map(|kanban| des_tickets(&kanban, note))
+        .unwrap_or_default();
+    if !presents.is_empty() {
+        eprintln!("Les tickets de la discussion sont créés, mais : {erreur}");
+        return Ok((presents, deja));
+    }
+    if !note_ecrite {
+        return Err(erreur);
+    }
+    if let Err(e) = memoire.supprimer(&chemin) {
+        eprintln!("La note .kabiri/{chemin} n'a pas pu être retirée : {e}");
+    }
+    Err(Erreur::Panne(format!(
+        "le kanban ne s'écrit pas ({erreur})"
+    )))
+}
+
+/// La note de la discussion, en Markdown.
+fn rediger(proposition: &Proposition, crees: &[TicketCree]) -> String {
+    let liste = |lignes: &[String]| {
+        if lignes.is_empty() {
+            return "Aucune.\n".to_string();
+        }
+        let lignes = lignes.iter();
+        lignes
+            .map(|ligne| format!("- {}\n", tickets::en_une_ligne(ligne)))
+            .collect()
+    };
+    let tickets: String = crees
+        .iter()
+        .map(|ticket| format!("- #{} {}\n", ticket.id, ticket.titre))
+        .collect();
+    format!(
+        "# Note de la discussion\n\n## Besoin\n\n{}\n\n## Décisions prises\n\n{}\n\
+         ## Options écartées\n\n{}\n## Sources\n\n{}\n## Tickets créés\n\n{tickets}",
+        proposition.besoin,
+        liste(&proposition.decisions),
+        liste(&proposition.ecartees),
+        liste(&proposition.sources),
+    )
 }
 
 #[cfg(test)]

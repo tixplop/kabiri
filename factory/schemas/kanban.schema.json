@@ -58,6 +58,7 @@
             }
           },
           "spec": { "type": "string", "description": "Demande née d'une évolution validée : sa spec, par son nom dans .kabiri/specs/." },
+          "discussion": { "type": "string", "description": "Demande née d'une discussion : sa note, par son nom dans .kabiri/discussions/." },
           "cree": { "$ref": "#/$defs/date" },
           "pret": { "$ref": "#/$defs/dateOuNull", "description": "Entrée dans « Prêt »." },
           "pris": { "$ref": "#/$defs/dateOuNull", "description": "Pris par la factory." },

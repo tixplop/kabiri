@@ -22,9 +22,9 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/questions.rs, recommandations (REQ-050) — réponses recommandées d'un envoi — recommandees()
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) ; répond seul par les recommandations si le réglage le demande (REQ-050) — executer()
 - src/relais.rs, discussion — questions posées dans le fil, sans réglage ni kanban ; toute autre demande refusée ; second outil `proposer`, refusé aux autres sujets (REQ-053, REQ-054, REQ-056)
-- src/discussion.rs, fil — REQ-053, REQ-055 : `factory/suivis/discussion.json`, écriture sous verrou, remplacement d'un fil illisible, questions et réponses, proposition de tickets gardée (REQ-056), au lancement message coupé « interrompu » — modifier(), proposer(), clore_l_interrompu()
+- src/discussion.rs, fil — REQ-053, REQ-055 : `factory/suivis/discussion.json`, écriture sous verrou, remplacement d'un fil illisible, questions et réponses, proposition de tickets gardée (REQ-056), au lancement message coupé « interrompu », création des tickets de la proposition sous les verrous du fil puis du kanban (REQ-058) — modifier(), proposer(), creer(), clore_l_interrompu()
 - src/discussion.rs, réponses — REQ-053, REQ-055 : vue de la page, envoyer, renvoyer, arrêter, nouvelle, une réponse à la fois, session perdue remplacée avec le fil et la dernière proposition, coût — Discussion
-- src/proposition.rs — REQ-056 : proposition de tickets, contrôle des demandes, ligne qui cite la note, longueur permise au texte — recevoir(), controler(), texte_max()
+- src/proposition.rs — REQ-056 : proposition de tickets, contrôle des demandes, ligne qui cite la note, longueur permise au texte ; création des tickets et de la note `.kabiri/discussions/` (REQ-058) — recevoir(), controler(), texte_max(), creer(), des_tickets()
 - src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri, et ses copies où les agents ont les outils des MCP choisis (REQ-047) ; dossier XDG de l'utilisateur — installer(), avec_mcp(), dossier_xdg()
 - build.rs — inclut `factory/plugin/` dans le programme
 - installer-kabiri.sh — installe la dernière version publiée sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
@@ -50,7 +50,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause, « Terminer », arrêter un ticket en cours, « importer » ou « plus-tard », lancer ou reprendre la prise en charge ; `GET /donnees/journal.json`
 - src/serveur/changements.rs — `GET /donnees/changements` : flux qui prévient les pages ouvertes, fermé quand le réglage d'accès change ; surveillance unique qui compare ce qu'elles liraient, au repos sans page (REQ-032) — Changements, Sources, routes()
 - src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
-- src/serveur/api.rs, discussion — `GET /donnees/discussion.json` et `POST /api/discussion` (REQ-053, REQ-054, REQ-055) — routes()
+- src/serveur/api.rs, discussion — `GET /donnees/discussion.json` et `POST /api/discussion` (REQ-053, REQ-054, REQ-055), création des tickets, limite de 256 Ko propre à cette route (REQ-058) — routes()
 - src/serveur/api.rs, MCP (REQ-046, REQ-047) — `GET /donnees/mcp.json`, `POST /api/mcp`
 - src/serveur/api.rs, modèles (REQ-048) — `GET /donnees/modeles.json`, `POST /api/modeles`, `POST /api/modeles/supprimer`
 - src/serveur/api.rs, réglages (REQ-050) — `GET /donnees/reglages.json`, `POST /api/reglages`
@@ -170,6 +170,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-051 blocs « Contrat: » et « Détail: » des tâches, avertissement au-delà de 250 mots → factory/plugin/agents/architect.md, factory/plugin/agents/developer.md, factory/plugin/agents/reviewer.md, factory/plugin/scripts/verifier-plan.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-052 écarts au plan (« ÉCART: »), signalés, jugés et transmis aux tâches restantes → factory/plugin/agents/developer.md, factory/plugin/agents/reviewer.md, factory/plugin/skills/build/SKILL.md, factory/tests/scripts.rs
 - REQ-053 discuter d'une idée, REQ-054 en lecture seule, REQ-055 garder le fil → src/discussion.rs, src/claude.rs, src/relais.rs, src/questions.rs, src/serveur/api.rs, src/serveur/changements.rs, page/composants.js, page/vues/discussion.js, page/app.js, page/donnees.js, tests/discussion.rs, tests/sessions.rs, e2e/composants.spec.js, e2e/discussion.spec.js
+- REQ-058 créer les tickets de la proposition → src/proposition.rs, src/discussion.rs, src/tickets.rs, src/serveur/api.rs, factory/schemas/kanban.schema.json, tests/discussion.rs
 - REQ-056 proposer des tickets → src/proposition.rs, src/discussion.rs, src/relais.rs, src/claude.rs, tests/discussion.rs, tests/sessions.rs
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh

@@ -28,6 +28,7 @@ use crate::journal;
 use crate::mcp;
 use crate::memoire::Memoire;
 use crate::modeles;
+use crate::proposition::Demande;
 use crate::questions::{self, Reponse};
 use crate::reglages;
 use crate::tickets::{self, Erreur, Saisie};
@@ -35,6 +36,8 @@ use crate::traitement::{Etat, hors_des_requetes};
 
 /// Au-delà, une requête de la page est refusée sans être lue.
 const CORPS_MAX: usize = 64 * 1024;
+/// Pour la seule discussion : dix textes retouchés à la longueur maximale dépassent `CORPS_MAX`.
+const CORPS_MAX_DE_LA_DISCUSSION: usize = 256 * 1024;
 
 #[derive(Deserialize)]
 struct Action {
@@ -68,7 +71,7 @@ pub(super) fn routes(
     let discussion = Router::new()
         .route("/donnees/discussion.json", get(lire_la_discussion))
         .route("/api/discussion", post(discuter))
-        .layer(DefaultBodyLimit::max(CORPS_MAX))
+        .layer(DefaultBodyLimit::max(CORPS_MAX_DE_LA_DISCUSSION))
         .with_state((memoire.clone(), fil));
     let configuration = Router::new()
         .route("/donnees/mcp.json", get(lire_les_mcp))
@@ -112,6 +115,11 @@ struct Echange {
     /// L'identifiant du message à renvoyer.
     #[serde(default)]
     message: String,
+    /// L'identifiant de la proposition dont créer les tickets, et ses demandes retouchées.
+    #[serde(default)]
+    proposition: String,
+    #[serde(default)]
+    demandes: Vec<Demande>,
     #[serde(flatten)]
     reponse: Reponse,
 }
@@ -132,15 +140,23 @@ async fn discuter(State((memoire, fil)): State<Fil>, corps: String) -> Response 
     };
     let fait = hors_des_requetes(move || {
         arret?;
+        let mut deja = false;
         match demande.action.as_str() {
             "envoyer" => fil.envoyer(&demande.texte)?,
             "renvoyer" => fil.renvoyer(&demande.message)?,
             "repondre" => discussion::repondre(&memoire, &demande.reponse)?,
             "nouvelle" => fil.nouvelle()?,
             "arreter" => {}
+            "creer" => {
+                deja = discussion::creer(&memoire, &demande.proposition, demande.demandes)?;
+            }
             _ => return Err(Erreur::refus("action inconnue")),
         }
-        fil.vue()
+        let mut vue = fil.vue()?;
+        if deja {
+            vue["deja"] = json!(true);
+        }
+        Ok(vue)
     });
     repondre(fait.await)
 }
