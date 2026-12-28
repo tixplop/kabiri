@@ -182,7 +182,10 @@ fn REQ028_AC3_AC4_AC5_AC6_l_accord_nettoie_une_fois_puis_le_projet_est_connu() {
     // Le lancement suivant ne demande rien et ne retire rien.
     drop(terminal);
     ecrire(&projet, ".kabiri/acces", "gardé\ngardé\n");
-    ecrire_kanban(&projet, &[un_ticket(2, "prêt")]);
+    // Son délai n'est jamais passé : le démarrage ne le prend pas avant la comparaison.
+    let mut en_attente = un_ticket(2, "prêt");
+    en_attente["pret"] = json!("2999-01-01T00:00:00Z");
+    ecrire_kanban(&projet, &[en_attente]);
     let avant = texte(&projet);
     let mut terminal = projet.terminal(&[]);
     terminal.attendre(DEMARRE);
