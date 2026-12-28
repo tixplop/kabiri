@@ -178,6 +178,18 @@ const entete = () => C.entete('recettes', 'kanban', {
 });
 const refaireEntete = () => document.querySelector('.haut').replaceWith(entete());
 
+// C-024, C-012 (variante `collée`) et C-016 (variante `liens`), à la demande : la saisie collée
+// reste en bas de la fenêtre, et ne doit pas couvrir les autres exemplaires.
+const discussion = (echanges) => {
+  const saisie = C.champ({ libelle: 'Ton message', libelleCache: true, variante: 'courte', exemple: 'Ton message' });
+  const envoyerMessage = C.bouton('Envoyer', { principal: true, action: noter('message') });
+  const collee = C.saisieCollee({ champ: saisie, actions: [envoyerMessage] });
+  envoyerMessage.setAttribute('aria-describedby', collee.element.dataset.etat);
+  const vue = C.h('section', { class: 'discussion' }, C.fil(echanges), collee.element);
+  document.querySelector('main').replaceChildren(vue);
+  window.galerie.collee = collee;
+};
+
 // C-014, variante `choix`. Comme le ferait son appelant : la seconde case d'une ligne dépend de la
 // première.
 const ligne = (nom, texte, variante, [actif, agents], erreur) => ({
@@ -273,7 +285,7 @@ document.querySelector('main').append(...[
 
 window.galerie = { journal, reglage: reglageRepos.reglage, titre, partage, usages, panneau, envoyer, refaireEntete, chargement: C.chargement,
   toast, montrer, envoyerDuPanneau, suivreQuestion, bouton: C.bouton, champ: C.champ,
-  lecture, lire, journaux, entrees, tableau, lignes, modele, saisies };
+  lecture, lire, journaux, entrees, tableau, lignes, modele, saisies, C, discussion, noter };
 </script>
 </body>
 </html>

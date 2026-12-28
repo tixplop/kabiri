@@ -61,7 +61,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 ## Page
 - page/ — page web (HTML, CSS, JS sans étape de construction) ; ses tests `*.test.mjs` sont à côté
 - page/styles/tokens.css — tokens du design system : thème sombre sur `:root`, clair sur `data-theme=jour` — tokens.test.mjs vérifie les contrastes
-- page/styles/composants.css — styles des composants C-001 à C-023 (dont le pied de page, REQ-024, et le budget, REQ-026, et le journal, REQ-045) et des vues de simple-factory, repris des maquettes ; kanban ajusté à la fenêtre dès 801 px, chaque colonne défile seule (REQ-009)
+- page/styles/composants.css — styles des composants C-001 à C-023 (dont le pied de page, REQ-024, et le budget, REQ-026, et le journal, REQ-045) et des vues de simple-factory, repris des maquettes ; fil de discussion et saisie collée (C-024, C-012, REQ-053) ; kanban ajusté à la fenêtre dès 801 px, chaque colonne défile seule (REQ-009)
 - page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis, vue de l'adresse ; un bloc redessiné garde focus et défilements (colonnes du kanban comprises) — dessiner()
 - page/avis.js — tous les avis : questions, pause, attentes des tickets, construction ou prise en charge interrompue, kanban illisible ou attente que Kabiri ne peut pas lire (REQ-015, REQ-040, REQ-042), choix de MCP illisibles (REQ-046), arrêt de Kabiri — lesAvis()
 - page/notifications.js — ce qui est arrivé entre deux lectures (questions, colonnes des tickets, pause) : son, notification du navigateur ou, sans accord, toast, clic sur une annonce, fermeture quand une question n'attend plus, accord au premier bouton (REQ-010, REQ-033) — aAnnoncer(), notifier(), demanderAccord()
@@ -71,7 +71,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/donnees.js — lecture de `/donnees/…` à chaque changement annoncé par `/donnees/changements`, dessin chaque seconde, flux rouvert, arrêt de Kabiri, envoi des actions et ticket qu'elles visent (REQ-010, REQ-011, REQ-032), refus de `traitement.json` gardé à part (REQ-015) — suivre(), agir(), viseIci()
 - page/donnees.js, à la demande — journal d'un ticket (REQ-045), liste et choix des MCP (REQ-046, REQ-047), envoi et suppression d'un modèle (REQ-048) — lireJournal(), lireMcp(), choisirMcp(), enregistrerModele(), supprimerModele()
 - page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane, noms des agents — lireCommandes(), demandesFaites(), grouper()
-- page/format.js — dates, heures, durées, montants de toutes les vues — duree(), dureeActive(), montant()
+- page/format.js — dates, heures, durées, montants de toutes les vues — duree(), dureeActive(), montant(), heureMessage()
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer (son échec oublié sous l'avis REQ-015) — vueKanban(), outilsKanban()
 - page/vues/guide.js — V-011 : le guide utilisateur (REQ-034), texte fixe (dont la prise en charge d'un projet existant, à la fin de la partie 1) et quatre captures, ouvert par le bouton « ? » de l'en-tête — ouvrirGuide()
 - page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, avec ou sans modèle, REQ-049, modifier, déplacer, supprimer, en cours, son arrêt et « Lire le journal »), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
@@ -91,10 +91,11 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/versions.js — V-009 : coût et temps par tâche, par version de la factory et modèles — vueVersions()
 - page/connexion.html, page/connexion.js — V-001 : saisie du mot de passe, essais restants et attente ; sans mot de passe, le même gabarit renvoie à l'adresse du terminal (REQ-020) ; inclus dans le programme
 - page/logo.svg — REQ-023 : icône de l'onglet (C-018), couleurs fixes, servie sans connexion par src/serveur/connexion.rs
-- page/composants.js — composants du design system (dont tableau et tableau à cocher, REQ-046, REQ-047, graphique, texte de rapport, journal d'un panneau, REQ-045, liste d'éléments et champs d'un modèle, REQ-048, REQ-049), en nœuds DOM sans HTML interprété ; logo, « Kabiri » et nom du projet de l'en-tête et de la connexion (REQ-023) — h(), bouton(), marque(), panneau(), journal()
+- page/composants.js — composants du design system (dont tableau et tableau à cocher, REQ-046, REQ-047, graphique, texte de rapport, journal d'un panneau, REQ-045, liste d'éléments et champs d'un modèle, REQ-048, REQ-049), en nœuds DOM sans HTML interprété ; logo, « Kabiri », nom du projet de l'en-tête et de la connexion (REQ-023) — h(), bouton(), marque(), panneau(), journal(), texteMisEnForme()
   - case de réglage (C-003, REQ-050) : mise à jour en place, confirmation ou erreur — reglage()
   - panneau (C-009) : il porte la pile des toasts tant qu'il est ouvert et rend le focus sans défiler (REQ-010) — panneau(), placerPile(), rendreFocus()
   - guide (REQ-034) : bouton d'aide de l'en-tête (`surAide`), variante `guide` du panneau, variante `capture` des images — entete(), maquettes()
+- page/composants.js, discussion — messages du fil, question finie, saisie collée (C-024, C-012), liens d'une réponse (C-016), en nœuds DOM sans HTML interprété (REQ-053, REQ-055) — echange(), questionFinie(), fil(), saisieCollee()
 
 ## Factory jointe
 - factory/plugin/ — copie du plugin simple-factory 0.38.0, hors du lint : agents et skills adaptés à Kabiri (adopt, build, ideate, improve, release, review, security) ; scripts bash : mémoire dans `.kabiri/`, code à la racine ; suivi.sh et kanban.sh relaient vers `kabiri suivi` et `kabiri kanban` — scripts/lib.sh, scripts/suivi.sh
@@ -114,7 +115,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - e2e/aides.js — aides des tests Playwright
   - Kabiri : lancement avec ou sans mot de passe, ouverture de l'adresse à jeton (connecter()), arrêt (le projet n'est effacé qu'une fois Kabiri fini), relance, écriture dans `.kabiri/`, relecture provoquée, changement du mot de passe — lancerKabiri()
   - page : bouton par son nom, boutons d'un panneau sans ses toasts, contrôles du logo avec les noms et du pied de page — bouton(), boutonsDe(), verifierLogo(), verifierPied()
-- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009 (réglage de C-003 compris, REQ-050), C-012, C-014 (à cocher, REQ-046, REQ-047), C-017, C-021, C-022 (journal, REQ-045) et C-023 (REQ-048, REQ-049), variantes du guide comprises (REQ-034) ; essayée par composants.spec.js
+- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009 (réglage de C-003 compris, REQ-050), C-012, C-014 (à cocher, REQ-046, REQ-047), C-017, C-021, C-022 (journal, REQ-045), C-023 (REQ-048, REQ-049), variantes du guide comprises (REQ-034), et, à la demande, C-024 et C-012 collée (REQ-053) ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
 - README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, projet qui a déjà du code (REQ-022), import, téléphone et WSL, limites connues
@@ -166,7 +167,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-050 accepter les recommandations → src/reglages.rs, src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, src/serveur/changements.rs, page/composants.js, page/donnees.js, page/vues/configuration.js, page/styles/composants.css, tests/reglages.rs, tests/sessions.rs, tests/discussion.rs, e2e/composants.spec.js, e2e/configuration.spec.js
 - REQ-051 blocs « Contrat: » et « Détail: » des tâches, avertissement au-delà de 250 mots → factory/plugin/agents/architect.md, factory/plugin/agents/developer.md, factory/plugin/agents/reviewer.md, factory/plugin/scripts/verifier-plan.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-052 écarts au plan (« ÉCART: »), signalés, jugés et transmis aux tâches restantes → factory/plugin/agents/developer.md, factory/plugin/agents/reviewer.md, factory/plugin/skills/build/SKILL.md, factory/tests/scripts.rs
-- REQ-053 discuter d'une idée, REQ-054 en lecture seule, REQ-055 garder le fil → src/discussion.rs, src/claude.rs, src/relais.rs, src/questions.rs, src/serveur/api.rs, src/serveur/changements.rs, tests/discussion.rs, tests/sessions.rs
+- REQ-053 discuter d'une idée, REQ-054 en lecture seule, REQ-055 garder le fil → src/discussion.rs, src/claude.rs, src/relais.rs, src/questions.rs, src/serveur/api.rs, src/serveur/changements.rs, page/composants.js, tests/discussion.rs, tests/sessions.rs, e2e/composants.spec.js
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs

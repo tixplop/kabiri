@@ -1,6 +1,6 @@
 // Composants du design system (design-system.md). Tout texte passe par des nœuds texte :
 // rien n'est interprété comme du HTML. Styles : styles/tokens.css et styles/composants.css.
-import { heureSeconde, nombre } from './format.js';
+import { heureMessage, heureSeconde, nombre } from './format.js';
 
 const poser = (element, attributs, enfants) => {
   for (const [nom, valeur] of Object.entries(attributs ?? {})) {
@@ -656,25 +656,91 @@ export function tableauChoix({ colonnes, lignes, action }) {
 }
 
 // C-016. Le texte d'un rapport mis en forme : `code`, **gras**, titres, listes, tables, blocs de
-// code, paragraphes. Tout reste du texte.
-export const enLigne = (texte) =>
+// code, paragraphes. Tout reste du texte, sauf, avec `liens`, les adresses http et https.
+const FORMES = /(`[^`]+`|\*\*[^*]+\*\*)/;
+// Une adresse ne traverse pas le code, et le gras peut en contenir : là, elle s'arrête avant « ** ».
+const MOTIFS_AVEC_LIENS = [
+  '`[^`]+`',
+  '!?\\[(?:`[^`]*`|\\[[^\\]]*\\]|[^\\[\\]`])*\\]\\(https?://(?:\\([^\\s()]*\\)|[^\\s()])+\\)',
+  '<https?://[^\\s<>]+>',
+  'https?://[^\\s<>`"]+',
+  // L'assertion finale prend l'adresse entière : sans elle, un gras non fermé figerait la page.
+  // Un code ne s'y lit que d'une façon (pas d'accent grave seul), sinon le retour arrière s'emballe.
+  '\\*\\*(?:`[^`]+`|https?://(?:(?!\\*\\*)[^\\s<>`"])+(?=$|[\\s<>`"]|\\*\\*)|(?!https?://)[^*`])+\\*\\*',
+];
+const FORMES_AVEC_LIENS = new RegExp(`(${MOTIFS_AVEC_LIENS.join('|')})`, 'i');
+
+// La ponctuation qui suit une adresse n'en fait pas partie ; « ) » et « ] » si rien ne les ouvre,
+// « * » s'il ferme un italique ouvert avant elle.
+const OUVRANTES = { ')': '(', ']': '[' };
+function sansPonctuation(adresse, italique) {
+  const compte = (texte, signe) => texte.split(signe).length;
+  let reste = adresse;
+  while (reste) {
+    const dernier = reste.at(-1);
+    const ouvrante = OUVRANTES[dernier];
+    const seule = ouvrante && compte(reste, dernier) > compte(reste, ouvrante);
+    const ferme = italique && dernier === '*';
+    if (!seule && !ferme && !'.,;:!?»…'.includes(dernier)) break;
+    reste = reste.slice(0, -1);
+  }
+  return reste;
+}
+
+// Null si l'adresse n'est pas une adresse http ou https : elle reste alors du texte.
+function lien(adresse, contenu) {
+  if (!URL.canParse(adresse)) return null;
+  const { protocol } = new URL(adresse);
+  if (protocol !== 'http:' && protocol !== 'https:') return null;
+  return h(
+    'a',
+    {
+      href: adresse,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      title: "S'ouvre dans un nouvel onglet",
+    },
+    contenu,
+  );
+}
+
+// `avant` : le texte qui précède la forme.
+function forme(morceau, liens, avant) {
+  if (morceau.startsWith('`')) return h('code', null, morceau.slice(1, -1));
+  if (morceau.startsWith('**')) return h('b', null, enLigne(morceau.slice(2, -2), liens));
+  if (morceau.startsWith('[') || morceau.startsWith('!')) {
+    // `[nom](adresse)`, image comprise : un lien, suivi du domaine pour voir où il mène.
+    const [, nom, adresse] = morceau.match(/^!?\[(.*)\]\((.*)\)$/s);
+    const nomme = lien(adresse, nom ? enLigne(nom) : adresse);
+    if (!nomme) return morceau;
+    if (!nom) return nomme;
+    return [nomme, ' ', h('span', { class: 'doux' }, `(${new URL(adresse).hostname})`)];
+  }
+  if (morceau.startsWith('<')) {
+    const adresse = morceau.slice(1, -1);
+    return lien(adresse, adresse) ?? morceau;
+  }
+  const adresse = sansPonctuation(morceau, avant.includes('*'));
+  const nu = lien(adresse, adresse);
+  return nu ? [nu, morceau.slice(adresse.length)] : morceau;
+}
+
+export const enLigne = (texte, liens = false) =>
   texte
-    .split(/(`[^`]+`|\*\*[^*]+\*\*)/)
-    .filter(Boolean)
-    .map((p) => {
-      if (/^`[^`]+`$/.test(p)) return h('code', null, p.slice(1, -1));
-      return /^\*\*[^*]+\*\*$/.test(p) ? h('b', null, enLigne(p.slice(2, -2))) : p;
-    });
+    .split(liens ? FORMES_AVEC_LIENS : FORMES)
+    // Les formes trouvées sont aux rangs impairs, le texte entre elles aux rangs pairs.
+    .map((morceau, i, morceaux) => (i % 2 ? forme(morceau, liens, morceaux[i - 1]) : morceau))
+    .filter(Boolean);
 
 const PUCE = /^\s*(?:[-*]|\d+[.)]) /;
-const cellules = (ligne) =>
+const cellules = (ligne, liens) =>
   ligne
     .trim()
     .replace(/^\||\|$/g, '')
     .split(/(?<!\\)\|/)
-    .map((c) => enLigne(c.trim().replace(/\\\|/g, '|')));
+    .map((c) => enLigne(c.trim().replace(/\\\|/g, '|'), liens));
 
-export function texteMisEnForme(texte) {
+export function texteMisEnForme(texte, { liens = false } = {}) {
   const lignes = texte.split('\n');
   const blocs = [];
   let i = 0;
@@ -698,12 +764,12 @@ export function texteMisEnForme(texte) {
       );
       i++;
     } else if (/^#{1,6} /.test(l)) {
-      blocs.push(h(/^#{1,2} /.test(l) ? 'h3' : 'h4', null, enLigne(l.replace(/^#+ /, ''))));
+      blocs.push(h(/^#{1,2} /.test(l) ? 'h3' : 'h4', null, enLigne(l.replace(/^#+ /, ''), liens)));
       i++;
     } else if (/^\s*\|/.test(l)) {
       const [tete = [], ...corps] = prendre((x) => /^\s*\|/.test(x))
         .filter((x) => !/^[\s|:-]+$/.test(x))
-        .map(cellules);
+        .map((x) => cellules(x, liens));
       const table = tableau(
         tete.map((c) => enTete(c)),
         corps.map((r) =>
@@ -725,7 +791,7 @@ export function texteMisEnForme(texte) {
         h(
           /^\s*\d/.test(l) ? 'ol' : 'ul',
           null,
-          points.map((p) => h('li', null, enLigne(p))),
+          points.map((p) => h('li', null, enLigne(p, liens))),
         ),
       );
     } else {
@@ -734,10 +800,72 @@ export function texteMisEnForme(texte) {
       suite.push(
         ...prendre((x) => x.trim() && !/^(\s*(```|\||[-*] |\d+[.)] )|#{1,6} )/.test(x)),
       );
-      blocs.push(h('p', null, enLigne(suite.join(' '))));
+      blocs.push(h('p', null, enLigne(suite.join(' '), liens)));
     }
   }
   return h('div', { class: 'texte-md' }, blocs);
+}
+
+// C-024. Un message du fil. `contenu` : texte brut pour `toi`, nœuds pour `agent`. `etat`
+// facultatif : `{ pastille, variante, phrase, action }`, `action` étant un bouton ou null.
+export function echange({ auteur, date, contenu, etat }) {
+  const toi = auteur === 'toi';
+  const qui = h(
+    'p',
+    { class: 'qui' },
+    h('b', null, toi ? 'Toi' : 'Agent'),
+    date ? h('time', { datetime: date }, heureMessage(date)) : null,
+    etat?.pastille ? pastille(etat.pastille, { variante: etat.variante }) : null,
+  );
+  let suite = null;
+  if (etat?.phrase || etat?.action) {
+    const phrase = h('p', { id: identifiant('phrase') }, etat.phrase);
+    etat.action?.setAttribute('aria-describedby', phrase.id);
+    suite = h('div', { class: 'suite' }, phrase, etat.action);
+  }
+  return h(
+    'li',
+    { class: `echange ${toi ? 'toi' : 'agent'}` },
+    toi ? h('div', { class: 'carte' }, qui, h('p', { class: 'texte' }, contenu)) : [qui, contenu],
+    suite,
+  );
+}
+
+// Une question finie, dans le contenu d'un échange : sans ses options.
+export const questionFinie = ({ sujet, question: texte, reponse }) => [
+  h('p', { class: 'doux petit repondu' }, sujet),
+  h('p', { class: 'repondu' }, texte),
+  h(
+    'p',
+    { class: 'repondu' },
+    h('b', null, reponse ? `Ta réponse\u00a0: ${reponse}` : 'Sans réponse'),
+  ),
+];
+
+export const fil = (echanges) =>
+  h('ol', { class: 'echanges', 'aria-label': 'Fil de la discussion' }, echanges);
+
+// C-012, variante `collée`. `champ` : celui de `champ()` ; `actions` : des boutons. La ligne d'état
+// reste dans la page, vide au repos, pour être annoncée ; `element.dataset.etat` donne son
+// identifiant, pour en faire la raison d'un bouton.
+export function saisieCollee({ champ: saisie, actions }) {
+  const etat = h('p', { class: 'aide', role: 'status', id: identifiant('etat') });
+  const element = h(
+    'form',
+    { class: 'carte collee', 'data-etat': etat.id },
+    saisie.element,
+    h('div', { class: 'actions' }, actions, etat),
+  );
+  // Ce qui prend le focus ne passe pas dessous : le style réserve sa hauteur, qui suit le champ.
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--h-saisie', `${element.offsetHeight}px`);
+  }).observe(element);
+  return {
+    element,
+    dire(texte) {
+      etat.textContent = texte;
+    },
+  };
 }
 
 // C-015. La bulle d'un graphique, au survol et au focus ; une seule pour toute la page.

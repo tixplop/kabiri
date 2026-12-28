@@ -1,5 +1,5 @@
 // Composants C-001 à C-009 (C-003 : variante `réglage` comprise), C-012, C-014 (`choix`), C-017, C-021, C-022 et C-023 du design system (et leurs variantes du guide,
-// REQ-034) : états, clavier, accessibilité et mise en page, sur e2e/galerie.html.
+// REQ-034), C-024, C-012 (`collée`) et C-016 (`liens`) : états, clavier, accessibilité et mise en page, sur e2e/galerie.html.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
@@ -1500,4 +1500,351 @@ test('REQ048_AC11_AC13_AC18_REQ049_AC2_AC14 C-023 liste d’éléments, listes e
       (await lignes.nth(0).boundingBox()).height,
     );
   }
+});
+
+test('REQ053_AC9_AC19 C-016 variante liens : adresses, ponctuation, noms, balises, image, attributs', async ({
+  page,
+}) => {
+  const demandes = [];
+  page.on('request', (requete) => demandes.push(requete.url()));
+  const rendre = (texte, options = { liens: true }) =>
+    page.evaluate(
+      ([t, o]) =>
+        document
+          .querySelector('main')
+          .replaceChildren(window.galerie.C.texteMisEnForme(t, o ?? undefined)),
+      [texte, options],
+    );
+  const liens = page.locator('main a');
+  const adresses = () => liens.evaluateAll((l) => l.map((a) => [a.getAttribute('href'), a.textContent]));
+  const nue = (adresse) => [adresse, adresse];
+
+  // Une adresse nue : le texte est l'adresse entière, sans la ponctuation qui la suit.
+  for (const [texte, adresse] of [
+    ['Voir https://a.test/x.', 'https://a.test/x'],
+    ['Voir https://a.test/x, puis.', 'https://a.test/x'],
+    ['https://a.test/x; https', 'https://a.test/x'],
+    ['https://a.test/x: ici', 'https://a.test/x'],
+    ['Est-ce https://a.test/x?!', 'https://a.test/x'],
+    ['« http://a.test/x»…', 'http://a.test/x'],
+    ['(voir https://a.test/x).', 'https://a.test/x'],
+    ['[voir https://a.test/x]', 'https://a.test/x'],
+    ['https://a.test/Rust_(langage)', 'https://a.test/Rust_(langage)'],
+    ['(https://a.test/a[0])', 'https://a.test/a[0]'],
+    ['https://a.test/a_b*c**d|e?q=1&r=(2)#f', 'https://a.test/a_b*c**d|e?q=1&r=(2)#f'],
+    ['Voir <https://a.test/x>.', 'https://a.test/x'],
+    ['https://a.test/web/*', 'https://a.test/web/*'],
+  ]) {
+    await rendre(texte);
+    expect(await adresses(), texte).toEqual([nue(adresse)]);
+    const attendu = texte.replace(/<|>/g, '');
+    await expect(page.locator('main p'), texte).toHaveText(attendu);
+  }
+
+  // Partout où le texte est mis en forme ; dans le gras aussi, dont les « ** » ne sont pas pris.
+  await rendre(
+    [
+      '# Titre https://titre.test',
+      '**Gras https://gras.test** et **https://seul.test/a*b**',
+      '',
+      '- puce https://puce.test',
+      '',
+      '| Tête https://tete.test | B |',
+      '|---|---|',
+      '| https://case.test/a_b | 2 |',
+    ].join('\n'),
+  );
+  expect(await adresses()).toEqual(
+    [
+      'https://titre.test',
+      'https://gras.test',
+      'https://seul.test/a*b',
+      'https://puce.test',
+      'https://tete.test',
+      'https://case.test/a_b',
+    ].map(nue),
+  );
+  await expect(page.locator('main p b')).toHaveText(['Gras https://gras.test', 'https://seul.test/a*b']);
+  await expect(page.locator('main p')).not.toContainText('**');
+
+  // Un nom : suivi du domaine entre parenthèses, hors du lien et en texte discret.
+  await rendre(
+    'Lire [les liens **secrets**](https://www.w3.org/TR/x_(y)/), [`code`](https://c.test:8/a) et ![un plan](https://img.test/plan.png).',
+  );
+  expect(await adresses()).toEqual([
+    ['https://www.w3.org/TR/x_(y)/', 'les liens secrets'],
+    ['https://c.test:8/a', 'code'],
+    ['https://img.test/plan.png', 'un plan'],
+  ]);
+  await expect(page.locator('main p')).toHaveText(
+    'Lire les liens secrets (www.w3.org), code (c.test) et un plan (img.test).',
+  );
+  await expect(page.locator('main p .doux')).toHaveText(['(www.w3.org)', '(c.test)', '(img.test)']);
+  await expect(liens.locator('.doux')).toHaveCount(0);
+  await expect(liens.first().locator('b')).toHaveText('secrets');
+  await expect(page.locator('main img')).toHaveCount(0);
+  // Un nom vide ne donne pas un lien sans texte.
+  await rendre('[](https://vide.test/a)');
+  expect(await adresses()).toEqual([nue('https://vide.test/a')]);
+
+  // Chaque lien s'ouvre dans un nouvel onglet, se voit sans la couleur et le dit au survol.
+  await rendre('https://a.test et [b](https://b.test)');
+  await expect(liens).toHaveCount(2);
+  for (const lien of await liens.all()) {
+    await expect(lien).toHaveAttribute('target', '_blank');
+    await expect(lien).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(lien).toHaveAttribute('title', "S'ouvre dans un nouvel onglet");
+  }
+
+  // Tout le reste reste du texte : ni lien, ni élément, ni chargement.
+  for (const texte of [
+    'javascript:alert(1) [a](javascript:alert(1))',
+    'data:text/html,x [b](data:text/html,x) file:///etc/passwd [c](/chemin) www.a.test',
+    '<img src=x onerror="window.injecte=1"> <script>window.injecte=1</script> <a href=x>y</a>',
+    'https:// et http://[',
+    '`https://a.test` et `[n](https://a.test)`',
+    '```\nhttps://a.test\n```',
+  ]) {
+    await rendre(texte);
+    await expect(liens, texte).toHaveCount(0);
+    await expect(page.locator('main :is(img, script)'), texte).toHaveCount(0);
+    const visible = texte.replace(/`+/g, '').trim();
+    await expect(page.locator('main .texte-md'), texte).toHaveText(visible);
+  }
+  expect(await page.evaluate(() => window.injecte)).toBeUndefined();
+  expect(demandes.filter((url) => !url.startsWith('http://galerie.test/'))).toEqual([]);
+
+  // Un gras jamais fermé, plein d'adresses, est mis en forme sans figer la page.
+  await rendre(`**${'https://a.test/abcdefghij '.repeat(12)}`);
+  await expect(liens).toHaveCount(12);
+
+  // Ni avec une trentaine de codes.
+  await rendre(`**Fichiers ${'`a.rs`, '.repeat(30)}`);
+  await expect(page.locator('main code')).toHaveCount(30);
+
+  // En italique, l'étoile qui ferme n'est pas dans l'adresse.
+  await rendre('*https://a.test* puis *voir https://b.test*.');
+  expect(await adresses()).toEqual(['https://a.test', 'https://b.test'].map(nue));
+  await expect(page.locator('main p')).toHaveText('*https://a.test* puis *voir https://b.test*.');
+
+  // Un nom coupé par un retour à la ligne de Windows.
+  await rendre('[un\r\nnom](https://a.test/x)');
+  expect(await adresses()).toEqual([['https://a.test/x', expect.stringMatching(/^un\s+nom$/)]]);
+
+  // Sans l'option, les rapports, les specs et le guide ne changent pas.
+  await rendre('Voir https://a.test et [n](https://b.test) **gras**', null);
+  await expect(liens).toHaveCount(0);
+  await expect(page.locator('main p')).toHaveText('Voir https://a.test et [n](https://b.test) gras');
+});
+
+test('REQ053_AC16_AC17_AC22_AC23_REQ055_AC10 C-024 fil et saisie collée : états, question finie, Tab, textes larges', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.clock.setFixedTime(new Date(2026, 11, 28, 15, 0));
+  await page.evaluate(() => {
+    const { C, discussion, noter } = window.galerie;
+    const toi = (contenu, etat, date = new Date(2026, 11, 28, 14, 20)) =>
+      C.echange({ auteur: 'toi', date: date.toISOString(), contenu, etat });
+    const agent = (contenu, etat) =>
+      C.echange({ auteur: 'agent', date: new Date(2026, 11, 28, 14, 4).toISOString(), contenu, etat });
+    const sansReponse = (pastille, variante, phrase) => ({
+      pastille,
+      variante,
+      phrase,
+      action: C.bouton('Renvoyer', { action: noter(`renvoyer ${pastille}`) }),
+    });
+    const question = { pastille: 'Question', variante: 'neutre' };
+    const finie = (reponse) =>
+      C.questionFinie({ sujet: 'Durée du lien', question: 'À qui envoyer ?', reponse });
+    const liste = Array.from({ length: 40 }, (_, i) => `- Source ${i} : https://s.test/${i}`);
+    discussion([
+      toi('Un <b>message</b>\n**brut** https://brut.test', undefined, new Date(2026, 11, 26, 14, 2)),
+      agent(C.texteMisEnForme(liste.join('\n'), { liens: true })),
+      agent(finie('À des proches'), question),
+      agent(finie(undefined), question),
+      agent(C.attente("L'agent prépare sa réponse…")),
+      toi('Ancien', { pastille: 'Arrêté', variante: 'neutre', phrase: 'Tu as arrêté la réponse.', action: null }),
+      toi('Arrêt', sansReponse('Arrêté', 'neutre', 'Tu as arrêté la réponse.')),
+      toi('Coupure', sansReponse('Interrompu', 'alerte', "Kabiri s'est arrêté pendant la réponse.")),
+      toi('Panne', sansReponse('Sans réponse', 'erreur', "Claude Code a rendu une erreur : limite d'utilisation atteinte.")),
+      agent(
+        C.texteMisEnForme(
+          [
+            `| ${Array.from({ length: 14 }, (_, i) => `Colonne ${i}`).join(' | ')} |`,
+            '',
+            '```',
+            'x'.repeat(300),
+            '```',
+            '',
+            `Longue : https://long.test/${'a'.repeat(300)}`,
+          ].join('\n'),
+          { liens: true },
+        ),
+      ),
+    ]);
+  });
+
+  const fil = page.getByRole('list', { name: 'Fil de la discussion' });
+  await expect(fil).toHaveJSProperty('tagName', 'OL');
+  const echanges = fil.locator(':scope > li');
+  await expect(echanges).toHaveCount(10);
+
+  // Un message de l'humain : auteur, heure, texte brut avec ses retours à la ligne, à droite.
+  const premier = echanges.first();
+  await expect(premier).toHaveClass('echange toi');
+  await expect(premier.locator('.qui b')).toHaveText('Toi');
+  await expect(premier.locator('time')).toHaveText('26 déc., 14:02');
+  const attendue = await page.evaluate(() => new Date(2026, 11, 26, 14, 2).toISOString());
+  await expect(premier.locator('time')).toHaveAttribute('datetime', attendue);
+  await expect(premier.locator('.carte .texte')).toHaveText(
+    'Un <b>message</b>\n**brut** https://brut.test',
+    { useInnerText: true },
+  );
+  await expect(premier.locator('.texte :is(a, b)')).toHaveCount(0);
+  await expect(premier.locator('.suite, .pastille-s')).toHaveCount(0);
+  const bordDroit = async (lieu) => {
+    const b = await lieu.boundingBox();
+    return b.x + b.width;
+  };
+  expect(await bordDroit(premier.locator('.carte'))).toBeCloseTo(await bordDroit(premier), 0);
+  expect((await premier.locator('.carte').boundingBox()).width).toBeLessThanOrEqual(
+    (await premier.boundingBox()).width * 0.85,
+  );
+  await expect(echanges.nth(1).locator('.qui b')).toHaveText('Agent');
+  await expect(echanges.nth(1).locator('time')).toHaveText('14:04');
+  await expect(echanges.nth(1).locator('.carte')).toHaveCount(0);
+  // Sans carte et sur toute la largeur, dans la taille du texte : la classe « agent » du journal
+  // (C-022) ne s'y applique pas.
+  await expect(echanges.nth(1)).toHaveCSS('border-top-width', '0px');
+  await expect(echanges.nth(1)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(echanges.nth(1)).toHaveCSS('padding-top', '0px');
+  await expect(echanges.nth(1)).toHaveCSS('font-size', '15px');
+  await expect(echanges.nth(1).locator('.qui b')).toHaveCSS('font-size', '13px');
+  expect((await echanges.nth(1).boundingBox()).width).toBe((await fil.boundingBox()).width);
+  await expect(echanges.nth(4).locator('.attente')).toHaveText("L'agent prépare sa réponse…");
+
+  // Une question finie : sa pastille neutre, le sujet, la question, la réponse ou son absence.
+  for (const [rang, reponse] of [
+    [2, 'Ta réponse : À des proches'],
+    [3, 'Sans réponse'],
+  ]) {
+    const question = echanges.nth(rang);
+    await expect(question.locator('.pastille-s')).toHaveClass('pastille-s');
+    await expect(question.locator('.pastille-s')).toHaveText('Question');
+    await expect(question.locator('.repondu')).toHaveText(['Durée du lien', 'À qui envoyer ?', reponse]);
+    await expect(question.locator(':is(input, textarea, button)')).toHaveCount(0);
+  }
+
+  // Sans action : la pastille et la phrase restent, sans bouton.
+  await expect(echanges.nth(5).locator('.pastille-s')).toHaveText('Arrêté');
+  await expect(echanges.nth(5).locator('.suite p')).toHaveText('Tu as arrêté la réponse.');
+  await expect(echanges.nth(5).getByRole('button')).toHaveCount(0);
+
+  // Arrêté, interrompu, en erreur : pastille, phrase et « Renvoyer », lié à sa phrase.
+  const champ = page.getByRole('textbox', { name: 'Ton message' });
+  await champ.fill('La suite');
+  for (const [rang, pastille, classe, phrase] of [
+    [6, 'Arrêté', 'pastille-s', 'Tu as arrêté la réponse.'],
+    [7, 'Interrompu', 'pastille-s majeure', "Kabiri s'est arrêté pendant la réponse."],
+    [8, 'Sans réponse', 'pastille-s critique', "Claude Code a rendu une erreur : limite d'utilisation atteinte."],
+  ]) {
+    const message = echanges.nth(rang);
+    await expect(message.locator('.pastille-s')).toHaveText(pastille);
+    await expect(message.locator('.pastille-s')).toHaveClass(classe);
+    await expect(message.locator('.suite p')).toHaveText(phrase);
+    const renvoyer = message.getByRole('button', { name: 'Renvoyer' });
+    await expect(renvoyer).toHaveAccessibleDescription(phrase);
+    await renvoyer.click();
+  }
+  expect(await journal(page)).toEqual(['renvoyer Arrêté', 'renvoyer Interrompu', 'renvoyer Sans réponse']);
+  await expect(champ).toHaveValue('La suite');
+
+  // La ligne d'état : toujours là, vide au repos, écrite par `dire`, raison du bouton.
+  const etat = page.locator('.collee').getByRole('status');
+  await expect(etat).toHaveText('');
+  await expect(etat).toHaveClass('aide');
+  await page.evaluate(() => window.galerie.collee.dire("L'agent a répondu."));
+  await expect(etat).toHaveText("L'agent a répondu.");
+  const envoyer = page.getByRole('button', { name: 'Envoyer', exact: true });
+  await expect(envoyer).toHaveAccessibleDescription("L'agent a répondu.");
+
+  // La saisie reste en bas de la fenêtre pendant le défilement, et un lien du fil atteint avec Tab
+  // n'est pas dessous, même après l'agrandissement du champ.
+  const saisie = page.locator('.carte.collee');
+  const liens = echanges.nth(1).getByRole('link');
+  const haut = async (lieu) => (await lieu.boundingBox()).y;
+  const bas = async (lieu) => (await haut(lieu)) + (await lieu.boundingBox()).height;
+  // La réserve en bas de la fenêtre : la hauteur de la saisie, arrondie, et 16px.
+  const reserveSuit = async () => {
+    const attendue = (await saisie.boundingBox()).height + 16;
+    const ecart = () =>
+      page.evaluate(
+        (h) => Math.abs(Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) - h),
+        attendue,
+      );
+    await expect.poll(ecart).toBeLessThanOrEqual(1);
+  };
+  const tabSousLaSaisie = async (rang) => {
+    await liens.nth(rang - 1).evaluate((a) => a.focus({ preventScroll: true }));
+    // Le lien suivant est placé au milieu de la saisie, avant Tab.
+    await liens.nth(rang).evaluate((a) => {
+      const carte = document.querySelector('.carte.collee').getBoundingClientRect();
+      window.scrollBy(0, a.getBoundingClientRect().top - (carte.top + carte.height / 2));
+    });
+    expect(await haut(liens.nth(rang))).toBeGreaterThan(await haut(saisie));
+    await page.keyboard.press('Tab');
+    await expect(liens.nth(rang)).toBeFocused();
+    expect(await bas(liens.nth(rang))).toBeLessThanOrEqual(await haut(saisie));
+  };
+  for (const [width, height, rang] of [
+    [1280, 720, 25],
+    [390, 844, 32],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const y of [0, 600]) {
+      await page.evaluate((v) => window.scrollTo(0, v), y);
+      await expect(champ).toBeInViewport({ ratio: 1 });
+      await expect(envoyer).toBeInViewport({ ratio: 1 });
+      expect(height - (await bas(saisie))).toBeCloseTo(8, 0);
+    }
+    await reserveSuit();
+    await tabSousLaSaisie(rang);
+    await champ.evaluate((c) => (c.style.height = '240px'));
+    await reserveSuit();
+    await tabSousLaSaisie(rang + 2);
+    await champ.evaluate((c) => (c.style.height = ''));
+  }
+  // Shift+Tab depuis la saisie : la réserve revient à temps pour le dernier lien du fil.
+  const dernier = echanges.last().getByRole('link');
+  await champ.evaluate((c) => c.focus({ preventScroll: true }));
+  await dernier.evaluate((a) => {
+    const carte = document.querySelector('.carte.collee').getBoundingClientRect();
+    window.scrollBy(0, a.getBoundingClientRect().top - (carte.top + carte.height / 2));
+  });
+  expect(await haut(dernier)).toBeGreaterThan(await haut(saisie));
+  await page.keyboard.press('Shift+Tab');
+  await expect(dernier).toBeFocused();
+  expect(await bas(dernier)).toBeLessThanOrEqual(await haut(saisie));
+
+  // Écrire dans la saisie ne fait pas défiler la page.
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await champ.focus();
+  await page.keyboard.type(' et après');
+  expect(await page.evaluate(() => window.scrollY)).toBe(600);
+
+  // Longue adresse, tableau et code : la page ne défile pas de côté, les blocs larges défilent.
+  const large = echanges.last();
+  for (const width of [390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}`).toBe(width);
+    expect(await bordDroit(large.getByRole('link'))).toBeLessThanOrEqual(width);
+    for (const bloc of [large.locator('.defile'), large.locator('pre')]) {
+      expect(await bordDroit(bloc)).toBeLessThanOrEqual(width);
+      await expect(bloc).toHaveCSS('overflow-x', 'auto');
+      expect(await bloc.evaluate((e) => e.scrollWidth - e.clientWidth), `${width}`).toBeGreaterThan(0);
+    }
+  }
+  // La réponse a de la place sous les yeux : le dernier élément réserve la moitié de la fenêtre.
+  expect((await large.boundingBox()).height).toBeGreaterThanOrEqual(422);
 });

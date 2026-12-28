@@ -49,6 +49,15 @@ export function jour(date) {
   });
 }
 
+// « 14:02 » ; un autre jour : « 26 déc., 14:02 ». À l'heure de l'appareil.
+export function heureMessage(iso) {
+  const date = new Date(iso);
+  const heure = date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  if (date.toDateString() === new Date().toDateString()) return heure;
+  // « fr-CA » écrit AAAA-MM-JJ.
+  return `${jour(date.toLocaleDateString('fr-CA'))}, ${heure}`;
+}
+
 export const dateHeure = (iso, second) =>
   new Date(iso).toLocaleString('fr-FR', {
     day: '2-digit',

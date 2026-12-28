@@ -291,10 +291,10 @@ dialog.panneau.journal[open] { display:flex; flex-direction:column; overflow:hid
 .journal .agents, .journal .entrees { overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--neutre) transparent; }
 .journal .agents { padding:var(--e-4); } .journal .agents ul { display:flex; flex-direction:column; gap:var(--e-8); } .journal .agents li { display:block; padding:0; border:0; }
 .panneau.journal .agent { white-space:normal; color:var(--texte); font-size:var(--t-s); }
-.agent { font:inherit; font-size:var(--t-s); text-align:left; width:100%; min-height:var(--h-controle); display:flex; flex-direction:column; gap:var(--e-4); padding:var(--e-12); color:var(--texte); background:var(--carte); border:1px solid var(--trait); border-radius:var(--r-s); cursor:pointer; }
-.agent:hover { border-color:var(--neutre); } .agent[aria-current] { border-color:var(--accent); background:var(--fond-attente); } .agent:disabled { opacity:.5; cursor:not-allowed; }
-.agent .rang { flex-wrap:nowrap; justify-content:space-between; } .agent b { font-size:var(--t-m); min-width:0; overflow-wrap:anywhere; }
-.agent .tache { color:var(--doux); display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
+button.agent { font:inherit; font-size:var(--t-s); text-align:left; width:100%; min-height:var(--h-controle); display:flex; flex-direction:column; gap:var(--e-4); padding:var(--e-12); color:var(--texte); background:var(--carte); border:1px solid var(--trait); border-radius:var(--r-s); cursor:pointer; }
+button.agent:hover { border-color:var(--neutre); } button.agent[aria-current] { border-color:var(--accent); background:var(--fond-attente); } button.agent:disabled { opacity:.5; cursor:not-allowed; }
+button.agent .rang { flex-wrap:nowrap; justify-content:space-between; } button.agent b { font-size:var(--t-m); min-width:0; overflow-wrap:anywhere; }
+button.agent .tache { color:var(--doux); display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
 .agent[aria-current] .pastille-s.mineure { background:var(--carte); }
 .journal .lecture { min-width:0; min-height:0; display:flex; flex-direction:column; gap:var(--e-8); }
 .journal .barre-j { flex:none; display:flex; align-items:center; justify-content:space-between; gap:var(--e-12); min-height:var(--h-controle); } .journal .barre-j h2 { margin:0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .journal .barre-j .bouton { flex:none; }
@@ -343,3 +343,32 @@ ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var
 .carte > .option:has(:focus-visible) { outline:none; }
 .carte > .option input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .carte > .option ~ .aide[role=status]:empty { margin:0; }
+/* REQ-053 (C-024) : fil de discussion. */
+.discussion { max-width:800px; margin:0 auto; }
+.discussion .outils { align-items:flex-start; } .discussion .outils h2 { margin:0; } .discussion .outils p { margin:var(--e-4) 0 0; }
+.discussion .outils > :nth-child(2) { text-align:right; }
+.echanges { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--e-24); }
+.echange { min-width:0; overflow-wrap:anywhere; }
+.echange:last-child { min-height:50dvh; }
+.echange .qui { display:flex; flex-wrap:wrap; align-items:center; gap:var(--e-4) var(--e-8); margin:0 0 var(--e-4); font-size:var(--t-s); color:var(--doux); }
+.echange .qui b { color:var(--texte); font-weight:600; } .echange .qui .pastille-s { align-self:center; }
+.echange.toi .carte { width:fit-content; max-width:85%; margin-left:auto; }
+.echange.toi .texte { margin:0; white-space:pre-wrap; }
+.echange .suite { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:var(--e-8) var(--e-12); margin-top:var(--e-8); font-size:var(--t-m); }
+.echange .suite p { margin:0; color:var(--doux); }
+.echange .texte-md { font-size:var(--t-base); } .echange .texte-md > :first-child { margin-top:0; } .echange .texte-md > :last-child { margin-bottom:0; }
+.echange .texte-md h3 { font-size:var(--t-base); margin:var(--e-20) 0 var(--e-4); } .echange .texte-md h3 + p { margin-top:0; } .echange .texte-md ul { list-style:disc; } .echange .texte-md li { margin:var(--e-4) 0; }
+.echange code { font:var(--t-s)/1.45 var(--mono); background:var(--piste); border-radius:var(--r-s); padding:var(--e-2) var(--e-4); }
+.echange .texte-md a { text-decoration:underline; }
+.echange .attente { margin:0; }
+.echange fieldset.q { margin:0; } .echange .repondu { margin:var(--e-4) 0 0; }
+@media (max-width:640px) { .echange.toi .carte { max-width:100%; } .discussion .outils > :nth-child(2) { text-align:left; } }
+/* REQ-053 (C-012, variante collée) : la saisie reste en bas de la fenêtre. */
+.carte.collee { position:sticky; bottom:var(--e-8); z-index:var(--z-colle); margin-top:var(--e-24); border-color:var(--neutre); }
+.collee textarea.saisie { display:block; max-height:40dvh; }
+.collee .actions { align-items:center; margin-top:var(--e-12); } .collee .actions .aide { flex:1 1 220px; margin:0; } .collee .erreur { margin:var(--e-8) 0 0; }
+/* En plus de la maquette : les titres « ### » d'une réponse, comme ses « ## ». */
+.echange .texte-md h4 { font-size:var(--t-base); margin:var(--e-20) 0 var(--e-4); } .echange .texte-md h4 + p { margin-top:0; }
+/* En plus de la maquette : un élément qui prend le focus ne passe pas sous la saisie, dont
+   `saisieCollee` mesure la hauteur. Pas tant qu'on y écrit : la page défilerait à chaque frappe. */
+html:has(.carte.collee:not(:focus-within)) { scroll-padding-bottom:calc(var(--h-saisie, 0px) + var(--e-16)); }
