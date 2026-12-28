@@ -28,7 +28,8 @@ fn colonne(projet: &Projet, statut: &str) -> Vec<String> {
         .collect()
 }
 
-fn rapport(projet: &Projet, chemin: &str) -> String {
+// Pas `rapport` : CodeQL la confondrait avec `rapports::rapport` du produit.
+fn recevoir(projet: &Projet, chemin: &str) -> String {
     reussie(projet.kanban(&["rapport", chemin], ""))
 }
 
@@ -95,7 +96,7 @@ fn REQ012_AC5_un_rapport_a_corriger_met_ses_tickets_en_tete_et_ramene_les_livrai
     }
 
     let avant = texte(&projet);
-    let sortie = rapport(&projet, "r.md");
+    let sortie = recevoir(&projet, "r.md");
     assert!(sortie.contains("À CORRIGER: #5, #6"), "{sortie}");
     assert!(!sortie.contains("LIVRAISON"), "{sortie}");
     assert_eq!(texte(&projet), avant, "même rapport : aucun doublon");
@@ -107,7 +108,7 @@ fn REQ012_AC5_avec_reserves_rien_ne_bouge_et_sans_critique_les_majeurs() {
     reussie(projet.kanban(&["soumettre", "livraison"], ""));
     revue(&projet, "a.md", "livrable avec réserves", &["R-01"], &[]);
     assert_eq!(
-        rapport(&projet, "a.md"),
+        recevoir(&projet, "a.md"),
         "RAPPORT: a.md · livrable avec réserves\n"
     );
     assert_eq!(colonne(&projet, "prêt"), ["1 livraison"]);
@@ -120,7 +121,7 @@ fn REQ012_AC5_avec_reserves_rien_ne_bouge_et_sans_critique_les_majeurs() {
         &[],
         &["R-02"],
     );
-    let sortie = rapport(&projet, "b.md");
+    let sortie = recevoir(&projet, "b.md");
     assert!(sortie.contains("LIVRAISON REPORTÉE: #1 "), "{sortie}");
     assert_eq!(colonne(&projet, "à-trier"), ["2 R-02", "1 livraison"]);
     assert_eq!(ticket(&projet, 2)["constat"]["severite"], "majeure");
@@ -158,7 +159,7 @@ fn REQ012_AC5_les_rapports_sont_rendus_et_une_autre_forme_refusee() {
         | ID | Sévérité | Solution | Effort (S/M/L) |\n|---|---|---|---|\n\
         | S-01 | critique | Paramétrer. | — |\n";
     fs::write(projet.memoire("reviews/audit.md"), audit).expect("audit");
-    let sortie = rapport(&projet, "audit.md");
+    let sortie = recevoir(&projet, "audit.md");
     assert!(
         sortie.starts_with("RAPPORT: audit.md · à corriger avant livraison\n"),
         "{sortie}"
@@ -250,7 +251,7 @@ fn REQ012_AC5_la_page_cree_les_tickets_des_constats() {
         &["R-01"],
         &[],
     );
-    rapport(&projet, "s.md");
+    recevoir(&projet, "s.md");
     reussie(projet.kanban(&["soumettre", "livraison"], ""));
     assert_eq!(
         reussie(projet.kanban(&["prochain"], "")),
