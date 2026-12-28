@@ -167,7 +167,7 @@ addEventListener('resize', dessiner);
 demanderAccord();
 suivre((recu) => {
   etat = recu;
-  notifier(recu);
+  notifier(recu, route()[0] === 'discussion');
   suivreDiscussion(recu);
   dessiner();
 });

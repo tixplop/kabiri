@@ -157,3 +157,152 @@ test('REQ040_AC5_AC7 : une question de la prise en charge est annoncée sous son
     'La prise en charge demande une autorisation',
   ]);
 });
+
+// Le fil de la discussion : ses messages, puis la proposition.
+const fil = (messages = [], proposition = null) => ({
+  ...lu(),
+  discussion: { illisible: false, messages, proposition },
+});
+const message = (etat, autres) => ({
+  id: 'm1',
+  texte: 'Partager une recette ?',
+  etat,
+  questions: [],
+  ...autres,
+});
+const QUESTIONS = [{ header: 'Durée', question: 'Combien de temps ?' }];
+const posee = (attend = true) => ({ id: 'q1', questions: QUESTIONS, attend });
+const proposition = (titresProposes, autres) => ({
+  id: 'p1',
+  message: 'm1',
+  demandes: titresProposes.map((titre) => ({ titre, texte: 'But.' })),
+  tickets: null,
+  ...autres,
+});
+const REPONDU = {
+  titre: "L'agent t'a répondu",
+  texte: 'Partager une recette ?',
+  discussion: true,
+};
+const PROPOSE = {
+  titre: "L'agent propose 3 tickets",
+  texte: 'Créer · Ouvrir · Retirer',
+  discussion: true,
+};
+const DEMANDE = {
+  titre: "L'agent te pose une question",
+  texte: 'Durée\u00a0: Combien de temps ?',
+  attend: true,
+  discussion: true,
+  question: {
+    id: 'q1',
+    activite: 'discussion',
+    outil: 'AskUserQuestion',
+    entree: { questions: QUESTIONS },
+  },
+};
+const enCours = fil([message('en-cours')]);
+const demandee = fil([message('en-cours', { questions: [posee()] })]);
+const troisProposes = proposition(['Créer', 'Ouvrir', 'Retirer']);
+
+test('REQ010_AC9 : titres et textes des annonces de la discussion', () => {
+  assert.deepEqual(aAnnoncer(enCours, fil([message('repondu')])), [REPONDU]);
+  assert.deepEqual(aAnnoncer(enCours, demandee), [DEMANDE]);
+  assert.deepEqual(aAnnoncer(enCours, fil([message('en-cours')], troisProposes)), [PROPOSE]);
+  assert.deepEqual(
+    titres(aAnnoncer(enCours, fil([message('en-cours')], proposition(['Seul'])))),
+    ["L'agent propose 1 ticket"],
+  );
+  // Sans sujet, la question seule ; plusieurs, séparées par « · ».
+  const deux = { ...posee(), questions: [{ question: 'Où ?' }, { question: 'Quand ?' }] };
+  assert.equal(
+    aAnnoncer(enCours, fil([message('en-cours', { questions: [deux] })]))[0].texte,
+    'Où ? · Quand ?',
+  );
+});
+
+test('REQ010_AC26 : une réponse, une question ou une proposition qui arrive est annoncée', () => {
+  // Message envoyé et répondu entre deux lectures.
+  assert.deepEqual(aAnnoncer(fil(), fil([message('repondu')])), [REPONDU]);
+  const repondue = fil([message('repondu')]);
+  assert.deepEqual(aAnnoncer(repondue, repondue), []);
+  assert.deepEqual(aAnnoncer(demandee, demandee), []);
+  // La question déjà répondue à la première lecture qui la montre n'attend plus.
+  const finie = fil([message('en-cours', { questions: [posee(false)] })]);
+  assert.deepEqual(aAnnoncer(enCours, finie), []);
+  const propose = fil([message('en-cours')], troisProposes);
+  assert.deepEqual(aAnnoncer(propose, propose), []);
+  // Une proposition qui en remplace une autre est neuve.
+  const autre = fil([message('en-cours')], proposition(['Autre'], { id: 'p2' }));
+  assert.deepEqual(titres(aAnnoncer(propose, autre)), ["L'agent propose 1 ticket"]);
+  // Fil pas encore lu ou illisible avant, illisible après : rien.
+  const apres = fil([message('repondu', { questions: [posee()] })], troisProposes);
+  const illisible = { ...lu(), discussion: { illisible: true, messages: [], proposition: null } };
+  assert.deepEqual(aAnnoncer(lu(), apres), []);
+  assert.deepEqual(aAnnoncer({}, apres), []);
+  assert.deepEqual(aAnnoncer(illisible, apres), []);
+  assert.deepEqual(aAnnoncer(apres, illisible), []);
+  assert.deepEqual(aAnnoncer(apres, lu()), []);
+});
+
+test('REQ010_AC27 : la discussion affichée tait ses annonces, et elles seules', () => {
+  const question = { id: 'a', ticket: 9, outil: 'Bash', entree: {} };
+  const apres = {
+    ...fil([message('repondu', { questions: [posee()] })], troisProposes),
+    ...{ kanban: { tickets: [ticket('fait')], questions: [question] } },
+    traitement: { pause: PAUSE, attente: null },
+  };
+  const avant = { ...enCours, kanban: { tickets: [ticket('en-cours')], questions: [] } };
+  const tickets = ['#8 est fait', 'En pause', '#9 demande une autorisation'];
+  assert.deepEqual(titres(aAnnoncer(avant, apres, undefined, true)), tickets);
+  // Autre onglet ou page masquée : elles partent.
+  assert.equal(aAnnoncer(enCours, demandee, undefined, false).length, 1);
+  assert.deepEqual(aAnnoncer(enCours, demandee, undefined, true), []);
+});
+
+test('REQ010_AC11 : tickets, proposition, réponse, pause puis questions, discussion comprise', () => {
+  const question = { id: 'a', ticket: 9, outil: 'Bash', entree: {} };
+  const avant = { ...enCours, kanban: { tickets: [ticket('en-cours')], questions: [] } };
+  const apres = fil(
+    [message('repondu'), message('en-cours', { id: 'm2', questions: [posee()] })],
+    troisProposes,
+  );
+  const discussion = [PROPOSE.titre, REPONDU.titre];
+  // Trois au plus : les trois dernières.
+  assert.deepEqual(
+    titres(
+      aAnnoncer(avant, {
+        ...apres,
+        kanban: { tickets: [ticket('fait')], questions: [question] },
+      }),
+    ),
+    [REPONDU.titre, '#9 demande une autorisation', DEMANDE.titre],
+  );
+  const sansQuestion = fil([message('repondu')], troisProposes);
+  assert.deepEqual(
+    titres(
+      aAnnoncer(avant, {
+        ...sansQuestion,
+        kanban: { tickets: [ticket('fait')], questions: [] },
+      }),
+    ),
+    ['#8 est fait', ...discussion],
+  );
+  assert.deepEqual(
+    titres(aAnnoncer(enCours, { ...sansQuestion, traitement: { pause: PAUSE, attente: null } })),
+    [...discussion, 'En pause'],
+  );
+});
+
+test('REQ010_AC29 : arrêt, interruption, erreur, nouvelle discussion et création : rien', () => {
+  for (const etat of ['arrete', 'interrompu', 'erreur']) {
+    const coupee = fil([message(etat, { questions: [posee(false)] })]);
+    assert.deepEqual(aAnnoncer(demandee, coupee), [], etat);
+  }
+  const repondue = fil([message('repondu')], troisProposes);
+  assert.deepEqual(aAnnoncer(repondue, fil()), []);
+  const creee = proposition(['Créer', 'Ouvrir', 'Retirer'], { tickets: [{ id: 3 }] });
+  assert.deepEqual(aAnnoncer(repondue, fil([message('repondu')], creee)), []);
+  // Créée ailleurs avant d'avoir été lue ici.
+  assert.deepEqual(aAnnoncer(fil([message('repondu')]), fil([message('repondu')], creee)), []);
+});

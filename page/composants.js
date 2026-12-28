@@ -853,6 +853,16 @@ export const questionFinie = ({ sujet, question: texte, reponse }) => [
 export const fil = (echanges) =>
   h('ol', { class: 'echanges', 'aria-label': 'Fil de la discussion' }, echanges);
 
+// C-021, « Place » : la pile des toasts garde sa place si elle tient sous la carte collée, sinon
+// elle passe au-dessus. `--sous-pile` : la hauteur à laisser sous elle.
+function degagerLaSaisie(carte, pile) {
+  const { top, bottom, height } = carte.getBoundingClientRect();
+  const marge = Number.parseFloat(getComputedStyle(pile).left);
+  // Sans hauteur, la carte n'est pas dans la page.
+  const tient = !height || innerHeight - bottom >= pile.offsetHeight + marge;
+  document.documentElement.style.setProperty('--sous-pile', `${tient ? 0 : innerHeight - top}px`);
+}
+
 // C-012, variante `collée`. `champ` : celui de `champ()` ; `actions` : des boutons. La ligne d'état
 // reste dans la page, vide au repos, pour être annoncée ; `element.dataset.etat` donne son
 // identifiant, pour en faire la raison d'un bouton.
@@ -864,10 +874,21 @@ export function saisieCollee({ champ: saisie, actions }) {
     saisie.element,
     h('div', { class: 'actions' }, actions, etat),
   );
+  const pile = document.querySelector('.toasts');
+  const degager = () => degagerLaSaisie(element, pile);
   // Ce qui prend le focus ne passe pas dessous : le style réserve sa hauteur, qui suit le champ.
-  new ResizeObserver(() => {
+  const suivi = new ResizeObserver(() => {
     document.documentElement.style.setProperty('--h-saisie', `${element.offsetHeight}px`);
-  }).observe(element);
+    // La carte bouge aussi quand ce qui la contient grandit, sans changer de taille elle-même.
+    for (let e = element.parentElement; e && e !== document.body; e = e.parentElement) {
+      suivi.observe(e);
+    }
+    degager();
+  });
+  suivi.observe(element);
+  suivi.observe(pile);
+  addEventListener('scroll', degager, { passive: true });
+  addEventListener('resize', degager);
   return {
     element,
     // Récrit à l'identique, un `role="status"` peut être annoncé à nouveau.

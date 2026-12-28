@@ -272,6 +272,8 @@ tr.peu td { color:var(--doux); } tr.peu .trace { opacity:.4; } td.part-cout { wi
 .toast .texte { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-size:var(--t-s); color:var(--doux); }
 @keyframes toast { from { opacity:0; } } @media (prefers-reduced-motion:reduce) { .toast { animation:none; } }
 @media (max-width:640px) { .toasts { top:var(--e-16); right:var(--e-16); bottom:auto; width:auto; } }
+/* V-016 : la pile ne couvre pas la saisie collée. */
+@media (min-width:641px) { main:has(.collee) ~ .toasts { bottom:calc(var(--sous-pile, 0px) + var(--e-16)); } }
 
 /* REQ-034 — bouton d'aide (C-001, variante aide). La règle de téléphone suit celle de
    `.haut:has(.reglages) h1`, pour l'emporter. */

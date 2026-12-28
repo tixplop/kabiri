@@ -1162,3 +1162,189 @@ test('REQ053_AC22_AC23 : un fil long, à 390, 768 et 1280 px', async ({ page }) 
     await degage('Dernier lien');
   }
 });
+
+test('REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée hors de son onglet (P-021)', async ({
+  page,
+  context,
+}) => {
+  // La question d'un ticket sert de témoin.
+  await kabiri.arreter();
+  kabiri = await lancerTraitement(context, 'Exporter en PDF');
+  livrer();
+  await page.addInitScript(espionner);
+  await page.addInitScript(ecouterSons);
+  await page.goto(`${kabiri.adresse}/#/discussion`);
+  const toasts = page.locator('.toast');
+  const toast = (titre) => toasts.filter({ hasText: titre });
+  const sons = () => page.evaluate(() => window.sons.length);
+  const onglet = (nom) => page.getByRole('link', { name: nom, exact: true }).click();
+  const QUESTION_POSEE = "L'agent te pose une question";
+  const REPONSE = "L'agent t'a répondu";
+  const PROPOSITION = "L'agent propose 3 tickets";
+
+  // Question pendant l'écriture d'un nouveau ticket : un toast et un son, rien d'autre ne bouge.
+  const long = `Partager une recette ? ${'Avec mes amis et mes voisins. '.repeat(12)}`.trim();
+  await envoyerLeMessage(page, long);
+  await kabiri.attendreSession(2);
+  await onglet('Kanban');
+  const titre = await page.title();
+  await bouton(page, 'Nouveau ticket').click();
+  const panneau = page.getByRole('dialog', { name: 'Nouveau ticket' });
+  const saisie = panneau.getByRole('textbox').first();
+  await saisie.fill('Un ticket en cours');
+  expect(await sons()).toBe(0);
+  const durée = question('Durée', 'Combien de temps ?', 'Un mois');
+  const decision = demander(durée);
+  await expect(toasts).toHaveCount(1);
+  const demandee = toast(QUESTION_POSEE);
+  await expect(demandee).toHaveRole('button');
+  await expect(demandee).toHaveClass('toast attend');
+  await expect(demandee.locator('.logo')).toBeVisible();
+  await expect(demandee.locator('b')).toHaveText(QUESTION_POSEE);
+  await expect(demandee.locator('.texte')).toHaveText('Durée : Combien de temps ?');
+  expect(await sons()).toBe(1);
+  await expect(saisie).toBeFocused();
+  await expect(saisie).toHaveValue('Un ticket en cours');
+  expect(new URL(page.url()).hash).toBe('#/');
+  await expect(page.locator('.avis')).toHaveCount(0);
+  await expect(page).toHaveTitle(titre);
+
+  // Le clic ferme le panneau et ouvre l'onglet, sur la question.
+  await demandee.click();
+  await expect(panneau).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/discussion$/);
+  await expect(groupe(page, 'Durée').getByText(durée.question)).toBeVisible();
+  await expect(toasts).toHaveCount(0);
+
+  // Elle n'attend plus : son toast se ferme.
+  await groupe(page, 'Durée').getByRole('radio', { name: 'Un mois' }).check();
+  await bouton(page, 'Envoyer la réponse').click();
+  await decision;
+  await onglet('Kanban');
+  demander(question('Pays', 'Où ?', 'En France'));
+  await expect(toast(QUESTION_POSEE)).toBeVisible();
+  expect((await poster(context, { action: 'arreter' })).ok()).toBe(true);
+  await expect(toasts).toHaveCount(0);
+  expect(await sons()).toBe(2);
+
+  // Proposition et réponse, en une ou deux lectures : dans cet ordre, sans titre orange.
+  await onglet('Discussion');
+  await envoyerLeMessage(page, long);
+  await kabiri.attendreSession(3);
+  await onglet('Kanban');
+  await proposer(...demandes('Créer un lien', 'Ouvrir le lien', 'Retirer un lien'));
+  await repondre(3, 'Voici trois tickets.', 0.1);
+  await expect(toasts.locator('b')).toHaveText([PROPOSITION, REPONSE]);
+  await expect(toasts.locator('.texte')).toHaveText([
+    'Créer un lien · Ouvrir le lien · Retirer un lien',
+    long,
+  ]);
+  for (const t of [toast(PROPOSITION), toast(REPONSE)]) await expect(t).toHaveClass('toast');
+  // Le texte long est coupé à deux lignes, le titre entier.
+  const coupe = (e) => e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth;
+  const texte = toast(REPONSE).locator('.texte');
+  expect(await texte.evaluate(coupe)).toBe(true);
+  expect(
+    await texte.evaluate((e) => e.clientHeight / Number.parseFloat(getComputedStyle(e).lineHeight)),
+  ).toBeCloseTo(2, 0);
+  expect(await toast(REPONSE).locator('b').evaluate(coupe)).toBe(false);
+  expect([3, 4]).toContain(await sons());
+  await expect(page).toHaveURL(/#\/$/);
+  await toast(REPONSE).click();
+  await expect(page).toHaveURL(/#\/discussion$/);
+  await toast(PROPOSITION).click();
+  await expect(toasts).toHaveCount(0);
+
+  // Sur l'onglet affiché et visible : rien.
+  let avant = await sons();
+  await envoyerLeMessage(page, 'Et sinon ?');
+  await repondre(4, 'Rien de plus.', 0.2);
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
+  await expect(toasts).toHaveCount(0);
+  expect(await sons()).toBe(avant);
+
+  // Même onglet, page masquée : annoncé.
+  await page.evaluate(() => {
+    window.cachee = true;
+  });
+  await envoyerLeMessage(page, 'Et les images ?');
+  await repondre(5, 'Aussi.', 0.3);
+  await expect(toasts.locator('b')).toHaveText([REPONSE]);
+  expect(await sons()).toBe(avant + 1);
+  await page.evaluate(() => {
+    window.cachee = false;
+  });
+  // L'onglet déjà affiché : le clic ne le fait pas défiler.
+  await page.evaluate(() => scrollTo(0, 100));
+  expect(await page.evaluate(() => scrollY)).toBe(100);
+  await toast(REPONSE).click();
+  await expect(toasts).toHaveCount(0);
+  expect(await page.evaluate(() => scrollY)).toBe(100);
+
+  // Une réponse en erreur, depuis le Kanban : ni son ni toast.
+  avant = await sons();
+  await envoyerLeMessage(page, 'Encore ?');
+  await kabiri.attendreSession(6);
+  await onglet('Kanban');
+  const erreurLue = page.waitForResponse(
+    async (r) =>
+      r.url().endsWith('/donnees/discussion.json') && (await r.json()).messages.at(-1).etat === 'erreur',
+  );
+  await repondreErreur(6, "limite d'usage atteinte.");
+  await erreurLue;
+  // Une lecture plus récente est dessinée : celle de l'erreur a donc été traitée.
+  kabiri.kanban(['soumettre', 'à-trier'], 'Témoin de lecture');
+  await expect(page.getByText('Témoin de lecture')).toBeVisible();
+  await expect(toasts).toHaveCount(0);
+  expect(await sons()).toBe(avant);
+  await onglet('Discussion');
+  await expect(pastilleDe(deMoi(page).last())).toHaveText('Sans réponse');
+  await expect(toasts).toHaveCount(0);
+  expect(await sons()).toBe(avant);
+
+  // La question d'un ticket, annoncée ici : la pile ne couvre pas la saisie collée.
+  const interroger = async (texte) => {
+    kabiri.demander('1', 'AskUserQuestion', { questions: [{ question: texte }] });
+    await expect(toast(texte)).toBeVisible();
+  };
+  const recouvre = async () => {
+    const pile = await page.locator('.toasts').boundingBox();
+    const carte = await page.locator('.collee').boundingBox();
+    return (
+      pile.x < carte.x + carte.width &&
+      carte.x < pile.x + pile.width &&
+      pile.y < carte.y + carte.height &&
+      carte.y < pile.y + pile.height
+    );
+  };
+  const degagee = () => expect.poll(recouvre, { message: 'saisie couverte' }).toBe(false);
+  expect(page.viewportSize()).toEqual({ width: 1280, height: 720 });
+  await interroger('Quelle base ?');
+  await degagee();
+  // Fil long, défilé jusqu'au bout.
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await degagee();
+  // Fil vide : un toast tient sous la carte, à sa place habituelle. Puis un message en cours.
+  await confirmer(page, bouton(page, 'Nouvelle discussion'), true);
+  await expect(filDe(page)).toHaveCount(0);
+  await degagee();
+  await expect
+    .poll(async () => {
+      const { y, height } = await page.locator('.toasts').boundingBox();
+      return y + height;
+    })
+    .toBe(720 - 16);
+  await envoyerLeMessage(page, 'Et maintenant ?');
+  await expect(agents(page).getByText(ATTENTE)).toBeVisible();
+  await degagee();
+  // Trois toasts n'y tiennent plus : la pile passe au-dessus, fil vide compris.
+  await interroger('Quel port ?');
+  await interroger('Quel nom ?');
+  await expect(toasts).toHaveCount(3);
+  await degagee();
+  expect((await poster(context, { action: 'arreter' })).ok()).toBe(true);
+  await confirmer(page, bouton(page, 'Nouvelle discussion'), true);
+  await expect(filDe(page)).toHaveCount(0);
+  await expect(toasts).toHaveCount(3);
+  await degagee();
+});

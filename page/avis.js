@@ -9,6 +9,7 @@ import { colonneDe } from './vues/ticket.js';
 const PRET = '«\u00a0Prêt\u00a0»';
 const DE = {
   atelier: "L'atelier",
+  discussion: "L'agent",
   construction: 'La construction',
   evolution: "L'évolution",
   'prise-en-charge': 'La prise en charge',
