@@ -1,4 +1,4 @@
-// Composants C-001 à C-009 (C-003 : variante `réglage` comprise), C-012, C-014 (`choix`), C-017, C-021, C-022 et C-023 du design system (et leurs variantes du guide,
+// Composants C-001 à C-009 (C-003 : variante `réglage` comprise), C-012, C-014 (`choix`), C-017, C-021, C-022, C-023 et C-025 du design system (et leurs variantes du guide,
 // REQ-034), C-024, C-012 (`collée`) et C-016 (`liens`) : états, clavier, accessibilité et mise en page, sur e2e/galerie.html.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -1849,4 +1849,287 @@ test('REQ053_AC16_AC17_AC22_AC23_REQ055_AC10 C-024 fil et saisie collée : état
   }
   // La réponse a de la place sous les yeux : le dernier élément réserve la moitié de la fenêtre.
   expect((await large.boundingBox()).height).toBeGreaterThanOrEqual(422);
+});
+
+const demande = (titre, texte = `But : ${titre}`) => ({ titre, texte });
+const proposer = (page, demandes, texteMax) =>
+  page.evaluate(([d, max]) => window.galerie.proposer(d, max), [demandes, texteMax]);
+
+test('REQ057_AC1_AC4_AC5_AC6_AC7_AC8 C-025 retoucher, ordonner et retirer au clavier', async ({
+  page,
+}) => {
+  await proposer(page, [demande('Créer un lien'), demande('Ouvrir le lien'), demande('Retirer')]);
+  const region = zone(page, 'Proposition de tickets');
+  const titre = region.getByRole('heading', { level: 2 });
+  const resumes = region.locator('summary');
+  const etat = region.getByRole('status');
+  const creation = region.getByRole('button', { name: /^Créer/ });
+  const action = (nom) => region.getByRole('button', { name: nom, exact: true });
+  const proposee = (methode) => page.evaluate((m) => window.galerie.proposee[m](), methode);
+  expect(await proposee('retouchee')).toBe(false);
+  await expect(etat).toHaveText('');
+
+  // Ouvert au clavier : « Titre » et « Texte » ; la ligne suit la saisie, les boutons aussi.
+  await resumes.first().focus();
+  await page.keyboard.press('Enter');
+  const champTitre = region.getByRole('textbox', { name: 'Titre' });
+  const champTexte = region.getByRole('textbox', { name: 'Texte' });
+  await page.keyboard.press('Tab');
+  await expect(champTitre).toBeFocused();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await expect(resumes.first()).toHaveText('1. Sans titre');
+  await expect(action('Retirer : Sans titre')).toHaveCount(1);
+  await page.keyboard.type('Créer un lien secret');
+  await expect(resumes.first()).toHaveText('1. Créer un lien secret');
+  await page.keyboard.press('Tab');
+  await expect(champTexte).toBeFocused();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' secret');
+  expect((await proposee('demandes'))[0]).toEqual({
+    titre: 'Créer un lien secret',
+    texte: 'But : Créer un lien secret',
+  });
+  expect(await proposee('retouchee')).toBe(true);
+
+  // Monter et Descendre : numéros, message, focus gardé ou passé à l'autre, champ intact.
+  await expect(action('Monter : Créer un lien secret')).toBeDisabled();
+  await expect(action('Descendre : Retirer')).toHaveAttribute('disabled', '');
+  await champTitre.evaluate((e) => {
+    e.dataset.temoin = 'gardé';
+  });
+  const descendre = action('Descendre : Créer un lien secret');
+  await descendre.focus();
+  await page.keyboard.press('Enter');
+  await expect(resumes).toHaveText(['1. Ouvrir le lien', '2. Créer un lien secret', '3. Retirer']);
+  await expect(etat).toHaveText('« Créer un lien secret » est en place 2 sur 3.');
+  await expect(descendre).toBeFocused();
+  await expect(champTitre).toHaveAttribute('data-temoin', 'gardé');
+  await expect(champTitre).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(etat).toHaveText('« Créer un lien secret » est en place 3 sur 3.');
+  await expect(descendre).toBeDisabled();
+  const monter = action('Monter : Créer un lien secret');
+  await expect(monter).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(monter).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(monter).toBeDisabled();
+  await expect(descendre).toBeFocused();
+  await expect(resumes).toHaveText(['1. Créer un lien secret', '2. Ouvrir le lien', '3. Retirer']);
+
+  // Retirer : la question, refusée puis acceptée ; le focus va au suivant, sinon au précédent.
+  const questions = [];
+  let accepter = false;
+  page.on('dialog', (dialogue) => {
+    questions.push(dialogue.message());
+    return accepter ? dialogue.accept() : dialogue.dismiss();
+  });
+  await action('Retirer : Ouvrir le lien').focus();
+  await page.keyboard.press('Enter');
+  expect(questions).toEqual(['Retirer « Ouvrir le lien » de la proposition ?']);
+  await expect(resumes).toHaveCount(3);
+  await expect(titre).toHaveText('3 tickets proposés');
+  await expect(creation).toHaveText('Créer les 3 tickets');
+  await expect(action('Retirer : Ouvrir le lien')).toBeFocused();
+  accepter = true;
+  await page.keyboard.press('Enter');
+  await expect(resumes).toHaveText(['1. Créer un lien secret', '2. Retirer']);
+  await expect(titre).toHaveText('2 tickets proposés');
+  await expect(creation).toHaveText('Créer les 2 tickets');
+  await expect(etat).toHaveText('« Ouvrir le lien » est retiré.');
+  await expect(resumes.nth(1)).toBeFocused();
+  await action('Retirer : Retirer').focus();
+  await page.keyboard.press('Enter');
+  await expect(resumes.first()).toBeFocused();
+  await expect(titre).toHaveText('1 ticket proposé');
+  await expect(creation).toHaveText('Créer le ticket');
+  await expect(region.locator('.aide').first()).toHaveText(
+    'Ouvre le ticket pour lire ou changer son texte. Une fois créé, il va à la fin de « Prêt », et Kabiri le traite à son tour.',
+  );
+
+  // Tout retiré : rien à créer, ni aide ni liste, la raison dite et liée au bouton.
+  await action('Retirer : Créer un lien secret').focus();
+  await page.keyboard.press('Enter');
+  const raison =
+    "Tu as retiré tous les tickets. Demande une autre liste à l'agent, ou recharge la page pour retrouver celle-ci.";
+  await expect(titre).toHaveText('Aucun ticket à créer');
+  await expect(titre).toBeFocused();
+  await expect(region.locator('ol')).toHaveCount(0);
+  await expect(region.locator('.aide')).toHaveText([raison]);
+  await expect(creation).toHaveText('Créer les tickets');
+  await expect(creation).toHaveAttribute('disabled', '');
+  await expect(creation).toHaveAccessibleDescription(raison);
+  expect(await proposee('demandes')).toEqual([]);
+  await page.evaluate(() => window.galerie.proposee.arreter(false));
+  await expect(creation).toBeDisabled();
+  expect(await journal(page)).toEqual([]);
+});
+
+test('REQ056_AC11_AC14_REQ058_AC11_AC12_AC14 C-025 proposition lue, refusée, en création, puis créée', async ({
+  page,
+}) => {
+  const region = zone(page, 'Proposition de tickets');
+  const titre = region.getByRole('heading', { level: 2 });
+  const resumes = region.locator('summary');
+  const creation = region.getByRole('button', { name: /^Créer|^Création/ });
+  const texte = 'But : partager.\n\n<img src=x onerror="window.injecte=1">';
+  const balise = '<b>gras</b>';
+
+  // AC-056-11 : les titres numérotés, fermés ; ouvert, le texte entier, balises en texte.
+  await proposer(page, [demande('Créer un lien', texte), demande(balise), demande('Retirer')]);
+  await expect(titre).toHaveText('3 tickets proposés');
+  await expect(region.locator('.aide').first()).toHaveText(
+    'Ouvre un ticket pour lire ou changer son texte. Une fois créés, ils vont à la fin de « Prêt », et Kabiri les traite dans cet ordre.',
+  );
+  await expect(resumes).toHaveText(['1. Créer un lien', `2. ${balise}`, '3. Retirer']);
+  await expect(region.locator('details[open]')).toHaveCount(0);
+  await expect(region.getByRole('textbox')).toHaveCount(0);
+  await resumes.first().click();
+  const champTexte = region.getByRole('textbox', { name: 'Texte' });
+  await expect(champTexte).toHaveValue(texte);
+  await expect(champTexte).toHaveCSS('min-height', '240px');
+  await expect(region.locator(':is(img, b)')).toHaveCount(0);
+  expect(await page.evaluate(() => window.injecte)).toBeUndefined();
+  await proposer(page, [demande('Seul')]);
+  await expect(titre).toHaveText('1 ticket proposé');
+  await expect(creation).toHaveText('Créer le ticket');
+
+  // AC-058-12 : chaque ticket refusé s'ouvre, l'erreur sous le champ, le focus sur le premier.
+  await proposer(page, [demande('Bon'), demande('A'), demande('B'), demande('C')], 4000);
+  await resumes.nth(1).click();
+  await region.getByRole('textbox', { name: 'Titre' }).fill('   ');
+  await resumes.nth(2).click();
+  const titreLong = region.locator('li').nth(2).getByRole('textbox', { name: 'Titre' });
+  await expect(titreLong).not.toHaveAttribute('maxlength');
+  await titreLong.fill('t'.repeat(81));
+  await region.locator('li').nth(2).getByRole('textbox', { name: 'Texte' }).fill(' \n ');
+  await resumes.nth(3).click();
+  // Compté comme Kabiri : un émoji vaut deux.
+  const texteDernier = region.locator('li').nth(3).getByRole('textbox', { name: 'Texte' });
+  await texteDernier.fill(`${'é'.repeat(3999)}😀`);
+  await region.locator('details').evaluateAll((d) => {
+    for (const details of d) details.open = false;
+  });
+  await expect(creation).toHaveText('Créer les 4 tickets');
+  await creation.click();
+  expect(await region.locator('details').evaluateAll((d) => d.map((x) => x.open))).toEqual([
+    false,
+    true,
+    true,
+    true,
+  ]);
+  await expect(region.getByRole('alert').filter({ hasText: /./ })).toHaveText([
+    'Donne un titre à ce ticket.',
+    'Titre trop long : 80 caractères au plus.',
+    'Écris le texte de ce ticket.',
+    'Texte trop long : 4\u202f000 caractères au plus.',
+  ]);
+  const fautifs = region.locator('[aria-invalid="true"]');
+  await expect(fautifs).toHaveCount(4);
+  await expect(fautifs.first()).toBeFocused();
+  await expect(fautifs.first()).toHaveAccessibleDescription('Donne un titre à ce ticket.');
+  await expect(fautifs.last()).toHaveAccessibleDescription(
+    'Texte trop long : 4\u202f000 caractères au plus.',
+  );
+  expect(await journal(page)).toEqual([]);
+
+  // Corrigé : erreurs parties, `creer` reçoit les demandes comme Kabiri les comptera.
+  const titres = region.getByRole('textbox', { name: 'Titre' });
+  await titres.nth(0).fill('  A   revu ');
+  await titres.nth(1).fill(`  ${'t'.repeat(80)}  `);
+  await region.locator('li').nth(2).getByRole('textbox', { name: 'Texte' }).fill('\n Corps \n');
+  await texteDernier.fill(` ${'é'.repeat(4000)}\n`);
+  await creation.click();
+  await expect(region.locator('[aria-invalid]')).toHaveCount(0);
+  expect(await journal(page)).toEqual([
+    [
+      demande('Bon'),
+      demande('A revu', 'But : A'),
+      demande('t'.repeat(80), 'Corps'),
+      demande('C', 'é'.repeat(4000)),
+    ],
+  ]);
+
+  // AC-058-11 : pendant la création, tout est désactivé ; ensuite chacun reprend son état.
+  await page.evaluate(() => window.galerie.proposee.occuper(true));
+  await expect(creation).toHaveText('Création…');
+  await expect(creation).toHaveAttribute('aria-busy', 'true');
+  const controles = region.locator('button, input, textarea');
+  expect(await controles.count()).toBeGreaterThan(12);
+  for (const controle of await controles.all()) await expect(controle).toBeDisabled();
+  // Kabiri arrêté pendant la création : seul « Créer » reste inactif après elle.
+  await page.evaluate(() => {
+    window.galerie.proposee.arreter(true);
+    window.galerie.proposee.occuper(false);
+  });
+  await expect(creation).toHaveText('Créer les 4 tickets');
+  await expect(creation).not.toHaveAttribute('aria-busy');
+  await expect(creation).toBeDisabled();
+  await expect(titres.first()).toBeEnabled();
+  await expect(region.getByRole('button', { name: 'Monter : Bon' })).toBeDisabled();
+  await expect(region.getByRole('button', { name: 'Descendre : Bon' })).toBeEnabled();
+  await page.evaluate(() => window.galerie.proposee.arreter(false));
+  await expect(creation).toBeEnabled();
+
+  // L'erreur d'une création au-dessus du bouton, et les avis au-dessus de la carte.
+  await page.evaluate(() => {
+    const { proposee, C } = window.galerie;
+    proposee.signaler('Aucun ticket créé : disque plein. Réessaie.');
+    proposee.avertir(C.avis({ texte: 'Ancien avis.' }));
+    proposee.avertir(C.avis({ texte: 'Un avis.' }), C.avis({ texte: 'Un autre.' }));
+  });
+  const alerte = region.getByRole('alert').filter({ hasText: 'disque plein' });
+  await expect(alerte).toHaveText('Aucun ticket créé : disque plein. Réessaie.');
+  expect((await alerte.boundingBox()).y).toBeLessThan((await creation.boundingBox()).y);
+  await expect(region.locator(':scope > .avis')).toHaveText(['Un avis.', 'Un autre.']);
+  await expect(region.locator(':scope > :last-child')).toHaveClass('carte');
+
+  // AC-056-14 : dix tickets, un titre de 80 caractères sans espace, un ticket ouvert.
+  const long = 't'.repeat(80);
+  const dix = Array.from({ length: 10 }, (_, i) => demande(i % 2 ? `Ticket ${i}` : long));
+  await proposer(page, dix);
+  await resumes.first().click();
+  for (const width of [390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}`).toBe(width);
+  }
+
+  // AC-058-14 : la liste des tickets créés ; un ticket supprimé n'a pas de bouton.
+  await page.evaluate((nom) => {
+    const { C, noter } = window.galerie;
+    const crees = C.ticketsCrees({
+      tickets: [
+        { id: 15, titre: nom, ouvrir: noter('ouvrir 15') },
+        { id: 16, titre: nom },
+      ],
+      precision: 'Créés depuis une autre page, sans les retouches faites ici.',
+    });
+    document.querySelector('main').replaceChildren(crees);
+    window.galerie.journal.length = 0;
+  }, long);
+  await expect(titre).toHaveText('2 tickets créés');
+  await expect(titre).toHaveAttribute('tabindex', '-1');
+  await expect(region.locator('.aide')).toHaveText(
+    'Créés depuis une autre page, sans les retouches faites ici.',
+  );
+  const lignes = region.getByRole('listitem');
+  await expect(lignes.locator(':scope > span')).toHaveText([
+    `#15 ${long}`,
+    `#16 ${long}Ce ticket a été supprimé.`,
+  ]);
+  await expect(lignes.nth(1).getByRole('button')).toHaveCount(0);
+  const ouvrir = region.getByRole('button', { name: `Ouvrir le ticket #15 : ${long}` });
+  await expect(ouvrir).toHaveText('Ouvrir');
+  await ouvrir.click();
+  expect(await journal(page)).toEqual(['ouvrir 15']);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.evaluate(() => {
+    const { C } = window.galerie;
+    const crees = C.ticketsCrees({ tickets: [{ id: 15, titre: 'Seul' }] });
+    document.querySelector('main').replaceChildren(crees);
+  });
+  await expect(titre).toHaveText('1 ticket créé');
+  await expect(region.locator('.aide')).toHaveCount(0);
 });

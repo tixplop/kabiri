@@ -2,8 +2,9 @@
 // champ par champ, les mêmes que `src/modeles.rs` (REQ-048) ; puis, pour en faire un ticket, les
 // valeurs saisies et leur remplacement (REQ-049).
 
+import { enUneLigne, TITRE_MAX } from './format.js';
+
 // Les longueurs se comptent en unités UTF-16, comme dans le programme.
-const TITRE_MAX = 80;
 const TEXTE_MAX = 4000;
 // Ce qui est cité d'un paramètre mal écrit, au plus, en caractères.
 const PASSAGE_MAX = 40;
@@ -26,7 +27,6 @@ export const TYPES = [
 export const memeNom = (un, autre) => un.toLowerCase() === autre.toLowerCase();
 // Dans l'ordre alphabétique, celui des listes de la page.
 export const parNom = (modeles) => [...modeles].sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
-const enUneLigne = (texte) => texte.split(/\s+/).filter(Boolean).join(' ');
 
 // Les paramètres bien écrits de ce texte, et le premier passage mal écrit.
 function relever(texte) {

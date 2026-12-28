@@ -331,7 +331,7 @@ ul.elements { list-style:none; margin:var(--e-16) 0 0; padding:0; }
 ul.elements li { display:flex; align-items:center; justify-content:space-between; gap:var(--e-12); padding:var(--e-8) 0; border-top:1px solid var(--trait); font-size:var(--t-m); }
 ul.elements li > :first-child { flex:1; min-width:0; overflow-wrap:anywhere; font-weight:600; color:var(--texte); }
 ul.elements small { display:block; font-weight:400; font-size:var(--t-s); color:var(--doux); }
-ul.elements li > :last-child { flex:none; width:auto; font-size:var(--t-m); color:var(--texte); white-space:nowrap; }
+ul.elements li > :last-child:not(:first-child) { flex:none; width:auto; font-size:var(--t-m); color:var(--texte); white-space:nowrap; }
 ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var(--e-12); }
 /* REQ-048, REQ-049 : le texte d'un modèle à lire (C-009), et un nom de paramètre sans espace, dans
    un libellé, une aide ou une erreur, qui passe à la ligne. */
@@ -374,3 +374,17 @@ ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var
 /* En plus de la maquette : un élément qui prend le focus ne passe pas sous la saisie, dont
    `saisieCollee` mesure la hauteur. Pas tant qu'on y écrit : la page défilerait à chaque frappe. */
 html:has(.carte.collee:not(:focus-within)) { scroll-padding-bottom:calc(var(--h-saisie, 0px) + var(--e-16)); }
+/* REQ-056 (C-025) : proposition de tickets. */
+.proposition { margin-top:var(--e-24); overflow-wrap:anywhere; }
+.proposition h2 { margin:0; }
+.echanges:has(+ .proposition) .echange:last-child { min-height:0; }
+.proposition ol { list-style:none; margin:var(--e-16) 0 0; padding:0; }
+.proposition li.propose { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:var(--e-8) var(--e-16); padding:var(--e-8) 0; border-top:1px solid var(--trait); }
+.proposition li.propose:has(details[open]) { grid-template-columns:minmax(0,1fr); padding-bottom:var(--e-16); }
+.proposition summary { cursor:pointer; font-weight:600; padding:var(--e-12) 0 var(--e-12) var(--e-16); text-indent:calc(-1 * var(--e-16)); }
+.proposition .champ { margin-top:var(--e-12); } .proposition .erreur { margin:var(--e-8) 0 0; }
+.proposition .ranger { display:flex; flex-wrap:wrap; gap:var(--e-8); }
+.proposition > .carte > .actions { align-items:center; margin-top:var(--e-16); } .proposition > .carte > .actions .aide { flex:1 1 220px; margin:0; }
+@media (max-width:640px) { .proposition li.propose { grid-template-columns:minmax(0,1fr); gap:0; padding-bottom:var(--e-16); } .proposition .ranger .bouton { flex:1 1 auto; padding:0 var(--e-12); } }
+/* REQ-057 (C-002, variante longue) */
+textarea.saisie.longue { min-height:240px; }

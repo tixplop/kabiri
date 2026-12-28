@@ -81,6 +81,9 @@ export const quand = (iso) =>
   });
 
 export const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+// La longueur permise au titre d'un ticket, et son écriture sur une ligne : comme Kabiri.
+export const TITRE_MAX = 80;
+export const enUneLigne = (texte) => texte.split(/\s+/).filter(Boolean).join(' ');
 // Une cause sans son point final, pour la placer dans une phrase.
 export const sansPoint = (cause) => cause.replace(/[.\s]+$/, '');
 

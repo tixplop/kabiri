@@ -1,6 +1,13 @@
 // Composants du design system (design-system.md). Tout texte passe par des nœuds texte :
 // rien n'est interprété comme du HTML. Styles : styles/tokens.css et styles/composants.css.
-import { heureMessage, heureSeconde, nombre } from './format.js';
+import {
+  enUneLigne,
+  heureMessage,
+  heureSeconde,
+  nombre,
+  pluriel,
+  TITRE_MAX,
+} from './format.js';
 
 const poser = (element, attributs, enfants) => {
   for (const [nom, valeur] of Object.entries(attributs ?? {})) {
@@ -108,7 +115,7 @@ export function boutonTheme(surTheme) {
   return element;
 }
 
-// C-002. Variantes : ligne, motdepasse, zone, courte, haute (la demande d'un modèle, V-015), liste (libellé sur la même ligne),
+// C-002. Variantes : ligne, motdepasse, zone, courte, haute (la demande d'un modèle, V-015), longue (un texte à relire, V-016), liste (libellé sur la même ligne),
 // liste-large (en pleine largeur, sous son libellé), recherche, date. Une option de liste est un
 // texte, ou `{ valeur, libelle }`. `montrer` affiche une erreur sans prendre le focus.
 export function champ({
@@ -141,7 +148,7 @@ export function champ({
           : h('option', { value: o.valeur }, o.libelle),
       ),
     );
-  } else if (['zone', 'courte', 'haute'].includes(variante)) {
+  } else if (['zone', 'courte', 'haute', 'longue'].includes(variante)) {
     const classe = variante === 'zone' ? 'saisie' : `saisie ${variante}`;
     saisie = h('textarea', { ...communs, class: classe });
   } else {
@@ -868,6 +875,213 @@ export function saisieCollee({ champ: saisie, actions }) {
       if (etat.textContent !== texte) etat.textContent = texte;
     },
   };
+}
+
+// C-025. Le titre d'une carte : « 1 ticket proposé », « 3 tickets créés ».
+const compteDeTickets = (n, fait) => `${pluriel(n, 'ticket')} ${fait}${n > 1 ? 's' : ''}`;
+const regionProposition = (carte) =>
+  h('section', { class: 'proposition', 'aria-label': 'Proposition de tickets' }, carte);
+const TOUT_RETIRE =
+  "Tu as retiré tous les tickets. Demande une autre liste à l'agent, ou recharge la page pour retrouver celle-ci.";
+
+// C-025. `demandes` : `[{ titre, texte }]`, dans l'ordre reçu. `texteMax` : la longueur permise à
+// un texte. `creer(demandes)` n'est appelé que si elles sont toutes valides.
+export function proposition({ demandes, texteMax, creer }) {
+  const compte = h('h2', { tabindex: -1 });
+  const aide = h('p', { class: 'aide' });
+  const liste = h('ol');
+  const erreur = zoneErreur();
+  const etat = h('p', { class: 'aide', role: 'status', id: identifiant('etat') });
+  const creation = bouton('', { principal: true, action: valider });
+  const actions = h('div', { class: 'actions' }, creation, etat);
+  const carte = h('div', { class: 'carte' }, compte, aide, liste, erreur, actions);
+  let tickets = demandes.map(propose);
+  let avertissements = [];
+  let arrete = false;
+  // Pendant la création : rend à chaque contrôle son état.
+  let rendre = null;
+
+  const nomDe = (t) => enUneLigne(t.titre.saisie.value) || 'Sans titre';
+  // Comme Kabiri la comptera : titre sur une ligne, texte sans espaces autour.
+  const saisieDe = (t) => ({
+    titre: enUneLigne(t.titre.saisie.value),
+    texte: t.texte.saisie.value.trim(),
+  });
+  const lire = () => tickets.map(saisieDe);
+
+  function propose({ titre, texte }) {
+    const ticket = {
+      titre: champ({ libelle: 'Titre', valeur: titre }),
+      texte: champ({ libelle: 'Texte', variante: 'longue', valeur: texte }),
+      resume: h('summary'),
+      monter: bouton('Monter', { action: () => deplacer(ticket, -1) }),
+      descendre: bouton('Descendre', { action: () => deplacer(ticket, 1) }),
+      retirer: bouton('Retirer', { action: () => retirer(ticket) }),
+    };
+    const champs = [ticket.titre.element, ticket.texte.element];
+    for (const element of champs) element.classList.add('champ');
+    ticket.details = h('details', null, ticket.resume, champs);
+    ticket.element = h(
+      'li',
+      { class: 'propose' },
+      ticket.details,
+      h('div', { class: 'ranger' }, ticket.monter, ticket.descendre, ticket.retirer),
+    );
+    ticket.titre.saisie.addEventListener('input', () => ranger());
+    return ticket;
+  }
+
+  const actualiser = () => {
+    creation.disabled = !tickets.length || arrete || rendre !== null;
+  };
+
+  // Numéros, noms et boutons, d'après la liste.
+  function ranger() {
+    const n = tickets.length;
+    compte.textContent = n ? compteDeTickets(n, 'proposé') : 'Aucun ticket à créer';
+    aide.textContent =
+      n > 1
+        ? 'Ouvre un ticket pour lire ou changer son texte. Une fois créés, ils vont à la fin de « Prêt », et Kabiri les traite dans cet ordre.'
+        : 'Ouvre le ticket pour lire ou changer son texte. Une fois créé, il va à la fin de « Prêt », et Kabiri le traite à son tour.';
+    tickets.forEach((t, rang) => {
+      const nom = nomDe(t);
+      t.resume.textContent = `${rang + 1}. ${nom}`;
+      for (const b of [t.monter, t.descendre, t.retirer]) {
+        b.setAttribute('aria-label', `${b.textContent} : ${nom}`);
+      }
+      t.monter.disabled = rang === 0;
+      t.descendre.disabled = rang === n - 1;
+    });
+    const plusieurs = n > 1 ? `Créer les ${n} tickets` : 'Créer le ticket';
+    creation.textContent = n ? plusieurs : 'Créer les tickets';
+    actualiser();
+  }
+
+  function deplacer(ticket, sens) {
+    const rang = tickets.indexOf(ticket);
+    const voisin = tickets[rang + sens];
+    tickets[rang + sens] = ticket;
+    tickets[rang] = voisin;
+    // Le voisin change de place, pas le ticket déplacé.
+    if (sens < 0) ticket.element.after(voisin.element);
+    else ticket.element.before(voisin.element);
+    ranger();
+    const boutons = [ticket.monter, ticket.descendre];
+    if (sens > 0) boutons.reverse();
+    boutons.find((b) => !b.disabled).focus();
+    etat.textContent = `« ${nomDe(ticket)} » est en place ${rang + sens + 1} sur ${tickets.length}.`;
+  }
+
+  function retirer(ticket) {
+    const nom = nomDe(ticket);
+    if (!confirm(`Retirer « ${nom} » de la proposition ?`)) return;
+    const rang = tickets.indexOf(ticket);
+    tickets.splice(rang, 1);
+    ticket.element.remove();
+    if (!tickets.length) {
+      aide.remove();
+      liste.remove();
+      erreur.textContent = '';
+      creation.setAttribute('aria-describedby', etat.id);
+    }
+    ranger();
+    etat.textContent = tickets.length ? `« ${nom} » est retiré.` : TOUT_RETIRE;
+    ((tickets[rang] ?? tickets[rang - 1])?.resume ?? compte).focus();
+  }
+
+  // Chaque ticket refusé s'ouvre, son erreur sous le champ ; le focus va au premier.
+  function valider() {
+    erreur.textContent = '';
+    let premier;
+    for (const ticket of tickets) {
+      const { titre, texte } = saisieDe(ticket);
+      const fautes = [
+        [
+          ticket.titre,
+          (!titre && 'Donne un titre à ce ticket.') ||
+            (titre.length > TITRE_MAX && `Titre trop long : ${TITRE_MAX} caractères au plus.`),
+        ],
+        [
+          ticket.texte,
+          (!texte && 'Écris le texte de ce ticket.') ||
+            (texte.length > texteMax &&
+              `Texte trop long : ${nombre(texteMax)} caractères au plus.`),
+        ],
+      ];
+      for (const [saisi, faute] of fautes) {
+        saisi.montrer(faute || '');
+        if (!faute) continue;
+        ticket.details.open = true;
+        premier ??= saisi.saisie;
+      }
+    }
+    if (premier) premier.focus();
+    else creer(lire());
+  }
+
+  liste.append(...tickets.map((t) => t.element));
+  ranger();
+  // Relu des champs : ce qu'ils normalisent n'est pas une retouche.
+  const recues = JSON.stringify(lire());
+
+  return {
+    element: regionProposition(carte),
+    demandes: lire,
+    retouchee: () => JSON.stringify(lire()) !== recues,
+    // Les avis (C-004) au-dessus de la carte, à la place des précédents.
+    avertir(...avis) {
+      for (const ancien of avertissements) ancien.remove();
+      avertissements = avis;
+      carte.before(...avis);
+    },
+    signaler(texte) {
+      erreur.textContent = texte;
+    },
+    occuper(oui) {
+      if (oui === (rendre !== null)) return;
+      if (oui) {
+        const controles = [...carte.querySelectorAll('button, input, textarea')];
+        const avant = controles.map((c) => c.disabled);
+        const repos = chargement(creation, 'Création…');
+        for (const c of controles) c.disabled = true;
+        rendre = () => {
+          repos();
+          controles.forEach((c, i) => {
+            c.disabled = avant[i];
+          });
+        };
+      } else {
+        rendre();
+        rendre = null;
+      }
+      actualiser();
+    },
+    arreter(oui) {
+      arrete = oui;
+      actualiser();
+    },
+  };
+}
+
+// C-025, tickets créés : la même région, avec la liste C-023. `tickets` : `[{ id, titre, ouvrir }]` ;
+// sans `ouvrir`, le ticket est supprimé.
+export function ticketsCrees({ tickets, precision }) {
+  const elements = tickets.map(({ id, titre, ouvrir }) => ({
+    nom: `#${id} ${titre}`,
+    detail: ouvrir ? null : 'Ce ticket a été supprimé.',
+    controle: ouvrir
+      ? bouton('Ouvrir', { action: ouvrir, nom: `Ouvrir le ticket #${id} : ${titre}` })
+      : null,
+  }));
+  return regionProposition(
+    h(
+      'div',
+      { class: 'carte' },
+      h('h2', { tabindex: -1 }, compteDeTickets(tickets.length, 'créé')),
+      precision ? h('p', { class: 'aide' }, precision) : null,
+      listeElements(elements),
+    ),
+  );
 }
 
 // C-015. La bulle d'un graphique, au survol et au focus ; une seule pour toute la page.
