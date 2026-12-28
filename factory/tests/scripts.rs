@@ -685,7 +685,7 @@ fn REQ051_AC3_le_developpeur_respecte_le_contrat_et_suit_le_detail_en_guide() {
     contient(
         &texte_de("agents/developer.md"),
         &[
-            "le bloc `Contrat:` de la tâche est imposé : respecte-le tel quel, y compris celui d'une tâche citée (`Contrat: voir T-nnn`)",
+            "le bloc `Contrat:` de la tâche est imposé : respecte-le tel quel, y compris celui d'une tâche citée (`Contrat: voir T-nnn`), sauf écart signalé (« Écarts au plan »)",
             "lis-le dans `plan.md`",
             "par Grep de `### T-nnn` et lecture ciblée",
             "`Détail:` te guide seulement : une solution plus simple est permise si les AC et le contrat tiennent",
@@ -699,9 +699,154 @@ fn REQ051_AC4_le_relecteur_juge_le_contrat_non_respecte_majeur() {
     contient(
         &texte_de("agents/reviewer.md"),
         &[
-            "un bloc `Contrat:` non respecté, celui de la tâche ou d'une tâche qu'elle cite (`Contrat: voir T-nnn`), est un défaut majeur",
+            "un bloc `Contrat:` non respecté, celui de la tâche ou d'une tâche qu'elle cite (`Contrat: voir T-nnn`), est un défaut majeur, sauf si une ligne « ÉCART: » reçue dans `Note:` le justifie",
             "par Grep de `### T-nnn` et lecture ciblée",
             "S'écarter de `Détail:` n'est pas un défaut en soi",
         ],
+    );
+}
+
+/// La ligne par laquelle le développeur signale un écart au plan.
+const FORMAT_ECART: &str = "`ÉCART: <contrat ou code> — <ce qui change> — <raison>`";
+
+/// L'étape 4 de `build`, la boucle tâche par tâche.
+fn boucle_de_build() -> String {
+    entre(
+        &texte_de("skills/build/SKILL.md"),
+        "\n## 4. Boucle, tâche par tâche",
+        "\n## 5. ",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ052_AC1_le_code_livre_fait_foi_et_le_contrat_faux_est_change_au_minimum() {
+    contient(
+        &texte_de("agents/developer.md"),
+        &[
+            "le code déjà livré fait foi : si la tâche le contredit, suis le code",
+            "Un `Contrat:` faux ou impossible à tenir : fais le plus petit changement qui marche",
+            "Un écart ne dispense jamais d'un critère d'acceptation : un critère impossible à tenir reste un blocage",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ052_AC2_le_rapport_a_une_ligne_par_ecart_et_aucune_pour_un_choix_local() {
+    let developpeur = texte_de("agents/developer.md");
+    contient(
+        &developpeur,
+        &[
+            "Dans ces deux cas, et seulement ceux-là, ton rapport contient une ligne par écart",
+            "Un simple choix local n'a pas de ligne",
+        ],
+    );
+    contient(
+        &entre(&developpeur, "\n**Rapport** (15 lignes max)", "\n"),
+        &[
+            "une ligne par écart au plan, même au-delà des 15 lignes",
+            FORMAT_ECART,
+            "Après une correction, redonne les écarts encore valables",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ052_AC3_build_passe_les_ecarts_au_relecteur() {
+    let boucle = boucle_de_build();
+    contient(
+        &boucle,
+        &["passe-les telles quelles dans `Note:`, une ligne par écart"],
+    );
+    contient(
+        &entre(&boucle, "\n3. ", "\n4. "),
+        &["`Note:` = les lignes « ÉCART: » du rapport du developer"],
+    );
+    contient(
+        &entre(&boucle, "\n4. ", "\n5. "),
+        &[
+            "`Corrections faites : vérifie-les.`, suivi des lignes « ÉCART: » apparues pendant la correction",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ052_AC4_apres_le_commit_les_ecarts_suivent_les_taches_restantes() {
+    let boucle = boucle_de_build();
+    contient(
+        &entre(&boucle, "\n5. ", "\n6. "),
+        &[
+            "Après le commit, passe les lignes « ÉCART: » de la tâche, telles quelles, dans la `Note:` du developer et du reviewer de chaque tâche restante, en plus de ce que `Note:` contient déjà",
+        ],
+    );
+    contient(
+        &entre(&boucle, "\n1. ", "\n2. "),
+        &["`Note:` = les écarts des tâches déjà commitées"],
+    );
+    contient(
+        &entre(&boucle, "\n3. ", "\n4. "),
+        &["et les écarts des tâches déjà commitées"],
+    );
+    contient(
+        &entre(
+            &texte_de("agents/developer.md"),
+            "Tu es développeur dans la factory.",
+            "\n",
+        ),
+        &["les lignes « ÉCART: » des tâches précédentes"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ052_AC5_un_ecart_qui_rend_une_tache_irrealisable_la_bloque() {
+    contient(
+        &entre(&boucle_de_build(), "\n5. ", "\n6. "),
+        &[
+            "Un écart qui rend une tâche restante irréalisable : traite-la par le point 6, avec l'écart pour cause",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ052_AC6_le_relecteur_juge_la_raison_de_l_ecart() {
+    contient(
+        &texte_de("agents/reviewer.md"),
+        &[
+            "sauf si une ligne « ÉCART: » reçue dans `Note:` le justifie",
+            "Juge cette raison : si elle ne tient pas, le défaut majeur reste",
+            "`Note:` peut aussi contenir des écarts de tâches précédentes",
+            "Une tâche qui contredit le code livré, avec un écart justifié, n'est pas un défaut de conformité",
+            "Un écart ne dispense jamais d'un AC",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ052_AC7_le_format_de_l_ecart_est_le_meme_partout() {
+    for nom in [
+        "agents/developer.md",
+        "agents/reviewer.md",
+        "skills/build/SKILL.md",
+    ] {
+        contient(&texte_de(nom), &[FORMAT_ECART]);
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ052_AC8_sans_ecart_rien_ne_change_et_improve_suit_build() {
+    contient(
+        &boucle_de_build(),
+        &["Sans écart, les appels aux agents ne changent pas"],
+    );
+    contient(
+        &entre(&texte_de("skills/improve/SKILL.md"), "\n## 2. ", "\n## 3. "),
+        &["Identique à `factory:build`, étape 4"],
     );
 }
