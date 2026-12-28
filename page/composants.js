@@ -1063,21 +1063,29 @@ export function proposition({ demandes, texteMax, creer }) {
   };
 }
 
-// C-025, tickets créés : la même région, avec la liste C-023. `tickets` : `[{ id, titre, ouvrir }]` ;
-// sans `ouvrir`, le ticket est supprimé.
+// C-025, tickets créés : la même région, avec la liste C-023. `tickets` :
+// `[{ id, titre, ouvrir, inactif }]` ; sans `ouvrir`, le ticket est supprimé, sauf `inactif` : on ne
+// le sait pas, « Ouvrir » est désactivé.
 export function ticketsCrees({ tickets, precision }) {
-  const elements = tickets.map(({ id, titre, ouvrir }) => ({
-    nom: `#${id} ${titre}`,
-    detail: ouvrir ? null : 'Ce ticket a été supprimé.',
-    controle: ouvrir
-      ? bouton('Ouvrir', { action: ouvrir, nom: `Ouvrir le ticket #${id} : ${titre}` })
-      : null,
-  }));
+  const elements = tickets.map(({ id, titre, ouvrir, inactif }) => {
+    let controle = null;
+    if (ouvrir || inactif) {
+      controle = bouton('Ouvrir', {
+        action: ouvrir,
+        nom: `Ouvrir le ticket #${id} : ${titre}`,
+      });
+      controle.disabled = !ouvrir;
+      // Le focus lui revient après un nouveau dessin.
+      controle.dataset.cle = `cree-${id}`;
+    }
+    const detail = controle ? null : 'Ce ticket a été supprimé.';
+    return { nom: `#${id} ${titre}`, detail, controle };
+  });
   return regionProposition(
     h(
       'div',
       { class: 'carte' },
-      h('h2', { tabindex: -1 }, compteDeTickets(tickets.length, 'créé')),
+      h('h2', { tabindex: -1, 'data-cle': 'crees' }, compteDeTickets(tickets.length, 'créé')),
       precision ? h('p', { class: 'aide' }, precision) : null,
       listeElements(elements),
     ),

@@ -16,7 +16,7 @@ import {
 } from '../composants.js';
 import { agirSurLaDiscussion } from '../donnees.js';
 import { montant, pluriel, sansPoint } from '../format.js';
-import { poserProposition, retenirLaPlace, suivreProposition } from './proposition.js';
+import { oublierLeRefus, poserProposition, retenirLaPlace, suivreProposition } from './proposition.js';
 import { contenuDe, DEMANDER, libelleDEnvoi, quandEnvoyable } from './question.js';
 import { envoyeur } from './ticket.js';
 
@@ -126,6 +126,7 @@ async function recommencer() {
   try {
     await agirSurLaDiscussion({ action: 'nouvelle' });
     vue.saisie.montrer('');
+    oublierLeRefus();
     redessiner();
     vue.saisie.saisie.focus({ preventScroll: true });
   } catch (erreur) {
@@ -346,7 +347,7 @@ function remplir({ illisible, cout, messages, proposition }) {
   for (const b of vue.echanges.querySelectorAll('[data-envoi]:not([aria-busy]), fieldset')) {
     b.disabled = etat.arrete;
   }
-  poserProposition(proposition, vue.collee.element);
+  poserProposition(etat, vue.collee.element, redessiner);
 
   // Le bouton n'est déplacé que si sa place change : sinon il perdrait le focus.
   let place = 'absent';

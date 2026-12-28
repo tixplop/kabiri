@@ -1,7 +1,7 @@
 // V-016 — Discussion : écrire, lire, questions, arrêt, reprise et recommencer ; sans produit et fil
 // illisible (P-018, P-019) ; fil long sur trois largeurs.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { annonces, bouton, ecouterSons, espionner, lancerKabiri, lancerTraitement } from './aides.js';
@@ -654,7 +654,7 @@ test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10 : propo
   await expect(ouverts(page)).toHaveCount(0);
   // Sur toutes les pages ouvertes.
   await expect(titresDe(autre)).toHaveText(recus);
-  await expect(bouton(page, 'Créer les 4 tickets')).toBeDisabled();
+  await expect(bouton(page, 'Créer les 4 tickets')).toBeEnabled();
 
   // Une question en attente garde sa phrase.
   const decision = demander(question('Durée', 'Combien de temps ?', 'Un mois'));
@@ -784,6 +784,303 @@ test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10 : propo
   await proposer(...demandes('Après'));
   await expect(titres).toHaveText(['1. Après']);
   await expect(avis).toHaveCount(0);
+});
+
+// Un tour de la discussion : l'agent propose ces tickets puis répond.
+async function tour(context, rang, ...titres) {
+  expect((await poster(context, { action: 'envoyer', texte: `Tour ${rang}` })).ok()).toBe(true);
+  await kabiri.attendreSession(rang);
+  await proposer(...demandes(...titres));
+  await repondre(rang, 'Voici les tickets.', 0.1 * rang);
+}
+
+// La prochaine action de cette page sur la discussion attend `lacher` ; `partie` quand elle est là.
+async function retenir(page) {
+  let lacher;
+  let arriver;
+  const libre = new Promise((resoudre) => {
+    lacher = resoudre;
+  });
+  const partie = new Promise((resoudre) => {
+    arriver = resoudre;
+  });
+  const suite = async (route) => {
+    arriver();
+    await libre;
+    await route.continue();
+  };
+  await page.route('**/api/discussion', suite, { times: 1 });
+  return { partie, lacher };
+}
+
+const kanbanEcrit = () => {
+  const fichier = join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json');
+  return existsSync(fichier) ? JSON.parse(readFileSync(fichier, 'utf8')) : { tickets: [] };
+};
+const titresEcrits = () => kanbanEcrit().tickets.map((t) => t.titre ?? t.texte);
+const lignesDe = (page) => propositionDe(page).locator('li > span');
+const ouvrirDe = (page, id, titre) => bouton(page, `Ouvrir le ticket #${id} : ${titre}`);
+const titreCree = (page, texte) => propositionDe(page).getByRole('heading', { level: 2, name: texte });
+const AILLEURS = 'Créés depuis une autre page, sans les retouches faites ici.';
+const SUPPRIME = 'Ce ticket a été supprimé.';
+
+test('REQ058_AC1_AC2_AC8_AC11_AC12_AC14_AC16 : créer les tickets depuis l’onglet (P-020)', async ({
+  page,
+  context,
+}) => {
+  livrer();
+  kabiri.kanban(['soumettre', 'prêt'], 'Déjà là');
+  await page.goto(`${kabiri.adresse}/#/discussion`);
+  await expect(champDe(page)).toBeVisible();
+  await tour(context, 1, 'Créer un lien', 'Ouvrir le lien', 'Retirer un lien');
+  const carte = propositionDe(page);
+  const creation = bouton(page, 'Créer les 3 tickets');
+  await expect(creation).toBeEnabled();
+
+  // Retouches, puis demandes refusées : ouvertes, expliquées, rien n'est créé ni noté.
+  await titresDe(page).nth(1).click();
+  const titreDe = carte.getByRole('textbox', { name: 'Titre' });
+  const texteDe = carte.getByRole('textbox', { name: 'Texte' });
+  await titreDe.fill('');
+  await texteDe.fill('Mon texte');
+  await bouton(page, 'Monter : Retirer un lien').click();
+  await titresDe(page).nth(2).click();
+  await creation.click();
+  const vide = titreDe.last();
+  await expect(vide).toHaveAttribute('aria-invalid', 'true');
+  await expect(vide).toBeFocused();
+  await expect(vide).toHaveAccessibleDescription('Donne un titre à ce ticket.');
+  await expect(carte.getByRole('alert').filter({ hasText: /./ })).toHaveText(['Donne un titre à ce ticket.']);
+  await expect(texteDe.last()).toHaveValue('Mon texte');
+  await expect(titresDe(page)).toHaveText(['1. Créer un lien', '2. Retirer un lien', '3. Sans titre']);
+  expect(titresEcrits()).toEqual(['Déjà là']);
+  expect(existsSync(join(kabiri.dossier, '.kabiri/discussions'))).toBe(false);
+  await vide.fill('Ouvrir mon lien');
+
+  // Kabiri arrêté : seule la création est inactive.
+  await kabiri.couper();
+  await expect(creation).toBeDisabled();
+  await expect(vide).toBeEditable();
+  await expect(vide).toHaveValue('Ouvrir mon lien');
+  await expect(bouton(page, 'Monter : Ouvrir mon lien')).toBeEnabled();
+  await expect(bouton(page, 'Retirer : Ouvrir mon lien')).toBeEnabled();
+  await kabiri.relancer();
+  await expect(creation).toBeEnabled();
+  expect(titresEcrits()).toEqual(['Déjà là']);
+
+  // Pendant la création, tout est désactivé. Le kanban reste celui d'avant : « Ouvrir » attend.
+  await page.route('**/donnees/kanban.json', (route) => route.fulfill({ status: 500 }));
+  const envoi = await retenir(page);
+  await creation.click();
+  await envoi.partie;
+  const attente = bouton(page, 'Création…');
+  await expect(attente).toHaveAttribute('aria-busy', 'true');
+  const controles = carte.locator('button, input, textarea');
+  expect(await controles.count()).toBeGreaterThan(10);
+  for (const controle of await controles.all()) await expect(controle).toBeDisabled();
+  envoi.lacher();
+
+  const titre = titreCree(page, '3 tickets créés');
+  await expect(titre).toBeFocused();
+  const noms = ['#2 Créer un lien', '#3 Retirer un lien', '#4 Ouvrir mon lien'];
+  await expect(lignesDe(page)).toHaveText(noms);
+  await expect(carte.getByText(AILLEURS)).toHaveCount(0);
+  await expect(carte.getByText(SUPPRIME)).toHaveCount(0);
+  const premier = ouvrirDe(page, 2, 'Créer un lien');
+  await expect(premier).toBeDisabled();
+  expect(titresEcrits()).toEqual(['Déjà là', 'Créer un lien', 'Retirer un lien', 'Ouvrir mon lien']);
+  const { tickets } = kanbanEcrit();
+  expect(tickets.map((t) => t.statut)).toEqual(['prêt', 'prêt', 'prêt', 'prêt']);
+  expect(tickets[3].texte).toMatch(/^Mon texte\n\nNote de la discussion : /);
+
+  // Le kanban relu : « Ouvrir » s'active, le focus reste au titre.
+  await page.unroute('**/donnees/kanban.json');
+  kabiri.relire();
+  await expect(premier).toBeEnabled();
+  await expect(premier).toHaveText('Ouvrir');
+  await expect(titre).toBeFocused();
+
+  // Le ticket s'ouvre sans quitter l'onglet ; la liste redessinée derrière, le focus revient.
+  await premier.click();
+  const panneau = page.getByRole('dialog', { name: 'Ticket #2' });
+  await expect(panneau).toBeVisible();
+  expect(page.url()).toBe(`${kabiri.adresse}/#/discussion`);
+  const suppression = await context.request.post(`${kabiri.adresse}/api/kanban`, {
+    headers: { Origin: kabiri.adresse },
+    data: { action: 'supprimer', id: 3 },
+  });
+  expect(suppression.ok()).toBe(true);
+  await expect(lignesDe(page).nth(1)).toHaveText(`#3 Retirer un lien${SUPPRIME}`);
+  await panneau.getByRole('button', { name: 'Fermer' }).click();
+  await expect(premier).toBeFocused();
+
+  // Après un rechargement ; kanban pas lu, aucun ticket n'est dit supprimé.
+  await page.route('**/donnees/kanban.json', (route) => route.fulfill({ status: 500 }));
+  await page.reload();
+  await expect(titreCree(page, '3 tickets créés')).toBeVisible();
+  await expect(lignesDe(page)).toHaveText(noms);
+  await expect(premier).toBeDisabled();
+  await expect(carte.getByText(SUPPRIME)).toHaveCount(0);
+  await page.unroute('**/donnees/kanban.json');
+  kabiri.relire();
+  await expect(premier).toBeEnabled();
+  await expect(lignesDe(page).nth(1)).toHaveText(`#3 Retirer un lien${SUPPRIME}`);
+  await expect(carte.getByRole('listitem').nth(1).getByRole('button')).toHaveCount(0);
+  await expect(carte.locator('summary')).toHaveCount(0);
+
+  // Le ticket dont « Ouvrir » a le focus est supprimé : le focus va au titre.
+  await premier.focus();
+  const autreSuppression = await context.request.post(`${kabiri.adresse}/api/kanban`, {
+    headers: { Origin: kabiri.adresse },
+    data: { action: 'supprimer', id: 2 },
+  });
+  expect(autreSuppression.ok()).toBe(true);
+  await expect(premier).toHaveCount(0);
+  await expect(titreCree(page, '3 tickets créés')).toBeFocused();
+});
+
+test('REQ058_AC4_AC5_AC7_AC13_AC15_REQ057_AC3 : créer depuis deux pages ouvertes', async ({
+  page,
+  context,
+}) => {
+  livrer();
+  const autre = await context.newPage();
+  for (const p of [autre, page]) await p.goto(`${kabiri.adresse}/#/discussion`);
+  await page.bringToFront();
+  await expect(champDe(page)).toBeVisible();
+  const carte = propositionDe(page);
+  const titres = titresDe(page);
+  const refus = carte.getByRole('alert').filter({ hasText: 'Aucun ticket créé' });
+  const retoucher = async () => {
+    await titres.first().click();
+    await carte.getByRole('textbox', { name: 'Titre' }).first().fill('À moi');
+  };
+
+  await tour(context, 1, 'Un', 'Deux');
+  await expect(titres).toHaveText(['1. Un', '2. Deux']);
+  await retoucher();
+  const creation = bouton(page, 'Créer les 2 tickets');
+
+  // Remplacée pendant l'envoi : la page attend la réponse, puis le dit au-dessus de la nouvelle.
+  let envoi = await retenir(page);
+  await creation.click();
+  await envoi.partie;
+  await tour(context, 2, 'Neuf');
+  await expect(titresDe(autre)).toHaveText(['1. Neuf']);
+  await expect(titres).toHaveText(['1. À moi', '2. Deux']);
+  envoi.lacher();
+  await expect(titres).toHaveText(['1. Neuf']);
+  const avis = carte.locator(':scope > .avis');
+  await expect(avis).toHaveText([
+    'Aucun ticket créé. Cette proposition a été remplacée. Relis la nouvelle avant de créer.',
+    REMPLACEE,
+  ]);
+  await expect(avis.first()).toHaveAttribute('role', 'alert');
+  await expect(avis.first().locator('b, strong')).toHaveText('Aucun ticket créé.');
+  expect(titresEcrits()).toEqual([]);
+
+  // Effacée pendant l'envoi : l'avis prend sa place.
+  envoi = await retenir(page);
+  await bouton(page, 'Créer le ticket').click();
+  await envoi.partie;
+  expect((await poster(context, { action: 'nouvelle' })).ok()).toBe(true);
+  await expect(propositionDe(autre)).toHaveCount(0);
+  envoi.lacher();
+  await expect(page.getByRole('alert').filter({ hasText: 'Aucun ticket créé' })).toHaveText(
+    'Aucun ticket créé. Cette proposition a été effacée par une nouvelle discussion.',
+  );
+  await expect(carte).toHaveCount(0);
+  expect(titresEcrits()).toEqual([]);
+
+  // Recommencé ailleurs pendant qu'on est sur un autre onglet : la suivante ne remplace rien.
+  await tour(context, 3, 'Avant');
+  await expect(titres).toHaveText(['1. Avant']);
+  // L'avis du refus reste au-dessus de la proposition qui suit.
+  await expect(avis).toHaveText([
+    'Aucun ticket créé. Cette proposition a été effacée par une nouvelle discussion.',
+  ]);
+  await retoucher();
+  await page.getByRole('link', { name: 'Kanban', exact: true }).click();
+  const lue = (voulue) =>
+    page.waitForResponse(
+      async (r) => r.url().endsWith('/donnees/discussion.json') && voulue((await r.json()).proposition),
+    );
+  const effacee = lue((proposition) => !proposition);
+  expect((await poster(context, { action: 'nouvelle' })).ok()).toBe(true);
+  await effacee;
+  const suivante = lue((proposition) => proposition?.demandes[0].titre === 'A');
+  await tour(context, 4, 'A', 'B');
+  await suivante;
+  // Une seule lecture à la fois : à la suivante, celle qui a la proposition est prise.
+  const apres = lue(() => true);
+  kabiri.relire();
+  await apres;
+  await page.getByRole('link', { name: 'Discussion', exact: true }).click();
+  await expect(titres).toHaveText(['1. A', '2. B']);
+  await expect(carte.locator('.avis')).toHaveCount(0);
+
+  // La note ne s'écrit pas : la cause au-dessus du bouton, retouches gardées, puis réessai.
+  await retoucher();
+  kabiri.ecrire('discussions', 'pas un dossier');
+  const reessai = bouton(page, 'Créer les 2 tickets');
+  await reessai.click();
+  await expect(refus).toHaveText(/^Aucun ticket créé : .*note.*\. Réessaie\.$/);
+  expect((await refus.boundingBox()).y).toBeLessThan((await reessai.boundingBox()).y);
+  await expect(titres).toHaveText(['1. À moi', '2. B']);
+  await expect(reessai).toBeEnabled();
+  expect(titresEcrits()).toEqual([]);
+  rmSync(join(kabiri.dossier, '.kabiri/discussions'));
+
+  // Deux clics sur la même proposition : créée une fois ; le second montre les tickets créés.
+  envoi = await retenir(page);
+  await bouton(page, 'Créer les 2 tickets').click();
+  await envoi.partie;
+  await autre.bringToFront();
+  await bouton(autre, 'Créer les 2 tickets').click();
+  await expect(titreCree(autre, '2 tickets créés')).toBeFocused();
+  await expect(autre.getByText(AILLEURS)).toHaveCount(0);
+  await page.bringToFront();
+  await expect(titres).toHaveText(['1. À moi', '2. B']);
+  envoi.lacher();
+  await expect(titreCree(page, '2 tickets créés')).toBeFocused();
+  await expect(lignesDe(page)).toHaveText(['#1 A', '#2 B']);
+  await expect(carte.locator('.aide')).toHaveText(AILLEURS);
+  expect(titresEcrits()).toEqual(['A', 'B']);
+
+  // Créés depuis une autre page sans clic ici : la précision, sans prendre le focus.
+  await tour(context, 5, 'C');
+  await expect(titres).toHaveText(['1. C']);
+  await retoucher();
+  await champDe(page).focus();
+  await autre.bringToFront();
+  await bouton(autre, 'Créer le ticket').click();
+  await expect(titreCree(autre, '1 ticket créé')).toBeVisible();
+  await page.bringToFront();
+  await expect(titreCree(page, '1 ticket créé')).toBeVisible();
+  await expect(carte.locator('.aide')).toHaveText(AILLEURS);
+  await expect(champDe(page)).toBeFocused();
+  expect(titresEcrits()).toEqual(['A', 'B', 'C']);
+  await page.reload();
+  await expect(lignesDe(page)).toHaveText(['#3 C']);
+  await expect(carte.locator('.aide')).toHaveCount(0);
+
+  // La réponse se perd, les tickets créés : cette page les a créés, même si le réessai rend `deja`.
+  await tour(context, 6, 'D');
+  await expect(titres).toHaveText(['1. D']);
+  await retoucher();
+  // Sans lecture du fil, la proposition reste à l'écran pour le réessai.
+  await page.route('**/donnees/discussion.json', (route) => route.fulfill({ status: 500 }));
+  const perdre = async (route) => {
+    await route.fetch();
+    await route.abort();
+  };
+  await page.route('**/api/discussion', perdre, { times: 1 });
+  await bouton(page, 'Créer le ticket').click();
+  await expect(carte.getByRole('alert').filter({ hasText: 'Kabiri ne répond pas' })).toBeVisible();
+  expect(titresEcrits()).toEqual(['A', 'B', 'C', 'À moi']);
+  await bouton(page, 'Créer le ticket').click();
+  await expect(lignesDe(page)).toHaveText(['#4 À moi']);
+  await expect(carte.locator('.aide')).toHaveCount(0);
 });
 
 test('REQ053_AC22_AC23 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {

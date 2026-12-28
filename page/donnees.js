@@ -228,6 +228,7 @@ async function remplacer(cle, chemin, corps) {
   actions += 1;
   etat[cle] = recu;
   recevoir(etat);
+  return recu;
 }
 
 // Un modèle créé ou modifié : `{ ancien, modele }`.
