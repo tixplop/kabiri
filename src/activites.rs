@@ -96,16 +96,26 @@ impl Reservation {
     /// Mène la session de cette activité jusqu'à sa fin, ou l'arrêt demandé : sa fin, et vrai si
     /// elle a été arrêtée.
     pub(crate) async fn mener(&self, session: impl Future<Output = Fin>) -> (Fin, bool) {
-        let claude = &self.activites.claude;
-        tokio::pin!(session);
-        tokio::select! {
-            // La session d'abord : lancée, elle peut être arrêtée.
-            biased;
-            fin = &mut session => (fin, false),
-            () = self.arret.notified() => {
-                let (_, fin) = tokio::join!(claude.arreter_session(self.sujet), session);
-                (fin, true)
-            }
+        mener(&self.activites.claude, self.sujet, &self.arret, session).await
+    }
+}
+
+/// Mène la session de ce sujet jusqu'à sa fin, ou jusqu'à ce que `arret` le demande : sa fin, et
+/// vrai si elle a été arrêtée. Un arrêt demandé avant son lancement n'est pas perdu.
+pub(crate) async fn mener<T>(
+    claude: &Claude,
+    sujet: Sujet,
+    arret: &Notify,
+    session: impl Future<Output = T>,
+) -> (T, bool) {
+    tokio::pin!(session);
+    tokio::select! {
+        // La session d'abord : lancée, elle peut être arrêtée.
+        biased;
+        fin = &mut session => (fin, false),
+        () = arret.notified() => {
+            let (_, fin) = tokio::join!(claude.arreter_session(sujet), session);
+            (fin, true)
         }
     }
 }
@@ -760,7 +770,7 @@ fn prise_inachevee(memoire: &Memoire) -> Option<String> {
 
 /// Le produit est livré : son plan, et une version qu'il n'avait pas avant la construction en
 /// cours, s'il y en a une.
-fn livre(memoire: &Memoire) -> Result<bool, Erreur> {
+pub(crate) fn livre(memoire: &Memoire) -> Result<bool, Erreur> {
     if !memoire.a_un_produit() {
         return Ok(false);
     }

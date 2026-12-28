@@ -15,14 +15,14 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/traitement.rs — traitement automatique de « Prêt » : délai, attentes, confirmation d'une livraison, session, relance, pause, reprise, « Terminer », arrêt d'un ticket en cours, session du ticket mené (`session` de la vue) — Traitement::traiter(), Etat::vue(), session_de(), arreter_le_ticket()
 - src/traitement.rs, kanban illisible — `/donnees/traitement.json` en erreur (REQ-015)
 - src/traitement.rs, choix de MCP illisibles — rien ne démarre, « Terminer » refusé, attente `mcp` de la vue (REQ-046) — Etat::terminer()
-- src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution, prise en charge) ; session menée jusqu'à sa fin ou son arrêt ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) ; construction et prise en charge : lancement, fin, interruption (REQ-040, REQ-041, REQ-042) — Activites::reserver(), commencer(), vue()
+- src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution, prise en charge) ; session menée jusqu'à sa fin ou son arrêt ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) ; construction et prise en charge : lancement, fin, interruption (REQ-040, REQ-041, REQ-042) — Activites::reserver(), commencer(), vue(), mener(), livre()
 - src/activites.rs, réservations — refusées à l'atelier, à la construction et à la prise en charge si les choix de MCP sont illisibles (REQ-046)
 - src/activites.rs, construction — dépôt créé, session `build`, construction interrompue (`factory/suivis/construction`) — Activites::construire(), construction_interrompue()
 - src/questions.rs — questions et autorisations des sessions, dans le kanban, et leurs réponses — poser(), repondre(), oublier()
 - src/questions.rs, recommandations (REQ-050) — réponses recommandées d'un envoi — recommandees()
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) ; répond seul par les recommandations si le réglage le demande (REQ-050) — executer()
 - src/relais.rs, discussion — questions posées dans le fil, sans réglage ni kanban ; toute autre demande refusée (REQ-053, REQ-054)
-- src/discussion.rs — REQ-053, REQ-055 : fil de la discussion (`factory/suivis/discussion.json`), écriture sous verrou, remplacement d'un fil illisible, questions et réponses — lire(), modifier(), repondre()
+- src/discussion.rs — REQ-053, REQ-055 : fil de la discussion (`factory/suivis/discussion.json`), écriture sous verrou, remplacement d'un fil illisible, questions et réponses ; vue de la page, envoyer, renvoyer, arrêter, nouvelle, une réponse à la fois — lire(), modifier(), repondre(), Discussion
 - src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri, et ses copies où les agents ont les outils des MCP choisis (REQ-047) ; dossier XDG de l'utilisateur — installer(), avec_mcp(), dossier_xdg()
 - build.rs — inclut `factory/plugin/` dans le programme
 - installer-kabiri.sh — installe la dernière version publiée sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
@@ -48,6 +48,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause, « Terminer », arrêter un ticket en cours, « importer » ou « plus-tard », lancer ou reprendre la prise en charge ; `GET /donnees/journal.json`
 - src/serveur/changements.rs — `GET /donnees/changements` : flux qui prévient les pages ouvertes, fermé quand le réglage d'accès change ; surveillance unique qui compare ce qu'elles liraient, au repos sans page (REQ-032) — Changements, Sources, routes()
 - src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
+- src/serveur/api.rs, discussion — `GET /donnees/discussion.json` et `POST /api/discussion` (REQ-053, REQ-054, REQ-055) — routes()
 - src/serveur/api.rs, MCP (REQ-046, REQ-047) — `GET /donnees/mcp.json`, `POST /api/mcp`
 - src/serveur/api.rs, modèles (REQ-048) — `GET /donnees/modeles.json`, `POST /api/modeles`, `POST /api/modeles/supprimer`
 - src/serveur/api.rs, réglages (REQ-050) — `GET /donnees/reglages.json`, `POST /api/reglages`

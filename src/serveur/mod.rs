@@ -24,6 +24,7 @@ use crate::acces;
 use crate::activites::Activites;
 use crate::budget::{Budget, duree_reglee};
 use crate::claude::Claude;
+use crate::discussion::Discussion;
 use crate::memoire::Memoire;
 use crate::questions;
 use crate::traitement::{Etat, Traitement};
@@ -149,12 +150,14 @@ pub async fn servir(
     // « Pas maintenant » vaut jusqu'à l'arrêt.
     let remis = Arc::new(AtomicBool::new(false));
     let surveillance = Arc::new(Changements::new(memoire.clone()));
+    let discussion = Arc::new(Discussion::new(memoire.clone(), claude.clone()));
     let sources = Sources {
         memoire: memoire.clone(),
         remis: remis.clone(),
         etat: etat.clone(),
         activites: activites.clone(),
         budget: budget.clone(),
+        discussion: discussion.clone(),
     };
     let surveillee = surveillance.clone();
     tokio::spawn(async move { surveillee.surveiller(sources).await });
@@ -166,6 +169,7 @@ pub async fn servir(
             activites,
             budget,
             claude.clone(),
+            discussion,
         ))
         .merge(changements::routes(surveillance.clone()));
     let routes = connexion::proteger(routes, memoire.clone()).layer(

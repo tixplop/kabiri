@@ -22,6 +22,7 @@ use super::page;
 use crate::acces;
 use crate::activites::Activites;
 use crate::budget::{Budget, duree_reglee};
+use crate::discussion::Discussion;
 use crate::memoire::Memoire;
 use crate::modeles;
 use crate::reglages;
@@ -50,6 +51,7 @@ pub(super) struct Sources {
     pub etat: Arc<Etat>,
     pub activites: Arc<Activites>,
     pub budget: Arc<Budget>,
+    pub discussion: Arc<Discussion>,
 }
 
 impl Sources {
@@ -68,6 +70,7 @@ impl Sources {
                 self.budget.vue(),
                 modeles::vue(memoire),
                 reglages::vue(memoire),
+                lue(self.discussion.vue()),
             ]),
             suivis: page::SUIVIS
                 .iter()

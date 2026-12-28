@@ -1,17 +1,23 @@
-//! La discussion : ses questions, posées par le vrai `kabiri mcp discussion` et gardées dans le fil.
+//! La discussion : ses messages, envoyés, arrêtés et renvoyés depuis la page, et ses questions,
+//! posées par le vrai `kabiri mcp discussion` et gardées dans le fil.
 #![allow(non_snake_case)]
 
 mod commun;
 
 use std::collections::HashMap;
 use std::fs;
+use std::time::Duration;
 
 use kabiri::discussion;
 use kabiri::memoire::Memoire;
 use kabiri::questions::Reponse;
 use serde_json::{Value, json};
 
-use commun::{FICHIER_KANBAN, KABIRI, Projet, Relais, attendre_que, ecrire, texte};
+use commun::{
+    Connexion, FICHIER_KANBAN, KABIRI, Kabiri, Projet, REUSSIE, Relais, atelier, attendre_que,
+    demande, donnees, ecrire, exiger_la_connexion, fichiers, git, lancer, livrer, pas_de_session,
+    poster, projet, refus, session, texte, ticket, vit,
+};
 
 const FIL: &str = ".kabiri/factory/suivis/discussion.json";
 
@@ -94,4 +100,396 @@ fn REQ053_AC6_AC7_AC8_REQ054_AC5_REQ050_AC2_la_question_de_la_discussion_attend_
     );
     assert_eq!(gardee["attend"], false);
     assert_eq!(texte(&projet), "{abîmé");
+}
+
+const DEJA: &str = "Message non envoyé : l'agent répond déjà. Attends la fin de sa réponse.";
+const SANS_PRODUIT: &str =
+    "Message non envoyé : il n'y a pas encore de produit livré. Commence par l'atelier.";
+
+/// Un Kabiri dans un projet au produit livré.
+fn livre() -> (Projet, Kabiri) {
+    let projet = projet();
+    git(&projet, &["init", "--quiet"]);
+    livrer(&projet);
+    let kabiri = lancer(&projet, "0");
+    (projet, kabiri)
+}
+
+fn vue(projet: &Projet) -> Value {
+    donnees(projet, "discussion")
+}
+
+fn demander(projet: &Projet, action: &Value) -> (u16, Value) {
+    poster(projet, "/api/discussion", &action.to_string())
+}
+
+/// Une action qui doit réussir : la vue qu'elle rend.
+fn faire(projet: &Projet, action: Value) -> Value {
+    let (statut, corps) = demander(projet, &action);
+    assert_eq!(statut, 200, "{action} : {corps}");
+    corps
+}
+
+fn envoyer(projet: &Projet, texte: &str) -> Value {
+    faire(projet, json!({"action": "envoyer", "texte": texte}))
+}
+
+fn renvoyer(projet: &Projet, message: &Value) -> Value {
+    faire(
+        projet,
+        json!({"action": "renvoyer", "message": message["id"]}),
+    )
+}
+
+/// Refusée avec ce message, sans rien changer au fichier du fil.
+fn sans_effet(projet: &Projet, action: Value, message: &str) {
+    let avant = fs::read_to_string(projet.dossier.join(FIL)).ok();
+    refus(demander(projet, &action), message);
+    let apres = fs::read_to_string(projet.dossier.join(FIL)).ok();
+    assert_eq!(apres, avant, "{action}");
+}
+
+/// Attend que le message de ce rang ait cet état, et le rend.
+fn attendre_etat(projet: &Projet, rang: usize, etat: &str) -> Value {
+    attendre_que(etat, || vue(projet)["messages"][rang]["etat"] == etat);
+    vue(projet)["messages"][rang].clone()
+}
+
+#[test]
+fn REQ053_AC1_AC2_AC4_AC10_un_message_recoit_sa_reponse_puis_le_fil_recommence() {
+    let (projet, _kabiri) = livre();
+    let vide = json!({"produit": true, "illisible": false, "cout": 0.0, "messages": []});
+    assert_eq!(vue(&projet), vide);
+
+    // Vide ou trop long : un message clair, et rien n'est écrit ni lancé.
+    for blanc in ["", "  \n\t "] {
+        let action = json!({"action": "envoyer", "texte": blanc});
+        sans_effet(&projet, action, "Écris ton message avant de l'envoyer.");
+    }
+    let trop = json!({"action": "envoyer", "texte": "é".repeat(4001)});
+    sans_effet(
+        &projet,
+        trop,
+        "Message trop long : 4 000 caractères au plus.",
+    );
+    sans_effet(&projet, json!({"action": "effacer"}), "action inconnue");
+    refus(poster(&projet, "/api/discussion", "{"), "requête illisible");
+    pas_de_session(&projet, 1);
+
+    let rendue = envoyer(&projet, "Une idée\nsur deux lignes");
+    let message = &rendue["messages"][0];
+    assert_eq!(message["texte"], "Une idée\nsur deux lignes");
+    assert_eq!(message["etat"], "en-cours");
+    assert_eq!(message["reponse"], Value::Null);
+    assert!(rendue.get("session").is_none(), "{rendue}");
+    let premiere = session(&projet, 1);
+    assert!(
+        premiere
+            .lire("entree")
+            .ends_with("\nUne idée\nsur deux lignes")
+    );
+    let id = premiere.option("--session-id");
+    assert_eq!(fil(&projet)["session"], id.as_str());
+
+    // Pendant la réponse, rien d'autre ne part et le fil ne change pas.
+    sans_effet(
+        &projet,
+        json!({"action": "envoyer", "texte": "Autre"}),
+        DEJA,
+    );
+    sans_effet(
+        &projet,
+        json!({"action": "renvoyer", "message": message["id"]}),
+        DEJA,
+    );
+    sans_effet(
+        &projet,
+        json!({"action": "nouvelle"}),
+        "La discussion n'a pas changé. L'agent répond encore. Réessaie.",
+    );
+    pas_de_session(&projet, 2);
+
+    premiere.finir(r#"{"is_error": false, "result": "**Oui**\n\n- un point"}"#);
+    let repondu = attendre_etat(&projet, 0, "repondu");
+    assert_eq!(repondu["reponse"]["texte"], "**Oui**\n\n- un point");
+    assert_eq!(repondu["cause"], Value::Null);
+
+    // La relance reprend la même session : l'agent se souvient. 4 000 caractères passent.
+    let long = "é".repeat(4000);
+    let rendue = envoyer(&projet, &long);
+    assert_eq!(rendue["messages"][1]["texte"], long.as_str());
+    assert_eq!(rendue["messages"][0], repondu);
+    let seconde = session(&projet, 2);
+    assert_eq!(seconde.option("--resume"), id);
+    assert_eq!(
+        seconde.lire("entree"),
+        format!("Écrit dans l'onglet « Discussion » de Kabiri :\n{long}")
+    );
+    seconde.finir(REUSSIE);
+    attendre_etat(&projet, 1, "repondu");
+
+    // Nouvelle discussion : fil vide, coût à zéro, session neuve.
+    let mut couteux = fil(&projet);
+    couteux["cout_anterieur"] = json!(0.25);
+    couteux["cout_session"] = json!(0.5);
+    ecrire(&projet, FIL, &couteux.to_string());
+    assert_eq!(vue(&projet)["cout"], 0.75);
+    assert_eq!(faire(&projet, json!({"action": "nouvelle"})), vide);
+    assert_eq!(fil(&projet)["session"], Value::Null);
+    envoyer(&projet, "Une autre idée");
+    let neuve = session(&projet, 3);
+    assert_ne!(neuve.option("--session-id"), id);
+    neuve.finir(REUSSIE);
+    attendre_etat(&projet, 0, "repondu");
+}
+
+#[test]
+fn REQ053_AC3_AC6_REQ055_AC4_une_reponse_arretee_ou_en_erreur_se_renvoie() {
+    let (projet, mut kabiri) = livre();
+    demande(&projet, "exporter les recettes");
+    let travail = session(&projet, 1);
+    sans_effet(
+        &projet,
+        json!({"action": "arreter"}),
+        "aucune réponse à arrêter",
+    );
+
+    let rendue = envoyer(&projet, "Une idée");
+    let message = rendue["messages"][0].clone();
+    let discussion = session(&projet, 2);
+    let processus = discussion.processus();
+    let id = discussion.option("--session-id");
+
+    // Une question posée et répondue depuis la page, une autre laissée sans réponse.
+    let entree_de_question = json!({"questions": [{"question": "Quelle base ?"}]});
+    let mut relais = Relais::de_la_session(&projet, &discussion);
+    relais.appeler(1, "AskUserQuestion", entree_de_question.clone());
+    attendre_que("question", || {
+        vue(&projet)["messages"][0]["questions"][0].is_object()
+    });
+    let premiere = vue(&projet)["messages"][0]["questions"][0]["id"].clone();
+    let rendue = faire(
+        &projet,
+        json!({"action": "repondre", "question": premiere,
+               "reponses": {"Quelle base ?": "Aucune"}}),
+    );
+    let gardee = &rendue["messages"][0]["questions"][0];
+    assert_eq!(gardee["reponses"], json!({"Quelle base ?": "Aucune"}));
+    assert_eq!(relais.decision(1)["behavior"], "allow");
+    relais.appeler(2, "AskUserQuestion", entree_de_question);
+    attendre_que("seconde question", || {
+        vue(&projet)["messages"][0]["questions"][1]["attend"] == true
+    });
+    drop(relais);
+
+    // L'arrêt ne répond qu'une fois la session finie, et ne coupe qu'elle.
+    let rendue = faire(&projet, json!({"action": "arreter"}));
+    let arrete = rendue["messages"][0].clone();
+    assert_eq!(arrete["etat"], "arrete");
+    assert_eq!(arrete["id"], message["id"]);
+    assert_eq!(arrete["texte"], "Une idée");
+    assert_eq!(arrete["questions"][1]["attend"], false);
+    assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
+    let autres = travail.processus();
+    assert!(autres.iter().all(|p| vit(p)), "{autres:?}");
+
+    // Renvoyé : même place, même identifiant, questions gardées, même session.
+    let rendue = renvoyer(&projet, &message);
+    assert_eq!(rendue["messages"].as_array().map(Vec::len), Some(1));
+    assert_eq!(rendue["messages"][0]["etat"], "en-cours");
+    assert_eq!(rendue["messages"][0]["id"], message["id"]);
+    assert_eq!(rendue["messages"][0]["questions"], arrete["questions"]);
+    let reprise = session(&projet, 3);
+    assert_eq!(reprise.option("--resume"), id);
+    assert!(reprise.lire("entree").ends_with("\nUne idée"));
+
+    // Claude Code rend une erreur : le message le dit avec la cause, et se renvoie.
+    reprise.finir(r#"{"is_error": true, "result": "API Error: quota"}"#);
+    let erreur = attendre_etat(&projet, 0, "erreur");
+    assert_eq!(erreur["cause"], "API Error: quota");
+    assert_eq!(erreur["reponse"], Value::Null);
+    let rendue = renvoyer(&projet, &message);
+    assert_eq!(rendue["messages"][0]["cause"], Value::Null);
+    session(&projet, 4).finir(REUSSIE);
+    attendre_etat(&projet, 0, "repondu");
+
+    // Ni un message répondu, ni un message qui n'est plus le dernier ne se renvoient.
+    let plus_renvoyable = "Message non envoyé : il ne peut plus être renvoyé.";
+    let action = json!({"action": "renvoyer", "message": message["id"]});
+    sans_effet(&projet, action, plus_renvoyable);
+    envoyer(&projet, "La suite");
+    session(&projet, 5);
+    let rendue = faire(&projet, json!({"action": "arreter"}));
+    let ancien = rendue["messages"][1].clone();
+    envoyer(&projet, "Encore");
+    session(&projet, 6).finir(r#"{"is_error": true, "result": "coupé"}"#);
+    attendre_etat(&projet, 2, "erreur");
+    let action = json!({"action": "renvoyer", "message": ancien["id"]});
+    sans_effet(&projet, action, plus_renvoyable);
+
+    // Kabiri s'arrête : la session aussi, et le message reste en cours.
+    envoyer(&projet, "Dernier");
+    let processus = session(&projet, 7).processus();
+    assert_eq!(kabiri.arreter_par("INT"), Some(0));
+    assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
+    assert_eq!(fil(&projet)["messages"][3]["etat"], "en-cours");
+}
+
+/// Les fichiers de la mémoire de la factory, sans ceux de la discussion.
+fn hors_discussion(projet: &Projet) -> std::collections::BTreeMap<String, (Vec<u8>, bool)> {
+    let mut tous = fichiers(&projet.memoire("factory"));
+    tous.retain(|nom, _| !nom.contains("discussion"));
+    tous
+}
+
+#[test]
+fn REQ054_AC6_AC7_la_discussion_vit_a_cote_du_travail_sans_suivi_ni_cout() {
+    let (projet, _kabiri) = livre();
+    // Au repos, un échange qui a coûté ne laisse rien ailleurs que dans son fil.
+    let (avant, travaux) = (hors_discussion(&projet), atelier(&projet));
+    let attente = donnees(&projet, "traitement");
+    envoyer(&projet, "Une idée");
+    let appel = session(&projet, 1);
+    assert_eq!(atelier(&projet), travaux);
+    assert_eq!(donnees(&projet, "traitement"), attente);
+    appel.finir(r#"{"is_error": false, "result": "fini", "total_cost_usd": 0.42}"#);
+    attendre_etat(&projet, 0, "repondu");
+    assert_eq!(hors_discussion(&projet), avant);
+
+    // Une réponse en cours ne retarde pas un atelier, et lui répond pendant qu'il tourne.
+    envoyer(&projet, "Avant l'atelier");
+    let discussion = session(&projet, 2);
+    let commence = r#"{"action":"commencer-atelier","idee":"des menus"}"#;
+    let (statut, corps) = commun::page(&projet, commence);
+    assert_eq!(statut, 200, "{corps}");
+    session(&projet, 3);
+    discussion.finir(REUSSIE);
+    attendre_etat(&projet, 1, "repondu");
+    envoyer(&projet, "Pendant l'atelier");
+    session(&projet, 4).finir(REUSSIE);
+    attendre_etat(&projet, 2, "repondu");
+    assert_eq!(atelier(&projet)["etat"], "en-cours");
+    let (statut, corps) = commun::page(&projet, r#"{"action":"arreter-atelier"}"#);
+    assert_eq!(statut, 200, "{corps}");
+    attendre_que("atelier arrêté", || {
+        atelier(&projet)["etat"] != "en-cours"
+    });
+
+    // De même avec un ticket.
+    envoyer(&projet, "Avant le ticket");
+    let discussion = session(&projet, 5);
+    demande(&projet, "exporter les recettes");
+    session(&projet, 6);
+    discussion.finir(REUSSIE);
+    attendre_etat(&projet, 3, "repondu");
+    envoyer(&projet, "Le ticket tourne");
+    session(&projet, 7).finir(REUSSIE);
+    attendre_etat(&projet, 4, "repondu");
+    assert_eq!(ticket(&projet, 1)["statut"], "en-cours");
+}
+
+#[test]
+fn REQ053_AC11_AC12_REQ055_AC8_sans_produit_fil_illisible_puis_mot_de_passe() {
+    let projet = projet();
+    git(&projet, &["init", "--quiet"]);
+    let _kabiri = lancer(&projet, "0");
+    assert_eq!(vue(&projet)["produit"], false);
+    let action = json!({"action": "envoyer", "texte": "Une idée"});
+    sans_effet(&projet, action.clone(), SANS_PRODUIT);
+    assert!(!projet.dossier.join(FIL).exists());
+    pas_de_session(&projet, 1);
+    livrer(&projet);
+    assert_eq!(vue(&projet)["produit"], true);
+
+    // Fil illisible : la page le dit, il n'est pas touché et les messages sont refusés.
+    ecrire(&projet, FIL, "{abîmé");
+    let illisible = json!({"produit": true, "illisible": true, "cout": 0.0, "messages": []});
+    assert_eq!(vue(&projet), illisible);
+    let non_envoye = "Message non envoyé : le fichier .kabiri/factory/suivis/discussion.json est illisible. Réessaie.";
+    sans_effet(&projet, action.clone(), non_envoye);
+    sans_effet(
+        &projet,
+        json!({"action": "renvoyer", "message": "m1"}),
+        non_envoye,
+    );
+    pas_de_session(&projet, 1);
+    let remplacee = faire(&projet, json!({"action": "nouvelle"}));
+    assert_eq!(remplacee["illisible"], false);
+    assert_eq!(fil(&projet)["messages"], json!([]));
+
+    // Devenu illisible pendant une réponse : le fichier reste, la réponse est perdue.
+    envoyer(&projet, "Une idée");
+    let appel = session(&projet, 1);
+    ecrire(&projet, FIL, "{abîmé");
+    appel.finir(REUSSIE);
+    // L'arrêt ne rend la main qu'une fois la fin traitée.
+    demander(&projet, &json!({"action": "arreter"}));
+    let reste = fs::read_to_string(projet.dossier.join(FIL)).expect("fil");
+    assert_eq!(reste, "{abîmé");
+    faire(&projet, json!({"action": "nouvelle"}));
+    envoyer(&projet, "secret de famille");
+
+    // Avec un mot de passe, lire, écrire, arrêter et recommencer demandent d'être connecté.
+    let session = session(&projet, 2);
+    exiger_la_connexion(
+        &projet,
+        "/donnees/discussion.json",
+        "/api/discussion",
+        r#"{"action":"arreter"}"#,
+        "secret de famille",
+        || {
+            let origine = commun::origine(&projet);
+            for corps in [
+                r#"{"action":"envoyer","texte":"intrus"}"#,
+                r#"{"action":"nouvelle"}"#,
+            ] {
+                let args = ["-H", origine.as_str(), "--data-raw", corps];
+                let reponse = projet.requete("localhost", "/api/discussion", &args);
+                assert_eq!(reponse.statut, 401, "{corps}");
+            }
+            assert_eq!(fil(&projet)["messages"][0]["etat"], "en-cours");
+            assert_eq!(fil(&projet)["messages"][0]["texte"], "secret de famille");
+        },
+    );
+    assert!(!session.processus().iter().any(|p| vit(p)));
+    assert_eq!(fil(&projet)["messages"][0]["etat"], "arrete");
+}
+
+#[test]
+fn REQ055_AC7_un_changement_du_fil_est_annonce_aux_pages_ouvertes() {
+    let projet = projet();
+    git(&projet, &["init", "--quiet"]);
+    livrer(&projet);
+    let claude = projet.cache.join("claude");
+    let _kabiri = projet.lancer_avec(&[
+        ("CLAUDE_CONFIG_DIR", claude.to_str().expect("chemin")),
+        ("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR")),
+        ("KABIRI_SURVEILLANCE", "50"),
+    ]);
+    attendre_que("budget lu", || {
+        donnees(&projet, "budget")["etat"] != "lecture"
+    });
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    let delai = Duration::from_secs(2);
+    let calme = Duration::from_millis(150);
+
+    page.calme(calme);
+    envoyer(&projet, "Une idée");
+    assert!(page.message(delai), "message envoyé : {}", page.recu());
+    let appel = session(&projet, 1);
+    page.calme(calme);
+    let mut relais = Relais::de_la_session(&projet, &appel);
+    relais.appeler(
+        1,
+        "AskUserQuestion",
+        json!({"questions": [{"question": "Nom ?"}]}),
+    );
+    assert!(page.message(delai), "question : {}", page.recu());
+    drop(relais);
+    page.calme(calme);
+    appel.finir(REUSSIE);
+    assert!(page.message(delai), "réponse : {}", page.recu());
+    page.calme(calme);
+    faire(&projet, json!({"action": "nouvelle"}));
+    assert!(page.message(delai), "nouvelle : {}", page.recu());
 }

@@ -22,6 +22,7 @@ use super::{oublier_les_questions, page};
 use crate::activites::Activites;
 use crate::budget::Budget;
 use crate::claude::Claude;
+use crate::discussion::{self, Discussion};
 use crate::import;
 use crate::journal;
 use crate::mcp;
@@ -62,7 +63,13 @@ pub(super) fn routes(
     activites: Arc<Activites>,
     budget: Arc<Budget>,
     claude: Arc<Claude>,
+    fil: Arc<Discussion>,
 ) -> Router {
+    let discussion = Router::new()
+        .route("/donnees/discussion.json", get(lire_la_discussion))
+        .route("/api/discussion", post(discuter))
+        .layer(DefaultBodyLimit::max(CORPS_MAX))
+        .with_state((memoire.clone(), fil));
     let configuration = Router::new()
         .route("/donnees/mcp.json", get(lire_les_mcp))
         .route("/api/mcp", post(choisir_un_mcp))
@@ -89,6 +96,53 @@ pub(super) fn routes(
         .merge(lecture)
         .merge(configuration)
         .merge(de_la_memoire)
+        .merge(discussion)
+}
+
+/// Le fil de la discussion et la mémoire où il est.
+type Fil = (Arc<Memoire>, Arc<Discussion>);
+
+/// Ce que la page demande à la discussion.
+#[derive(Deserialize)]
+struct Echange {
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    texte: String,
+    /// L'identifiant du message à renvoyer.
+    #[serde(default)]
+    message: String,
+    #[serde(flatten)]
+    reponse: Reponse,
+}
+
+async fn lire_la_discussion(State((_, fil)): State<Fil>) -> Response {
+    repondre(hors_des_requetes(move || fil.vue()).await)
+}
+
+/// Fait l'action demandée et rend la même vue que la lecture.
+async fn discuter(State((memoire, fil)): State<Fil>, corps: String) -> Response {
+    let Ok(demande) = serde_json::from_str::<Echange>(&corps) else {
+        return repondre(Err(Erreur::refus("requête illisible")));
+    };
+    // L'arrêt attend la fin de la session ; le reste bloque.
+    let arret = match demande.action.as_str() {
+        "arreter" => fil.arreter().await,
+        _ => Ok(()),
+    };
+    let fait = hors_des_requetes(move || {
+        arret?;
+        match demande.action.as_str() {
+            "envoyer" => fil.envoyer(&demande.texte)?,
+            "renvoyer" => fil.renvoyer(&demande.message)?,
+            "repondre" => discussion::repondre(&memoire, &demande.reponse)?,
+            "nouvelle" => fil.nouvelle()?,
+            "arreter" => {}
+            _ => return Err(Erreur::refus("action inconnue")),
+        }
+        fil.vue()
+    });
+    repondre(fait.await)
 }
 
 /// Les MCP que Claude Code voit dans le projet, lus à chaque demande, avec les choix faits.

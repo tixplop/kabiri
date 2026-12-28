@@ -1,21 +1,31 @@
 //! La discussion : un seul fil, gardé dans `.kabiri/factory/suivis/discussion.json`, avec les
-//! questions de l'agent et les réponses de l'humain. Rien n'en passe par le kanban.
+//! questions de l'agent et les réponses de l'humain ; envoyer, renvoyer, arrêter et recommencer,
+//! une réponse à la fois. Rien n'en passe par le kanban, le suivi ni les activités.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
+use tokio::sync::{Notify, watch};
 
+use crate::activites;
+use crate::claude::{Claude, Replique};
 use crate::mcp::lire_objet;
 use crate::memoire::{self, Memoire};
-use crate::questions::{self, Reponse};
+use crate::questions::{self, Activite, Reponse, Sujet};
 use crate::tickets::{self, Erreur};
+use crate::traitement::hors_des_requetes;
 
 const FICHIER: &str = "factory/suivis/discussion.json";
 const VERROU: &str = "factory/suivis/.discussion.lock";
 const ILLISIBLE: &str = "Le fichier .kabiri/factory/suivis/discussion.json est illisible.";
+const SUJET: Sujet = Sujet::Activite(Activite::Discussion);
+/// En caractères, pas en octets.
+const LONGUEUR_MAX: usize = 4000;
+const DEJA: &str = "Message non envoyé : l'agent répond déjà. Attends la fin de sa réponse.";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Fil {
@@ -163,6 +173,245 @@ pub fn repondre(memoire: &Memoire, reponse: &Reponse) -> Result<(), Erreur> {
             &reponse.reponses,
         )?);
         question.attend = false;
+        Ok(())
+    })
+}
+
+/// La réponse en cours : de quoi demander son arrêt, et attendre qu'elle soit finie.
+struct EnCours {
+    arret: Arc<Notify>,
+    finie: watch::Receiver<()>,
+}
+
+/// La réponse réservée, jusqu'à l'abandon de cette valeur.
+struct Prise {
+    discussion: Arc<Discussion>,
+    arret: Arc<Notify>,
+    /// Son abandon réveille qui attend la fin.
+    _finie: watch::Sender<()>,
+}
+
+impl Drop for Prise {
+    fn drop(&mut self) {
+        *self.discussion.en_cours() = None;
+    }
+}
+
+/// Ce que la page fait du fil.
+pub(crate) struct Discussion {
+    memoire: Arc<Memoire>,
+    claude: Arc<Claude>,
+    /// Une réponse à la fois.
+    en_cours: Mutex<Option<EnCours>>,
+}
+
+impl Discussion {
+    pub(crate) fn new(memoire: Arc<Memoire>, claude: Arc<Claude>) -> Self {
+        Self {
+            memoire,
+            claude,
+            en_cours: Mutex::default(),
+        }
+    }
+
+    fn en_cours(&self) -> MutexGuard<'_, Option<EnCours>> {
+        self.en_cours.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Réserve la réponse, sauf si une autre est en cours.
+    fn prendre(self: &Arc<Self>) -> Option<Prise> {
+        let mut en_cours = self.en_cours();
+        if en_cours.is_some() {
+            return None;
+        }
+        let arret = Arc::new(Notify::new());
+        let (finie, fin) = watch::channel(());
+        *en_cours = Some(EnCours {
+            arret: arret.clone(),
+            finie: fin,
+        });
+        Some(Prise {
+            discussion: self.clone(),
+            arret,
+            _finie: finie,
+        })
+    }
+
+    /// Ce que la page lit : sans la session.
+    pub(crate) fn vue(&self) -> Result<Value, Erreur> {
+        let fil = lire(&self.memoire).ok();
+        let illisible = fil.is_none();
+        let fil = fil.unwrap_or_default();
+        Ok(json!({
+            "produit": activites::livre(&self.memoire)?,
+            "illisible": illisible,
+            "cout": fil.cout_anterieur + fil.cout_session,
+            "messages": fil.messages,
+        }))
+    }
+
+    /// Ajoute ce message au fil et lance sa réponse, sans l'attendre.
+    pub(crate) fn envoyer(self: &Arc<Self>, texte: &str) -> Result<(), Erreur> {
+        let texte = texte.trim();
+        if texte.is_empty() {
+            return Err(Erreur::refus("Écris ton message avant de l'envoyer."));
+        }
+        if texte.chars().count() > LONGUEUR_MAX {
+            return Err(Erreur::refus(
+                "Message trop long : 4 000 caractères au plus.",
+            ));
+        }
+        let id = memoire::alea().map_err(|e| non_envoye(panne(e)))?;
+        self.lancer(|fil| {
+            fil.messages.push(Message {
+                id,
+                date: tickets::maintenant(),
+                texte: texte.to_string(),
+                etat: Etat::EnCours,
+                cause: None,
+                questions: Vec::new(),
+                reponse: None,
+            });
+            Ok(())
+        })
+    }
+
+    /// Relance la réponse au dernier message, resté sans elle.
+    pub(crate) fn renvoyer(self: &Arc<Self>, id: &str) -> Result<(), Erreur> {
+        self.lancer(|fil| {
+            let message = fil
+                .messages
+                .last_mut()
+                .filter(|m| {
+                    m.id == id && matches!(m.etat, Etat::Arrete | Etat::Interrompu | Etat::Erreur)
+                })
+                .ok_or_else(|| {
+                    Erreur::refus("Message non envoyé : il ne peut plus être renvoyé.")
+                })?;
+            message.etat = Etat::EnCours;
+            message.cause = None;
+            Ok(())
+        })
+    }
+
+    /// Met le dernier message en cours, comme `choisir` le dit, et lance sa session.
+    fn lancer(
+        self: &Arc<Self>,
+        choisir: impl FnOnce(&mut Fil) -> Result<(), Erreur>,
+    ) -> Result<(), Erreur> {
+        if !activites::livre(&self.memoire).map_err(non_envoye)? {
+            return Err(Erreur::refus(
+                "Message non envoyé : il n'y a pas encore de produit livré. Commence par l'atelier.",
+            ));
+        }
+        let prise = self.prendre().ok_or_else(|| Erreur::refus(DEJA))?;
+        lire(&self.memoire).map_err(non_envoye)?;
+        let neuve = memoire::uuid().map_err(|e| non_envoye(panne(e)))?;
+        let (message, texte, session, reprise) = modifier(&self.memoire, |fil| {
+            choisir(fil)?;
+            let reprise = fil.session.is_some();
+            // Enregistrée avant le lancement.
+            let session = fil.session.get_or_insert(neuve).clone();
+            let message = fil
+                .messages
+                .last()
+                .ok_or_else(|| panne("fil sans message"))?;
+            Ok((message.id.clone(), message.texte.clone(), session, reprise))
+        })
+        .map_err(|e| match e {
+            Erreur::Panne(_) => non_envoye(e),
+            refus => refus,
+        })?;
+        let discussion = self.clone();
+        tokio::spawn(async move {
+            let replique = discussion.claude.discuter(&session, reprise, &texte);
+            let (replique, arretee) =
+                activites::mener(&discussion.claude, SUJET, &prise.arret, replique).await;
+            // Kabiri s'arrête : le message reste en cours, à signaler au lancement suivant.
+            if discussion.claude.arrete() {
+                return;
+            }
+            let memoire = discussion.memoire.clone();
+            let fini = hors_des_requetes(move || finir(&memoire, &message, replique, arretee));
+            if let Err(e) = fini.await {
+                eprintln!("La réponse de la discussion est perdue : {e}");
+            }
+            drop(prise);
+        });
+        Ok(())
+    }
+
+    /// Arrête la réponse en cours, et ne rend la main qu'une fois sa session finie.
+    pub(crate) async fn arreter(&self) -> Result<(), Erreur> {
+        let mut finie = {
+            let en_cours = self.en_cours();
+            let reponse = en_cours
+                .as_ref()
+                .ok_or_else(|| Erreur::refus("aucune réponse à arrêter"))?;
+            reponse.arret.notify_one();
+            reponse.finie.clone()
+        };
+        // Rien n'est jamais envoyé : l'erreur dit que la réponse est finie.
+        let _ = finie.changed().await;
+        Ok(())
+    }
+
+    /// Remplace le fil, même illisible, par un fil vide ; refusé pendant une réponse.
+    pub(crate) fn nouvelle(self: &Arc<Self>) -> Result<(), Erreur> {
+        let inchangee = |cause: &str| {
+            format!(
+                "La discussion n'a pas changé. {}. Réessaie.",
+                cause.trim_end_matches('.')
+            )
+        };
+        let _prise = self
+            .prendre()
+            .ok_or_else(|| Erreur::refus(inchangee("L'agent répond encore")))?;
+        remplacer(&self.memoire).map_err(|e| Erreur::Panne(inchangee(&e.to_string())))
+    }
+}
+
+/// Un échec d'envoi, avec sa cause.
+fn non_envoye(erreur: Erreur) -> Erreur {
+    let phrase = |cause: String| {
+        let cause = cause.trim_end_matches('.');
+        let mut lettres = cause.chars();
+        let initiale = lettres.next().into_iter().flat_map(char::to_lowercase);
+        let cause: String = initiale.chain(lettres).collect();
+        format!("Message non envoyé : {cause}. Réessaie.")
+    };
+    match erreur {
+        Erreur::Refus(cause) => Erreur::Refus(phrase(cause)),
+        Erreur::Panne(cause) => Erreur::Panne(phrase(cause)),
+    }
+}
+
+/// Garde dans le message ce que sa session a rendu ; ses questions n'attendent plus.
+fn finir(memoire: &Memoire, id: &str, replique: Replique, arretee: bool) -> Result<(), Erreur> {
+    modifier(memoire, |fil| {
+        let message = fil
+            .messages
+            .iter_mut()
+            .find(|message| message.id == id)
+            .ok_or_else(|| Erreur::refus("le message n'est plus dans le fil"))?;
+        for question in &mut message.questions {
+            question.attend = false;
+        }
+        (message.etat, message.cause) = match replique {
+            _ if arretee => (Etat::Arrete, None),
+            Replique::Reponse { texte, .. } => {
+                message.reponse = Some(ReponseAgent {
+                    date: tickets::maintenant(),
+                    texte,
+                });
+                (Etat::Repondu, None)
+            }
+            Replique::SessionInconnue => (
+                Etat::Erreur,
+                Some("Claude Code n'a plus la session".to_string()),
+            ),
+            Replique::Erreur { cause, .. } => (Etat::Erreur, Some(cause)),
+        };
         Ok(())
     })
 }
