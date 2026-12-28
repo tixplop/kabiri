@@ -100,7 +100,7 @@ async function confirmer(page, element, accepter) {
   return message;
 }
 
-test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 : écrire, lire la réponse, relancer, recommencer (P-018)', async ({
+test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 REQ056_AC15 : écrire, lire la réponse, relancer, recommencer (P-018)', async ({
   page,
   context,
 }) => {
@@ -116,11 +116,10 @@ test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 : écrire, lire la
   // Fil vide.
   await expect(page.getByRole('heading', { name: 'Discussion', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'De quoi veux-tu discuter ?' })).toBeVisible();
-  await expect(
-    page.getByText(
-      "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien.",
-    ),
-  ).toBeVisible();
+  await expect(page.getByText(/^Écris une idée/)).toHaveText(
+    "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien. Quand l'idée est mûre, demande-lui des tickets\u00a0: tu les relis avant de les créer.",
+    { useInnerText: true },
+  );
   await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 $');
   await expect(champ).toHaveAttribute('placeholder', 'Ton message');
   await expect(envoyer).toBeEnabled();
@@ -584,6 +583,207 @@ test('REQ055_AC3_AC7_AC10_AC11_AC13 : deux pages, Kabiri coupé puis relancé', 
   await expect(moi.locator('.suite p')).toHaveText('Claude Code a rendu une erreur : jeton refusé.');
   await expect(renvoyer).toBeEnabled();
   await expect(deMoi(page)).toHaveCount(2);
+});
+
+const propositionDe = (page) => page.getByRole('region', { name: 'Proposition de tickets' });
+const titresDe = (page) => propositionDe(page).locator('summary');
+const ouverts = (page) => propositionDe(page).locator('details[open]');
+const demandes = (...titres) => titres.map((titre) => ({ titre, texte: `But : ${titre}.` }));
+const proposer = async (...liste) => {
+  const resultat = await kabiri.proposer({ besoin: 'Partager une recette.', demandes: liste });
+  expect(resultat.isError ?? false, resultat.content[0].text).toBe(false);
+};
+const REMPLACEE = 'Nouvelle proposition. Elle remplace la précédente. Tes retouches sont perdues.';
+const CONFIRMER = 'Commencer une nouvelle discussion\u00a0?';
+
+test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10 : proposition et retouches (P-020)', async ({
+  page,
+  context,
+}) => {
+  livrer();
+  await page.setViewportSize({ width: 1280, height: 500 });
+  const autre = await context.newPage();
+  for (const p of [autre, page]) await p.goto(`${kabiri.adresse}/#/discussion`);
+  // Devant, la seconde page ralentirait chaque clic de la première.
+  await page.bringToFront();
+  const champ = champDe(page);
+  const carte = propositionDe(page);
+  const titres = titresDe(page);
+  const enTete = carte.getByRole('heading', { level: 2 });
+  const nouvelle = bouton(page, 'Nouvelle discussion');
+  const avis = carte.locator('.avis');
+  await expect(champ).toBeVisible();
+  const titre = await page.title();
+  expect(titre).toBe('recettes');
+  const place = () => page.evaluate(() => scrollY);
+
+  // Reçue pendant la réponse, sans défiler ni prendre le focus du message en cours d'écriture.
+  await envoyerLeMessage(page, "D'accord pour le lien secret. Prépare les tickets.");
+  await kabiri.attendreSession(1);
+  await champ.fill('Un message en cours');
+  await champ.evaluate((e) => e.setSelectionRange(3, 3));
+  await page.evaluate(() => scrollTo(0, 40));
+  expect(await place()).toBe(40);
+  const texte = 'But : partager.\n\nExemple : <b>gras</b>\nHors périmètre : rien.';
+  const quatre = demandes('Créer un lien secret', 'Ouvrir le lien', 'Retirer un lien secret', 'Image');
+  quatre[0].texte = texte;
+  await proposer(...quatre);
+  await expect(enTete).toHaveText('4 tickets proposés');
+  await expect(ligneEtat(page)).toHaveText(
+    "L'agent propose 4 tickets, sous le fil. Tu pourras envoyer la suite après sa réponse.",
+  );
+  expect(await place()).toBe(40);
+  await expect(champ).toBeFocused();
+  await expect(champ).toHaveValue('Un message en cours');
+  expect(await champ.evaluate((e) => e.selectionStart)).toBe(3);
+
+  // Sous le fil et avant la saisie, sans vide réservé entre les deux ; titres numérotés, fermés.
+  expect(
+    await carte.evaluate((e) => [
+      e.previousElementSibling?.getAttribute('aria-label'),
+      e.nextElementSibling?.matches('.collee'),
+    ]),
+  ).toEqual(['Fil de la discussion', true]);
+  const dernier = filDe(page).locator('.echange').last();
+  await expect(dernier).toHaveCSS('min-height', '0px');
+  const fin = await filDe(page).boundingBox();
+  const haut = await carte.boundingBox();
+  expect(Math.abs(haut.y - (fin.y + fin.height) - 24)).toBeLessThanOrEqual(1);
+  const recus = ['1. Créer un lien secret', '2. Ouvrir le lien', '3. Retirer un lien secret', '4. Image'];
+  await expect(titres).toHaveText(recus);
+  await expect(ouverts(page)).toHaveCount(0);
+  // Sur toutes les pages ouvertes.
+  await expect(titresDe(autre)).toHaveText(recus);
+  await expect(bouton(page, 'Créer les 4 tickets')).toBeDisabled();
+
+  // Une question en attente garde sa phrase.
+  const decision = demander(question('Durée', 'Combien de temps ?', 'Un mois'));
+  await expect(ligneEtat(page)).toHaveText(QUESTION);
+  await groupe(page, 'Durée').getByRole('radio', { name: 'Un mois' }).check();
+  await bouton(page, 'Envoyer la réponse').click();
+  await decision;
+  await repondre(1, 'Voici quatre tickets.', 0.1);
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu. Il propose 4 tickets, sous le fil.");
+  await expect(page).toHaveTitle(titre);
+
+  // Retouches : texte, retrait et ordre ; le texte est entier, une balise reste du texte.
+  await titres.first().click();
+  const texteDe = carte.getByRole('textbox', { name: 'Texte' });
+  await expect(texteDe).toHaveValue(texte);
+  await expect(carte.locator('b')).toHaveCount(0);
+  await texteDe.fill('Mon texte');
+  await confirmer(page, bouton(page, 'Retirer : Image'), true);
+  await bouton(page, 'Monter : Retirer un lien secret').click();
+  const retouches = ['1. Créer un lien secret', '2. Retirer un lien secret', '3. Ouvrir le lien'];
+  await expect(titres).toHaveText(retouches);
+  const gardees = async () => {
+    await expect(titres).toHaveText(retouches);
+    await expect(ouverts(page)).toHaveCount(1);
+    await expect(texteDe).toHaveValue('Mon texte');
+  };
+  await page.getByRole('link', { name: 'Kanban', exact: true }).click();
+  await expect(carte).toHaveCount(0);
+  await page.getByRole('link', { name: 'Discussion', exact: true }).click();
+  await gardees();
+
+  // Une réponse sans proposition : les retouches, le focus, le curseur et la place du champ
+  // restent. En haut d'une page haute, le navigateur ne retient rien de lui-même.
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await envoyerLeMessage(page, 'Et les images ?');
+  await kabiri.attendreSession(2);
+  await expect(filDe(page).getByText(ATTENTE)).toBeVisible();
+  await page.evaluate(() => scrollTo(0, 0));
+  await texteDe.evaluate((e) => {
+    e.focus({ preventScroll: true });
+    e.setSelectionRange(2, 5);
+  });
+  expect(await place()).toBe(0);
+  const avant = (await texteDe.boundingBox()).y;
+  await repondre(2, Array.from({ length: 30 }, (_, i) => `- Point ${i}`).join('\n'), 0.2);
+  await expect(filDe(page).locator('.texte-md li')).toHaveCount(30);
+  expect(await place()).toBeGreaterThan(0);
+  expect(Math.abs((await texteDe.boundingBox()).y - avant)).toBeLessThanOrEqual(1);
+  await expect(texteDe).toBeFocused();
+  expect(await texteDe.evaluate((e) => [e.selectionStart, e.selectionEnd])).toEqual([2, 5]);
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
+  await gardees();
+
+  // Remplacée après des retouches : l'avis, et le focus passe au titre de la nouvelle.
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await envoyerLeMessage(page, "Finalement, le lien doit s'arrêter seul après 30 jours.");
+  await kabiri.attendreSession(3);
+  await texteDe.focus();
+  await proposer(...demandes('Lien de 30 jours', 'Ouvrir le lien', 'Retirer un lien secret'));
+  await expect(enTete).toHaveText('3 tickets proposés');
+  await expect(enTete).toBeFocused();
+  await expect(avis).toHaveText(REMPLACEE);
+  await expect(ouverts(page)).toHaveCount(0);
+  await expect(titres.first()).toHaveText('1. Lien de 30 jours');
+  // L'autre page n'avait rien retouché.
+  await expect(titresDe(autre).first()).toHaveText('1. Lien de 30 jours');
+  await expect(autre.getByText(/^Nouvelle proposition/)).toHaveCount(0);
+  // Restée devant, elle ferait brider la première : chaque clic y attendrait 2 s.
+  await autre.close();
+  await repondre(3, 'La liste est refaite.', 0.3);
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu. Il propose 3 tickets, sous le fil.");
+  await page.getByRole('link', { name: 'Kanban', exact: true }).click();
+  await page.getByRole('link', { name: 'Discussion', exact: true }).click();
+  await expect(avis).toHaveText(REMPLACEE);
+
+  // Une autre proposition, sans retouche : pas d'avis, et le focus ailleurs ne bouge pas.
+  await envoyerLeMessage(page, 'Un seul ticket.');
+  await kabiri.attendreSession(4);
+  await champ.focus();
+  await proposer(...demandes('Partager'));
+  await expect(enTete).toHaveText('1 ticket proposé');
+  await expect(avis).toHaveCount(0);
+  await expect(champ).toBeFocused();
+  await expect(ligneEtat(page)).toHaveText(
+    "L'agent propose 1 ticket, sous le fil. Tu pourras envoyer la suite après sa réponse.",
+  );
+  await repondre(4, 'Un seul.', 0.4);
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu. Il propose 1 ticket, sous le fil.");
+
+  // Nouvelle discussion : la confirmation cite la proposition ; elle et son avis disparaissent.
+  const retoucher = async () => {
+    await titres.first().click();
+    await carte.getByRole('textbox', { name: 'Titre' }).fill('À moi');
+  };
+  await retoucher();
+  await envoyerLeMessage(page, 'Encore.');
+  await kabiri.attendreSession(5);
+  await proposer(...demandes('Refait'));
+  await expect(avis).toHaveText(REMPLACEE);
+  await repondre(5, 'Refait.', 0.5);
+  await expect(nouvelle).toBeEnabled();
+  await champ.fill('Gardé');
+  expect(await confirmer(page, nouvelle, true)).toBe(
+    `${CONFIRMER} Le fil et la proposition de tickets seront effacés pour de bon.`,
+  );
+  await expect(carte).toHaveCount(0);
+  await expect(avis).toHaveCount(0);
+  await expect(champ).toBeFocused();
+  await expect(champ).toHaveValue('Gardé');
+
+  // Tickets créés : ils ne sont plus annoncés ni cités, et leur remplacement ne donne pas d'avis.
+  await envoyerLeMessage(page, 'Prépare le ticket.');
+  await kabiri.attendreSession(6);
+  await proposer(...demandes('Créé'));
+  await expect(enTete).toHaveText('1 ticket proposé');
+  await expect(avis).toHaveCount(0);
+  await retoucher();
+  const { id } = JSON.parse(fichier()).proposition;
+  const creation = await poster(context, { action: 'creer', proposition: id, demandes: demandes('Créé') });
+  expect(creation.ok()).toBe(true);
+  await expect(ligneEtat(page)).toHaveText(SUITE);
+  await repondre(6, 'Fait.', 0.6);
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
+  expect(await confirmer(page, nouvelle, false)).toBe(`${CONFIRMER} Le fil actuel sera effacé pour de bon.`);
+  await envoyerLeMessage(page, 'La suite.');
+  await kabiri.attendreSession(7);
+  await proposer(...demandes('Après'));
+  await expect(titres).toHaveText(['1. Après']);
+  await expect(avis).toHaveCount(0);
 });
 
 test('REQ053_AC22_AC23 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {

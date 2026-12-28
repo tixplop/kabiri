@@ -1,4 +1,4 @@
-// V-016 — Discussion : le fil, gardé d'un dessin à l'autre, et la saisie collée en bas.
+// V-016 — Discussion : le fil, gardé d'un dessin à l'autre, la proposition et la saisie collée en bas.
 import {
   attente,
   avis,
@@ -15,7 +15,8 @@ import {
   zoneErreur,
 } from '../composants.js';
 import { agirSurLaDiscussion } from '../donnees.js';
-import { montant, sansPoint } from '../format.js';
+import { montant, pluriel, sansPoint } from '../format.js';
+import { poserProposition, retenirLaPlace, suivreProposition } from './proposition.js';
 import { contenuDe, DEMANDER, libelleDEnvoi, quandEnvoyable } from './question.js';
 import { envoyeur } from './ticket.js';
 
@@ -59,6 +60,7 @@ export function suivreDiscussion({ discussion }) {
     arrivee = dernier.id;
   }
   connus = new Map(discussion.messages.map((m) => [m.id, m.etat]));
+  suivreProposition(discussion.proposition);
 }
 
 // Envoie une action, `element` en chargement ; `surEchec` reçoit le message de Kabiri.
@@ -112,9 +114,12 @@ function arreter() {
 
 async function recommencer() {
   if (remplacement) return;
-  const sort = etat.discussion.illisible
-    ? 'Le fichier illisible sera remplacé pour de bon.'
-    : 'Le fil actuel sera effacé pour de bon.';
+  const { illisible, proposition } = etat.discussion;
+  let sort = 'Le fil actuel sera effacé pour de bon.';
+  if (illisible) sort = 'Le fichier illisible sera remplacé pour de bon.';
+  else if (proposition && !proposition.tickets) {
+    sort = 'Le fil et la proposition de tickets seront effacés pour de bon.';
+  }
   if (!confirm(`${CONFIRMER} ${sort}`)) return;
   remplacement = true;
   echecNouvelle = '';
@@ -151,7 +156,7 @@ function construire() {
     h(
       'p',
       null,
-      "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien.",
+      "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien. Quand l'idée est mûre, demande-lui des tickets\u00a0: tu les relis avant de les créer.",
     ),
   );
   const echanges = fil([]);
@@ -302,21 +307,30 @@ function mettreAJourLeFil(liste, voulus) {
   });
 }
 
-function ligneEtat({ illisible, messages }) {
+function ligneEtat({ illisible, messages, proposition }) {
   if (illisible) return 'Le fil est illisible\u00a0: aucun message ne peut partir.';
   const dernier = messages.at(-1);
+  // Les tickets que le dernier message propose, et qui restent à créer.
+  const proposes =
+    proposition && !proposition.tickets && proposition.message === dernier?.id
+      ? pluriel(proposition.demandes.length, 'ticket')
+      : null;
   if (dernier?.etat === 'en-cours') {
-    return attendUneReponse(dernier)
-      ? "L'agent te pose une question. Réponds-lui dans le fil, ou arrête la réponse."
-      : 'Tu pourras envoyer la suite après sa réponse.';
+    if (attendUneReponse(dernier)) {
+      return "L'agent te pose une question. Réponds-lui dans le fil, ou arrête la réponse.";
+    }
+    const suite = 'Tu pourras envoyer la suite après sa réponse.';
+    return proposes ? `L'agent propose ${proposes}, sous le fil. ${suite}` : suite;
   }
   if (!dernier || dernier.id !== arrivee) return '';
-  return dernier.etat === 'repondu'
-    ? "L'agent a répondu."
-    : 'Pas de réponse. Le détail est dans le fil.';
+  if (dernier.etat !== 'repondu') return 'Pas de réponse. Le détail est dans le fil.';
+  return proposes
+    ? `L'agent a répondu. Il propose ${proposes}, sous le fil.`
+    : "L'agent a répondu.";
 }
 
-function remplir({ illisible, cout, messages }) {
+function remplir({ illisible, cout, messages, proposition }) {
+  const reprendreLaPlace = retenirLaPlace();
   const enCours = messages.at(-1)?.etat === 'en-cours';
   const vide = !illisible && !messages.length;
   vue.cout.hidden = illisible;
@@ -326,12 +340,13 @@ function remplir({ illisible, cout, messages }) {
   vue.accueil.hidden = !vide;
   // Le style de la liste et des boutons l'emporte sur `hidden` : absents, ils sont retirés.
   if (!messages.length) vue.echanges.remove();
-  else if (!vue.echanges.parentNode) vue.collee.element.before(vue.echanges);
+  else if (!vue.echanges.parentNode) vue.accueil.after(vue.echanges);
   mettreAJourLeFil(vue.echanges, elementsDuFil(messages));
   // Kabiri arrêté : les choix d'une question restent, inactifs.
   for (const b of vue.echanges.querySelectorAll('[data-envoi]:not([aria-busy]), fieldset')) {
     b.disabled = etat.arrete;
   }
+  poserProposition(proposition, vue.collee.element);
 
   // Le bouton n'est déplacé que si sa place change : sinon il perdrait le focus.
   let place = 'absent';
@@ -348,7 +363,7 @@ function remplir({ illisible, cout, messages }) {
   }
   vue.boutonNouvelle.disabled = etat.arrete || enCours;
 
-  vue.collee.dire(ligneEtat({ illisible, messages }));
+  vue.collee.dire(ligneEtat({ illisible, messages, proposition }));
   const { boutonEnvoyer, boutonArreter } = vue;
   if (!boutonEnvoyer.hasAttribute('aria-busy')) {
     boutonEnvoyer.disabled = etat.arrete || illisible || enCours;
@@ -361,6 +376,7 @@ function remplir({ illisible, cout, messages }) {
     else if (!boutonArreter.parentNode) boutonEnvoyer.after(boutonArreter);
     boutonArreter.disabled = etat.arrete;
   }
+  reprendreLaPlace();
 }
 
 // Le dernier message de l'humain en haut de la fenêtre, sauf si la fin du fil est déjà visible.

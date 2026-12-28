@@ -83,6 +83,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/atelier.js — V-003 : spécifications trouvées, « Construire », idée, phases et coût, questions et écrans, atelier arrêté, spec validée et sa lecture, évolution validée et son ticket ; à leur place, la carte de la prise en charge — vueAtelier()
 - page/vues/prise-en-charge.js — V-003 : carte d'un projet existant, proposée, en cours ou interrompue, bouton inactif avec ses fichiers, refus (REQ-039, REQ-040, REQ-041, REQ-042) — laPriseEnCharge()
 - page/vues/discussion.js — V-016 : coût, fil gardé et mis à jour élément par élément, saisie collée, envoyer, renvoyer, arrêter, nouvelle discussion, défilement, questions de l’agent et leur forme finie, ligne d’état, fil illisible, sans produit livré (REQ-053, REQ-055) — vueDiscussion(), suivreDiscussion()
+- page/vues/discussion.js, proposition — ligne d’état qui l’annonce, confirmation qui la cite, pose entre le fil et la saisie (REQ-053, REQ-056)
+- page/vues/proposition.js — V-016 : la proposition de tickets entre le fil et la saisie, une par identifiant, avis des retouches perdues, place du focus gardée (REQ-056, REQ-057) — poserProposition(), suivreProposition(), retenirLaPlace()
 - page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, coûts — vueEnCours()
 - page/vues/tests.js — V-012 : durée des tests (REQ-035), dernière suite verte, tests en hausse et les plus lents, cases à cocher et « Créer le ticket » pour les alléger ; tableau stylé sous `#direct` — vueTests(), section()
 - page/vues/revues.js — V-007 : liste et lecture des rapports, constats et leurs tickets — vueRevues(), compte()
@@ -173,8 +175,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-052 écarts au plan (« ÉCART: »), signalés, jugés et transmis aux tâches restantes → factory/plugin/agents/developer.md, factory/plugin/agents/reviewer.md, factory/plugin/skills/build/SKILL.md, factory/tests/scripts.rs
 - REQ-053 discuter d'une idée, REQ-054 en lecture seule, REQ-055 garder le fil → src/discussion.rs, src/claude.rs, src/relais.rs, src/questions.rs, src/serveur/api.rs, src/serveur/changements.rs, page/composants.js, page/vues/discussion.js, page/app.js, page/donnees.js, tests/discussion.rs, tests/sessions.rs, e2e/composants.spec.js, e2e/discussion.spec.js
 - REQ-058 créer les tickets de la proposition → src/proposition.rs, src/discussion.rs, src/tickets.rs, src/serveur/api.rs, factory/schemas/kanban.schema.json, tests/discussion.rs, page/composants.js, e2e/composants.spec.js
-- REQ-056 proposer des tickets → src/proposition.rs, src/discussion.rs, src/relais.rs, src/claude.rs, tests/discussion.rs, tests/sessions.rs, page/composants.js, page/styles/composants.css, e2e/composants.spec.js
-- REQ-057 retoucher la proposition → page/composants.js, page/styles/composants.css, e2e/composants.spec.js
+- REQ-056 proposer des tickets → src/proposition.rs, src/discussion.rs, src/relais.rs, src/claude.rs, tests/discussion.rs, tests/sessions.rs, page/composants.js, page/vues/discussion.js, page/vues/proposition.js, page/styles/composants.css, e2e/composants.spec.js, e2e/discussion.spec.js
+- REQ-057 retoucher la proposition → page/composants.js, page/vues/proposition.js, page/styles/composants.css, e2e/composants.spec.js, e2e/discussion.spec.js
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs
