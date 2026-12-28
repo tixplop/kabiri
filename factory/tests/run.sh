@@ -234,6 +234,10 @@ if t contexte; then projet cx
   verifier "tâche : composants de Design: toujours en entier" 'echo "$sortie" | grep -q "^### C-001 — Liste" && ! echo "$sortie" | grep -q "résumé"'
   lancer env CONTEXTE_MAXT=900 "$X/contexte.sh" REQ-001
   verifier "budget dépassé : vue réduite aux passages cités, sans le début, et signalé" '[ $code = 0 ] && echo "$sortie" | grep -q "^- Recherche vide (REQ-001)" && ! echo "$sortie" | grep -q "^Contenu" && echo "$sortie" | grep -q "^### REQ-001 — recherche" && echo "$sortie" | grep -q "^FIN: .*réduit au budget (900 caractères)"'
+  { echo "Contrat:"; echo "- route GET /recherche?q=<texte>"; echo "Détail:"; for i in $(seq 1 60); do echo "- piège $i à éviter dans la recherche"; done; } >"$TMP/blocs"
+  sed -i "/^Tests: AC-001-1/r $TMP/blocs" .kabiri/factory/plan.md
+  lancer env CONTEXTE_MAXT=100 "$X/contexte.sh" T-002
+  verifier "REQ051_AC6 Contrat: et Détail: en entier, sortie réduite au budget" '[ $code = 0 ] && [[ $sortie == *"$(cat "$TMP/blocs")"* ]] && echo "$sortie" | tail -1 | grep -q "réduit au budget (100 caractères)"'
   lancer "$X/contexte.sh" T-999; verifier "tâche absente : erreur" '[ $code = 2 ]'
   lancer "$X/contexte.sh"; verifier "sans argument : erreur" '[ $code = 2 ]'
   lancer env CONTEXTE_MAXT=100 "$X/contexte.sh" T-002
@@ -423,6 +427,33 @@ if t verifier-plan; then projet vp
   printf '\n### T-005 — export, autre voie\nStatut: à-faire\nREQ: REQ-003\nTests: AC-003-1 unitaire\n' >>.kabiri/factory/plan.md
   lancer "$X/verifier-plan.sh"
   verifier "tâche de remplacement : plus d'avertissement" '! echo "$sortie" | grep -q "toutes ses tâches"'
+  verifier "REQ051_AC5 tâche sans Détail: : rien" '[ $code = 0 ] && ! echo "$sortie" | grep -q "Détail:"'
+  verifier "REQ051_AC7 plan sans les deux blocs : valide" '[ $code = 0 ] && [ "$(echo "$sortie" | tail -1)" = "VERDICT: OK" ]'
+  cp .kabiri/factory/plan.md "$TMP/sain"
+  # detail <T-nnn> : le plan sain, avec l'entrée standard sous la ligne Statut: de la tâche.
+  detail() {
+    cat >"$TMP/detail"
+    awk -v t="### $1 " -v f="$TMP/detail" 'index($0, t) == 1 {e = 1} {print} e && /^Statut: / {while ((getline l < f) > 0) print l; e = 0}' "$TMP/sain" >.kabiri/factory/plan.md
+  }
+  alerte() { echo "$sortie" | grep -qx "AVERTISSEMENT: $1 : Détail: de $2 mots (250 au plus)"; }
+  echo "Détail: $(seq -s ' ' 251)" | detail T-002
+  lancer "$X/verifier-plan.sh"
+  verifier "REQ051_AC5 251 mots : avertissement, plan valide" '[ $code = 0 ] && alerte T-002 251 && [ "$(echo "$sortie" | tail -1)" = "VERDICT: OK" ]'
+  echo "Détail: $(seq -s ' ' 250)" | detail T-002
+  lancer "$X/verifier-plan.sh"
+  verifier "REQ051_AC5 250 mots, titre non compté : rien" '[ $code = 0 ] && ! echo "$sortie" | grep -q "Détail:"'
+  # Texte à la ligne suivante, tirets comptés (1 + 248 + 1 + 1), arrêt à la ligne de champ Contrat:.
+  printf '%s\n' 'Détail:' "- $(seq -s ' ' 248)" '' '- fin' 'Contrat: hors du compte' | detail T-002
+  lancer "$X/verifier-plan.sh"
+  verifier "REQ051_AC5 texte sous le titre, tirets comptés, autre champ non compté" '[ $code = 0 ] && alerte T-002 251'
+  { cat "$TMP/sain"; printf '%s\n' 'Détail:' "$(seq -s ' ' 200)" "$(seq -s ' ' 60)"; } >.kabiri/factory/plan.md
+  lancer "$X/verifier-plan.sh"
+  verifier "REQ051_AC5 bloc jusqu'à la fin de la dernière tâche" '[ $code = 0 ] && alerte T-005 260'
+  echo "Détail: $(seq -s ' ' 300)" | detail T-001
+  printf '%s\n' '# Archive du plan' '' '### T-900 — ancienne' 'Statut: fait' 'REQ: aucune' "Détail: $(seq -s ' ' 300)" >.kabiri/factory/plan-archive.md
+  lancer "$X/verifier-plan.sh"
+  verifier "REQ051_AC5 tâche faite : rien" '[ $code = 0 ] && ! echo "$sortie" | grep -q "Détail:"'
+  verifier "REQ051_AC7 plan et archive d'avant la règle, Détail: libre : valides tels quels" '[ $code = 0 ] && [ "$(echo "$sortie" | tail -1)" = "VERDICT: OK" ]'
 fi
 
 if t archiver; then projet ar

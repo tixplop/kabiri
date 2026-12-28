@@ -104,12 +104,18 @@ REQ: REQ-001, REQ-002
 Fichiers: chemins prévus
 Design: V-001, C-001, C-002        (tâches d'interface seulement)
 Tests: AC-001-1 unitaire · AC-001-2 composant · AC-002-1 e2e (parcours P-001)
+Contrat:                           (facultatif)
+- …
+Détail:                            (facultatif)
+- …
 ```
+- **`Contrat:`** (facultatif, après `Tests:`) : ce dont une autre tâche dépend : format de données, route, nom et signature d'une fonction partagée, module commun. Il est imposé, écrit une seule fois, dans la tâche qui le crée ; les tâches suivantes citent cette tâche (`Contrat: voir T-nnn`), sans en recopier le contenu. Absent si rien n'est partagé.
+- **`Détail:`** (facultatif, après `Contrat:`) : les pièges, le code existant à réutiliser et ce qu'il ne faut pas toucher. Il est indicatif et fait 250 mots au plus. Ni scénario de test pas à pas, ni rappel des AC ou du design.
 - **Commandes** : les scripts de la factory les lisent telles quelles : une ligne `- <nom>: <commande>` ne contient que la commande, sans commentaire ni backticks. `test` : toute la suite, sortie sobre (reporter compact, sans couleur). `test rapide` : tout sauf les tests de navigateur ou de bout en bout (sans ces tests, identique à `test`). `test zone` : seulement si le produit a plusieurs parties, ou un `test rapide` de plus de 90 s : les tests rapides de cette seule partie, avec les chemins (dossiers, fichiers ou motifs glob, séparés par des espaces) qui la déclenchent ; `<fichiers>` à la fin si ses tests d'intégration font l'essentiel de la durée. `test e2e` : seulement si le produit a de tels tests ; `<fichiers>` reçoit la liste des tests à lancer.
 - `Produit:` = le slug du projet : la ligne `Slug:` des specs, sinon le nom du produit en kebab-case (minuscules ASCII, chiffres, tirets). Il nomme le produit ; ne le change jamais une fois écrit.
 - T-001 = socle : `git init` à la racine du projet si elle n'a pas de `.git`, squelette, test et lint opérationnels, détecteur de duplication dans le lint, rapports JUnit, `.test-data/` dans `.gitignore`, `CARTE.md`, un premier test vert.
 - **Détecteur de duplication** : la commande `lint` enchaîne le linter et un détecteur de copier-coller de l'écosystème, en outil de développement (`jscpd`, PMD CPD, `pylint --enable=duplicate-code`, `dupl`…), qui échoue sur un bloc dupliqué de 10 lignes ou plus, tests et code généré exclus. Il ne change pas la stack : pas de DEC.
-- **Logique partagée** : quand plusieurs tâches demandent la même logique (validation, accès aux données, formatage, appel à un service…), la première qui en a besoin la crée dans un module commun, nommé dans sa ligne `Fichiers:` ; les suivantes citent ce module dans leur `Fichiers:` pour le réutiliser. En évolution, une tâche réutilise les modules existants que la carte et le Grep désignent, plutôt que d'en créer un parallèle.
+- **Logique partagée** : quand plusieurs tâches demandent la même logique (validation, accès aux données, formatage, appel à un service…), la première qui en a besoin la crée dans un module commun, dont le chemin va dans sa ligne `Fichiers:` et la signature dans son `Contrat:` ; les suivantes citent ce module dans leur `Fichiers:` pour le réutiliser. En évolution, une tâche réutilise les modules existants que la carte et le Grep désignent, plutôt que d'en créer un parallèle.
 - **Carte du code** : `CARTE.md`, versionnée avec le code, créée par T-001 et tenue à jour par chaque tâche dans son diff. Elle évite aux agents de chercher où se trouve une fonctionnalité. 300 lignes au plus, 400 caractères au plus par ligne (au-delà, découpe par sous-partie), sans liste de toutes les fonctions :
   ```
   # Carte du code

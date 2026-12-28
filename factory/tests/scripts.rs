@@ -635,3 +635,73 @@ fn REQ044_AC5_les_autres_cas_restent_comme_avant() {
         ],
     );
 }
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ051_AC1_le_format_des_taches_prevoit_contrat_puis_detail() {
+    let format = entre(
+        &texte_de("agents/architect.md"),
+        "\n## .kabiri/factory/plan.md\n",
+        "\n## Contrôle, puis rapport",
+    );
+    let exemple = entre(&format, "```\n", "\n```\n");
+    let rang = |champ: &str| {
+        exemple
+            .find(&format!("\n{champ}"))
+            .unwrap_or_else(|| panic!("exemple de tâche sans « {champ} »"))
+    };
+    assert!(rang("Tests:") < rang("Contrat:"), "{exemple}");
+    assert!(rang("Contrat:") < rang("Détail:"), "{exemple}");
+    contient(
+        &format,
+        &[
+            "**`Contrat:`** (facultatif, après `Tests:`)",
+            "**`Détail:`** (facultatif, après `Contrat:`)",
+            "ce dont une autre tâche dépend : format de données, route, nom et signature d'une fonction partagée, module commun",
+            "Il est imposé, écrit une seule fois, dans la tâche qui le crée",
+            "les tâches suivantes citent cette tâche (`Contrat: voir T-nnn`), sans en recopier le contenu",
+            "Absent si rien n'est partagé",
+            "dont le chemin va dans sa ligne `Fichiers:` et la signature dans son `Contrat:`",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ051_AC2_le_detail_est_indicatif_et_borne() {
+    contient(
+        &entre(&texte_de("agents/architect.md"), "\n- **`Détail:`**", "\n"),
+        &[
+            "les pièges, le code existant à réutiliser et ce qu'il ne faut pas toucher",
+            "Il est indicatif et fait 250 mots au plus",
+            "Ni scénario de test pas à pas, ni rappel des AC ou du design",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ051_AC3_le_developpeur_respecte_le_contrat_et_suit_le_detail_en_guide() {
+    contient(
+        &texte_de("agents/developer.md"),
+        &[
+            "le bloc `Contrat:` de la tâche est imposé : respecte-le tel quel, y compris celui d'une tâche citée (`Contrat: voir T-nnn`)",
+            "lis-le dans `plan.md`",
+            "par Grep de `### T-nnn` et lecture ciblée",
+            "`Détail:` te guide seulement : une solution plus simple est permise si les AC et le contrat tiennent",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ051_AC4_le_relecteur_juge_le_contrat_non_respecte_majeur() {
+    contient(
+        &texte_de("agents/reviewer.md"),
+        &[
+            "un bloc `Contrat:` non respecté, celui de la tâche ou d'une tâche qu'elle cite (`Contrat: voir T-nnn`), est un défaut majeur",
+            "par Grep de `### T-nnn` et lecture ciblée",
+            "S'écarter de `Détail:` n'est pas un défaut en soi",
+        ],
+    );
+}

@@ -39,6 +39,10 @@ while IFS="$(printf '\t')" read -r id st ti; do
   r=$(champ_tache "$id" REQ)
   [ -n "$r" ] || defaut "$id : ligne REQ: absente (REQ-nnn, ou aucune)"
   [ "$st" = à-faire ] || continue
+  # Mots du bloc Détail: (titre non compté), jusqu'à la fin de la tâche ou à une autre ligne de champ.
+  m=$(bloc_tache "$id" | LC_ALL=C awk '/^(Statut|REQ|Fichiers|Design|Tests|Contrat|Cause|Travail|Allègement):/ {e = 0}
+    /^Détail:/ {e = 1; sub(/^Détail:/, "")} e {m += NF} END {print m + 0}')
+  [ "$m" -le 250 ] || avert "$id : Détail: de $m mots (250 au plus)"
   for q in $(echo "$r" | grep -oE 'REQ-[0-9]+'); do printf '%s\n' "$actives" | grep -qx "$q" || defaut "$id : $q absente de spec.md ou retirée"; done
   tl=$(champ_tache "$id" Tests)
   if [ -n "$(echo "$r" | grep -oE 'REQ-[0-9]+')" ] && [ -z "$tl" ]; then defaut "$id : ligne Tests: absente (niveau de test de chaque AC)"; fi
