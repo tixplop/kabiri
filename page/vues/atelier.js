@@ -13,7 +13,7 @@ import {
 } from '../composants.js';
 import { agir } from '../donnees.js';
 import { montant, pluriel, sansPoint } from '../format.js';
-import { contenuDe, DEMANDER, IMAGES, quandEnvoyable } from './question.js';
+import { contenuDe, DEMANDER, IMAGES, libelleDEnvoi, quandEnvoyable } from './question.js';
 import { laPriseEnCharge } from './prise-en-charge.js';
 import { envoyeur, montrer, ouvrirTicket, ticketsDe } from './ticket.js';
 
@@ -337,12 +337,11 @@ function laQuestion(etat, question) {
   if (!element) {
     element = h('div', null);
     const erreur = zoneErreur();
-    const plusieurs = question.outil === DEMANDER && question.entree.questions.length > 1;
     const { titre, contenu, actions } = contenuDe(
       etat,
       question,
       envoyeur(element, erreur),
-      plusieurs ? 'Envoyer les réponses' : 'Envoyer la réponse',
+      libelleDEnvoi(question),
     );
     remplacer(
       element,

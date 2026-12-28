@@ -1,14 +1,18 @@
-// V-016 — Discussion : écrire, lire et recommencer ; sans produit et fil illisible (P-018, P-019).
+// V-016 — Discussion : écrire, lire, questions, arrêt, reprise et recommencer ; sans produit et fil
+// illisible (P-018, P-019) ; fil long sur trois largeurs.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { bouton, lancerKabiri } from './aides.js';
+import { annonces, bouton, ecouterSons, espionner, lancerKabiri, lancerTraitement } from './aides.js';
 
 const FICHIER = 'factory/suivis/discussion.json';
 const VIDE = "Écris ton message avant de l'envoyer.";
 const TROP_LONG = 'Message trop long : 4 000 caractères au plus.';
 const ATTENTE = "L'agent prépare sa réponse…";
+const SUITE = 'Tu pourras envoyer la suite après sa réponse.';
+const QUESTION = "L'agent te pose une question. Réponds-lui dans le fil, ou arrête la réponse.";
+const SANS_REPONSE = 'Pas de réponse. Le détail est dans le fil.';
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
@@ -45,6 +49,10 @@ async function repondre(rang, result, total_cost_usd) {
   await kabiri.attendreSession(rang);
   kabiri.finir(rang, JSON.stringify({ is_error: false, result, total_cost_usd }));
 }
+async function repondreErreur(rang, result) {
+  await kabiri.attendreSession(rang);
+  kabiri.finir(rang, JSON.stringify({ is_error: true, result }));
+}
 const argument = (rang, nom) => {
   const appel = readFileSync(kabiri.session(rang, 'arguments'), 'utf8').split('\0');
   return appel[appel.indexOf(nom) + 1];
@@ -62,6 +70,24 @@ const enHaut = (page) =>
       { message: 'défilement' },
     )
     .toBe(true);
+
+const agents = (page) => filDe(page).locator('.echange.agent');
+const pastilleDe = (element) => element.locator('.qui .pastille-s');
+const groupe = (page, sujet) => page.getByRole('group', { name: sujet });
+const question = (header, texte, ...labels) => ({
+  header,
+  question: texte,
+  options: labels.map((label) => ({ label, description: `Détail de « ${label} ».` })),
+});
+// L'agent de la discussion pose cette question, comme Claude Code.
+const demander = (...questions) => kabiri.demander('discussion', 'AskUserQuestion', { questions });
+async function envoyerLeMessage(page, texte) {
+  await champDe(page).fill(texte);
+  await bouton(page, 'Envoyer').click();
+}
+const attribut = async (...elements) => {
+  for (const element of elements) await expect(element).toHaveAttribute('disabled', '');
+};
 
 // La question posée par `confirm()`, et la réponse qu'on lui donne.
 async function confirmer(page, element, accepter) {
@@ -279,51 +305,363 @@ test('REQ053_AC11_AC21 REQ055_AC8_AC12 : sans produit livré, puis repartir d’
   expect(JSON.parse(fichier()).messages).toEqual([]);
 });
 
-test('REQ053 : « Renvoyer » sur le seul dernier message, qui revient en haut de la fenêtre', async ({ page }) => {
+test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et erreur (P-018)', async ({
+  page,
+  context,
+}) => {
+  // Un ticket en cours : sa session est la première, l'arrêt ne doit pas la toucher.
+  await kabiri.arreter();
+  kabiri = await lancerTraitement(context, 'Exporter en PDF');
   livrer();
-  const message = (id, texte, etat, autres) => ({
+  await context.grantPermissions(['notifications']);
+  await page.addInitScript(espionner);
+  await page.addInitScript(ecouterSons);
+  const envois = [];
+  page.on('request', (r) => r.method() === 'POST' && envois.push(r.postDataJSON()));
+  await page.goto(`${kabiri.adresse}/#/discussion`);
+  const champ = champDe(page);
+  const envoyer = bouton(page, 'Envoyer');
+  const arreter = bouton(page, 'Arrêter la réponse');
+  const renvoyer = bouton(page, 'Renvoyer');
+  await expect(champ).toBeVisible();
+  const titre = await page.title();
+  expect(titre).toBe('recettes');
+  // Ni notification, ni toast, ni son, ni avis, ni titre changé.
+  const rienNAnnonce = async () => {
+    expect(await annonces(page)).toEqual([]);
+    expect(await page.evaluate(() => window.sons)).toEqual([]);
+    await expect(page.locator('.toast')).toHaveCount(0);
+    await expect(page.locator('.avis')).toHaveCount(0);
+    await expect(page).toHaveTitle(titre);
+  };
+
+  // La question, dans le fil, sans option cochée.
+  await envoyerLeMessage(page, 'Combien de temps doit-il marcher ?');
+  await kabiri.attendreSession(2);
+  await expect(agents(page).getByText(ATTENTE)).toBeVisible();
+  const durée = question('Durée du lien', 'À qui comptes-tu envoyer ces liens ?', 'À des proches', 'À tous');
+  const decision = demander(durée);
+  const carte = groupe(page, 'Durée du lien');
+  await expect(carte.getByText(durée.question)).toBeVisible();
+  for (const { label, description } of durée.options) {
+    await expect(carte.getByRole('radio', { name: label })).not.toBeChecked();
+    await expect(carte.getByText(description)).toBeVisible();
+  }
+  await expect(carte.getByRole('textbox', { name: 'Autre réponse ou précisions' })).toBeEditable();
+  await expect(pastilleDe(agents(page))).toHaveText('Question');
+  await expect(pastilleDe(agents(page))).toHaveClass('pastille-s majeure');
+  await expect(ligneEtat(page)).toHaveText(QUESTION);
+  await expect(page.getByText(ATTENTE)).toHaveCount(0);
+  await expect(envoyer).toHaveAttribute('disabled', '');
+  await expect(envoyer).toHaveAccessibleDescription(QUESTION);
+  await expect(arreter).toBeEnabled();
+  await rienNAnnonce();
+  await page.getByRole('link', { name: 'Kanban', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'En cours' })).toBeVisible();
+  await rienNAnnonce();
+  await page.getByRole('link', { name: 'Discussion', exact: true }).click();
+
+  // Sans réponse : l'erreur sous la question, rien ne part.
+  envois.length = 0;
+  const repondreIci = bouton(page, 'Envoyer la réponse');
+  await repondreIci.click();
+  await expect(carte.getByRole('alert')).toHaveText(
+    'Choisis une réponse, ou écris la tienne : « Durée du lien ».',
+  );
+  expect(envois).toEqual([]);
+
+  // Répondue : la réponse arrive à l'agent, qui continue ; la question et elle restent.
+  await carte.getByRole('radio', { name: 'À des proches' }).check();
+  await repondreIci.click();
+  expect((await decision).updatedInput.answers).toEqual({ [durée.question]: 'À des proches' });
+  const finie = agents(page).first();
+  await expect(finie.locator('.repondu')).toHaveText([
+    'Durée du lien',
+    durée.question,
+    'Ta réponse : À des proches',
+  ]);
+  await expect(page.getByRole('radio')).toHaveCount(0);
+  await expect(repondreIci).toHaveCount(0);
+  await expect(pastilleDe(finie)).toHaveClass('pastille-s');
+  await expect(agents(page).last().getByText(ATTENTE)).toBeVisible();
+  await expect(champ).toBeFocused();
+  await expect(ligneEtat(page)).toHaveText(SUITE);
+  await repondre(2, 'Trente jours.', 0.1);
+  await expect(agents(page).last().locator('.texte-md')).toHaveText('Trente jours.');
+  await expect(finie).toContainText('Ta réponse : À des proches');
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
+
+  // Arrêtée pendant une question à deux sujets.
+  await envoyerLeMessage(page, 'Regarde les autres carnets.');
+  await kabiri.attendreSession(3);
+  demander(question('Carnets', 'Lesquels ?', 'Les libres'), question('Pays', 'Où ?', 'En France'));
+  await expect(bouton(page, 'Envoyer les réponses')).toBeEnabled();
+  const numero = (rang, nom) => Number(readFileSync(kabiri.session(rang, nom), 'utf8'));
+  const vivant = (pid) => existsSync(`/proc/${pid}`);
+  const arretes = [numero(3, 'pid'), numero(3, 'enfant')];
+  const autres = [numero(1, 'pid'), numero(1, 'enfant')];
+  let lacher;
+  await page.route('**/api/discussion', async (route) => {
+    await new Promise((resoudre) => {
+      lacher = resoudre;
+    });
+    await route.continue();
+  });
+  await arreter.click();
+  await expect(bouton(page, 'Arrêt en cours…')).toBeDisabled();
+  lacher();
+  const moi = deMoi(page).last();
+  await expect(pastilleDe(moi)).toHaveText('Arrêté');
+  await page.unroute('**/api/discussion');
+  await expect(pastilleDe(moi)).toHaveClass('pastille-s');
+  await expect(moi.locator('.suite p')).toHaveText('Tu as arrêté la réponse.');
+  await expect(renvoyer).toHaveCount(1);
+  await expect(renvoyer).toHaveAccessibleDescription('Tu as arrêté la réponse.');
+  await expect(agents(page).last().locator('.repondu')).toHaveText([
+    'Carnets',
+    'Lesquels ?',
+    'Sans réponse',
+    'Pays',
+    'Où ?',
+    'Sans réponse',
+  ]);
+  await expect(bouton(page, 'Envoyer les réponses')).toHaveCount(0);
+  await expect(arreter).toHaveCount(0);
+  await expect(ligneEtat(page)).toHaveText(SANS_REPONSE);
+  for (const pid of arretes) await expect.poll(() => vivant(pid), { message: `processus ${pid}` }).toBe(false);
+  expect(autres.map(vivant)).toEqual([true, true]);
+
+  // Renvoyé : le même message, qui revient en haut ; la saisie en cours reste.
+  await champ.fill('En cours de saisie');
+  await page.evaluate(() => scrollTo(0, 0));
+  await renvoyer.click();
+  await expect(agents(page).last().getByText(ATTENTE)).toBeVisible();
+  await expect(renvoyer).toHaveCount(0);
+  await expect(pastilleDe(moi)).toHaveCount(0);
+  await expect(deMoi(page)).toHaveCount(2);
+  await enHaut(page);
+  await expect(champ).toHaveValue('En cours de saisie');
+
+  // La limite de Claude Code : la cause est écrite, « Renvoyer » reste possible.
+  await repondreErreur(4, "limite d'usage atteinte.");
+  await expect(pastilleDe(moi)).toHaveText('Sans réponse');
+  await expect(pastilleDe(moi)).toHaveClass('pastille-s critique');
+  await expect(moi.locator('.suite p')).toHaveText(
+    "Claude Code a rendu une erreur : limite d'usage atteinte.",
+  );
+  await expect(renvoyer).toBeEnabled();
+  await expect(ligneEtat(page)).toHaveText(SANS_REPONSE);
+
+  // Un autre message à la place : l'ancien garde sa pastille, sans bouton.
+  await envoyerLeMessage(page, 'Et sinon ?');
+  await expect(deMoi(page)).toHaveCount(3);
+  await expect(pastilleDe(deMoi(page).nth(1))).toHaveText('Sans réponse');
+  await expect(renvoyer).toHaveCount(0);
+  await repondre(5, 'Rien de plus.', 0.2);
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
+  await rienNAnnonce();
+
+  // Témoin : la question d'un ticket, elle, est annoncée.
+  kabiri.demander('1', 'AskUserQuestion', { questions: [{ question: 'Quelle base ?' }] });
+  await expect
+    .poll(() => annonces(page))
+    .toEqual([['#1 te pose une question', 'Quelle base ?']]);
+  expect(await page.evaluate(() => window.sons.length)).toBe(1);
+});
+
+test('REQ055_AC3_AC7_AC10_AC11_AC13 : deux pages, Kabiri coupé puis relancé', async ({ page, context }) => {
+  livrer();
+  const autre = await context.newPage();
+  await autre.setViewportSize({ width: 900, height: 500 });
+  for (const p of [page, autre]) await p.goto(`${kabiri.adresse}/#/discussion`);
+  const saisie = champDe(autre);
+  await saisie.fill('Saisie de la seconde page');
+  await saisie.focus();
+  const vite = { timeout: 2000 };
+  const intacte = async () => {
+    await expect(saisie).toHaveValue('Saisie de la seconde page');
+    await expect(saisie).toBeFocused();
+  };
+
+  // Un changement du fil apparaît sur l'autre page, sans recharger.
+  await autre.evaluate(() => {
+    window.sansRechargement = true;
+  });
+  await envoyerLeMessage(page, 'Un');
+  await expect(deMoi(autre)).toContainText('Un', vite);
+  await intacte();
+  await kabiri.attendreSession(1);
+  const premiere = demander(question('Premier', 'Un premier choix ?', 'Oui'));
+  await expect(groupe(autre, 'Premier')).toBeVisible(vite);
+  demander(question('Second', 'Un second choix ?', 'Non'));
+  const second = groupe(autre, 'Second');
+  await expect(second).toBeVisible(vite);
+  await second.getByRole('radio', { name: 'Non' }).check();
+  await second.getByRole('textbox').fill('Ma précision');
+  await saisie.focus();
+  const place = () => autre.evaluate(() => scrollY);
+  await autre.evaluate(() => scrollTo(0, 60));
+  expect(await place()).toBe(60);
+  await groupe(page, 'Premier').getByRole('radio', { name: 'Oui' }).check();
+  await agents(page)
+    .filter({ has: groupe(page, 'Premier') })
+    .getByRole('button', { name: 'Envoyer la réponse' })
+    .click();
+  await premiere;
+  await expect(agents(autre).first()).toContainText('Ta réponse : Oui', vite);
+  await expect(second.getByRole('radio', { name: 'Non' })).toBeChecked();
+  await expect(second.getByRole('textbox')).toHaveValue('Ma précision');
+  expect(await place()).toBe(60);
+  await intacte();
+
+  // La réponse reçue : ni le défilement, ni la saisie, ni la sélection ne bougent.
+  await deMoi(autre).locator('.texte').evaluate((e) => getSelection().selectAllChildren(e));
+  await autre.evaluate(() => scrollTo(0, 60));
+  await repondre(1, Array.from({ length: 30 }, (_, i) => `- Point ${i}`).join('\n'), 0.1);
+  await expect(agents(autre).last().getByRole('listitem')).toHaveCount(30, vite);
+  expect(await place()).toBe(60);
+  expect(await autre.evaluate(() => getSelection().toString())).toBe('Un');
+  await expect(saisie).toHaveValue('Saisie de la seconde page');
+  expect(await autre.evaluate(() => window.sansRechargement)).toBe(true);
+  // Restée devant, elle ferait brider la première : chaque clic y attendrait 2 s.
+  await autre.close();
+
+  // Kabiri coupé pendant une réponse : le fil reste, le champ aussi, le reste est inactif.
+  const champ = champDe(page);
+  const envoyer = bouton(page, 'Envoyer');
+  const nouvelle = bouton(page, 'Nouvelle discussion');
+  const arreter = bouton(page, 'Arrêter la réponse');
+  const renvoyer = bouton(page, 'Renvoyer');
+  await envoyerLeMessage(page, 'Deux');
+  await kabiri.attendreSession(2);
+  await expect(page.getByText(ATTENTE)).toBeVisible();
+  await kabiri.couper();
+  await expect(page.getByText(ATTENTE)).toHaveCount(0);
+  await attribut(envoyer, arreter, nouvelle);
+  await expect(deMoi(page)).toHaveCount(2);
+  await expect(agents(page).filter({ hasText: 'Point 29' })).toBeVisible();
+  await champ.fill('Écrit pendant la coupure');
+
+  // Relancé : « Interrompu », renvoyable ; puis de nouveau coupé, « Renvoyer » est inactif.
+  await kabiri.relancer();
+  const moi = deMoi(page).last();
+  await expect(pastilleDe(moi)).toHaveText('Interrompu');
+  await expect(pastilleDe(moi)).toHaveClass('pastille-s majeure');
+  await expect(moi.locator('.suite p')).toHaveText("Kabiri s'est arrêté pendant la réponse.");
+  await expect(renvoyer).toBeEnabled();
+  await expect(nouvelle).toBeEnabled();
+  await expect(champ).toHaveValue('Écrit pendant la coupure');
+  await kabiri.couper();
+  await attribut(envoyer, renvoyer, nouvelle);
+  await kabiri.relancer();
+  await expect(renvoyer).toBeEnabled();
+
+  // Renvoyé, le message n'est pas en double ; coupé pendant une question.
+  await renvoyer.click();
+  await kabiri.attendreSession(3);
+  await expect(deMoi(page)).toHaveCount(2);
+  expect(JSON.parse(fichier()).messages.map((m) => m.texte)).toEqual(['Un', 'Deux']);
+  demander(question('Troisième', 'Encore un ?', 'Peut-être'));
+  const carte = groupe(page, 'Troisième');
+  await carte.getByRole('radio', { name: 'Peut-être' }).check();
+  const repondreIci = bouton(page, 'Envoyer la réponse');
+  await kabiri.couper();
+  await expect(repondreIci).toBeDisabled();
+  await attribut(envoyer, arreter, repondreIci, nouvelle);
+  await expect(carte.getByRole('radio', { name: 'Peut-être' })).toBeDisabled();
+  await expect(carte.getByRole('radio', { name: 'Peut-être' })).toBeChecked();
+  await expect(carte.getByRole('textbox')).toBeDisabled();
+  await expect(champ).toBeEditable();
+  await kabiri.relancer();
+  await expect(pastilleDe(moi)).toHaveText('Interrompu');
+  await expect(agents(page).last()).toContainText('Sans réponse');
+  await expect(repondreIci).toHaveCount(0);
+
+  // En erreur.
+  await renvoyer.click();
+  await repondreErreur(4, 'jeton refusé.');
+  await expect(pastilleDe(moi)).toHaveText('Sans réponse');
+  await expect(moi.locator('.suite p')).toHaveText('Claude Code a rendu une erreur : jeton refusé.');
+  await expect(renvoyer).toBeEnabled();
+  await expect(deMoi(page)).toHaveCount(2);
+});
+
+test('REQ053_AC22_AC23 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {
+  livrer();
+  const colonnes = Array.from({ length: 12 }, (_, i) => `Colonne ${i}`);
+  const tableau = [colonnes, colonnes.map(() => '---'), colonnes.map((c) => `Valeur ${c}`)]
+    .map((ligne) => `| ${ligne.join(' | ')} |`)
+    .join('\n');
+  const points = (nom) => Array.from({ length: 20 }, (_, i) => `- ${nom} ${i}`).join('\n');
+  const large = [
+    points('Avant'),
+    `Voir https://exemple.fr/${'a'.repeat(300)} et ${'b'.repeat(200)}`,
+    tableau,
+    `\`\`\`\n${'commande --avec-une-option '.repeat(20)}\n\`\`\``,
+    '[Premier lien](https://exemple.fr/1)',
+    points('Entre'),
+    '[Dernier lien](https://exemple.fr/2)',
+  ].join('\n\n');
+  const message = (id, texte, reponse) => ({
     id,
     date: '2026-12-01T10:00:00Z',
     texte,
-    etat,
+    etat: 'repondu',
     cause: null,
     questions: [],
-    reponse: null,
-    ...autres,
+    reponse: { date: '2026-12-01T10:01:00Z', texte: reponse },
   });
-  const longue = Array.from({ length: 40 }, (_, i) => `- Source ${i}`).join('\n');
   kabiri.ecrire(FICHIER, {
     session: '00000000-0000-4000-8000-000000000000',
     cout_anterieur: 0,
     cout_session: 0,
-    messages: [
-      message('a', 'Un', 'repondu', { reponse: { date: '2026-12-01T10:01:00Z', texte: longue } }),
-      message('b', 'Deux', 'arrete'),
-      message('c', 'Trois', 'interrompu'),
-      message('d', 'Quatre', 'erreur', { cause: 'limite atteinte.' }),
-    ],
+    messages: [message('a', 'Un', points('Début')), message('b', 'Le dernier envoyé', large)],
   });
-  await page.goto(`${kabiri.adresse}/#/discussion`);
-  await expect(deMoi(page)).toHaveCount(4);
-  await enHaut(page);
-  for (const [rang, pastille, phrase] of [
-    [1, 'Arrêté', 'Tu as arrêté la réponse.'],
-    [2, 'Interrompu', "Kabiri s'est arrêté pendant la réponse."],
-    [3, 'Sans réponse', 'Claude Code a rendu une erreur : limite atteinte.'],
+  const champ = champDe(page);
+  const envoyer = bouton(page, 'Envoyer');
+  const lien = (nom) => page.getByRole('link', { name: nom });
+  // Le lien qui a le focus est entier, au-dessus de la saisie.
+  const degage = async (nom) => {
+    await expect(lien(nom)).toBeFocused();
+    await expect(lien(nom)).toBeInViewport({ ratio: 1 });
+    const saisie = await page.locator('.collee').boundingBox();
+    const { y, height } = await lien(nom).boundingBox();
+    expect(y + height).toBeLessThanOrEqual(saisie.y);
+  };
+  // Le lien juste derrière la saisie, avant d'y aller au clavier.
+  const cacher = (nom) =>
+    lien(nom).evaluate((a) => scrollBy(0, a.getBoundingClientRect().bottom - innerHeight + 4));
+  const deborde = (selecteur) =>
+    page.locator(selecteur).evaluate((e) => e.scrollWidth - e.clientWidth);
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+    [768, 1024],
   ]) {
-    await expect(deMoi(page).nth(rang).locator('.pastille-s')).toHaveText(pastille);
-    await expect(deMoi(page).nth(rang).locator('.suite p')).toHaveText(phrase);
-  }
-  const renvoyer = bouton(page, 'Renvoyer');
-  await expect(renvoyer).toHaveCount(1);
-  await expect(deMoi(page).last().getByRole('button', { name: 'Renvoyer' })).toBeVisible();
+    await page.setViewportSize({ width, height });
+    await page.goto('about:blank');
+    await page.goto(`${kabiri.adresse}/#/discussion`);
+    await expect(deMoi(page).last()).toBeInViewport({ ratio: 0.99 });
+    for (const part of [0, 0.5, 1]) {
+      await page.evaluate((p) => scrollTo(0, p * (document.body.scrollHeight - innerHeight)), part);
+      await expect(champ).toBeInViewport({ ratio: 1 });
+      await expect(envoyer).toBeInViewport({ ratio: 1 });
+    }
+    expect(await deborde('html'), `${width}`).toBe(0);
+    // Le tableau et le bloc de code défilent dans leur zone.
+    expect(await deborde('.echange .texte-md pre')).toBeGreaterThan(0);
+    if (width === 390) expect(await deborde('.echange .defile')).toBeGreaterThan(0);
 
-  await champDe(page).fill('En cours de saisie');
-  await page.evaluate(() => scrollTo(0, 0));
-  await renvoyer.click();
-  await expect(filDe(page).getByText(ATTENTE)).toBeVisible();
-  await expect(renvoyer).toHaveCount(0);
-  await enHaut(page);
-  await expect(champDe(page)).toHaveValue('En cours de saisie');
-  await kabiri.attendreSession(1);
+    await lien('Premier lien').evaluate((a) => {
+      scrollTo(0, 0);
+      a.focus({ preventScroll: true });
+    });
+    await cacher('Dernier lien');
+    await page.keyboard.press('Tab');
+    await degage('Dernier lien');
+    await champ.evaluate((e) => e.focus({ preventScroll: true }));
+    await cacher('Dernier lien');
+    await page.keyboard.press('Shift+Tab');
+    await degage('Dernier lien');
+  }
 });

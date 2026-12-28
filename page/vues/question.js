@@ -1,5 +1,5 @@
 // V-005 — question ou autorisation d'une session, dans un panneau ; celles de l'atelier sont dans
-// son onglet (V-003).
+// son onglet (V-003), celles de la discussion dans son fil (V-016).
 import { bouton, champ, h, question as blocQuestion } from '../composants.js';
 import { agir } from '../donnees.js';
 import { envoyer, montrer, nomTicket, ticketsDe } from './ticket.js';
@@ -46,7 +46,7 @@ const reponseEcrite = ({ choix, libre }) => {
   return coches && libre ? `${coches}. Précisions\u00a0: ${libre}` : coches || libre;
 };
 
-function contenuQuestion(etat, { id, entree }, envoyeur, libelle) {
+function contenuQuestion(etat, { id, entree }, envoyeur, libelle, repondreAvec) {
   const blocs = entree.questions.map((q) =>
     blocQuestion({
       sujet: q.header || 'Question',
@@ -62,7 +62,7 @@ function contenuQuestion(etat, { id, entree }, envoyeur, libelle) {
   );
   const repondre = envoyeur(() => {
     const reponses = blocs.map((b, i) => [entree.questions[i].question, reponseEcrite(b.reponse())]);
-    return agir({ action: 'repondre', question: id, reponses: Object.fromEntries(reponses) });
+    return repondreAvec({ action: 'repondre', question: id, reponses: Object.fromEntries(reponses) });
   });
   const envoyerLaReponse = bouton(libelle, {
     principal: true,
@@ -119,11 +119,22 @@ function origine(etat, { ticket, activite }) {
   return [`Ticket #${ticket}`, t && nomTicket(t)].filter(Boolean).join(' · ');
 }
 
+// Le bouton d'une question montrée dans un onglet.
+export const libelleDEnvoi = ({ outil, entree }) =>
+  outil === DEMANDER && entree.questions.length > 1 ? 'Envoyer les réponses' : 'Envoyer la réponse';
+
 // Le titre, le contenu et les boutons d'une question ou d'une autorisation ; `envoyeur` envoie la
-// réponse d'un clic, `libelle` nomme le bouton d'une question.
-export function contenuDe(etat, question, envoyeur = envoyer, libelle = 'Envoyer la réponse') {
+// réponse d'un clic, `libelle` nomme le bouton d'une question, `repondreAvec` dit où part sa
+// réponse.
+export function contenuDe(
+  etat,
+  question,
+  envoyeur = envoyer,
+  libelle = 'Envoyer la réponse',
+  repondreAvec = agir,
+) {
   const contenu = question.outil === DEMANDER ? contenuQuestion : contenuAutorisation;
-  return contenu(etat, question, envoyeur, libelle);
+  return contenu(etat, question, envoyeur, libelle, repondreAvec);
 }
 
 export function ouvrirQuestion(etat, question) {

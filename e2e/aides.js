@@ -159,6 +159,59 @@ export function espionner(reglage) {
     Object.defineProperty(window.Notification, 'permission', { get: () => 'denied' });
   }
 }
+// Dans la page : remplace Web Audio et note chaque son, `[forme, fréquence, début, fin]` par note.
+// `bloque` : le contexte ne démarre que sur `debloquer()` ; `absent` : pas de Web Audio.
+export function ecouterSons(reglage) {
+  window.sons = [];
+  window.fermes = 0;
+  if (reglage === 'absent') {
+    delete window.AudioContext;
+    return;
+  }
+  window.AudioContext = class {
+    currentTime = 0;
+    destination = {};
+    state = reglage === 'bloque' ? 'suspended' : 'running';
+    constructor() {
+      this.notes = [];
+      window.sons.push(this.notes);
+    }
+    resume() {
+      if (this.state === 'running') return Promise.resolve();
+      return new Promise((resoudre) => {
+        window.debloquer = () => {
+          if (this.state === 'suspended') this.state = 'running';
+          resoudre();
+        };
+      });
+    }
+    createOscillator() {
+      const notes = this.notes;
+      const note = { type: '', frequency: { value: 0 }, connect: (suite) => suite };
+      let ligne;
+      note.start = (debut) => {
+        ligne = [note.type, note.frequency.value, debut];
+        notes.push(ligne);
+      };
+      note.stop = (fin) => ligne.push(fin);
+      return note;
+    }
+    createGain() {
+      const gain = {
+        setValueAtTime() {},
+        linearRampToValueAtTime() {},
+        exponentialRampToValueAtTime() {},
+      };
+      return { gain, connect: (suite) => suite };
+    }
+    close() {
+      this.state = 'closed';
+      window.fermes += 1;
+      return Promise.resolve();
+    }
+  };
+}
+
 // Le titre et le texte de chaque notification que la page a créée.
 export const annonces = (page) => page.evaluate(() => window.annonces.map((n) => [n.title, n.body]));
 

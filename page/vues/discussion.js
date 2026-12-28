@@ -9,12 +9,15 @@ import {
   fil,
   h,
   indisponible,
+  questionFinie,
   saisieCollee,
   texteMisEnForme,
+  zoneErreur,
 } from '../composants.js';
 import { agirSurLaDiscussion } from '../donnees.js';
 import { montant, sansPoint } from '../format.js';
-import { quandEnvoyable } from './question.js';
+import { contenuDe, DEMANDER, libelleDEnvoi, quandEnvoyable } from './question.js';
+import { envoyeur } from './ticket.js';
 
 const VIDE = "Écris ton message avant de l'envoyer.";
 const TROP_LONG = 'Message trop long\u00a0: 4 000 caractères au plus.';
@@ -39,8 +42,9 @@ let redessiner;
 let vue;
 // Les messages du fil, par clé : `{ signature, element }`.
 const poses = new Map();
-// Les messages déjà répondus, et celui dont la réponse est arrivée pendant que la page est ouverte.
-let repondus = null;
+// L'état de chaque message à la lecture précédente, et le dernier message dont la réponse, ou son
+// absence, est arrivée pendant que la page est ouverte.
+let connus = null;
 let arrivee = null;
 // Le dernier message envoyé est à montrer, à l'ouverture de l'onglet et après un envoi.
 let aDefiler = false;
@@ -51,8 +55,10 @@ let remplacement = false;
 export function suivreDiscussion({ discussion }) {
   if (!discussion || discussion.illisible) return;
   const dernier = discussion.messages.at(-1);
-  if (repondus && dernier?.etat === 'repondu' && !repondus.has(dernier.id)) arrivee = dernier.id;
-  repondus = new Set(discussion.messages.filter((m) => m.etat === 'repondu').map((m) => m.id));
+  if (connus && dernier && dernier.etat !== 'en-cours' && connus.get(dernier.id) !== dernier.etat) {
+    arrivee = dernier.id;
+  }
+  connus = new Map(discussion.messages.map((m) => [m.id, m.etat]));
 }
 
 // Envoie une action, `element` en chargement ; `surEchec` reçoit le message de Kabiri.
@@ -175,6 +181,49 @@ function construire() {
   };
 }
 
+const attendUneReponse = ({ questions }) => questions.some((q) => q.attend);
+
+// Une question encore ouverte, avec ses choix et « Envoyer la réponse ».
+function carteQuestion({ id, questions }) {
+  const demande = { id, outil: DEMANDER, entree: { questions } };
+  const carte = h('div', { class: 'carte' });
+  const erreur = zoneErreur();
+  const { contenu, actions } = contenuDe(
+    etat,
+    demande,
+    envoyeur(carte, erreur),
+    libelleDEnvoi(demande),
+    agirSurLaDiscussion,
+  );
+  carte.append(...contenu, erreur, h('div', { class: 'actions' }, actions));
+  return carte;
+}
+
+// Une question de l'agent dans le fil : ouverte, puis finie, construite une fois pour chacun.
+function elementDeQuestion(cle, question) {
+  const { date, questions, reponses, attend } = question;
+  return {
+    cle: `${cle}/${question.id}`,
+    // Les réponses dans l'ordre des questions : celui de l'objet reçu change d'une lecture à l'autre.
+    signature: [attend, questions.map((q) => reponses?.[q.question])],
+    creer: () =>
+      echange({
+        auteur: 'agent',
+        date,
+        contenu: attend
+          ? carteQuestion(question)
+          : questions.flatMap((q) =>
+              questionFinie({
+                sujet: q.header || 'Question',
+                question: q.question,
+                reponse: reponses?.[q.question],
+              }),
+            ),
+        etat: { pastille: 'Question', variante: attend ? 'alerte' : 'neutre' },
+      }),
+  };
+}
+
 // Les éléments du fil : la signature dit quand l'élément est à refaire.
 function elementsDuFil(messages) {
   return messages.flatMap((message, rang) => {
@@ -186,9 +235,9 @@ function elementsDuFil(messages) {
       signature: Object.hasOwn(SANS_REPONSE, sort) ? [date, texte, sort, cause, dernier] : [date, texte],
       creer: () => echange({ auteur: 'toi', date, contenu: texte, etat: etatDe(message, dernier) }),
     };
-    let agent = null;
+    const agent = message.questions.map((q) => elementDeQuestion(id, q));
     if (reponse) {
-      agent = {
+      agent.push({
         cle: `${id}/reponse`,
         signature: [reponse.date, reponse.texte],
         creer: () =>
@@ -197,15 +246,15 @@ function elementsDuFil(messages) {
             date: reponse.date,
             contenu: texteMisEnForme(reponse.texte, { liens: true }),
           }),
-      };
-    } else if (sort === 'en-cours' && !etat.arrete) {
-      agent = {
+      });
+    } else if (sort === 'en-cours' && !etat.arrete && !attendUneReponse(message)) {
+      agent.push({
         cle: `${id}/attente`,
         signature: [],
         creer: () => echange({ auteur: 'agent', contenu: attente("L'agent prépare sa réponse…") }),
-      };
+      });
     }
-    return agent ? [moi, agent] : [moi];
+    return [moi, ...agent];
   });
 }
 
@@ -218,6 +267,16 @@ function etatDe({ id, etat: sort, cause }, dernier) {
     action = quandEnvoyable(etat, bouton('Renvoyer', { action: () => renvoyer(action, id) }));
   }
   return { pastille, variante, phrase: phrase(cause ?? ''), action };
+}
+
+// Le focus qui était dans l'élément remplacé va au champ du message. Pendant un envoi, le bouton
+// désactivé l'a déjà rendu à la page.
+function remplacer(ancien, neuf) {
+  const actif = document.activeElement;
+  const yEtait =
+    ancien.contains(actif) || (actif === document.body && ancien.querySelector('[aria-busy]'));
+  ancien.replaceWith(neuf);
+  if (yEtait) vue.saisie.saisie.focus({ preventScroll: true });
 }
 
 // N'ajoute ou ne remplace que les éléments qui changent : les autres gardent leur sélection.
@@ -233,7 +292,7 @@ function mettreAJourLeFil(liste, voulus) {
     let pose = poses.get(cle);
     if (pose?.signature !== texte) {
       const element = creer();
-      pose?.element.replaceWith(element);
+      if (pose) remplacer(pose.element, element);
       pose = { signature: texte, element };
       poses.set(cle, pose);
     }
@@ -246,8 +305,15 @@ function mettreAJourLeFil(liste, voulus) {
 function ligneEtat({ illisible, messages }) {
   if (illisible) return 'Le fil est illisible\u00a0: aucun message ne peut partir.';
   const dernier = messages.at(-1);
-  if (dernier?.etat === 'en-cours') return 'Tu pourras envoyer la suite après sa réponse.';
-  return dernier && dernier.id === arrivee ? "L'agent a répondu." : '';
+  if (dernier?.etat === 'en-cours') {
+    return attendUneReponse(dernier)
+      ? "L'agent te pose une question. Réponds-lui dans le fil, ou arrête la réponse."
+      : 'Tu pourras envoyer la suite après sa réponse.';
+  }
+  if (!dernier || dernier.id !== arrivee) return '';
+  return dernier.etat === 'repondu'
+    ? "L'agent a répondu."
+    : 'Pas de réponse. Le détail est dans le fil.';
 }
 
 function remplir({ illisible, cout, messages }) {
@@ -262,7 +328,8 @@ function remplir({ illisible, cout, messages }) {
   if (!messages.length) vue.echanges.remove();
   else if (!vue.echanges.parentNode) vue.collee.element.before(vue.echanges);
   mettreAJourLeFil(vue.echanges, elementsDuFil(messages));
-  for (const b of vue.echanges.querySelectorAll('[data-envoi]:not([aria-busy])')) {
+  // Kabiri arrêté : les choix d'une question restent, inactifs.
+  for (const b of vue.echanges.querySelectorAll('[data-envoi]:not([aria-busy]), fieldset')) {
     b.disabled = etat.arrete;
   }
 

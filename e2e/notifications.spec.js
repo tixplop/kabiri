@@ -1,7 +1,7 @@
 // REQ-010, REQ-033 — les notifications du navigateur, les toasts sans accord et le son.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { annonces, bouton, espionner, lancerTraitement } from './aides.js';
+import { annonces, bouton, ecouterSons, espionner, lancerTraitement } from './aides.js';
 
 const TITRE = 'Importer une recette depuis un lien';
 const SUIVANT = 'Copier la liste de courses';
@@ -18,59 +18,6 @@ async function preparer(context) {
 }
 
 const demandes = (page) => page.evaluate(() => Number(sessionStorage.getItem('demandes')));
-// Dans la page : remplace Web Audio et note chaque son, `[forme, fréquence, début, fin]` par note.
-// `bloque` : le contexte ne démarre que sur `debloquer()` ; `absent` : pas de Web Audio.
-function ecouter(reglage) {
-  window.sons = [];
-  window.fermes = 0;
-  if (reglage === 'absent') {
-    delete window.AudioContext;
-    return;
-  }
-  window.AudioContext = class {
-    currentTime = 0;
-    destination = {};
-    state = reglage === 'bloque' ? 'suspended' : 'running';
-    constructor() {
-      this.notes = [];
-      window.sons.push(this.notes);
-    }
-    resume() {
-      if (this.state === 'running') return Promise.resolve();
-      return new Promise((resoudre) => {
-        window.debloquer = () => {
-          if (this.state === 'suspended') this.state = 'running';
-          resoudre();
-        };
-      });
-    }
-    createOscillator() {
-      const notes = this.notes;
-      const note = { type: '', frequency: { value: 0 }, connect: (suite) => suite };
-      let ligne;
-      note.start = (debut) => {
-        ligne = [note.type, note.frequency.value, debut];
-        notes.push(ligne);
-      };
-      note.stop = (fin) => ligne.push(fin);
-      return note;
-    }
-    createGain() {
-      const gain = {
-        setValueAtTime() {},
-        linearRampToValueAtTime() {},
-        exponentialRampToValueAtTime() {},
-      };
-      return { gain, connect: (suite) => suite };
-    }
-    close() {
-      this.state = 'closed';
-      window.fermes += 1;
-      return Promise.resolve();
-    }
-  };
-}
-
 const SON = [
   ['sine', 659.25, 0, 0.18],
   ['sine', 880, 0.12, 0.4],
@@ -190,7 +137,7 @@ test('REQ010_AC3_AC18 REQ033_AC4 : notifications ou son refusés ou absents, tou
     page.on('pageerror', (e) => erreurs.push(`${reglage} : ${e.message}`));
     page.on('console', (m) => m.type() === 'error' && erreurs.push(`${reglage} : ${m.text()}`));
     await page.addInitScript(espionner, reglage);
-    await page.addInitScript(ecouter, audio);
+    await page.addInitScript(ecouterSons, audio);
     await page.goto(kabiri.adresse);
     await theme(page).click();
     await cacher(page);
@@ -248,7 +195,7 @@ test('REQ010_AC1_AC5_AC7_AC10_AC12_AC16 REQ033_AC1_AC2_AC3_AC5 : être prévenu 
   await context.grantPermissions(['notifications'], { origin: kabiri.adresse });
   await page.setViewportSize({ width: 1280, height: 400 });
   await page.addInitScript(espionner);
-  await page.addInitScript(ecouter);
+  await page.addInitScript(ecouterSons);
   const ailleurs = [];
   page.on('request', (r) => r.url().startsWith(`${kabiri.adresse}/`) || ailleurs.push(r.url()));
   await page.goto(kabiri.adresse);
@@ -393,7 +340,7 @@ test('REQ010_AC18_AC19_AC20_AC23 REQ033_AC1 : sans accord, chaque annonce est un
   kabiri.kanban(['soumettre', 'prêt'], SUIVANT);
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.addInitScript(espionner);
-  await page.addInitScript(ecouter);
+  await page.addInitScript(ecouterSons);
   await page.goto(kabiri.adresse);
   await expect(page.getByRole('region', { name: 'En cours', exact: true })).toContainText(TITRE);
   await page.evaluate(() => {
