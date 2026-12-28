@@ -24,7 +24,7 @@ use crate::acces;
 use crate::activites::Activites;
 use crate::budget::{Budget, duree_reglee};
 use crate::claude::Claude;
-use crate::discussion::Discussion;
+use crate::discussion::{self, Discussion};
 use crate::memoire::Memoire;
 use crate::questions;
 use crate::traitement::{Etat, Traitement};
@@ -138,6 +138,9 @@ pub async fn servir(
     // Avant le traitement : le suivi d'un atelier ou d'une construction interrompus est fermé.
     if let Err(e) = activites.clore_l_interrompu() {
         eprintln!("Impossible de fermer le suivi interrompu : {e}");
+    }
+    if let Err(e) = discussion::clore_l_interrompu(&memoire) {
+        eprintln!("Impossible de signaler le message interrompu : {e}");
     }
     let traitement = Traitement::new(
         memoire.clone(),

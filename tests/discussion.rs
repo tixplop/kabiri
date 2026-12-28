@@ -493,3 +493,193 @@ fn REQ055_AC7_un_changement_du_fil_est_annonce_aux_pages_ouvertes() {
     faire(&projet, json!({"action": "nouvelle"}));
     assert!(page.message(delai), "nouvelle : {}", page.recu());
 }
+
+const INCONNUE: &str = r#"{"is_error": true, "startup_failure_reason": "resume_target_not_found"}"#;
+
+#[test]
+fn REQ055_AC1_AC3_AC8_kabiri_arrete_ou_tue_le_fil_est_repris_au_lancement_suivant() {
+    for signal in ["INT", "KILL"] {
+        let (projet, mut kabiri) = livre();
+        envoyer(&projet, "Une idée");
+        let appel = session(&projet, 1);
+        let id = appel.option("--session-id");
+        appel.finir(r#"{"is_error": false, "result": "Oui", "total_cost_usd": 0.42}"#);
+        attendre_etat(&projet, 0, "repondu");
+
+        // Au repos : le même fil et le même coût, et la même session est reprise.
+        let avant = vue(&projet);
+        assert_eq!(avant["cout"], 0.42, "{signal}");
+        if signal == "INT" {
+            kabiri.arreter_par(signal);
+            drop(kabiri);
+            kabiri = lancer(&projet, "0");
+            assert_eq!(vue(&projet), avant);
+        }
+        envoyer(&projet, "La suite");
+        let appel = session(&projet, 2);
+        assert_eq!(appel.option("--resume"), id, "{signal}");
+
+        // Coupé pendant la réponse, une question en attente.
+        let mut relais = Relais::de_la_session(&projet, &appel);
+        relais.appeler(
+            1,
+            "AskUserQuestion",
+            json!({"questions": [{"question": "Nom ?"}]}),
+        );
+        attendre_que("question", || {
+            vue(&projet)["messages"][1]["questions"][0]["attend"] == true
+        });
+        let coupe = vue(&projet)["messages"][1].clone();
+        kabiri.arreter_par(signal);
+        drop((kabiri, relais));
+        let mut kabiri = lancer(&projet, "0");
+        let apres = vue(&projet);
+        let interrompu = &apres["messages"][1];
+        assert_eq!(interrompu["etat"], "interrompu", "{signal}");
+        assert_eq!(interrompu["id"], coupe["id"], "{signal}");
+        assert_eq!(interrompu["questions"][0]["attend"], false, "{signal}");
+        assert_eq!(apres["messages"][0], avant["messages"][0], "{signal}");
+        assert_eq!(apres["cout"], 0.42, "{signal}");
+
+        // Renvoyé : à la même place, sans double.
+        let rendue = renvoyer(&projet, interrompu);
+        assert_eq!(rendue["messages"].as_array().map(Vec::len), Some(2));
+        assert_eq!(rendue["messages"][1]["id"], coupe["id"], "{signal}");
+        let appel = session(&projet, 3);
+        assert_eq!(appel.option("--resume"), id, "{signal}");
+        appel.finir(r#"{"is_error": false, "result": "Voilà", "total_cost_usd": 0.6}"#);
+        attendre_etat(&projet, 1, "repondu");
+        assert_eq!(vue(&projet)["cout"], 0.6, "{signal}");
+
+        // Un fil illisible n'est pas touché au lancement, et la page est servie.
+        if signal == "INT" {
+            kabiri.arreter_par(signal);
+            drop(kabiri);
+            ecrire(&projet, FIL, "{abîmé");
+            let _kabiri = lancer(&projet, "0");
+            assert_eq!(vue(&projet)["illisible"], true);
+            let reste = fs::read_to_string(projet.dossier.join(FIL)).expect("fil");
+            assert_eq!(reste, "{abîmé");
+        }
+    }
+}
+
+#[test]
+fn REQ055_AC2_AC5_une_session_perdue_repart_du_fil_et_chaque_reponse_est_comptee_une_fois() {
+    let (projet, _kabiri) = livre();
+    envoyer(&projet, "Première idée");
+    let appel = session(&projet, 1);
+    let ancienne = appel.option("--session-id");
+    let mut relais = Relais::de_la_session(&projet, &appel);
+    relais.appeler(
+        1,
+        "AskUserQuestion",
+        json!({"questions": [{"question": "Quelle base ?"}]}),
+    );
+    attendre_que("question", || {
+        vue(&projet)["messages"][0]["questions"][0].is_object()
+    });
+    let question = vue(&projet)["messages"][0]["questions"][0]["id"].clone();
+    faire(
+        &projet,
+        json!({"action": "repondre", "question": question,
+               "reponses": {"Quelle base ?": "Des fichiers"}}),
+    );
+    assert_eq!(relais.decision(1)["behavior"], "allow");
+    drop(relais);
+    appel.finir(r#"{"is_error": false, "result": "Premier avis", "total_cost_usd": 0.25}"#);
+    attendre_etat(&projet, 0, "repondu");
+
+    // Le coût est celui de la session entière : jamais additionné, compté aussi sur une erreur.
+    let suites = [
+        (
+            r#"{"is_error": false, "result": "Deuxième avis", "total_cost_usd": 0.4}"#,
+            "repondu",
+            0.4,
+        ),
+        (
+            r#"{"is_error": true, "result": "quota", "total_cost_usd": 0.5}"#,
+            "erreur",
+            0.5,
+        ),
+    ];
+    for (rang, (sortie, etat, cout)) in suites.into_iter().enumerate() {
+        envoyer(&projet, &format!("Suite {rang}"));
+        session(&projet, rang + 2).finir(sortie);
+        attendre_etat(&projet, rang + 1, etat);
+        assert_eq!(vue(&projet)["cout"], cout);
+    }
+
+    // Session perdue : une neuve repart du fil et répond, sans rien montrer.
+    let dernier = vue(&projet)["messages"][2].clone();
+    renvoyer(&projet, &dernier);
+    let perdue = session(&projet, 4);
+    assert_eq!(perdue.option("--resume"), ancienne);
+    perdue.finir(INCONNUE);
+    let neuve = session(&projet, 5);
+    let nouvelle = neuve.option("--session-id");
+    assert_ne!(nouvelle, ancienne);
+    assert_eq!(fil(&projet)["session"], nouvelle.as_str());
+    let entree = neuve.lire("entree");
+    let (histoire, a_traiter) = entree
+        .split_once("Message à traiter :")
+        .expect("message à traiter séparé");
+    for attendu in [
+        "Première idée",
+        "Quelle base ?",
+        "Des fichiers",
+        "Premier avis",
+        "Suite 0",
+        "Deuxième avis",
+    ] {
+        assert!(histoire.contains(attendu), "{attendu} : {entree}");
+    }
+    assert!(a_traiter.contains("Suite 1"), "{entree}");
+    assert_eq!(entree.matches("Suite 1").count(), 1, "{entree}");
+    let en_cours = vue(&projet);
+    assert_eq!(en_cours["messages"][2]["etat"], "en-cours");
+    assert_eq!(en_cours["messages"][2]["cause"], Value::Null);
+    assert_eq!(en_cours["cout"], 0.5);
+    neuve.finir(r#"{"is_error": false, "result": "Repris", "total_cost_usd": 0.25}"#);
+    let repris = attendre_etat(&projet, 2, "repondu");
+    assert_eq!(repris["reponse"]["texte"], "Repris");
+    assert_eq!(vue(&projet)["cout"], 0.75);
+
+    // La session neuve est reprise ensuite, et son coût n'est toujours compté qu'une fois.
+    envoyer(&projet, "Après");
+    let appel = session(&projet, 6);
+    assert_eq!(appel.option("--resume"), nouvelle);
+    appel.finir(r#"{"is_error": false, "result": "ok", "total_cost_usd": 0.375}"#);
+    attendre_etat(&projet, 3, "repondu");
+    assert_eq!(vue(&projet)["cout"], 0.875);
+
+    // Perdue deux fois de suite : le message est en erreur, sans troisième session.
+    envoyer(&projet, "Perdu");
+    session(&projet, 7).finir(INCONNUE);
+    session(&projet, 8).finir(INCONNUE);
+    let erreur = attendre_etat(&projet, 4, "erreur");
+    assert_eq!(erreur["cause"], "session introuvable");
+    pas_de_session(&projet, 9);
+}
+
+#[test]
+fn REQ055_AC5_l_arret_demande_entre_les_deux_tentatives_est_suivi() {
+    let (projet, _kabiri) = livre();
+    envoyer(&projet, "Une idée");
+    let appel = session(&projet, 1);
+    // Le verrou du fil, pris par le test, retient la seconde tentative.
+    let processus = appel.processus();
+    let memoire = Memoire::ouvrir(&projet.dossier).expect("mémoire");
+    let verrou = memoire
+        .attendre_verrou("factory/suivis/.discussion.lock")
+        .expect("verrou");
+    appel.finir(INCONNUE);
+    attendre_que("première tentative finie", || !vit(&processus[0]));
+    std::thread::scope(|portee| {
+        let arret = portee.spawn(|| faire(&projet, json!({"action": "arreter"})));
+        std::thread::sleep(Duration::from_millis(300));
+        drop(verrou);
+        let rendue = arret.join().expect("arrêt");
+        assert_eq!(rendue["messages"][0]["etat"], "arrete");
+    });
+}

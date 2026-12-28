@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
+use std::mem;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,10 @@ const ILLISIBLE: &str = "Le fichier .kabiri/factory/suivis/discussion.json est i
 const SUJET: Sujet = Sujet::Activite(Activite::Discussion);
 /// En caractères, pas en octets.
 const LONGUEUR_MAX: usize = 4000;
+/// Ce qu'une session neuve reçoit au plus, en caractères.
+const REPRISE_MAX: usize = 100_000;
+const FIL_A_REPRENDRE: &str = "La session précédente de cette discussion est perdue. Voici le fil enregistré, du plus ancien au plus récent, pour que tu t'en souviennes ; n'y réponds pas.\n\n<fil>\n";
+const A_TRAITER: &str = "</fil>\n\nMessage à traiter :\n";
 const DEJA: &str = "Message non envoyé : l'agent répond déjà. Attends la fin de sa réponse.";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -114,6 +119,29 @@ pub fn modifier<T>(
 pub fn remplacer(memoire: &Memoire) -> Result<(), Erreur> {
     let _verrou = verrouiller(memoire).map_err(panne)?;
     ecrire(memoire, &Fil::default())
+}
+
+/// Au lancement : un message resté en cours n'aura plus de réponse. Un fil illisible reste tel
+/// quel.
+pub fn clore_l_interrompu(memoire: &Memoire) -> Result<(), Erreur> {
+    let en_cours = |message: &Message| message.etat == Etat::EnCours;
+    // Rien à écrire : ni fichier créé, ni fichier illisible touché.
+    if !lire(memoire).is_ok_and(|fil| fil.messages.iter().any(en_cours)) {
+        return Ok(());
+    }
+    modifier(memoire, |fil| {
+        for message in fil.messages.iter_mut().filter(|message| en_cours(message)) {
+            message.etat = Etat::Interrompu;
+            ne_plus_attendre(message);
+        }
+        Ok(())
+    })
+}
+
+fn ne_plus_attendre(message: &mut Message) {
+    for question in &mut message.questions {
+        question.attend = false;
+    }
 }
 
 /// Pose dans le message en cours la question de cette entrée d'`AskUserQuestion`, et rend son
@@ -324,9 +352,28 @@ impl Discussion {
         })?;
         let discussion = self.clone();
         tokio::spawn(async move {
-            let replique = discussion.claude.discuter(&session, reprise, &texte);
-            let (replique, arretee) =
-                activites::mener(&discussion.claude, SUJET, &prise.arret, replique).await;
+            let claude = &discussion.claude;
+            let replique = claude.discuter(&session, reprise, &texte);
+            let (mut replique, mut arretee) =
+                activites::mener(claude, SUJET, &prise.arret, replique).await;
+            // Session perdue : une seule autre tentative, dans une session neuve.
+            if replique == Replique::SessionInconnue && !arretee && !claude.arrete() {
+                let memoire = discussion.memoire.clone();
+                match hors_des_requetes(move || repartir(&memoire)).await {
+                    // Un arrêt demandé entre les deux tentatives vaut pour la seconde.
+                    Ok((session, entree)) => {
+                        let neuve = claude.discuter(&session, false, &entree);
+                        (replique, arretee) =
+                            activites::mener(claude, SUJET, &prise.arret, neuve).await;
+                    }
+                    Err(e) => {
+                        replique = Replique::Erreur {
+                            cause: e.to_string(),
+                            cout: None,
+                        };
+                    }
+                }
+            }
             // Kabiri s'arrête : le message reste en cours, à signaler au lancement suivant.
             if discussion.claude.arrete() {
                 return;
@@ -386,17 +433,83 @@ fn non_envoye(erreur: Erreur) -> Erreur {
     }
 }
 
+/// Remplace la session perdue : son identifiant neuf, et l'entrée qui lui redonne le fil. Le
+/// coût de l'ancienne est mis de côté.
+fn repartir(memoire: &Memoire) -> Result<(String, String), Erreur> {
+    let neuve = memoire::uuid().map_err(panne)?;
+    modifier(memoire, |fil| {
+        fil.cout_anterieur += mem::take(&mut fil.cout_session);
+        fil.session = Some(neuve.clone());
+        Ok((neuve, entree_de_reprise(&fil.messages)?))
+    })
+}
+
+/// Le fil, puis le dernier message, à traiter. Les messages les plus anciens sont laissés, en
+/// entier, au-delà de `REPRISE_MAX` caractères.
+fn entree_de_reprise(messages: &[Message]) -> Result<String, Erreur> {
+    let (dernier, passes) = messages
+        .split_last()
+        .ok_or_else(|| panne("fil sans message"))?;
+    let mut traite = dernier.texte.clone();
+    let posees = echanges(dernier);
+    if !posees.is_empty() {
+        traite = format!("{traite}\n\nTes questions déjà posées sur ce message :\n{posees}");
+    }
+    let longueur = |texte: &str| texte.chars().count();
+    let mut reste = REPRISE_MAX
+        .saturating_sub(longueur(FIL_A_REPRENDRE) + longueur(A_TRAITER) + longueur(&traite));
+    let mut gardes = Vec::new();
+    for message in passes.iter().rev() {
+        let mut bloc = format!("Humain : {}\n{}", message.texte, echanges(message));
+        if let Some(reponse) = &message.reponse {
+            bloc = format!("{bloc}Toi : {}\n", reponse.texte);
+        }
+        let Some(apres) = reste.checked_sub(longueur(&bloc)) else {
+            break;
+        };
+        reste = apres;
+        gardes.push(bloc);
+    }
+    if gardes.is_empty() && posees.is_empty() {
+        return Ok(traite);
+    }
+    gardes.reverse();
+    Ok(format!(
+        "{FIL_A_REPRENDRE}{}{A_TRAITER}{traite}",
+        gardes.concat()
+    ))
+}
+
+/// Les questions posées sur ce message, chacune avec la réponse de l'humain si elle est venue.
+fn echanges(message: &Message) -> String {
+    let mut lignes = String::new();
+    for question in &message.questions {
+        for posee in question.questions.as_array().into_iter().flatten() {
+            let Some(texte) = posee["question"].as_str() else {
+                continue;
+            };
+            lignes += &format!("Toi, question : {texte}\n");
+            if let Some(reponse) = question.reponses.as_ref().and_then(|r| r.get(texte)) {
+                lignes += &format!("Humain : {reponse}\n");
+            }
+        }
+    }
+    lignes
+}
+
 /// Garde dans le message ce que sa session a rendu ; ses questions n'attendent plus.
 fn finir(memoire: &Memoire, id: &str, replique: Replique, arretee: bool) -> Result<(), Erreur> {
     modifier(memoire, |fil| {
+        // Cumulé par la session : le plus grand reçu, jamais une somme.
+        if let Replique::Reponse { cout, .. } | Replique::Erreur { cout, .. } = &replique {
+            fil.cout_session = fil.cout_session.max(cout.unwrap_or_default());
+        }
         let message = fil
             .messages
             .iter_mut()
             .find(|message| message.id == id)
             .ok_or_else(|| Erreur::refus("le message n'est plus dans le fil"))?;
-        for question in &mut message.questions {
-            question.attend = false;
-        }
+        ne_plus_attendre(message);
         (message.etat, message.cause) = match replique {
             _ if arretee => (Etat::Arrete, None),
             Replique::Reponse { texte, .. } => {
@@ -406,10 +519,7 @@ fn finir(memoire: &Memoire, id: &str, replique: Replique, arretee: bool) -> Resu
                 });
                 (Etat::Repondu, None)
             }
-            Replique::SessionInconnue => (
-                Etat::Erreur,
-                Some("Claude Code n'a plus la session".to_string()),
-            ),
+            Replique::SessionInconnue => (Etat::Erreur, Some("session introuvable".to_string())),
             Replique::Erreur { cause, .. } => (Etat::Erreur, Some(cause)),
         };
         Ok(())
@@ -458,6 +568,32 @@ mod tests {
                 .collect(),
             ..Reponse::default()
         }
+    }
+
+    #[test]
+    fn REQ055_AC5_le_fil_redonne_garde_les_messages_recents_entiers_dans_la_limite() {
+        let numero = |n: usize, etat| Message {
+            texte: format!("message {n}"),
+            reponse: Some(ReponseAgent {
+                date: tickets::maintenant(),
+                texte: "é".repeat(30_000),
+            }),
+            ..message(etat)
+        };
+        let seul = [message(Etat::EnCours)];
+        assert_eq!(entree_de_reprise(&seul).expect("entrée"), "Une idée");
+
+        let mut fil: Vec<Message> = (1..=5).map(|n| numero(n, Etat::Repondu)).collect();
+        fil.push(message(Etat::EnCours));
+        let entree = entree_de_reprise(&fil).expect("entrée");
+        assert!(entree.chars().count() <= REPRISE_MAX);
+        // En caractères : trois réponses de 30 000 « é » tiennent, la quatrième non.
+        assert_eq!(entree.matches(&"é".repeat(30_000)).count(), 3);
+        for (n, garde) in [(1, false), (2, false), (3, true), (4, true), (5, true)] {
+            assert_eq!(entree.contains(&format!("message {n}\n")), garde, "{n}");
+        }
+        assert!(entree.find("message 3") < entree.find("message 5"));
+        assert!(entree.ends_with("Message à traiter :\nUne idée"));
     }
 
     #[test]
