@@ -1,7 +1,7 @@
 //! La commande interne `kabiri mcp <ticket | atelier | construction | prise-en-charge |
 //! discussion>` : le serveur MCP que Claude Code appelle (`--permission-prompt-tool`) pour les
 //! questions et les demandes d'autorisation d'une session. L'outil reçoit `{ tool_name, input }`
-//! et rend `{ behavior, … }`.
+//! et rend `{ behavior, … }`. La discussion a un second outil, `proposer`, pour ses tickets.
 
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::discussion;
 use crate::memoire::Memoire;
+use crate::proposition;
 use crate::questions::{self, Activite, DEMANDER, Reponse, Sujet};
 use crate::reglages;
 use crate::tickets::Erreur;
@@ -19,6 +20,8 @@ use crate::tickets::Erreur;
 /// Nom du serveur et de son outil, tels que la session les désigne.
 pub const SERVEUR: &str = "kabiri";
 pub const OUTIL: &str = "demander";
+/// L'outil qui propose des tickets, donné à la seule discussion.
+pub const PROPOSER: &str = "proposer";
 /// Intervalle de lecture de la réponse.
 const ATTENTE: Duration = Duration::from_millis(100);
 /// Intervalle des signes de vie envoyés tant que la réponse n'est pas là.
@@ -50,15 +53,25 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": SERVEUR, "version": env!("CARGO_PKG_VERSION")},
             }}),
-            Some("tools/list") => json!({"result": {"tools": [description()]}}),
+            Some("tools/list") => {
+                let mut outils = vec![description()];
+                if sujet == DISCUSSION {
+                    outils.push(description_de_proposer());
+                }
+                json!({"result": {"tools": outils}})
+            }
             Some("tools/call") => {
                 let memoire = memoire.clone();
                 let parametres = parametres.clone();
                 // La réponse de l'humain peut tarder : l'entrée reste lue pendant ce temps.
                 thread::spawn(move || {
-                    let decision = decider(&memoire, sujet, &parametres);
-                    let contenu = json!([{"type": "text", "text": decision.to_string()}]);
-                    envoyer(json!({"id": id, "result": {"content": contenu}}));
+                    let resultat = if parametres["name"] == PROPOSER {
+                        proposer(&memoire, sujet, &parametres["arguments"])
+                    } else {
+                        let decision = decider(&memoire, sujet, &parametres);
+                        json!({"content": [{"type": "text", "text": decision.to_string()}]})
+                    };
+                    envoyer(json!({"id": id, "result": resultat}));
                 });
                 continue;
             }
@@ -86,6 +99,64 @@ fn description() -> Value {
             "required": ["tool_name", "input"],
         },
     })
+}
+
+fn description_de_proposer() -> Value {
+    let textes = json!({"type": "array", "items": {"type": "string"}});
+    let texte_max = proposition::texte_max();
+    json!({
+        "name": PROPOSER,
+        "description": "Propose à l'humain une liste ordonnée de tickets, affichée sous le fil. \
+            Ne crée aucun ticket. Remplace en entier ta proposition précédente.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "besoin": {"type": "string", "description": "Le besoin, pour la note."},
+                "decisions": textes,
+                "ecartees": textes,
+                "sources": textes,
+                "demandes": {
+                    "type": "array",
+                    "description": "De 1 à 10 demandes, dans l'ordre où les traiter.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "titre": {"type": "string", "description": "80 caractères au plus."},
+                            "texte": {
+                                "type": "string",
+                                "description": format!("{texte_max} caractères au plus."),
+                            },
+                        },
+                        "required": ["titre", "texte"],
+                    },
+                },
+            },
+            "required": ["besoin", "demandes"],
+        },
+    })
+}
+
+/// Le résultat de `proposer` : la confirmation, ou le refus à corriger.
+fn proposer(memoire: &Memoire, sujet: Sujet, arguments: &Value) -> Value {
+    let recue = if sujet == DISCUSSION {
+        discussion::proposer(memoire, arguments)
+    } else {
+        Err(Erreur::refus(
+            "Seule la discussion peut proposer des tickets.",
+        ))
+    };
+    let (texte, erreur) = match recue {
+        Ok(nombre) => {
+            let s = if nombre > 1 { "s" } else { "" };
+            let texte = format!(
+                "Proposition reçue : {nombre} demande{s}, affichée{s} sous le fil. Aucun ticket \
+                 n'est créé : l'humain relit, retouche et crée."
+            );
+            (texte, false)
+        }
+        Err(e) => (e.to_string(), true),
+    };
+    json!({"content": [{"type": "text", "text": texte}], "isError": erreur})
 }
 
 fn envoyer(mut message: Value) {

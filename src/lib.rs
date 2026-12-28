@@ -16,6 +16,7 @@ pub mod memoire;
 mod modeles;
 mod prise_en_charge;
 pub mod projet;
+pub mod proposition;
 pub mod questions;
 pub mod rapports;
 mod reglages;

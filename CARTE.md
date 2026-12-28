@@ -8,7 +8,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/lib.rs — bibliothèque de Kabiri, dossier vide des tests unitaires — VERSION, dossier_de_test(), memoire_de_test()
 - src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`), numéros de port et modes d'autorisation — lire(), port()
 - src/claude.rs — seul endroit qui lance `claude` : présent et connecté, titres des tickets, lecture du budget (`/usage`) et de la liste des MCP (REQ-046), arrêt des processus — verifier(), Claude::session(), Claude::arreter(), Claude::arreter_session()
-- src/claude.rs, discussion — session en lecture seule par message, sa consigne et sa réplique (REQ-053, REQ-054, REQ-055) — Claude::discuter(), Replique
+- src/claude.rs, discussion — session en lecture seule par message, sa consigne (quand et comment proposer des tickets comprise) et sa réplique (REQ-053, REQ-054, REQ-055, REQ-056) — Claude::discuter(), Replique
 - src/claude.rs, sessions restées — notes `.kabiri/session` et `.kabiri/session-discussion`, arrêt au lancement de celles restées en vie — arreter_la_session_restee()
 - src/claude.rs, sessions — commande d'une session, sa consigne, ses règles de refus et les choix de MCP du moment (REQ-046, REQ-047) — Claude::session()
 - src/budget.rs — REQ-026 : budget restant de Claude Code, lu au lancement puis toutes les 5 minutes, limites tirées du texte (sans celle de Fable), état en mémoire pour la page ; durées réglables par les tests, partagées avec le serveur — Budget::suivre(), vue(), duree_reglee()
@@ -21,9 +21,10 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/questions.rs — questions et autorisations des sessions, dans le kanban, et leurs réponses — poser(), repondre(), oublier()
 - src/questions.rs, recommandations (REQ-050) — réponses recommandées d'un envoi — recommandees()
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) ; répond seul par les recommandations si le réglage le demande (REQ-050) — executer()
-- src/relais.rs, discussion — questions posées dans le fil, sans réglage ni kanban ; toute autre demande refusée (REQ-053, REQ-054)
-- src/discussion.rs, fil — REQ-053, REQ-055 : `factory/suivis/discussion.json`, écriture sous verrou, remplacement d'un fil illisible, questions et réponses, au lancement message coupé « interrompu » — lire(), modifier(), repondre(), clore_l_interrompu()
-- src/discussion.rs, réponses — REQ-053, REQ-055 : vue de la page, envoyer, renvoyer, arrêter, nouvelle, une réponse à la fois, session perdue remplacée avec le fil, coût — Discussion
+- src/relais.rs, discussion — questions posées dans le fil, sans réglage ni kanban ; toute autre demande refusée ; second outil `proposer`, refusé aux autres sujets (REQ-053, REQ-054, REQ-056)
+- src/discussion.rs, fil — REQ-053, REQ-055 : `factory/suivis/discussion.json`, écriture sous verrou, remplacement d'un fil illisible, questions et réponses, proposition de tickets gardée (REQ-056), au lancement message coupé « interrompu » — modifier(), proposer(), clore_l_interrompu()
+- src/discussion.rs, réponses — REQ-053, REQ-055 : vue de la page, envoyer, renvoyer, arrêter, nouvelle, une réponse à la fois, session perdue remplacée avec le fil et la dernière proposition, coût — Discussion
+- src/proposition.rs — REQ-056 : proposition de tickets, contrôle des demandes, ligne qui cite la note, longueur permise au texte — recevoir(), controler(), texte_max()
 - src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri, et ses copies où les agents ont les outils des MCP choisis (REQ-047) ; dossier XDG de l'utilisateur — installer(), avec_mcp(), dossier_xdg()
 - build.rs — inclut `factory/plugin/` dans le programme
 - installer-kabiri.sh — installe la dernière version publiée sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
@@ -169,6 +170,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-051 blocs « Contrat: » et « Détail: » des tâches, avertissement au-delà de 250 mots → factory/plugin/agents/architect.md, factory/plugin/agents/developer.md, factory/plugin/agents/reviewer.md, factory/plugin/scripts/verifier-plan.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-052 écarts au plan (« ÉCART: »), signalés, jugés et transmis aux tâches restantes → factory/plugin/agents/developer.md, factory/plugin/agents/reviewer.md, factory/plugin/skills/build/SKILL.md, factory/tests/scripts.rs
 - REQ-053 discuter d'une idée, REQ-054 en lecture seule, REQ-055 garder le fil → src/discussion.rs, src/claude.rs, src/relais.rs, src/questions.rs, src/serveur/api.rs, src/serveur/changements.rs, page/composants.js, page/vues/discussion.js, page/app.js, page/donnees.js, tests/discussion.rs, tests/sessions.rs, e2e/composants.spec.js, e2e/discussion.spec.js
+- REQ-056 proposer des tickets → src/proposition.rs, src/discussion.rs, src/relais.rs, src/claude.rs, tests/discussion.rs, tests/sessions.rs
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs

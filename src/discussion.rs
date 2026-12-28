@@ -16,6 +16,7 @@ use crate::activites;
 use crate::claude::{Claude, Replique};
 use crate::mcp::lire_objet;
 use crate::memoire::{self, Memoire};
+use crate::proposition::{self, Proposition};
 use crate::questions::{self, Activite, Reponse, Sujet};
 use crate::tickets::{self, Erreur};
 use crate::traitement::hors_des_requetes;
@@ -40,6 +41,9 @@ pub struct Fil {
     pub cout_anterieur: f64,
     pub cout_session: f64,
     pub messages: Vec<Message>,
+    /// La dernière proposition de tickets de l'agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposition: Option<Proposition>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -150,12 +154,7 @@ pub fn poser(memoire: &Memoire, entree: &Value) -> Result<String, Erreur> {
     questions::controler_forme(&entree["questions"])?;
     let id = memoire::alea().map_err(panne)?;
     modifier(memoire, |fil| {
-        let message = fil
-            .messages
-            .last_mut()
-            .filter(|message| message.etat == Etat::EnCours)
-            .ok_or_else(|| Erreur::refus("aucun message n'attend de réponse"))?;
-        message.questions.push(Question {
+        message_en_cours(fil)?.questions.push(Question {
             id: id.clone(),
             date: tickets::maintenant(),
             questions: entree["questions"].clone(),
@@ -165,6 +164,27 @@ pub fn poser(memoire: &Memoire, entree: &Value) -> Result<String, Erreur> {
         Ok(())
     })?;
     Ok(id)
+}
+
+/// Le message qui attend sa réponse.
+fn message_en_cours(fil: &mut Fil) -> Result<&mut Message, Erreur> {
+    fil.messages
+        .last_mut()
+        .filter(|message| message.etat == Etat::EnCours)
+        .ok_or_else(|| Erreur::refus("aucun message n'attend de réponse"))
+}
+
+/// Garde la proposition de ces arguments de `proposer` à la place de la précédente, et rend le
+/// nombre de ses demandes.
+pub fn proposer(memoire: &Memoire, arguments: &Value) -> Result<usize, Erreur> {
+    let alea = memoire::alea().map_err(panne)?;
+    modifier(memoire, |fil| {
+        let message = message_en_cours(fil)?.id.clone();
+        let recue = proposition::recevoir(arguments, message, &alea)?;
+        let demandes = recue.demandes.len();
+        fil.proposition = Some(recue);
+        Ok(demandes)
+    })
 }
 
 /// La réponse à cette question, une fois donnée ; refusée si plus rien ne la fera venir.
@@ -275,6 +295,14 @@ impl Discussion {
             "illisible": illisible,
             "cout": fil.cout_anterieur + fil.cout_session,
             "messages": fil.messages,
+            // Sans le contenu de sa note.
+            "proposition": fil.proposition.map(|p| json!({
+                "id": p.id,
+                "message": p.message,
+                "texte_max": proposition::texte_max(),
+                "demandes": p.demandes,
+                "tickets": p.tickets,
+            })),
         }))
     }
 
@@ -440,13 +468,17 @@ fn repartir(memoire: &Memoire) -> Result<(String, String), Erreur> {
     modifier(memoire, |fil| {
         fil.cout_anterieur += mem::take(&mut fil.cout_session);
         fil.session = Some(neuve.clone());
-        Ok((neuve, entree_de_reprise(&fil.messages)?))
+        let entree = entree_de_reprise(&fil.messages, fil.proposition.as_ref())?;
+        Ok((neuve, entree))
     })
 }
 
-/// Le fil, puis le dernier message, à traiter. Les messages les plus anciens sont laissés, en
-/// entier, au-delà de `REPRISE_MAX` caractères.
-fn entree_de_reprise(messages: &[Message]) -> Result<String, Erreur> {
+/// Le fil et la dernière proposition, puis le dernier message, à traiter. Les messages les plus
+/// anciens sont laissés, en entier, au-delà de `REPRISE_MAX` caractères.
+fn entree_de_reprise(
+    messages: &[Message],
+    proposition: Option<&Proposition>,
+) -> Result<String, Erreur> {
     let (dernier, passes) = messages
         .split_last()
         .ok_or_else(|| panne("fil sans message"))?;
@@ -455,9 +487,11 @@ fn entree_de_reprise(messages: &[Message]) -> Result<String, Erreur> {
     if !posees.is_empty() {
         traite = format!("{traite}\n\nTes questions déjà posées sur ce message :\n{posees}");
     }
+    let proposee = proposition.map(proposition_redite).unwrap_or_default();
     let longueur = |texte: &str| texte.chars().count();
-    let mut reste = REPRISE_MAX
-        .saturating_sub(longueur(FIL_A_REPRENDRE) + longueur(A_TRAITER) + longueur(&traite));
+    let mut reste = REPRISE_MAX.saturating_sub(
+        longueur(FIL_A_REPRENDRE) + longueur(A_TRAITER) + longueur(&traite) + longueur(&proposee),
+    );
     let mut gardes = Vec::new();
     for message in passes.iter().rev() {
         let mut bloc = format!("Humain : {}\n{}", message.texte, echanges(message));
@@ -470,14 +504,31 @@ fn entree_de_reprise(messages: &[Message]) -> Result<String, Erreur> {
         reste = apres;
         gardes.push(bloc);
     }
-    if gardes.is_empty() && posees.is_empty() {
+    if gardes.is_empty() && posees.is_empty() && proposee.is_empty() {
         return Ok(traite);
     }
     gardes.reverse();
     Ok(format!(
-        "{FIL_A_REPRENDRE}{}{A_TRAITER}{traite}",
+        "{FIL_A_REPRENDRE}{}{proposee}{A_TRAITER}{traite}",
         gardes.concat()
     ))
+}
+
+/// La proposition, telle que l'agent l'a faite, et si ses tickets sont créés.
+fn proposition_redite(proposition: &Proposition) -> String {
+    let etat = match &proposition.tickets {
+        Some(crees) => {
+            let numeros: Vec<u64> = crees.iter().map(|ticket| ticket.id).collect();
+            format!("les tickets sont créés : {}", tickets::numeros(&numeros))
+        }
+        None => "les tickets ne sont pas créés".to_string(),
+    };
+    let mut lignes = format!("Toi, dernière proposition de tickets ({etat}) :\n");
+    for (rang, demande) in proposition.demandes.iter().enumerate() {
+        let (titre, texte) = (&demande.titre, &demande.texte);
+        lignes += &format!("Demande {} : {titre}\n{texte}\n", rang + 1);
+    }
+    lignes
 }
 
 /// Les questions posées sur ce message, chacune avec la réponse de l'humain si elle est venue.
@@ -534,6 +585,7 @@ mod tests {
 
     use super::*;
     use crate::memoire_de_test;
+    use crate::proposition::{Demande, TicketCree};
 
     fn message(etat: Etat) -> Message {
         Message {
@@ -581,11 +633,11 @@ mod tests {
             ..message(etat)
         };
         let seul = [message(Etat::EnCours)];
-        assert_eq!(entree_de_reprise(&seul).expect("entrée"), "Une idée");
+        assert_eq!(entree_de_reprise(&seul, None).expect("entrée"), "Une idée");
 
         let mut fil: Vec<Message> = (1..=5).map(|n| numero(n, Etat::Repondu)).collect();
         fil.push(message(Etat::EnCours));
-        let entree = entree_de_reprise(&fil).expect("entrée");
+        let entree = entree_de_reprise(&fil, None).expect("entrée");
         assert!(entree.chars().count() <= REPRISE_MAX);
         // En caractères : trois réponses de 30 000 « é » tiennent, la quatrième non.
         assert_eq!(entree.matches(&"é".repeat(30_000)).count(), 3);
@@ -594,6 +646,61 @@ mod tests {
         }
         assert!(entree.find("message 3") < entree.find("message 5"));
         assert!(entree.ends_with("Message à traiter :\nUne idée"));
+    }
+
+    #[test]
+    fn REQ055_AC5_le_fil_redonne_porte_la_derniere_proposition_dans_la_limite() {
+        let seul = [message(Etat::EnCours)];
+        let mut proposition = Proposition {
+            id: "p1".to_string(),
+            message: "m1".to_string(),
+            note: "2026-01-01-p1.md".to_string(),
+            besoin: "Le besoin".to_string(),
+            decisions: Vec::new(),
+            ecartees: Vec::new(),
+            sources: Vec::new(),
+            demandes: vec![
+                Demande {
+                    titre: "Exporter".to_string(),
+                    texte: "En CSV.".to_string(),
+                },
+                Demande {
+                    titre: "Importer".to_string(),
+                    texte: "Du CSV.".to_string(),
+                },
+            ],
+            tickets: None,
+        };
+        // Même sans autre échange, la proposition est redonnée, avant le message à traiter.
+        let entree = entree_de_reprise(&seul, Some(&proposition)).expect("entrée");
+        let attendue = "Toi, dernière proposition de tickets (les tickets ne sont pas créés) :\nDemande 1 : Exporter\nEn CSV.\nDemande 2 : Importer\nDu CSV.\n</fil>\n\nMessage à traiter :\nUne idée";
+        assert!(entree.starts_with(FIL_A_REPRENDRE), "{entree}");
+        assert!(entree.ends_with(attendue), "{entree}");
+
+        proposition.tickets = Some(vec![TicketCree {
+            id: 4,
+            titre: "Exporter".to_string(),
+        }]);
+        let entree = entree_de_reprise(&seul, Some(&proposition)).expect("entrée");
+        assert!(
+            entree.contains("(les tickets sont créés : #4) :"),
+            "{entree}"
+        );
+
+        // Comptée dans la limite : elle prend la place d'un ancien message.
+        proposition.demandes[0].texte = "é".repeat(30_000);
+        let repondu = || Message {
+            reponse: Some(ReponseAgent {
+                date: tickets::maintenant(),
+                texte: "à".repeat(30_000),
+            }),
+            ..message(Etat::Repondu)
+        };
+        let fil = [repondu(), repondu(), repondu(), message(Etat::EnCours)];
+        let entree = entree_de_reprise(&fil, Some(&proposition)).expect("entrée");
+        assert!(entree.chars().count() <= REPRISE_MAX);
+        assert_eq!(entree.matches(&"à".repeat(30_000)).count(), 2);
+        assert!(entree.contains(&"é".repeat(30_000)));
     }
 
     #[test]

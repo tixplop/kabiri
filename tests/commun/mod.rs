@@ -928,10 +928,24 @@ impl Relais {
     }
 
     pub fn appeler(&mut self, id: u64, outil: &str, entree: Value) {
-        self.envoyer(
-            json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
-            "name": "demander", "arguments": {"tool_name": outil, "input": entree}}}),
-        );
+        let arguments = json!({"tool_name": outil, "input": entree});
+        self.appel_de_l_agent(id, "demander", arguments);
+    }
+
+    /// L'appel de l'outil `nom` du relais.
+    pub fn appel_de_l_agent(&mut self, id: u64, nom: &str, arguments: Value) {
+        self.envoyer(json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": nom, "arguments": arguments}}));
+    }
+
+    /// Appelle `proposer` : le texte rendu à l'agent, et si c'est une erreur.
+    pub fn proposer(&mut self, arguments: Value) -> (String, bool) {
+        self.appel_de_l_agent(9, "proposer", arguments);
+        let reponse = self.recevoir();
+        assert_eq!(reponse["id"], 9, "{reponse}");
+        let resultat = &reponse["result"];
+        let texte = resultat["content"][0]["text"].as_str().expect("texte");
+        (texte.to_string(), resultat["isError"] == true)
     }
 
     /// La décision rendue à l'appel `id`.
