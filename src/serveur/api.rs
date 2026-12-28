@@ -133,11 +133,9 @@ async fn discuter(
     State((memoire, fil)): State<Fil>,
     corps: Result<Json<Echange>, JsonRejection>,
 ) -> Response {
-    let demande = match corps {
-        Ok(Json(demande)) => demande,
-        // Corps non reçu : la réponse d'axum garde le 413 au-delà de la limite.
-        Err(JsonRejection::BytesRejection(refus)) => return refus.into_response(),
-        Err(_) => return repondre(Err(Erreur::refus("requête illisible"))),
+    let demande = match lire_le_corps(corps) {
+        Ok(demande) => demande,
+        Err(refus) => return refus,
     };
     // L'arrêt attend la fin de la session ; le reste bloque.
     let arret = match demande.action.as_str() {
@@ -263,9 +261,26 @@ async fn lire_le_journal(
 }
 
 /// Le ticket touché et le kanban à jour.
-async fn kanban(State(contexte): State<Contexte>, corps: String) -> Response {
+async fn kanban(
+    State(contexte): State<Contexte>,
+    corps: Result<Json<Action>, JsonRejection>,
+) -> Response {
+    let demande = match lire_le_corps(corps) {
+        Ok(demande) => demande,
+        Err(refus) => return refus,
+    };
     // Attendre le verrou des tickets bloque.
-    repondre(hors_des_requetes(move || agir(&contexte, &corps)).await)
+    repondre(hors_des_requetes(move || agir(&contexte, &demande)).await)
+}
+
+/// Le corps JSON d'un envoi de la page, sinon la réponse qui le refuse.
+fn lire_le_corps<T>(corps: Result<Json<T>, JsonRejection>) -> Result<T, Response> {
+    match corps {
+        Ok(Json(demande)) => Ok(demande),
+        // Corps non reçu : la réponse d'axum garde le 413 au-delà de la limite.
+        Err(JsonRejection::BytesRejection(refus)) => Err(refus.into_response()),
+        Err(_) => Err(repondre(Err(Erreur::refus("requête illisible")))),
+    }
 }
 
 /// Sinon `erreur`, avec 400 pour un refus.
@@ -284,10 +299,8 @@ fn repondre(fait: Result<serde_json::Value, Erreur>) -> Response {
 
 fn agir(
     (memoire, etat, remis, activites): &Contexte,
-    corps: &str,
+    demande: &Action,
 ) -> Result<serde_json::Value, Erreur> {
-    let demande: Action =
-        serde_json::from_str(corps).map_err(|_| Erreur::refus("requête illisible"))?;
     match demande.action.as_str() {
         "importer" => {
             import::importer(memoire)?;

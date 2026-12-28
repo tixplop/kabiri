@@ -6,8 +6,8 @@ mod commun;
 use std::fs;
 
 use commun::{
-    FICHIER_KANBAN, Projet, attendre_que, git, kanban, page, refusee, reussie, suivi, suivi_sh,
-    texte, ticket,
+    FICHIER_KANBAN, Projet, TYPE_JSON, attendre_que, ecrire, git, kanban, page, refusee, reussie,
+    suivi, suivi_sh, texte, ticket,
 };
 use serde_json::{Value, json};
 
@@ -179,6 +179,25 @@ fn REQ012_AC1_les_quatre_types_champs_controles_et_messages() {
     ] {
         assert_eq!(page(&projet, corps), (400, json!({"erreur": message})));
     }
+    // Sans le type JSON, même un corps bien formé n'est pas lu.
+    let origine = commun::origine(&projet);
+    let creer = r#"{"action":"creer","texte":"x"}"#;
+    let sans_type = ["-H", origine.as_str(), "--data-raw", creer];
+    let reponse = projet.requete_retenue("/api/kanban", &sans_type);
+    assert_eq!(reponse.statut, 400, "{}", reponse.corps);
+    assert!(
+        reponse.corps.contains("requête illisible"),
+        "{}",
+        reponse.corps
+    );
+    // Au-delà de 64 Ko, le corps n'est pas reçu.
+    let gros = json!({"action": "creer", "texte": "x", "titre": "t".repeat(64 * 1024)});
+    ecrire(&projet, "corps.json", &gros.to_string());
+    let corps = format!("@{}", projet.dossier.join("corps.json").display());
+    // Sans « Expect », curl ne reçoit qu'une réponse, et non d'abord « 100 Continue ».
+    let args = ["-H", &origine, "-H", TYPE_JSON, "-H", "Expect:"];
+    let args = [args.as_slice(), &["--data-binary", &corps]].concat();
+    assert_eq!(projet.requete_retenue("/api/kanban", &args).statut, 413);
     assert_eq!(texte(&projet), fichier, "un refus n'écrit rien");
 
     // Les bornes sont admises, comme une version qui existe.

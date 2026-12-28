@@ -8,8 +8,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use commun::{
-    AUTRE, Connexion, DEMARRE, FICHIER_KANBAN, Projet, Reponse, Terminal, adresses_du_poste,
-    attendre_que, changer_le_reseau, connecter, ecrire, envoyer, envoyer_avec, fixer, origine,
+    AUTRE, Connexion, DEMARRE, FICHIER_KANBAN, Projet, Reponse, TYPE_JSON, Terminal,
+    adresses_du_poste, attendre_que, changer_le_reseau, connecter, ecrire, envoyer, envoyer_avec,
+    fixer, origine,
 };
 
 const MOT_DE_PASSE: &str = "courgette farcie";
@@ -138,7 +139,16 @@ fn REQ020_AC8_sans_jeton_valable_rien_n_est_lu_ni_change() {
     let ecriture = projet.requete(
         "localhost",
         "/api/kanban",
-        &["-H", &entete, "-H", &origine, "--data-raw", CREER],
+        &[
+            "-H",
+            &entete,
+            "-H",
+            &origine,
+            "-H",
+            TYPE_JSON,
+            "--data-raw",
+            CREER,
+        ],
     );
     assert_eq!(ecriture.statut, 200, "{}", ecriture.corps);
 
