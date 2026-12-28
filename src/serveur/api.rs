@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use axum::extract::rejection::QueryRejection;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -129,9 +129,15 @@ async fn lire_la_discussion(State((_, fil)): State<Fil>) -> Response {
 }
 
 /// Fait l'action demandée et rend la même vue que la lecture.
-async fn discuter(State((memoire, fil)): State<Fil>, corps: String) -> Response {
-    let Ok(demande) = serde_json::from_str::<Echange>(&corps) else {
-        return repondre(Err(Erreur::refus("requête illisible")));
+async fn discuter(
+    State((memoire, fil)): State<Fil>,
+    corps: Result<Json<Echange>, JsonRejection>,
+) -> Response {
+    let demande = match corps {
+        Ok(Json(demande)) => demande,
+        // Corps non reçu : la réponse d'axum garde le 413 au-delà de la limite.
+        Err(JsonRejection::BytesRejection(refus)) => return refus.into_response(),
+        Err(_) => return repondre(Err(Erreur::refus("requête illisible"))),
     };
     // L'arrêt attend la fin de la session ; le reste bloque.
     let arret = match demande.action.as_str() {

@@ -28,6 +28,8 @@ const SUIVI_SH: &str = concat!(
 const PREMIER_PORT: &str = "KABIRI_PREMIER_PORT";
 /// Le message d'usage, tel que le terminal le donne.
 pub const USAGE: &str = "Usage : kabiri [--port <port>] [--mode <mode>] | kabiri --mot-de-passe | kabiri --update | kabiri --version\n";
+/// Le type qu'annonce la page quand elle envoie du JSON.
+pub const TYPE_JSON: &str = "Content-Type: application/json";
 /// Dossier du faux `claude` des tests.
 const FAUX_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/faux-claude");
 
@@ -549,7 +551,7 @@ pub fn exiger_la_connexion(
 ) {
     changer_le_reseau(projet, "courgette farcie");
     let origine = origine(projet);
-    let envoi = ["-H", origine.as_str(), "--data-raw", corps];
+    let envoi = ["-H", origine.as_str(), "-H", TYPE_JSON, "--data-raw", corps];
     let lecture = projet.requete("localhost", lu, &[]);
     assert_eq!(lecture.statut, 401);
     assert!(!lecture.corps.contains(attendu), "{}", lecture.corps);
@@ -1168,7 +1170,10 @@ pub fn page(projet: &Projet, corps: &str) -> (u16, Value) {
 /// Un envoi de la page à `chemin` : statut et réponse.
 pub fn poster(projet: &Projet, chemin: &str, corps: &str) -> (u16, Value) {
     let origine = origine(projet);
-    let reponse = projet.requete_retenue(chemin, &["-H", &origine, "--data-raw", corps]);
+    let reponse = projet.requete_retenue(
+        chemin,
+        &["-H", &origine, "-H", TYPE_JSON, "--data-raw", corps],
+    );
     let valeur = serde_json::from_str(&reponse.corps).unwrap_or(Value::Null);
     (reponse.statut, valeur)
 }

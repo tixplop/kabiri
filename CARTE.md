@@ -50,7 +50,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause, « Terminer », arrêter un ticket en cours, « importer » ou « plus-tard », lancer ou reprendre la prise en charge ; `GET /donnees/journal.json`
 - src/serveur/changements.rs — `GET /donnees/changements` : flux qui prévient les pages ouvertes, fermé quand le réglage d'accès change ; surveillance unique qui compare ce qu'elles liraient, au repos sans page (REQ-032) — Changements, Sources, routes()
 - src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
-- src/serveur/api.rs, discussion — `GET /donnees/discussion.json` et `POST /api/discussion` (REQ-053, REQ-054, REQ-055), création des tickets, limite de 256 Ko propre à cette route (REQ-058) — routes()
+- src/serveur/api.rs, discussion — `GET /donnees/discussion.json` et `POST /api/discussion` (REQ-053, REQ-054, REQ-055), création des tickets, limite de 256 Ko propre à cette route (REQ-058), corps décodé par `Json` — routes()
 - src/serveur/api.rs, MCP (REQ-046, REQ-047) — `GET /donnees/mcp.json`, `POST /api/mcp`
 - src/serveur/api.rs, modèles (REQ-048) — `GET /donnees/modeles.json`, `POST /api/modeles`, `POST /api/modeles/supprimer`
 - src/serveur/api.rs, réglages (REQ-050) — `GET /donnees/reglages.json`, `POST /api/reglages`

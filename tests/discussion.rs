@@ -15,9 +15,9 @@ use kabiri::questions::Reponse;
 use serde_json::{Value, json};
 
 use commun::{
-    Connexion, FICHIER_KANBAN, KABIRI, Kabiri, Projet, REUSSIE, Relais, atelier, attendre_que,
-    connecter, demande, donnees, ecrire, exiger_la_connexion, fichiers, git, kanban, lancer,
-    livrer, pas_de_session, poster, projet, refus, session, texte, ticket, vit,
+    Connexion, FICHIER_KANBAN, KABIRI, Kabiri, Projet, REUSSIE, Relais, TYPE_JSON, atelier,
+    attendre_que, connecter, demande, donnees, ecrire, exiger_la_connexion, fichiers, git, kanban,
+    lancer, livrer, pas_de_session, poster, projet, refus, session, texte, ticket, vit,
 };
 
 const FIL: &str = ".kabiri/factory/suivis/discussion.json";
@@ -182,6 +182,30 @@ fn REQ053_AC1_AC2_AC4_AC10_un_message_recoit_sa_reponse_puis_le_fil_recommence()
     );
     sans_effet(&projet, json!({"action": "effacer"}), "action inconnue");
     refus(poster(&projet, "/api/discussion", "{"), "requête illisible");
+    // Sans le type JSON, même un corps bien formé n'est pas lu.
+    let origine = commun::origine(&projet);
+    let sans_type = ["-H", origine.as_str(), "--data-raw", "{}"];
+    let reponse = projet.requete_retenue("/api/discussion", &sans_type);
+    assert_eq!(reponse.statut, 400, "{}", reponse.corps);
+    assert!(
+        reponse.corps.contains("requête illisible"),
+        "{}",
+        reponse.corps
+    );
+    // 256 Ko au plus : juste en dessous le corps est lu, au-dessus il est refusé.
+    let gros = |longueur: usize| {
+        let action = json!({"action": "effacer", "texte": "x".repeat(longueur)});
+        ecrire(&projet, "corps.json", &action.to_string());
+        let fichier = format!("@{}", projet.dossier.join("corps.json").display());
+        // Sans « Expect », curl ne reçoit qu'une réponse, et non d'abord « 100 Continue ».
+        let args = ["-H", &origine, "-H", TYPE_JSON, "-H", "Expect:"];
+        let args = [args.as_slice(), &["--data-binary", &fichier]].concat();
+        projet.requete_retenue("/api/discussion", &args)
+    };
+    let lu = gros(256 * 1024 - 100);
+    assert_eq!(lu.statut, 400, "{}", lu.corps);
+    assert!(lu.corps.contains("action inconnue"), "{}", lu.corps);
+    assert_eq!(gros(256 * 1024).statut, 413);
     pas_de_session(&projet, 1);
 
     let rendue = envoyer(&projet, "Une idée\nsur deux lignes");
@@ -475,6 +499,8 @@ fn REQ053_AC11_AC12_REQ055_AC8_REQ058_AC10_sans_produit_fil_illisible_puis_mot_d
         origine.as_str(),
         "-H",
         &cookie,
+        "-H",
+        TYPE_JSON,
         "--data-raw",
         &creation,
     ];
