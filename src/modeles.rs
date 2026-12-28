@@ -4,7 +4,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::mcp::objet;
 use crate::memoire::Memoire;
 use crate::tickets::{Erreur, TEXTE_MAX, TITRE_MAX, en_une_ligne, longueur};
 
@@ -56,7 +55,7 @@ struct Fichier {
 /// Ce que la page envoie ; `ancien` : le nom du modèle modifié, absent pour un nouveau.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Envoi {
+pub(crate) struct Envoi {
     ancien: Option<String>,
     modele: Modele,
 }
@@ -64,7 +63,7 @@ struct Envoi {
 /// Le modèle que la page demande de supprimer.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Suppression {
+pub(crate) struct Suppression {
     nom: String,
 }
 
@@ -110,9 +109,8 @@ fn comprendre(texte: &str) -> Option<Vec<Modele>> {
 }
 
 /// Enregistre le modèle envoyé par la page, et rend ce qu'elle lirait ensuite.
-pub(crate) fn enregistrer(memoire: &Memoire, demande: &str) -> Result<Vue, Erreur> {
-    let Envoi { ancien, modele } =
-        objet(demande).ok_or_else(|| Erreur::refus("requête illisible"))?;
+pub(crate) fn enregistrer(memoire: &Memoire, envoi: Envoi) -> Result<Vue, Erreur> {
+    let Envoi { ancien, modele } = envoi;
     changer(memoire, NON_ENREGISTRE, |modeles| {
         let place = ancien
             .map(|ancien| {
@@ -138,8 +136,8 @@ pub(crate) fn enregistrer(memoire: &Memoire, demande: &str) -> Result<Vue, Erreu
 }
 
 /// Supprime le modèle que la page nomme, et rend ce qu'elle lirait ensuite.
-pub(crate) fn supprimer(memoire: &Memoire, demande: &str) -> Result<Vue, Erreur> {
-    let Suppression { nom } = objet(demande).ok_or_else(|| Erreur::refus("requête illisible"))?;
+pub(crate) fn supprimer(memoire: &Memoire, suppression: Suppression) -> Result<Vue, Erreur> {
+    let Suppression { nom } = suppression;
     changer(memoire, NON_SUPPRIME, |modeles| {
         let place = place_de(modeles, &nom).ok_or_else(|| {
             Erreur::refus(format!(
@@ -277,7 +275,8 @@ mod tests {
     /// Enregistre ce modèle ; les modèles rendus, ou le message du refus.
     fn envoyer(memoire: &Memoire, ancien: Option<&str>, modele: Value) -> Result<Value, String> {
         let demande = json!({"ancien": ancien, "modele": modele});
-        enregistrer(memoire, &demande.to_string())
+        let envoi = serde_json::from_value(demande).expect("envoi");
+        enregistrer(memoire, envoi)
             .map(|vue| json!(vue)["modeles"].clone())
             .map_err(|e| e.to_string())
     }
@@ -288,7 +287,10 @@ mod tests {
 
     /// Supprime ce modèle ; les modèles rendus, ou le message du refus.
     fn retirer(memoire: &Memoire, nom: &str) -> Result<Value, String> {
-        supprimer(memoire, &json!({"nom": nom}).to_string())
+        let suppression = Suppression {
+            nom: nom.to_string(),
+        };
+        supprimer(memoire, suppression)
             .map(|vue| json!(vue)["modeles"].clone())
             .map_err(|e| e.to_string())
     }
@@ -383,12 +385,6 @@ mod tests {
         assert_eq!(
             parametres(&memoire, "", "${b}", json!([{"nom": "a", "type": "long"}])),
             json!([{"nom": "b", "type": "court"}])
-        );
-        let inconnu =
-            json!({"nom": "n", "texte": "${a}", "parametres": [{"nom": "a", "type": "liste"}]});
-        assert_eq!(
-            envoyer(&memoire, None, inconnu),
-            Err("requête illisible".to_string())
         );
     }
 
@@ -538,17 +534,6 @@ mod tests {
         assert_eq!(json!(vue(&memoire))["modeles"], rendus);
         let repris = envoyer(&memoire, None, modele("Été", "", "neuf")).expect("nom libre");
         assert_eq!(noms(&repris), ["Un", "Trois", "Été"]);
-
-        for demande in ["", "{}", r#"{"nom": 1}"#, r#"{"nom": "Un", "x": 1}"#] {
-            assert_eq!(
-                supprimer(&memoire, demande)
-                    .map(|_| ())
-                    .map_err(|e| e.to_string()),
-                Err("requête illisible".to_string()),
-                "{demande}"
-            );
-        }
-        assert_eq!(json!(vue(&memoire))["modeles"], repris);
     }
 
     #[test]

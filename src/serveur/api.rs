@@ -25,7 +25,7 @@ use crate::claude::Claude;
 use crate::discussion::{self, Discussion};
 use crate::import;
 use crate::journal;
-use crate::mcp;
+use crate::mcp::{self, Objet};
 use crate::memoire::Memoire;
 use crate::modeles;
 use crate::proposition::Demande;
@@ -173,9 +173,13 @@ async fn lire_les_mcp(State((memoire, claude)): State<(Arc<Memoire>, Arc<Claude>
 /// Enregistre le choix d'un MCP et le rend.
 async fn choisir_un_mcp(
     State((memoire, _)): State<(Arc<Memoire>, Arc<Claude>)>,
-    corps: String,
+    corps: Result<Json<Objet<mcp::Ligne>>, JsonRejection>,
 ) -> Response {
-    let fait = hors_des_requetes(move || mcp::choisir(&memoire, &corps)).await;
+    let ligne = match lire_le_corps(corps) {
+        Ok(Objet(ligne)) => ligne,
+        Err(refus) => return refus,
+    };
+    let fait = hors_des_requetes(move || mcp::choisir(&memoire, ligne)).await;
     repondre(fait.map(|ligne| json!(ligne)))
 }
 
@@ -186,14 +190,28 @@ async fn lire_les_modeles(State(memoire): State<Arc<Memoire>>) -> Response {
 }
 
 /// Enregistre un modèle et rend les modèles.
-async fn enregistrer_un_modele(State(memoire): State<Arc<Memoire>>, corps: String) -> Response {
-    let fait = hors_des_requetes(move || modeles::enregistrer(&memoire, &corps)).await;
+async fn enregistrer_un_modele(
+    State(memoire): State<Arc<Memoire>>,
+    corps: Result<Json<Objet<modeles::Envoi>>, JsonRejection>,
+) -> Response {
+    let envoi = match lire_le_corps(corps) {
+        Ok(Objet(envoi)) => envoi,
+        Err(refus) => return refus,
+    };
+    let fait = hors_des_requetes(move || modeles::enregistrer(&memoire, envoi)).await;
     repondre(fait.map(|vue| json!(vue)))
 }
 
 /// Supprime un modèle et rend les modèles.
-async fn supprimer_un_modele(State(memoire): State<Arc<Memoire>>, corps: String) -> Response {
-    let fait = hors_des_requetes(move || modeles::supprimer(&memoire, &corps)).await;
+async fn supprimer_un_modele(
+    State(memoire): State<Arc<Memoire>>,
+    corps: Result<Json<Objet<modeles::Suppression>>, JsonRejection>,
+) -> Response {
+    let suppression = match lire_le_corps(corps) {
+        Ok(Objet(suppression)) => suppression,
+        Err(refus) => return refus,
+    };
+    let fait = hors_des_requetes(move || modeles::supprimer(&memoire, suppression)).await;
     repondre(fait.map(|vue| json!(vue)))
 }
 
@@ -204,8 +222,15 @@ async fn lire_les_reglages(State(memoire): State<Arc<Memoire>>) -> Response {
 }
 
 /// Enregistre les réglages et les rend.
-async fn enregistrer_les_reglages(State(memoire): State<Arc<Memoire>>, corps: String) -> Response {
-    let fait = hors_des_requetes(move || reglages::enregistrer(&memoire, &corps)).await;
+async fn enregistrer_les_reglages(
+    State(memoire): State<Arc<Memoire>>,
+    corps: Result<Json<Objet<reglages::Reglages>>, JsonRejection>,
+) -> Response {
+    let reglages = match lire_le_corps(corps) {
+        Ok(Objet(reglages)) => reglages,
+        Err(refus) => return refus,
+    };
+    let fait = hors_des_requetes(move || reglages::enregistrer(&memoire, reglages)).await;
     repondre(fait.map(|vue| json!(vue)))
 }
 

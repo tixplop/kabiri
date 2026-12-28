@@ -2,10 +2,13 @@
 //! `.kabiri/mcp.json` (les MCP désactivés dans les sessions, ceux donnés aux agents).
 
 use std::collections::BTreeSet;
+use std::fmt;
+use std::marker::PhantomData;
 use std::time::Duration;
 
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use crate::budget::duree_reglee;
@@ -73,12 +76,27 @@ pub(crate) enum Vue {
     Illisible { cause: String },
 }
 
-/// L'objet JSON que donne ce texte ; serde accepterait aussi un tableau à la place.
-pub(crate) fn objet<T: DeserializeOwned>(texte: &str) -> Option<T> {
-    let valeur: Value = serde_json::from_str(texte).ok()?;
-    valeur
-        .is_object()
-        .then(|| serde_json::from_value(valeur).ok())?
+/// Un `T` écrit comme un objet JSON ; serde accepterait aussi un tableau à la place.
+pub(crate) struct Objet<T>(pub(crate) T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Objet<T> {
+    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        struct Champs<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Champs<T> {
+            type Value = T;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("un objet")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, champs: A) -> Result<T, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(champs))
+            }
+        }
+
+        source.deserialize_map(Champs(PhantomData)).map(Objet)
+    }
 }
 
 /// L'objet JSON d'un fichier de la mémoire, ou sa valeur par défaut s'il n'existe pas ; `None`
@@ -86,7 +104,7 @@ pub(crate) fn objet<T: DeserializeOwned>(texte: &str) -> Option<T> {
 pub(crate) fn lire_objet<T: Default + DeserializeOwned>(memoire: &Memoire, nom: &str) -> Option<T> {
     match memoire.lire(nom) {
         Ok(None) => Some(T::default()),
-        Ok(Some(texte)) => objet(&texte),
+        Ok(Some(texte)) => serde_json::from_str(&texte).ok().map(|Objet(lu)| lu),
         Err(_) => None,
     }
 }
@@ -98,8 +116,7 @@ pub(crate) fn lire(memoire: &Memoire) -> Result<Choix, Erreur> {
 
 /// Enregistre le choix envoyé par la page, et le rend ; celui d'un MCP absent de la liste est
 /// gardé.
-pub(crate) fn choisir(memoire: &Memoire, demande: &str) -> Result<Ligne, Erreur> {
-    let ligne: Ligne = objet(demande).ok_or_else(|| Erreur::refus("requête illisible"))?;
+pub(crate) fn choisir(memoire: &Memoire, ligne: Ligne) -> Result<Ligne, Erreur> {
     let Ligne {
         nom,
         sessions,
@@ -176,9 +193,8 @@ mod tests {
 
     fn envoyer(memoire: &Memoire, nom: &str, sessions: bool, agents: bool) -> Result<(), String> {
         let demande = json!({"nom": nom, "sessions": sessions, "agents": agents});
-        choisir(memoire, &demande.to_string())
-            .map(drop)
-            .map_err(|e| e.to_string())
+        let ligne = serde_json::from_value(demande).expect("ligne");
+        choisir(memoire, ligne).map(drop).map_err(|e| e.to_string())
     }
 
     #[test]

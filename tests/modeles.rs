@@ -48,8 +48,38 @@ fn REQ048_AC1_AC2_AC7_AC9_AC10_AC19_les_modeles_du_projet() {
     let enregistrer = |ancien: Option<&str>, voulu: &Value| {
         poster(&projet, "/api/modeles", &envoi(ancien, voulu))
     };
+    // Une requête illisible, type de paramètre inconnu compris, n'enregistre rien.
+    let inconnu = modele("n", "${a}", json!([{"nom": "a", "type": "liste"}]));
+    let envois = [
+        envoi(None, &inconnu),
+        json!([null, bug]).to_string(),
+        json!({"ancien": null, "modele": bug, "x": 1}).to_string(),
+        json!({"ancien": 1, "modele": bug}).to_string(),
+    ];
+    let envois_refuses = || {
+        for corps in &envois {
+            refus(poster(&projet, "/api/modeles", corps), "requête illisible");
+        }
+    };
+    envois_refuses();
+    assert!(!projet.dossier.join(FICHIER).exists());
+
     assert_eq!(enregistrer(None, &site), (200, lus(&[&site])));
     assert_eq!(enregistrer(None, &bug), (200, lus(&[&site, &bug])));
+    let ecrit = || fs::read_to_string(projet.dossier.join(FICHIER)).expect("modeles.json");
+    let avant = ecrit();
+    envois_refuses();
+    for corps in [
+        "",
+        "{}",
+        r#"["Bug"]"#,
+        r#"{"nom": 1}"#,
+        r#"{"nom": "Bug", "x": 1}"#,
+    ] {
+        let rendu = poster(&projet, "/api/modeles/supprimer", corps);
+        refus(rendu, "requête illisible");
+    }
+    assert_eq!(ecrit(), avant);
     let droits = fs::metadata(projet.dossier.join(FICHIER)).expect("droits");
     assert_eq!(droits.permissions().mode() & 0o777, 0o600);
 

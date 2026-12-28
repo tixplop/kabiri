@@ -9,7 +9,8 @@ use std::os::unix::fs::PermissionsExt;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, MCP_ILLISIBLE, Projet, attendre_que, donnees, ecrire, exiger_la_connexion, poster, vit,
+    Appel, MCP_ILLISIBLE, Projet, attendre_que, donnees, ecrire, exiger_la_connexion, poster,
+    poster_gros, refuser_sans_type, vit,
 };
 
 const FICHIER: &str = ".kabiri/mcp.json";
@@ -137,6 +138,12 @@ fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_la_liste_et_les_choix() {
             "{corps}"
         );
     }
+    // Un choix valable sans le type JSON n'est pas lu ; au-delà de 64 Ko, le corps n'est pas reçu.
+    let valable = choix("context7", false, false).to_string();
+    refuser_sans_type(&projet, "/api/mcp", &valable);
+    let gros = choix(&"n".repeat(64 * 1024), false, false);
+    let recu = poster_gros(&projet, "/api/mcp", &gros.to_string());
+    assert_eq!(recu.statut, 413);
     assert_eq!(enregistre(&projet), gardes);
 
     // Échec puis délai dépassé : la cause, rien de ce que Claude Code a écrit, les choix restent ;

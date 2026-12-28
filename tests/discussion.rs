@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use commun::{
     Connexion, FICHIER_KANBAN, KABIRI, Kabiri, Projet, REUSSIE, Relais, TYPE_JSON, atelier,
     attendre_que, connecter, demande, donnees, ecrire, exiger_la_connexion, fichiers, git, kanban,
-    lancer, livrer, pas_de_session, poster, projet, refus, session, texte, ticket, vit,
+    lancer, livrer, pas_de_session, poster, poster_gros, projet, refus, refuser_sans_type, session,
+    texte, ticket, vit,
 };
 
 const FIL: &str = ".kabiri/factory/suivis/discussion.json";
@@ -183,24 +184,11 @@ fn REQ053_AC1_AC2_AC4_AC10_un_message_recoit_sa_reponse_puis_le_fil_recommence()
     sans_effet(&projet, json!({"action": "effacer"}), "action inconnue");
     refus(poster(&projet, "/api/discussion", "{"), "requête illisible");
     // Sans le type JSON, même un corps bien formé n'est pas lu.
-    let origine = commun::origine(&projet);
-    let sans_type = ["-H", origine.as_str(), "--data-raw", "{}"];
-    let reponse = projet.requete_retenue("/api/discussion", &sans_type);
-    assert_eq!(reponse.statut, 400, "{}", reponse.corps);
-    assert!(
-        reponse.corps.contains("requête illisible"),
-        "{}",
-        reponse.corps
-    );
+    refuser_sans_type(&projet, "/api/discussion", "{}");
     // 256 Ko au plus : juste en dessous le corps est lu, au-dessus il est refusé.
     let gros = |longueur: usize| {
         let action = json!({"action": "effacer", "texte": "x".repeat(longueur)});
-        ecrire(&projet, "corps.json", &action.to_string());
-        let fichier = format!("@{}", projet.dossier.join("corps.json").display());
-        // Sans « Expect », curl ne reçoit qu'une réponse, et non d'abord « 100 Continue ».
-        let args = ["-H", &origine, "-H", TYPE_JSON, "-H", "Expect:"];
-        let args = [args.as_slice(), &["--data-binary", &fichier]].concat();
-        projet.requete_retenue("/api/discussion", &args)
+        poster_gros(&projet, "/api/discussion", &action.to_string())
     };
     let lu = gros(256 * 1024 - 100);
     assert_eq!(lu.statut, 400, "{}", lu.corps);

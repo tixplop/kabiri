@@ -61,11 +61,26 @@ fn REQ050_AC1_AC8_AC9_le_reglage_du_projet() {
     annonce("fichier supprimé");
     assert_eq!(donnees(&projet, "reglages"), lu(false));
 
-    // Une valeur invalide ne s'enregistre pas ; illisible, le choix suivant remplace le fichier.
-    refus(enregistrer(&choix(json!("non"))), "requête illisible");
+    // Une requête invalide ne s'enregistre pas ; illisible, le choix suivant remplace le fichier.
+    let invalides = [
+        String::new(),
+        "true".to_string(),
+        "[true]".to_string(),
+        "{}".to_string(),
+        choix(json!("non")),
+        r#"{"accepterRecommandations": true, "autre": 1}"#.to_string(),
+    ];
+    let refuses = || {
+        for corps in &invalides {
+            refus(enregistrer(corps), "requête illisible");
+        }
+    };
+    refuses();
     assert!(!fichier.exists());
     ecrire(&projet, FICHIER, "{abîmé");
     assert_eq!(enregistrer(&choix(json!(true))), (200, lu(true)));
+    assert_eq!(ecrit(), "{\"accepterRecommandations\":true}\n");
+    refuses();
     assert_eq!(ecrit(), "{\"accepterRecommandations\":true}\n");
 
     // Gardé dans la mémoire du projet, il reste après un redémarrage.

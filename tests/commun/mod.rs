@@ -1167,6 +1167,30 @@ pub fn page(projet: &Projet, corps: &str) -> (u16, Value) {
     poster(projet, "/api/kanban", corps)
 }
 
+/// Sans le type JSON, même un corps valable n'est pas lu.
+pub fn refuser_sans_type(projet: &Projet, chemin: &str, corps: &str) {
+    let origine = origine(projet);
+    let sans_type = ["-H", origine.as_str(), "--data-raw", corps];
+    let reponse = projet.requete_retenue(chemin, &sans_type);
+    assert_eq!(reponse.statut, 400, "{}", reponse.corps);
+    assert!(
+        reponse.corps.contains("requête illisible"),
+        "{}",
+        reponse.corps
+    );
+}
+
+/// Un envoi de la page dont le corps, trop long pour la ligne de commande, part d'un fichier.
+pub fn poster_gros(projet: &Projet, chemin: &str, corps: &str) -> Reponse {
+    ecrire(projet, "corps.json", corps);
+    let fichier = format!("@{}", projet.dossier.join("corps.json").display());
+    let origine = origine(projet);
+    // Sans « Expect », curl ne reçoit qu'une réponse, et non d'abord « 100 Continue ».
+    let args = ["-H", &origine, "-H", TYPE_JSON, "-H", "Expect:"];
+    let args = [args.as_slice(), &["--data-binary", &fichier]].concat();
+    projet.requete_retenue(chemin, &args)
+}
+
 /// Un envoi de la page à `chemin` : statut et réponse.
 pub fn poster(projet: &Projet, chemin: &str, corps: &str) -> (u16, Value) {
     let origine = origine(projet);

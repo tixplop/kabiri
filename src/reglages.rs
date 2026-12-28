@@ -5,7 +5,7 @@ use std::io;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::mcp::{lire_objet, objet};
+use crate::mcp::lire_objet;
 use crate::memoire::Memoire;
 use crate::tickets::Erreur;
 
@@ -44,8 +44,7 @@ fn lire(memoire: &Memoire) -> Option<Reglages> {
 
 /// Enregistre les réglages envoyés par la page, même si le fichier était illisible, et rend ce
 /// qu'elle lirait ensuite.
-pub(crate) fn enregistrer(memoire: &Memoire, demande: &str) -> Result<Vue, Erreur> {
-    let reglages: Reglages = objet(demande).ok_or_else(|| Erreur::refus("requête illisible"))?;
+pub(crate) fn enregistrer(memoire: &Memoire, reglages: Reglages) -> Result<Vue, Erreur> {
     // La cause seule : la page dit que le choix n'est pas enregistré.
     let panne = |e: io::Error| Erreur::Panne(e.to_string());
     let _verrou = memoire.attendre_verrou(VERROU).map_err(panne)?;
@@ -93,34 +92,6 @@ mod tests {
         fs::create_dir(memoire.chemin(FICHIER)).expect("dossier");
         assert_eq!(json!(vue(&memoire)), json!({"etat": "illisible"}));
         assert!(!accepter(&memoire));
-    }
-
-    #[test]
-    fn REQ050_AC9_une_valeur_invalide_est_refusee_sans_rien_enregistrer() {
-        let memoire = memoire_de_test("reglages-invalides");
-        let invalides = [
-            "",
-            "true",
-            "[true]",
-            "{}",
-            r#"{"accepterRecommandations": "oui"}"#,
-            r#"{"accepterRecommandations": true, "autre": 1}"#,
-        ];
-        let refuses = || {
-            for demande in invalides {
-                let refus = enregistrer(&memoire, demande).expect_err(demande);
-                assert!(matches!(refus, Erreur::Refus(_)), "{demande} : {refus:?}");
-                assert_eq!(refus.to_string(), "requête illisible", "{demande}");
-            }
-        };
-        refuses();
-        assert_eq!(memoire.lire(FICHIER).expect("lecture"), None);
-
-        let rendue = enregistrer(&memoire, r#"{"accepterRecommandations": true}"#);
-        assert_eq!(json!(rendue.expect("enregistré")), lu(true));
-        let ecrit = memoire.lire(FICHIER).expect("lecture");
-        refuses();
-        assert_eq!(memoire.lire(FICHIER).expect("lecture"), ecrit);
     }
 
     fn lu(accepter: bool) -> serde_json::Value {
