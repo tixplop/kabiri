@@ -5,7 +5,7 @@ use std::io;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::mcp::objet;
+use crate::mcp::{lire_objet, objet};
 use crate::memoire::Memoire;
 use crate::tickets::Erreur;
 
@@ -39,11 +39,7 @@ pub(crate) fn accepter(memoire: &Memoire) -> bool {
 
 /// Les réglages du projet ; `None` si le fichier est là sans pouvoir être compris.
 fn lire(memoire: &Memoire) -> Option<Reglages> {
-    match memoire.lire(FICHIER) {
-        Ok(None) => Some(Reglages::default()),
-        Ok(Some(texte)) => objet(&texte),
-        Err(_) => None,
-    }
+    lire_objet(memoire, FICHIER)
 }
 
 /// Enregistre les réglages envoyés par la page, même si le fichier était illisible, et rend ce

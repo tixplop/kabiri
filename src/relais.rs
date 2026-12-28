@@ -1,6 +1,7 @@
-//! La commande interne `kabiri mcp <ticket | atelier | construction | prise-en-charge>` : le serveur
-//! MCP que Claude Code appelle (`--permission-prompt-tool`) pour les questions et les demandes
-//! d'autorisation d'une session. L'outil reçoit `{ tool_name, input }` et rend `{ behavior, … }`.
+//! La commande interne `kabiri mcp <ticket | atelier | construction | prise-en-charge |
+//! discussion>` : le serveur MCP que Claude Code appelle (`--permission-prompt-tool`) pour les
+//! questions et les demandes d'autorisation d'une session. L'outil reçoit `{ tool_name, input }`
+//! et rend `{ behavior, … }`.
 
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
@@ -9,8 +10,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::discussion;
 use crate::memoire::Memoire;
-use crate::questions::{self, DEMANDER, Reponse, Sujet};
+use crate::questions::{self, Activite, DEMANDER, Reponse, Sujet};
 use crate::reglages;
 use crate::tickets::Erreur;
 
@@ -21,10 +23,12 @@ pub const OUTIL: &str = "demander";
 const ATTENTE: Duration = Duration::from_millis(100);
 /// Intervalle des signes de vie envoyés tant que la réponse n'est pas là.
 const SIGNE_DE_VIE: Duration = Duration::from_secs(60);
+const DISCUSSION: Sujet = Sujet::Activite(Activite::Discussion);
 
 /// Sert la session du dossier courant, jusqu'à la fin de son entrée.
 pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
-    let usage = "usage : kabiri mcp <ticket | atelier | construction | prise-en-charge>";
+    let usage =
+        "usage : kabiri mcp <ticket | atelier | construction | prise-en-charge | discussion>";
     let sujet = match arguments {
         [texte] => Sujet::lire(texte),
         _ => None,
@@ -98,8 +102,13 @@ fn decider(memoire: &Memoire, sujet: Sujet, parametres: &Value) -> Value {
     let outil = arguments["tool_name"].as_str().unwrap_or_default();
     let mut entree = arguments["input"].clone();
     let jeton = &parametres["_meta"]["progressToken"];
-    // Réglage relu à chaque question ; une demande d'autorisation est toujours posée.
-    let automatiques = (outil == DEMANDER && reglages::accepter(memoire))
+    if sujet == DISCUSSION && outil != DEMANDER {
+        let message = "La discussion est en lecture seule : continue sans cet outil.";
+        return json!({"behavior": "deny", "message": message});
+    }
+    // Réglage relu à chaque question ; une demande d'autorisation est toujours posée, et la
+    // discussion attend toujours l'humain.
+    let automatiques = (sujet != DISCUSSION && outil == DEMANDER && reglages::accepter(memoire))
         .then(|| questions::recommandees(&entree))
         .flatten();
     let recue = match automatiques {
@@ -128,7 +137,7 @@ fn decider(memoire: &Memoire, sujet: Sujet, parametres: &Value) -> Value {
     }
 }
 
-/// Pose la question et attend la réponse, aussi longtemps qu'il le faut.
+/// Pose la question, dans le fil pour la discussion et dans le kanban sinon, puis attend.
 fn attendre(
     memoire: &Memoire,
     sujet: Sujet,
@@ -136,16 +145,28 @@ fn attendre(
     entree: &Value,
     jeton: &Value,
 ) -> Result<Reponse, Erreur> {
+    if sujet == DISCUSSION {
+        let id = discussion::poser(memoire, entree)?;
+        return patienter(jeton, || discussion::recevoir(memoire, &id));
+    }
     let montree = if outil == DEMANDER {
         json!({"questions": entree["questions"]})
     } else {
         entree.clone()
     };
     let id = questions::poser(memoire, sujet, outil, montree)?;
+    patienter(jeton, || questions::recevoir(memoire, &id))
+}
+
+/// Attend la réponse aussi longtemps qu'il le faut, avec des signes de vie.
+fn patienter(
+    jeton: &Value,
+    mut recevoir: impl FnMut() -> Result<Option<Reponse>, Erreur>,
+) -> Result<Reponse, Erreur> {
     let mut signe = Instant::now();
     let mut progres = 0;
     loop {
-        if let Some(reponse) = questions::recevoir(memoire, &id)? {
+        if let Some(reponse) = recevoir()? {
             return Ok(reponse);
         }
         if !jeton.is_null() && signe.elapsed() >= SIGNE_DE_VIE {

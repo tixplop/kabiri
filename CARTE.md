@@ -19,6 +19,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/questions.rs — questions et autorisations des sessions, dans le kanban, et leurs réponses — poser(), repondre(), oublier()
 - src/questions.rs, recommandations (REQ-050) — réponses recommandées d'un envoi — recommandees()
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) ; répond seul par les recommandations si le réglage le demande (REQ-050) — executer()
+- src/relais.rs, discussion — questions posées dans le fil, sans réglage ni kanban ; toute autre demande refusée (REQ-053, REQ-054)
+- src/discussion.rs — REQ-053, REQ-055 : fil de la discussion (`factory/suivis/discussion.json`), écriture sous verrou, remplacement d'un fil illisible, questions et réponses — lire(), modifier(), repondre()
 - src/factory.rs — factory jointe recopiée dans le cache de l'utilisateur, à la version de Kabiri, et ses copies où les agents ont les outils des MCP choisis (REQ-047) ; dossier XDG de l'utilisateur — installer(), avec_mcp(), dossier_xdg()
 - build.rs — inclut `factory/plugin/` dans le programme
 - installer-kabiri.sh — installe la dernière version publiée sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
@@ -26,7 +28,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits — proposition(), possible(), importer()
 - src/journal.rs — REQ-045 : journal d'un ticket en cours, lu des transcriptions de sa session et de ses sous-agents sans y toucher : liste, entrées, 200 dernières à l'ouverture, suite depuis une position — du_ticket()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, dossier en droits 700, verrou, notes d'un travail pas fini (construction, prise en charge) — Memoire
-- src/mcp.rs — REQ-046, REQ-047 : MCP du projet, choix de `.kabiri/mcp.json` (désactivés, donnés aux agents ; lecture, contrôles, écriture sous verrou, message du fichier illisible) et liste avec ces choix, sans le MCP de Kabiri — lire(), choisir(), vue()
+- src/mcp.rs — REQ-046, REQ-047 : MCP du projet, choix de `.kabiri/mcp.json` (désactivés, donnés aux agents ; lecture, contrôles, écriture sous verrou, message du fichier illisible) et liste avec ces choix, sans le MCP de Kabiri ; lecture partagée d'un objet JSON de `.kabiri/` — lire(), choisir(), vue()
 - src/modeles.rs — REQ-048 : modèles de tickets du projet (`.kabiri/modeles.json`) : lecture ou « illisible », contrôles d'un enregistrement, suppression, paramètres `${…}` relus du titre et du texte, écriture sous verrou — vue(), enregistrer(), supprimer()
 - src/reglages.rs — REQ-050 : réglages du projet (`.kabiri/reglages.json`) : accepter les recommandations, lecture ou « illisible » (vaut désactivé), écriture sous verrou — vue(), accepter(), enregistrer()
 - src/connus.rs — REQ-028 : projets connus (`kabiri/projets` dans le dossier d'état), accord demandé dans `/dev/tty` avant d'ouvrir un `.kabiri/` inconnu, nettoyage à l'accord — Inscription::accueil(), preparer(), demander_accord()
@@ -97,7 +99,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - factory/schemas/ — schémas JSON des fichiers de suivi
 
 ## Tests et outils
-- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, changements.rs, installation.rs, budget.rs, accord.rs, prise_en_charge.rs, journal.rs, mcp.rs, modeles.rs, reglages.rs
+- tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, changements.rs, installation.rs, budget.rs, accord.rs, prise_en_charge.rs, journal.rs, mcp.rs, modeles.rs, reglages.rs, discussion.rs
 - tests/suivi.rs — `kabiri suivi` avec un vrai processus : variables d'environnement, sous-dossier, sans programme `git`, projet ouvert par un lien (`$PWD`) (REQ-030, REQ-031)
 - tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session, un titre, la lecture du budget et la liste des MCP
 - tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (inscrit d'avance dans sa liste des projets connus ; lancer_installe(), oublier()), Kabiri (abandonné, il attend que son port soit libre), Terminal (pseudo-terminal), Connexion (https gardée ouverte, ou flux des changements), Reponse, fixer(), connecter(), changer_le_reseau()
@@ -157,9 +159,10 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-047 choisir les MCP des agents → src/mcp.rs, src/factory.rs, src/claude.rs, src/serveur/api.rs, page/composants.js, page/vues/configuration.js, tests/mcp.rs, tests/sessions.rs, e2e/composants.spec.js, e2e/configuration.spec.js
 - REQ-048 modèles de tickets → src/modeles.rs, src/serveur/api.rs, src/serveur/changements.rs, src/claude.rs, tests/modeles.rs, tests/sessions.rs, page/modeles.js, page/vues/modele.js, page/vues/configuration.js, page/donnees.js, page/modeles.test.mjs, e2e/configuration.spec.js
 - REQ-049 créer un ticket à partir d'un modèle → page/modeles.js, page/vues/ticket.js, page/composants.js, page/styles/composants.css, page/modeles.test.mjs, e2e/modeles.spec.js, e2e/tests.spec.js, e2e/composants.spec.js
-- REQ-050 accepter les recommandations → src/reglages.rs, src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, src/serveur/changements.rs, page/composants.js, page/donnees.js, page/vues/configuration.js, page/styles/composants.css, tests/reglages.rs, tests/sessions.rs, e2e/composants.spec.js, e2e/configuration.spec.js
+- REQ-050 accepter les recommandations → src/reglages.rs, src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, src/serveur/changements.rs, page/composants.js, page/donnees.js, page/vues/configuration.js, page/styles/composants.css, tests/reglages.rs, tests/sessions.rs, tests/discussion.rs, e2e/composants.spec.js, e2e/configuration.spec.js
 - REQ-051 blocs « Contrat: » et « Détail: » des tâches, avertissement au-delà de 250 mots → factory/plugin/agents/architect.md, factory/plugin/agents/developer.md, factory/plugin/agents/reviewer.md, factory/plugin/scripts/verifier-plan.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-052 écarts au plan (« ÉCART: »), signalés, jugés et transmis aux tâches restantes → factory/plugin/agents/developer.md, factory/plugin/agents/reviewer.md, factory/plugin/skills/build/SKILL.md, factory/tests/scripts.rs
+- REQ-053 discuter d'une idée, REQ-054 en lecture seule, REQ-055 garder le fil → src/discussion.rs, src/relais.rs, src/questions.rs, tests/discussion.rs
 - REQ-036 projet existant décrit dans la mémoire (commande `adopt` et contrôles) → factory/plugin/skills/adopt/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/scripts/adopt.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-037 prise en charge sans rien changer au dépôt, et reprise → factory/plugin/scripts/adopt.sh, factory/tests/run.sh
 - REQ-038 version de départ d'un projet pris en charge → factory/plugin/scripts/adopt.sh, factory/plugin/skills/adopt/SKILL.md, factory/tests/run.sh, factory/tests/scripts.rs

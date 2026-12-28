@@ -81,14 +81,19 @@ pub(crate) fn objet<T: DeserializeOwned>(texte: &str) -> Option<T> {
         .then(|| serde_json::from_value(valeur).ok())?
 }
 
-/// Les choix du projet ; refusés si le fichier est là sans pouvoir être compris.
-pub(crate) fn lire(memoire: &Memoire) -> Result<Choix, Erreur> {
-    match memoire.lire(FICHIER) {
-        Ok(None) => Some(Choix::default()),
+/// L'objet JSON d'un fichier de la mémoire, ou sa valeur par défaut s'il n'existe pas ; `None`
+/// s'il est là sans pouvoir être compris.
+pub(crate) fn lire_objet<T: Default + DeserializeOwned>(memoire: &Memoire, nom: &str) -> Option<T> {
+    match memoire.lire(nom) {
+        Ok(None) => Some(T::default()),
         Ok(Some(texte)) => objet(&texte),
         Err(_) => None,
     }
-    .ok_or_else(|| Erreur::refus(ILLISIBLE))
+}
+
+/// Les choix du projet ; refusés si le fichier est là sans pouvoir être compris.
+pub(crate) fn lire(memoire: &Memoire) -> Result<Choix, Erreur> {
+    lire_objet(memoire, FICHIER).ok_or_else(|| Erreur::refus(ILLISIBLE))
 }
 
 /// Enregistre le choix envoyé par la page, et le rend ; celui d'un MCP absent de la liste est

@@ -14,6 +14,7 @@ use crate::tickets::{self, Erreur, Kanban};
 /// L'outil par lequel une session pose une question ; les autres demandent une autorisation.
 pub const DEMANDER: &str = "AskUserQuestion";
 pub(crate) const PREFIXE_REPONSE: &str = ".reponse-";
+pub(crate) const SANS_ATTENTE: &str = "cette question n'attend plus de réponse";
 
 /// Le travail dont vient une question : un ticket, ou une activité.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -32,17 +33,20 @@ pub enum Activite {
     Evolution,
     #[serde(rename = "prise-en-charge")]
     PriseEnCharge,
+    /// Ses questions restent dans son fil, jamais dans le kanban.
+    Discussion,
 }
 
 impl Sujet {
     /// L'argument de `kabiri mcp` : un numéro de ticket, « atelier », « construction »,
-    /// « evolution » ou « prise-en-charge ».
+    /// « evolution », « prise-en-charge » ou « discussion ».
     pub fn lire(texte: &str) -> Option<Self> {
         match texte {
             "atelier" => Some(Self::Activite(Activite::Atelier)),
             "construction" => Some(Self::Activite(Activite::Construction)),
             "evolution" => Some(Self::Activite(Activite::Evolution)),
             "prise-en-charge" => Some(Self::Activite(Activite::PriseEnCharge)),
+            "discussion" => Some(Self::Activite(Activite::Discussion)),
             numero => numero.parse().ok().map(Self::Ticket),
         }
     }
@@ -56,6 +60,7 @@ impl fmt::Display for Sujet {
             Self::Activite(Activite::Construction) => f.write_str("construction"),
             Self::Activite(Activite::Evolution) => f.write_str("evolution"),
             Self::Activite(Activite::PriseEnCharge) => f.write_str("prise-en-charge"),
+            Self::Activite(Activite::Discussion) => f.write_str("discussion"),
         }
     }
 }
@@ -89,11 +94,33 @@ fn fichier_reponse(id: &str) -> String {
     format!("{}/{PREFIXE_REPONSE}{id}.json", tickets::DOSSIER)
 }
 
-/// Les textes des questions d'un `AskUserQuestion` ; `None` si l'entrée n'en a pas la forme.
-fn textes(entree: &Value) -> Option<Vec<&str>> {
-    let questions = entree["questions"].as_array()?;
+/// Les textes du tableau `questions` d'un `AskUserQuestion` ; `None` s'il n'en a pas la forme.
+fn textes(questions: &Value) -> Option<Vec<&str>> {
+    let questions = questions.as_array()?;
     let textes: Option<Vec<&str>> = questions.iter().map(|q| q["question"].as_str()).collect();
     textes.filter(|t| !t.is_empty())
+}
+
+/// Refuse un tableau `questions` sans texte à montrer.
+pub(crate) fn controler_forme(questions: &Value) -> Result<(), Erreur> {
+    textes(questions)
+        .map(drop)
+        .ok_or_else(|| Erreur::refus("question sans texte"))
+}
+
+/// La réponse donnée à chacune de ces questions, sans ses blancs ; refusé s'il en manque une.
+pub(crate) fn completes(
+    questions: &Value,
+    reponses: &HashMap<String, String>,
+) -> Result<HashMap<String, String>, Erreur> {
+    textes(questions)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|texte| match reponses.get(texte).map_or("", |r| r.trim()) {
+            "" => Err(Erreur::refus("réponds à chaque question")),
+            donnee => Ok((texte.to_string(), donnee.to_string())),
+        })
+        .collect()
 }
 
 /// La mention d'une option recommandée, en minuscules.
@@ -102,7 +129,7 @@ const RECOMMANDE: [&str; 3] = ["(recommandé)", "(recommandée)", "(recommended)
 /// Les réponses recommandées d'un `AskUserQuestion`, si chacune de ses questions a une seule
 /// option recommandée ; `None` sinon, ou si l'entrée est mal formée.
 pub(crate) fn recommandees(entree: &Value) -> Option<HashMap<String, String>> {
-    let textes = textes(entree)?;
+    let textes = textes(&entree["questions"])?;
     let questions = entree["questions"].as_array()?;
     textes
         .into_iter()
@@ -129,8 +156,8 @@ pub fn poser(
     outil: &str,
     entree: Value,
 ) -> Result<String, Erreur> {
-    if outil == DEMANDER && textes(&entree).is_none() {
-        return Err(Erreur::refus("question sans texte"));
+    if outil == DEMANDER {
+        controler_forme(&entree["questions"])?;
     }
     let id = memoire::alea().map_err(|e| Erreur::Panne(e.to_string()))?;
     tickets::modifier(memoire, |kanban| {
@@ -169,19 +196,11 @@ pub fn repondre(
     let position = questions
         .iter()
         .position(|q| q.id == reponse.question)
-        .ok_or_else(|| Erreur::refus("cette question n'attend plus de réponse"))?;
+        .ok_or_else(|| Erreur::refus(SANS_ATTENTE))?;
     let question = &questions[position];
     let mut retenue = Reponse::default();
     if question.outil == DEMANDER {
-        for texte in textes(&question.entree).unwrap_or_default() {
-            let donnee = reponse.reponses.get(texte).map_or("", |r| r.trim());
-            if donnee.is_empty() {
-                return Err(Erreur::refus("réponds à chaque question"));
-            }
-            retenue
-                .reponses
-                .insert(texte.to_string(), donnee.to_string());
-        }
+        retenue.reponses = completes(&question.entree["questions"], &reponse.reponses)?;
     } else {
         retenue.accord = Some(
             reponse
