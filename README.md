@@ -3,7 +3,7 @@
 <img src="page/logo.svg" alt="Logo de Kabiri" width="96">
 
 Kabiri pilote depuis une page web la construction et l'évolution d'un logiciel par Claude Code :
-atelier, kanban de tickets, revues, coûts. Il contient la factory (les skills, agents et scripts
+atelier, discussion avec un agent, kanban de tickets, revues, coûts. Il contient la factory (les skills, agents et scripts
 qui font le travail) : aucun plugin à installer.
 
 ## Aperçu
@@ -92,6 +92,11 @@ dans le dossier du projet.
 - `kabiri --port 9000` change de port ; le projet retient le sien.
 - `kabiri --mode acceptEdits` ou `--mode manual` change le mode d'autorisation des sessions
   (`auto` par défaut).
+- `kabiri --version` affiche la version installée.
+
+L'onglet « Configuration » garde les réglages propres au projet : réponses automatiques aux
+questions qui ont une recommandation, modèles de tickets et choix des MCP. Le guide, présenté
+ci-dessous, explique comment t'en servir.
 
 Le guide utilisateur explique, avec des captures, comment construire un projet, suivre ses tickets,
 répondre à Kabiri et reprendre après une pause. Ouvre-le avec le bouton « ? », en haut à droite de

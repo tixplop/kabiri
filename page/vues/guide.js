@@ -8,6 +8,7 @@ const capture = (fichier, nom, alt) =>
 const titre = (texte) => h('h2', null, texte);
 const p = (...contenu) => h('p', null, ...contenu);
 const gras = (texte) => h('b', null, texte);
+const code = (texte) => h('code', null, texte);
 
 const texte = () =>
   h(
@@ -31,6 +32,13 @@ const texte = () =>
     ),
     p(
       "Ton produit est déjà livré ? L'atelier prépare alors un changement. À la fin, « Créer le ticket » remplace « Construire ».",
+    ),
+    p(
+      gras('Les MCP.'),
+      " Ce sont des outils ajoutés à Claude Code. « Configuration » en donne la liste. Au départ, tous sont actifs : décoche « Actif dans les sessions » pour ceux dont ton projet n'a pas besoin. Coche « Utilisable par les agents » pour ceux que les agents de Kabiri peuvent utiliser aussi.",
+    ),
+    p(
+      "Ton choix vaut à partir de la prochaine session, c'est-à-dire du prochain travail que Kabiri lance. Une session en cours garde ses MCP.",
     ),
     p(
       gras('Un projet qui a déjà du code.'),
@@ -57,6 +65,13 @@ const texte = () =>
       "La discussion marche aussi pendant qu'un ticket est en cours. Elle consomme alors le budget Claude en même temps que lui.",
     ),
     p(
+      gras('Se servir de la discussion.'),
+      " Ouvre « Discussion », écris ton message, puis clique sur « Envoyer ». La réponse s'affiche au-dessus. L'agent lit le projet et cherche sur le net, mais il ne modifie rien dans le projet.",
+    ),
+    p(
+      "Quand l'idée est mûre, demande-lui des tickets. Ouvre chaque ticket pour le relire. Tu peux changer son titre et son texte, le déplacer avec « Monter » et « Descendre », ou l'enlever avec « Retirer ». Puis crée-les avec le bouton du bas, par exemple « Créer les 3 tickets ». Ils vont dans « Prêt », donc ils démarrent seuls, l'un après l'autre.",
+    ),
+    p(
       'Dans « Kanban », clique sur « Nouveau ticket » et décris ce que tu veux. Choisis où le mettre : « À trier » pour décider plus tard, ou « Prêt » pour le lancer. Puis clique sur « Créer le ticket ».',
     ),
     p(
@@ -73,8 +88,25 @@ const texte = () =>
     p(
       'Un ticket fini passe dans « Fait ». Pour livrer une version, glisse le modèle « Livraison » dans « Prêt ».',
     ),
+    p(
+      gras('Modèles de tickets.'),
+      ' Pour une demande que tu fais souvent, ouvre « Configuration » et clique sur « Nouveau modèle ». Dans « Demande », écris un paramètre à chaque endroit qui change, sous la forme ',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: texte affiché tel quel (AC-034-33).
+      code('${nom}'),
+      '. Par exemple : ',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: texte affiché tel quel (AC-034-33).
+      code('Traduis les recettes en ${langue}'),
+      '. Choisis le type de chaque paramètre, puis clique sur « Enregistrer le modèle ».',
+    ),
+    p(
+      'Ensuite, dans « Nouveau ticket », choisis-le dans la liste « Modèle ». Remplis ses champs, puis clique sur « Créer le ticket ».',
+    ),
     titre('3. Répondre à une question ou à une autorisation'),
     p("Quand Kabiri a besoin de toi, un avis s'affiche en haut de la page. Clique sur « Répondre »."),
+    p(
+      gras('Être prévenu.'),
+      " Kabiri annonce les questions, les tickets qui changent de colonne et les pauses. C'est une notification si ton navigateur l'autorise, sinon un message dans la page. Garde une page de Kabiri ouverte, même en arrière-plan : sans elle, rien ne s'annonce.",
+    ),
     p(
       gras('Une question.'),
       ' Choisis une réponse ou écris la tienne, puis clique sur « Envoyer la réponse ».',
@@ -89,6 +121,13 @@ const texte = () =>
       ' Lis ce que Kabiri veut faire, puis clique sur « Autoriser » ou « Refuser ». Tu peux dire pourquoi tu refuses.',
     ),
     p('Le travail reprend seul après ta réponse.'),
+    p(
+      gras('Suivre les recommandations.'),
+      ' Dans « Configuration », coche « Accepter automatiquement les recommandations ». Kabiri choisit alors pour toi la réponse marquée « (Recommandé) », sans te montrer la question. Cela vaut aussi pour les choix techniques et les maquettes.',
+    ),
+    p(
+      "Il te pose toujours les demandes d'autorisation, les questions sans recommandation claire et celles de la discussion.",
+    ),
     titre('4. Reprendre après une pause'),
     p(
       "Quand un ticket n'aboutit pas, Kabiri se met en pause. L'avis « En pause » donne la cause, et le ticket revient dans « À trier ».",
@@ -99,7 +138,15 @@ const texte = () =>
     p(
       "Si la session s'est coupée, « Continuer » reprend le même ticket en premier. Pour une construction interrompue, clique sur « Reprendre la construction ».",
     ),
+    p(
+      gras('Arrêter un ticket en cours.'),
+      ' Ouvre-le dans « Kanban », clique sur « Arrêter et remettre à trier », puis confirme. Kabiri se met en pause et le ticket revient dans « À trier ». Les commits et les fichiers déjà modifiés restent, mais le ticket ne reprendra pas là où il en était.',
+    ),
     titre('5. Suivre le travail'),
+    p(
+      gras('Budget Claude restant.'),
+      ' En haut de chaque onglet, ce qui te reste pour chaque limite de ton abonnement Claude, comme la session ou la semaine. La jauge se vide avec le budget et devient rouge sous 20 %.',
+    ),
     p(
       gras('Revues.'),
       " Les rapports sur la qualité et la sécurité du code. Tu peux en demander un, puis créer des tickets pour corriger ce qu'il signale.",
@@ -120,6 +167,10 @@ const texte = () =>
     p(
       gras('En cours.'),
       " Ce que Kabiri fait maintenant : les étapes, l'avancement, la durée et le coût.",
+    ),
+    p(
+      gras("Le journal d'un ticket."),
+      ' Dans « Kanban », ouvre le ticket en cours, puis clique sur « Lire le journal ». Tu y vois ce que font la session et ses agents, sans les déranger. Il se lit seulement pendant que la session tourne.',
     ),
     p(
       gras('Durée des tests.'),

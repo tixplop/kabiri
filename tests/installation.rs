@@ -379,6 +379,55 @@ fn REQ022_AC7_le_readme_explique_la_prise_en_charge_d_un_projet_existant() {
     assert!(!une_ligne(&readme).contains("ne reprend pas un code existant"));
 }
 
+#[test]
+fn REQ022_AC8_la_presentation_cite_la_discussion_avec_un_agent() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    let presentation = readme.split("\n## ").next().expect("présentation");
+    let presentation = une_ligne(presentation);
+    assert!(
+        presentation.contains("discussion avec un agent"),
+        "{presentation}"
+    );
+}
+
+#[test]
+fn REQ022_AC9_le_readme_cite_les_reglages_du_projet() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    let lancement = section(&readme, "Premier lancement");
+    let reglages = lancement
+        .split("\n\n")
+        .map(une_ligne)
+        .find(|bloc| bloc.contains("« Configuration »"))
+        .expect("le paragraphe de Configuration");
+    for attendu in [
+        "propres au projet",
+        "réponses automatiques aux questions qui ont une recommandation",
+        "modèles de tickets",
+        "choix des MCP",
+        "guide",
+    ] {
+        assert!(reglages.contains(attendu), "{attendu} : {reglages}");
+    }
+}
+
+#[test]
+fn REQ022_AC10_le_readme_explique_chaque_option_du_message_d_usage() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    let usage = kabiri::cli::lire(["--inconnue".into()].into_iter()).expect_err("usage");
+    let options: Vec<&str> = usage
+        .split(|c: char| !(c.is_ascii_lowercase() || c == '-'))
+        .filter(|mot| mot.starts_with("--"))
+        .collect();
+    assert_eq!(options.len(), 5, "{usage}");
+    for option in options {
+        assert!(readme.contains(&format!("kabiri {option}")), "{option}");
+    }
+    assert!(
+        une_ligne(&readme).contains("`kabiri --version` affiche la version installée"),
+        "--version n'est pas expliquée"
+    );
+}
+
 /// Les retours à la ligne du Markdown ne coupent pas une phrase.
 fn une_ligne(texte: &str) -> String {
     texte.split_whitespace().collect::<Vec<_>>().join(" ")

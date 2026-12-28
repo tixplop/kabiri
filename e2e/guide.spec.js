@@ -44,6 +44,50 @@ const FACONS = [
   'Nouveau ticket. Pour une demande simple, que tu peux décrire en quelques phrases.',
   "La discussion marche aussi pendant qu'un ticket est en cours. Elle consomme alors le budget Claude en même temps que lui.",
 ];
+// Les ajouts, textes de `maquettes/V-011-v5.html`.
+const MCP = [
+  "Les MCP. Ce sont des outils ajoutés à Claude Code. « Configuration » en donne la liste. Au départ, tous sont actifs : décoche « Actif dans les sessions » pour ceux dont ton projet n'a pas besoin. Coche « Utilisable par les agents » pour ceux que les agents de Kabiri peuvent utiliser aussi.",
+  "Ton choix vaut à partir de la prochaine session, c'est-à-dire du prochain travail que Kabiri lance. Une session en cours garde ses MCP.",
+];
+const DISCUSSION = [
+  "Se servir de la discussion. Ouvre « Discussion », écris ton message, puis clique sur « Envoyer ». La réponse s'affiche au-dessus. L'agent lit le projet et cherche sur le net, mais il ne modifie rien dans le projet.",
+  "Quand l'idée est mûre, demande-lui des tickets. Ouvre chaque ticket pour le relire. Tu peux changer son titre et son texte, le déplacer avec « Monter » et « Descendre », ou l'enlever avec « Retirer ». Puis crée-les avec le bouton du bas, par exemple « Créer les 3 tickets ». Ils vont dans « Prêt », donc ils démarrent seuls, l'un après l'autre.",
+];
+const MODELES = [
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: texte affiché tel quel (AC-034-33).
+  'Modèles de tickets. Pour une demande que tu fais souvent, ouvre « Configuration » et clique sur « Nouveau modèle ». Dans « Demande », écris un paramètre à chaque endroit qui change, sous la forme ${nom}. Par exemple : Traduis les recettes en ${langue}. Choisis le type de chaque paramètre, puis clique sur « Enregistrer le modèle ».',
+  'Ensuite, dans « Nouveau ticket », choisis-le dans la liste « Modèle ». Remplis ses champs, puis clique sur « Créer le ticket ».',
+];
+const PREVENU =
+  "Être prévenu. Kabiri annonce les questions, les tickets qui changent de colonne et les pauses. C'est une notification si ton navigateur l'autorise, sinon un message dans la page. Garde une page de Kabiri ouverte, même en arrière-plan : sans elle, rien ne s'annonce.";
+const RECOMMANDATIONS = [
+  'Suivre les recommandations. Dans « Configuration », coche « Accepter automatiquement les recommandations ». Kabiri choisit alors pour toi la réponse marquée « (Recommandé) », sans te montrer la question. Cela vaut aussi pour les choix techniques et les maquettes.',
+  "Il te pose toujours les demandes d'autorisation, les questions sans recommandation claire et celles de la discussion.",
+];
+const ARRETER =
+  'Arrêter un ticket en cours. Ouvre-le dans « Kanban », clique sur « Arrêter et remettre à trier », puis confirme. Kabiri se met en pause et le ticket revient dans « À trier ». Les commits et les fichiers déjà modifiés restent, mais le ticket ne reprendra pas là où il en était.';
+const BUDGET =
+  'Budget Claude restant. En haut de chaque onglet, ce qui te reste pour chaque limite de ton abonnement Claude, comme la session ou la semaine. La jauge se vide avec le budget et devient rouge sous 20 %.';
+const JOURNAL =
+  "Le journal d'un ticket. Dans « Kanban », ouvre le ticket en cours, puis clique sur « Lire le journal ». Tu y vois ce que font la session et ses agents, sans les déranger. Il se lit seulement pendant que la session tourne.";
+const DUREE =
+  'Durée des tests. Les tests qui ont ralenti et les plus lents. Coche ceux à améliorer, puis clique sur « Créer le ticket ».';
+// Les débuts en gras de chaque partie, dans l'ordre.
+const GRAS = [
+  ['Les MCP.', 'Un projet qui a déjà du code.'],
+  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Modèles de tickets.'],
+  ['Être prévenu.', 'Une question.', 'Une autorisation.', 'Suivre les recommandations.'],
+  ['Arrêter un ticket en cours.'],
+  [
+    'Budget Claude restant.',
+    'Revues.',
+    'Statistiques.',
+    'Versions.',
+    'En cours.',
+    "Le journal d'un ticket.",
+    'Durée des tests.',
+  ],
+];
 // Fichier, nom, partie, texte de remplacement, début du texte que la capture illustre.
 const CAPTURES = [
   [
@@ -99,7 +143,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24 : le guide depuis les neuf onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33 : le guide depuis les neuf onglets (P-007)', async ({
   page,
   context,
   request,
@@ -204,28 +248,37 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   EXPLIQUE.forEach((attendus, i) => {
     for (const attendu of attendus) expect(parties[i]).toMatch(attendu);
   });
-  // La partie 1 finit par les trois paragraphes sur un projet existant, le premier titré en gras.
-  expect(parties[0].trimEnd().split('\n').slice(-EXISTANT.length)).toEqual(EXISTANT);
-  await expect(panneau.locator('.texte-md > p > b').first()).toHaveText('Un projet qui a déjà du code.');
-  // La partie 2 commence par les cinq paragraphes du choix, avant « Nouveau ticket » au kanban.
-  const demander = parties[1].split('\n');
-  expect(demander.slice(0, FACONS.length)).toEqual(FACONS);
-  expect(demander[FACONS.length]).toMatch(/^Dans « Kanban », clique sur « Nouveau ticket »/);
-  await expect(
-    panneau.locator('.texte-md > h2:nth-of-type(2) ~ p:has(~ h2:nth-of-type(3)) > b'),
-  ).toHaveText(['Discussion.', 'Atelier.', 'Nouveau ticket.']);
-  // La partie 5 nomme chaque écran en gras, comme son onglet.
-  await expect(panneau.locator('.texte-md > h2:nth-of-type(5) ~ p > b')).toHaveText([
-    'Revues.',
-    'Statistiques.',
-    'Versions.',
-    'En cours.',
-    'Durée des tests.',
-  ]);
+  const lignes = parties.map((partie) => partie.trimEnd().split('\n'));
+  // La partie 1 finit par les MCP, puis les trois paragraphes sur un projet existant.
+  expect(lignes[0].slice(-(MCP.length + EXISTANT.length))).toEqual([...MCP, ...EXISTANT]);
+  // La partie 2 commence par le choix puis la discussion, avant « Nouveau ticket » au kanban, et
+  // finit par les modèles.
+  const demander = [...FACONS, ...DISCUSSION];
+  expect(lignes[1].slice(0, demander.length)).toEqual(demander);
+  expect(lignes[1][demander.length]).toMatch(/^Dans « Kanban », clique sur « Nouveau ticket »/);
+  expect(lignes[1].slice(-MODELES.length)).toEqual(MODELES);
+  expect(lignes[2][1]).toBe(PREVENU);
+  expect(lignes[2][2]).toMatch(/^Une question\./);
+  expect(lignes[2].slice(-RECOMMANDATIONS.length)).toEqual(RECOMMANDATIONS);
+  expect(lignes[3].at(-1)).toBe(ARRETER);
+  expect(lignes[4][0]).toBe(BUDGET);
+  expect(lignes[4].at(-3)).toMatch(/^En cours\./);
+  expect(lignes[4].slice(-2)).toEqual([JOURNAL, DUREE]);
+  // Les paragraphes titrés de chaque partie ; la partie 5 nomme chaque écran comme son onglet.
+  const titres = await panneau.locator('.texte-md').evaluate((bloc) => {
+    const lus = [];
+    for (const enfant of bloc.children) {
+      if (enfant.matches('h2')) lus.push([]);
+      else if (enfant.matches('p')) {
+        lus.at(-1).push(...[...enfant.querySelectorAll('b')].map((b) => b.textContent));
+      }
+    }
+    return lus;
+  });
+  expect(titres).toEqual(GRAS);
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: texte affiché tel quel (AC-034-33).
+  await expect(panneau.locator('.texte-md code')).toHaveText(['${nom}', 'Traduis les recettes en ${langue}']);
   await expect(panneau).not.toContainText('Commande en cours.');
-  await expect(panneau.locator('.texte-md > p').last()).toHaveText(
-    'Durée des tests. Les tests qui ont ralenti et les plus lents. Coche ceux à améliorer, puis clique sur « Créer le ticket ».',
-  );
   await chargees(panneau);
   await expect(panneau.locator('img')).toHaveCount(CAPTURES.length);
   for (const [i, [fichier, nom, partie, alt, illustre]] of CAPTURES.entries()) {
