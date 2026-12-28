@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "kabiri"
-version = "0.14.3"
+version = "0.15.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
