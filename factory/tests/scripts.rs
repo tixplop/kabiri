@@ -942,9 +942,9 @@ fn REQ059_AC6_le_rapport_a_toujours_la_ligne_rouge() {
     let (_, rapport) = developpeur.split_once("\n**Rapport**").expect("rapport");
     contient(
         rapport,
-        &[
-            "Il a toujours, même au-delà des 15 lignes, la ligne `ROUGE: n/m tests vus rouges avant le code — <les autres, et pourquoi>`, ou `ROUGE: aucun nouveau test`",
-        ],
+        &[&format!(
+            "Il a toujours, même au-delà des 15 lignes, la ligne {FORMAT_ROUGE}"
+        )],
     );
 }
 
@@ -982,4 +982,126 @@ fn REQ059_AC8_les_regles_propres_restent() {
             "Tes tests n'ont pas à être vus rouges",
         ],
     );
+}
+
+/// La ligne « ROUGE: » du rapport du développeur, avec sa variante.
+const FORMAT_ROUGE: &str = "`ROUGE: n/m tests vus rouges avant le code — <les autres, et pourquoi>`, ou `ROUGE: aucun nouveau test`";
+
+/// Le paragraphe de l'étape 4 de `build` sur la ligne « ROUGE: ».
+fn paragraphe_rouge() -> String {
+    entre(&boucle_de_build(), "\n**Tests vus rouges**", "\n")
+}
+
+/// L'axe 1 des consignes du relecteur, « Tests ».
+fn axe_tests_du_relecteur() -> String {
+    entre(
+        &texte_de("agents/reviewer.md"),
+        "\n1. **Tests**",
+        "\n2. **Conformité**",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ060_AC1_build_passe_la_ligne_rouge_au_relecteur() {
+    contient(
+        &paragraphe_rouge(),
+        &[
+            "Passe-la telle quelle au `reviewer`, dans `Note:`, avec les lignes « ÉCART: » s'il y en a",
+        ],
+    );
+    let boucle = boucle_de_build();
+    contient(
+        &entre(&boucle, "\n3. ", "\n4. "),
+        &["Ajoute à `Note:` la ligne « ROUGE: » de ce rapport"],
+    );
+    contient(
+        &entre(&boucle, "\n4. ", "\n5. "),
+        &["et de la ligne « ROUGE: » à jour"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ060_AC2_la_ligne_rouge_ne_concerne_que_la_tache_en_cours() {
+    contient(
+        &paragraphe_rouge(),
+        &["Elle ne concerne que la tâche en cours : ne la transmets pas aux tâches suivantes"],
+    );
+    let boucle = boucle_de_build();
+    for point in [
+        entre(&boucle, "\n1. ", "\n2. "),
+        entre(&boucle, "\n5. ", "\n6. "),
+    ] {
+        assert!(!point.contains("ROUGE:"), "{point}");
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ060_AC3_une_ligne_manquante_est_dite_sans_relancer_le_developpeur() {
+    contient(
+        &paragraphe_rouge(),
+        &["Si elle manque, dis-le au `reviewer` dans `Note:`, sans relancer le `developer`"],
+    );
+    contient(
+        &entre(&boucle_de_build(), "\n3. ", "\n4. "),
+        &["ou dis qu'elle manque"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ060_AC4_le_relecteur_examine_d_abord_les_tests_non_vus_rouges() {
+    contient(
+        &axe_tests_du_relecteur(),
+        &["Examine d'abord les tests qu'elle donne comme non vus rouges, puis les autres"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ060_AC5_la_ligne_rouge_est_une_declaration_pas_une_preuve() {
+    contient(
+        &axe_tests_du_relecteur(),
+        &[
+            "C'est une déclaration, pas une preuve",
+            "un test qui resterait vert sans la fonctionnalité est un défaut majeur, même déclaré rouge",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ060_AC6_sans_ligne_rouge_tous_les_nouveaux_tests_sont_suspects() {
+    contient(
+        &axe_tests_du_relecteur(),
+        &[
+            "Son absence n'est pas un défaut en soi, mais tous les nouveaux tests sont alors à examiner comme non vus rouges",
+            "`ROUGE: aucun nouveau test` ne dispense pas de vérifier que chaque AC a son test",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ060_AC7_les_anciens_tests_d_une_regle_changee_sont_verifies() {
+    contient(
+        &axe_tests_du_relecteur(),
+        &[
+            "Si le diff change une règle existante, vérifie que les anciens tests de cette règle la prouvent encore",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ060_AC8_le_format_de_la_ligne_rouge_est_le_meme_partout() {
+    for nom in [
+        "agents/developer.md",
+        "agents/reviewer.md",
+        "skills/build/SKILL.md",
+    ] {
+        contient(&texte_de(nom), &[FORMAT_ROUGE]);
+    }
 }
