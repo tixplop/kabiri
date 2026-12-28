@@ -850,3 +850,136 @@ fn REQ052_AC8_sans_ecart_rien_ne_change_et_improve_suit_build() {
         &["Identique à `factory:build`, étape 4"],
     );
 }
+
+/// Le point 1 des consignes du développeur, « Tests d'abord ».
+fn point_tests_d_abord() -> String {
+    entre(
+        &texte_de("agents/developer.md"),
+        "\n1. **Tests d'abord**",
+        "\n2. **Code**",
+    )
+}
+
+/// Le point 5 des consignes du développeur, la relecture de son diff.
+fn point_relecture() -> String {
+    entre(
+        &texte_de("agents/developer.md"),
+        "\n5. **Relecture de ton diff**",
+        "\n**Corrections**",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ059_AC1_les_nouveaux_tests_sont_vus_rouges_avant_le_code() {
+    contient(
+        &point_tests_d_abord(),
+        &[
+            "les tests écrits, ajoute seulement les signatures vides nécessaires pour qu'ils se chargent, puis lance `test ciblé`",
+            "avant d'implémenter",
+            "Chaque nouveau test doit échouer sur son assertion, pas parce qu'une classe ou une fonction n'existe pas",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ059_AC2_un_test_deja_vert_ne_prouve_encore_rien() {
+    contient(
+        &point_tests_d_abord(),
+        &[
+            "Un test déjà vert avant le code ne prouve encore rien",
+            "vérifie par une assertion que la situation de départ est en place",
+            "le test porte sur le résultat visible, pas sur une variable interne",
+            "Vert à raison (absence, non-régression) : note-le dans le rapport",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ059_AC3_le_code_est_ecrit_sans_affaiblir_les_tests() {
+    contient(
+        &entre(
+            &texte_de("agents/developer.md"),
+            "\n2. **Code**",
+            "\n   **Contrat et détail**",
+        ),
+        &["Implémente sans affaiblir les tests du point 1"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ059_AC4_les_anciens_tests_d_une_regle_modifiee_sont_relus() {
+    contient(
+        &point_tests_d_abord(),
+        &[
+            "Règle existante que la tâche modifie : relis ses anciens tests et adapte ceux qui passeraient maintenant pour une autre raison",
+            "un bouclier encaisse désormais les tirs, et « la coque reste à 150 » est toujours vrai",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ059_AC5_le_code_casse_est_un_secours_borne() {
+    contient(
+        &point_relecture(),
+        &[
+            "**Preuve par le code cassé**, un secours pour les seuls tests qui n'ont pas été vus rouges sur leur assertion",
+            "3 casses au plus pour toute la tâche",
+            "en un seul passage de `test ciblé`",
+            "Ne le refais pas non plus après une retouche ou une correction",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ059_AC6_le_rapport_a_toujours_la_ligne_rouge() {
+    let developpeur = texte_de("agents/developer.md");
+    let (_, rapport) = developpeur.split_once("\n**Rapport**").expect("rapport");
+    contient(
+        rapport,
+        &[
+            "Il a toujours, même au-delà des 15 lignes, la ligne `ROUGE: n/m tests vus rouges avant le code — <les autres, et pourquoi>`, ou `ROUGE: aucun nouveau test`",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ059_AC7_les_anciennes_phrases_contraires_sont_remplacees() {
+    let developpeur = texte_de("agents/developer.md");
+    for ancienne in [
+        "laisse un doute",
+        "Aucun doute : aucune casse",
+        "Vérifie qu'ils échouent pour la bonne raison (fonctionnalité absente)",
+    ] {
+        assert!(
+            !developpeur.contains(ancienne),
+            "consigne avec « {ancienne} »"
+        );
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ059_AC8_les_regles_propres_restent() {
+    contient(
+        &point_tests_d_abord(),
+        &[
+            "Bug : d'abord un test qui le reproduit",
+            "Tâche sans test : n'en écris pas pour ce cycle",
+        ],
+    );
+    let developpeur = texte_de("agents/developer.md");
+    contient(
+        &entre(&developpeur, "\n**Tâche d'allègement**", "\n**Version**"),
+        &[
+            "Chaque AC garde un test qui échouerait sans la fonctionnalité",
+            "Tes tests n'ont pas à être vus rouges",
+        ],
+    );
+}
