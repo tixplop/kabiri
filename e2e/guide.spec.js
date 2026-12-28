@@ -36,6 +36,14 @@ const EXISTANT = [
   "Kabiri lit le code, lance l'installation et les tests, puis note ce que le projet fait déjà. Il ne modifie pas tes fichiers. Si la prise en charge s'interrompt, « Atelier » dit pourquoi : clique sur « Reprendre la prise en charge ».",
   "À la fin, le ticket « Préparer le projet » t'attend dans « À trier ». Mets-le dans « Prêt » en premier : il prépare le projet pour les tickets suivants.",
 ];
+// Le début de la partie 2 : quand choisir chacun des trois, texte de `maquettes/V-011-v4.html`.
+const FACONS = [
+  'Pour changer un produit déjà livré, tu as trois façons de commencer.',
+  "Discussion. Pour une décision qui donne plusieurs tickets. L'agent te conseille, puis te propose les tickets. Tu les relis avant de les créer.",
+  'Atelier. Pour une évolution à spécifier en détail. Kabiri te pose des questions, puis prépare un ticket complet.',
+  'Nouveau ticket. Pour une demande simple, que tu peux décrire en quelques phrases.',
+  "La discussion marche aussi pendant qu'un ticket est en cours. Elle consomme alors le budget Claude en même temps que lui.",
+];
 // Fichier, nom, partie, texte de remplacement, début du texte que la capture illustre.
 const CAPTURES = [
   [
@@ -91,7 +99,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19 : le guide depuis les neuf onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24 : le guide depuis les neuf onglets (P-007)', async ({
   page,
   context,
   request,
@@ -199,6 +207,13 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   // La partie 1 finit par les trois paragraphes sur un projet existant, le premier titré en gras.
   expect(parties[0].trimEnd().split('\n').slice(-EXISTANT.length)).toEqual(EXISTANT);
   await expect(panneau.locator('.texte-md > p > b').first()).toHaveText('Un projet qui a déjà du code.');
+  // La partie 2 commence par les cinq paragraphes du choix, avant « Nouveau ticket » au kanban.
+  const demander = parties[1].split('\n');
+  expect(demander.slice(0, FACONS.length)).toEqual(FACONS);
+  expect(demander[FACONS.length]).toMatch(/^Dans « Kanban », clique sur « Nouveau ticket »/);
+  await expect(
+    panneau.locator('.texte-md > h2:nth-of-type(2) ~ p:has(~ h2:nth-of-type(3)) > b'),
+  ).toHaveText(['Discussion.', 'Atelier.', 'Nouveau ticket.']);
   // La partie 5 nomme chaque écran en gras, comme son onglet.
   await expect(panneau.locator('.texte-md > h2:nth-of-type(5) ~ p > b')).toHaveText([
     'Revues.',

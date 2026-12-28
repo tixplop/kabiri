@@ -332,6 +332,34 @@ fn REQ022_AC6_le_readme_presente_le_guide_et_son_bouton() {
 }
 
 #[test]
+fn REQ034_AC22_le_readme_dit_quand_choisir_discussion_atelier_ou_nouveau_ticket() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    let blocs: Vec<String> = section(&readme, "Premier lancement")
+        .split("\n\n")
+        .map(une_ligne)
+        .collect();
+    let guide = blocs
+        .iter()
+        .position(|bloc| bloc.starts_with("Le guide utilisateur"))
+        .expect("le paragraphe du guide");
+    let attendus = [
+        "### Demander un changement",
+        "Pour changer un produit déjà livré, tu as trois façons de commencer.",
+        "**Discussion.** Pour une décision qui donne plusieurs tickets. L'agent te conseille, puis \
+         te propose les tickets. Tu les relis avant de les créer.",
+        "**Atelier.** Pour une évolution à spécifier en détail. Kabiri te pose des questions, puis \
+         prépare un ticket complet.",
+        "**Nouveau ticket.** Pour une demande simple, que tu peux décrire en quelques phrases.",
+        "La discussion marche aussi pendant qu'un ticket est en cours. Elle consomme alors le \
+         budget Claude en même temps que lui.",
+    ];
+    assert_eq!(
+        blocs.get(guide + 1..guide + 1 + attendus.len()),
+        Some(&attendus.map(String::from)[..])
+    );
+}
+
+#[test]
 fn REQ022_AC7_le_readme_explique_la_prise_en_charge_d_un_projet_existant() {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
     let texte = une_ligne(section(&readme, "Un projet qui a déjà du code"));

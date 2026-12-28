@@ -97,6 +97,21 @@ Le guide utilisateur explique, avec des captures, comment construire un projet, 
 répondre à Kabiri et reprendre après une pause. Ouvre-le avec le bouton « ? », en haut à droite de
 la page, juste avant celui du thème.
 
+### Demander un changement
+
+Pour changer un produit déjà livré, tu as trois façons de commencer.
+
+**Discussion.** Pour une décision qui donne plusieurs tickets. L'agent te conseille, puis te propose
+les tickets. Tu les relis avant de les créer.
+
+**Atelier.** Pour une évolution à spécifier en détail. Kabiri te pose des questions, puis prépare un
+ticket complet.
+
+**Nouveau ticket.** Pour une demande simple, que tu peux décrire en quelques phrases.
+
+La discussion marche aussi pendant qu'un ticket est en cours. Elle consomme alors le budget Claude
+en même temps que lui.
+
 ### Un dossier que Kabiri ne connaît pas
 
 Si le dossier contient déjà un `.kabiri/` que Kabiri ne connaît pas sur ce poste, il demande ton

@@ -43,6 +43,19 @@ const texte = () =>
       "À la fin, le ticket « Préparer le projet » t'attend dans « À trier ». Mets-le dans « Prêt » en premier : il prépare le projet pour les tickets suivants.",
     ),
     titre('2. Demander un changement avec un ticket'),
+    p('Pour changer un produit déjà livré, tu as trois façons de commencer.'),
+    p(
+      gras('Discussion.'),
+      " Pour une décision qui donne plusieurs tickets. L'agent te conseille, puis te propose les tickets. Tu les relis avant de les créer.",
+    ),
+    p(
+      gras('Atelier.'),
+      ' Pour une évolution à spécifier en détail. Kabiri te pose des questions, puis prépare un ticket complet.',
+    ),
+    p(gras('Nouveau ticket.'), ' Pour une demande simple, que tu peux décrire en quelques phrases.'),
+    p(
+      "La discussion marche aussi pendant qu'un ticket est en cours. Elle consomme alors le budget Claude en même temps que lui.",
+    ),
     p(
       'Dans « Kanban », clique sur « Nouveau ticket » et décris ce que tu veux. Choisis où le mettre : « À trier » pour décider plus tard, ou « Prêt » pour le lancer. Puis clique sur « Créer le ticket ».',
     ),

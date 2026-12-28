@@ -76,7 +76,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/commandes.js — commandes passées lues de `historique.js` : prix, version qui les a livrées, médiane, noms des agents — lireCommandes(), demandesFaites(), grouper()
 - page/format.js — dates, heures, durées, montants de toutes les vues, titre d'un ticket sur une ligne et sa longueur permise — duree(), dureeActive(), montant(), heureMessage(), enUneLigne(), TITRE_MAX
 - page/vues/kanban.js — V-004 : « Nouveau ticket », chiffres, cinq colonnes, glisser-déposer (son échec oublié sous l'avis REQ-015) — vueKanban(), outilsKanban()
-- page/vues/guide.js — V-011 : le guide utilisateur (REQ-034), texte fixe (dont la prise en charge d'un projet existant, à la fin de la partie 1) et quatre captures, ouvert par le bouton « ? » de l'en-tête — ouvrirGuide()
+- page/vues/guide.js — V-011 : le guide utilisateur (REQ-034), texte fixe (dont la prise en charge d'un projet existant, à la fin de la partie 1, et le choix entre discussion, atelier et nouveau ticket, au début de la partie 2) et quatre captures, ouvert par le bouton « ? » de l'en-tête — ouvrirGuide()
 - page/vues/ticket.js — V-010 : panneaux d'un ticket (créer, avec ou sans modèle, REQ-049, modifier, déplacer, supprimer, en cours, son arrêt et « Lire le journal »), constat, bilan, version — ouvrirTicket(), ouvrirNouveau(), ouvrirConstat()
 - page/vues/import.js — V-002 : import d'un projet simple-factory, ses chiffres, la copie, « Pas maintenant » — vueImport()
 - page/vues/journal.js — V-013 : journal de la session d'un ticket en cours, ouvert depuis V-010, relu chaque seconde tant que le panneau est là ; « Voir la suite (n) », session terminée, lecture échouée (REQ-045) — ouvrirJournal()
@@ -125,7 +125,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009 (réglage de C-003 compris, REQ-050), C-012, C-014 (à cocher, REQ-046, REQ-047), C-017, C-021, C-022 (journal, REQ-045), C-023 (REQ-048, REQ-049), variantes du guide comprises (REQ-034), et, à la demande, C-024 et C-012 collée (REQ-053), C-025 (REQ-056, REQ-057, REQ-058) ; essayée par composants.spec.js
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
-- README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, projet qui a déjà du code (REQ-022), import, téléphone et WSL, limites connues
+- README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement et choix entre discussion, atelier et nouveau ticket (REQ-034), projet qui a déjà du code (REQ-022), import, téléphone et WSL, limites connues
 - docs/captures/ — captures de la page faites une fois sur un projet d'exemple, à refaire sur demande : atelier, kanban et statistiques (README et guide), question (guide seul) ; incluses dans le programme
 - outils/installer.sh — installe nextest, les paquets npm, Chromium et les crates
 - outils/test-page.mjs — lance les tests de la page
@@ -162,7 +162,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-031 historique des commandes tenu par Kabiri → src/suivi/historique.rs, src/suivi/reprise.rs, src/suivi.rs, src/tickets.rs, factory/tests/, src/suivi/tests.rs, tests/suivi.rs
 - REQ-032 mises à jour poussées vers la page → src/serveur/changements.rs, src/serveur/mod.rs, src/serveur/connexion.rs, src/serveur/page.rs, page/donnees.js, tests/changements.rs, e2e/page.spec.js, e2e/connexion.spec.js
 - REQ-033 son des annonces → page/son.js, page/notifications.js, src/serveur/page.rs, e2e/notifications.spec.js
-- REQ-034 guide utilisateur → page/vues/guide.js, page/app.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, docs/captures/, e2e/guide.spec.js, e2e/composants.spec.js, e2e/galerie.html
+- REQ-034 guide utilisateur → page/vues/guide.js, page/app.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, docs/captures/, README.md, e2e/guide.spec.js, e2e/composants.spec.js, e2e/galerie.html, tests/installation.rs
 - REQ-039, REQ-040, REQ-041, REQ-042 prise en charge : proposition, lancement, fin, interruption, reprise, attente des tickets → src/prise_en_charge.rs, src/activites.rs, src/traitement.rs, src/serveur/api.rs, src/claude.rs, tests/prise_en_charge.rs, page/vues/prise-en-charge.js, page/avis.js, page/vues/question.js, page/notifications.test.mjs, e2e/prise-en-charge.spec.js
 - REQ-043 premières évolutions d'un projet pris en charge (tests réparés d'abord, échecs anciens, « RIEN À FAIRE ») → factory/plugin/agents/architect.md, factory/plugin/skills/improve/SKILL.md, factory/plugin/scripts/archiver-plan.sh, factory/plugin/scripts/suite.sh, factory/plugin/scripts/lib.sh, factory/tests/run.sh, factory/tests/scripts.rs
 - REQ-044 interface en place d'un projet pris en charge (relevée avant la première évolution, sans rien redessiner) → factory/plugin/agents/ux-designer.md, factory/plugin/agents/architect.md, factory/tests/scripts.rs
