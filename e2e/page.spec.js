@@ -260,6 +260,8 @@ test('REQ023_AC1_AC4_AC5_AC6_AC7_AC8_AC10 REQ034_AC7 : le logo de l’en-tête, 
     expect(ligne.left).toBeGreaterThanOrEqual(etroit.x + etroit.width);
     expect(ligne.right <= aide.x || ligne.top >= aide.y + aide.height).toBe(true);
   }
+  // La page peut relire le projet à tout moment : finir la relecture en cours avant d'arrêter Kabiri.
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 test('REQ009 : la commande en cours montre le suivi du projet, et rien d’autre de la mémoire', async ({
