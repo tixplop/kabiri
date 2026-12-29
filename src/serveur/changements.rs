@@ -22,6 +22,7 @@ use crate::acces;
 use crate::activites::Activites;
 use crate::budget::{Budget, duree_reglee};
 use crate::discussion::{self, Discussion};
+use crate::mcp;
 use crate::memoire::{Memoire, Signature};
 use crate::modeles;
 use crate::reglages;
@@ -79,7 +80,7 @@ impl Sources {
             fichiers: page::SUIVIS
                 .iter()
                 .map(|(nom, _)| format!("{}/{nom}", tickets::DOSSIER))
-                .chain([modeles::FICHIER, reglages::FICHIER].map(String::from))
+                .chain([modeles::FICHIER, reglages::FICHIER, mcp::FICHIER].map(String::from))
                 .map(|nom| memoire.signature(&nom))
                 .collect(),
             fils: discussion::signatures(memoire),

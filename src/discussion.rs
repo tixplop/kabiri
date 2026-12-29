@@ -2,7 +2,7 @@
 //! avec les questions de l'agent et les réponses de l'humain ; envoyer, renvoyer et arrêter, une
 //! réponse à la fois. Rien n'en passe par le kanban, le suivi ni les activités.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io;
 use std::iter;
@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 
 use crate::activites;
-use crate::claude::{Claude, Replique, texte_de};
-use crate::mcp::lire_objet;
+use crate::claude::{Claude, EtatsMcp, Replique, texte_de};
+use crate::mcp::{self, lire_objet};
 use crate::memoire::{self, Memoire, Signature};
 use crate::proposition::{self, Demande, Proposition};
 use crate::questions::{self, Activite, Reponse, Sujet};
@@ -58,6 +58,9 @@ pub struct Fil {
     /// pour cent ; absente tant qu'elle n'a pas été mesurée.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contexte: Option<f64>,
+    /// L'état des MCP cochés qui ne se sont pas connectés à la dernière réponse.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp: EtatsMcp,
     pub messages: Vec<Message>,
     /// La dernière proposition de tickets de l'agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -551,7 +554,10 @@ impl Discussion {
             }
         }
         ordonner(&mut lignes);
-        Ok(json!({"produit": produit, "discussions": lignes}))
+        // Le choix du projet, pour tout fil ; rien s'il est illisible.
+        let choix = mcp::lire(&self.memoire).ok();
+        let coches: Option<Vec<&str>> = choix.as_ref().map(|c| c.discussion().collect());
+        Ok(json!({"produit": produit, "discussions": lignes, "mcp": coches}))
     }
 
     /// Ce que la page lit de cette discussion : sans la session.
@@ -587,6 +593,7 @@ impl Discussion {
             "fichier": format!("{}/{chemin}", memoire::DOSSIER),
             "cout": fil.cout_anterieur + fil.cout_session,
             "contexte": fil.contexte,
+            "mcp": fil.mcp,
             "titre": titre,
             "messages": fil.messages,
             "proposition": proposee,
@@ -684,9 +691,16 @@ impl Discussion {
         let id = id.to_string();
         tokio::spawn(async move {
             let claude = &discussion.claude;
-            let replique = claude.discuter(&id, &session, reprise, &texte, &prise.provisoire);
-            let (mut replique, mut arretee) =
-                activites::mener(claude, SUJET, &prise.arret, replique).await;
+            // La liste des MCP d'abord : arrêtée pendant sa lecture, la session ne part pas.
+            let lecture = claude.mcp_de_discussion();
+            let (mcp, arret_demande) = activites::mener(claude, SUJET, &prise.arret, lecture).await;
+            let (mut replique, mut arretee) = if arret_demande {
+                (Replique::sans_session(String::new()), true)
+            } else {
+                let session_lancee =
+                    claude.discuter(&id, &session, reprise, &texte, &mcp, &prise.provisoire);
+                activites::mener(claude, SUJET, &prise.arret, session_lancee).await
+            };
             // Session perdue : une seule autre tentative, dans une session neuve.
             if replique == Replique::SessionInconnue && !arretee && !claude.arrete() {
                 let memoire = discussion.memoire.clone();
@@ -695,17 +709,11 @@ impl Discussion {
                     // Un arrêt demandé entre les deux tentatives vaut pour la seconde.
                     Ok((session, entree)) => {
                         let neuve =
-                            claude.discuter(&id, &session, false, &entree, &prise.provisoire);
+                            claude.discuter(&id, &session, false, &entree, &mcp, &prise.provisoire);
                         (replique, arretee) =
                             activites::mener(claude, SUJET, &prise.arret, neuve).await;
                     }
-                    Err(e) => {
-                        replique = Replique::Erreur {
-                            cause: e.to_string(),
-                            cout: None,
-                            contexte: None,
-                        };
-                    }
+                    Err(e) => replique = Replique::sans_session(e.to_string()),
                 }
             }
             // Kabiri s'arrête : le message reste en cours, à signaler au lancement suivant.
@@ -858,12 +866,26 @@ fn finir(
 ) -> Result<(), Erreur> {
     modifier(memoire, discussion, |fil| {
         // Cumulé par la session : le plus grand reçu, jamais une somme.
-        if let Replique::Reponse { cout, contexte, .. } | Replique::Erreur { cout, contexte, .. } =
-            &replique
+        if let Replique::Reponse {
+            cout,
+            contexte,
+            mcp,
+            ..
+        }
+        | Replique::Erreur {
+            cout,
+            contexte,
+            mcp,
+            ..
+        } = &replique
         {
             fil.cout_session = fil.cout_session.max(cout.unwrap_or_default());
             // Sans mesure, la dernière connue reste.
             fil.contexte = contexte.or(fil.contexte);
+            // Sans début de session, les états d'avant restent.
+            if let Some(etats) = mcp {
+                fil.mcp.clone_from(etats);
+            }
         }
         let message = fil
             .messages

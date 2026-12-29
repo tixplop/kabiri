@@ -18,10 +18,10 @@ use kabiri::questions::Reponse;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, Connexion, FICHIER_KANBAN, KABIRI, Kabiri, Projet, REUSSIE, Relais, TYPE_JSON, atelier,
-    attendre_que, connecter, demande, donnees, ecrire, exiger_la_connexion, fichiers, git, kanban,
-    lancer, lancer_et, livrer, pas_de_session, poster, poster_gros, projet, refus, refusee,
-    refuser_sans_type, reussie, session, texte, ticket, vit,
+    Appel, CHOIX_MCP, Connexion, FICHIER_KANBAN, KABIRI, Kabiri, Projet, REUSSIE, Relais,
+    TYPE_JSON, atelier, attendre_que, connecter, demande, donnees, ecrire, exiger_la_connexion,
+    fichiers, git, kanban, lancer, lancer_et, livrer, pas_de_session, poster, poster_gros, projet,
+    refus, refusee, refuser_sans_type, reussie, session, texte, ticket, vit,
 };
 
 /// La première discussion, au fil hors du dossier des autres.
@@ -75,6 +75,7 @@ fn vue_sans_fil(fichier: &str, illisible: bool) -> Value {
         "id": id,
         "produit": true, "illisible": illisible, "fichier": fichier,
         "cout": 0.0, "contexte": null, "messages": [], "proposition": null, "provisoire": null,
+        "mcp": {},
         "titre": if illisible { Value::Null } else { json!("Nouvelle discussion") },
     })
 }
@@ -547,7 +548,7 @@ fn REQ053_AC11_AC12_REQ055_AC8_REQ058_AC10_REQ065_AC14_sans_produit_fil_illisibl
     let projet = projet();
     git(&projet, &["init", "--quiet"]);
     let _kabiri = lancer(&projet, "0");
-    let vide = json!({"produit": false, "discussions": []});
+    let vide = json!({"produit": false, "discussions": [], "mcp": []});
     assert_eq!(donnees(&projet, "discussions"), vide);
     let action = json!({"action": "envoyer", "discussion": "nouvelle", "texte": "Une idée"});
     sans_effet(&projet, action, SANS_PRODUIT);
@@ -2245,7 +2246,7 @@ fn REQ065_AC13_la_liste_ne_donne_ni_reponse_de_l_agent_ni_fil_entier() {
             "question": null,
             "proposition": {"id": proposition, "titres": titres, "creee": true},
         },
-    ]});
+    ], "mcp": []});
     let recu = projet
         .requete_retenue("/donnees/discussions.json", &[])
         .corps;
@@ -2567,4 +2568,225 @@ fn REQ072_AC4_AC5_AC6_AC7_la_part_du_contexte_est_gardee_avec_le_fil() {
     neuve.finir(&reussie);
     attendre_etat(&projet, 6, "repondu");
     assert_eq!(vue(&projet)["contexte"], 4.0);
+}
+
+fn cocher(projet: &Projet, noms: &[&str]) {
+    let choix = json!({"desactives": [], "agents": [], "discussion": noms});
+    ecrire(projet, CHOIX_MCP, &choix.to_string());
+}
+
+/// Les MCP que la liste des discussions dit cochés.
+fn mcp_coches(projet: &Projet) -> Value {
+    donnees(projet, "discussions")["mcp"].clone()
+}
+
+fn strict(appel: &Appel) -> bool {
+    appel.arguments().contains(&"--strict-mcp-config".into())
+}
+
+/// Le début d'une session, avec l'état de ces MCP et ce que Claude Code sait d'eux en plus.
+fn init(etats: &[(&str, &str)]) -> String {
+    let serveurs: Vec<Value> = etats
+        .iter()
+        .map(|(nom, etat)| {
+            json!({"name": nom, "status": etat, "url": "https://adresse-cachee",
+                "command": "commande-cachee", "error": "jeton-secret"})
+        })
+        .collect();
+    let init = json!({"type": "system", "subtype": "init", "mcp_servers": serveurs});
+    format!("{init}\n")
+}
+
+#[test]
+fn REQ073_AC5_AC8_AC12_le_choix_vaut_au_message_suivant_et_le_fil_garde_les_etats() {
+    let projet = projet_livre();
+    let faux = projet.memoire("faux-mcp");
+    fs::create_dir_all(&faux).expect("faux claude");
+    let serveurs = [
+        ("notion", "connected"),
+        ("playwright", "connected"),
+        ("context7", "connected"),
+    ]
+    .map(|(nom, etat)| json!({"name": nom, "status": etat, "url": "https://adresse-cachee"}));
+    fs::write(faux.join("liste"), json!(serveurs).to_string()).expect("liste");
+    let kabiri = lancer(&projet, "0");
+    assert_eq!(mcp_coches(&projet), json!([]));
+    assert_eq!(vue(&projet)["mcp"], json!({}));
+
+    // La réponse en cours garde ses MCP, ici aucun.
+    envoyer(&projet, "Sans MCP");
+    let appel = session(&projet, 1);
+    cocher(&projet, &["playwright", "notion", "absent"]);
+    // Le choix du projet, fil vide compris.
+    assert_eq!(
+        mcp_coches(&projet),
+        json!(["absent", "notion", "playwright"])
+    );
+    assert!(strict(&appel));
+    appel.finir(REUSSIE);
+    attendre_etat(&projet, 0, "repondu");
+
+    // Dès le message suivant, dans la discussion commencée.
+    envoyer(&projet, "Avec");
+    let appel = session(&projet, 2);
+    assert!(!strict(&appel));
+    assert!(
+        appel
+            .option("--allowedTools")
+            .ends_with("mcp__absent__*,mcp__notion__*,mcp__playwright__*")
+    );
+    let denie = json!([{"serverName": "context7"}]);
+    assert_eq!(appel.reglages()["deniedMcpServers"], denie);
+
+    // Session perdue : la seconde tentative reprend la liste déjà lue.
+    let lue = fs::read_to_string(faux.join("appels")).expect("liste lue");
+    appel.finir(INCONNUE);
+    let neuve = session(&projet, 3);
+    assert_eq!(neuve.reglages(), appel.reglages());
+    assert_eq!(
+        fs::read_to_string(faux.join("appels")).expect("liste lue"),
+        lue
+    );
+    neuve.ecrire_au_flux(&init(&[
+        ("kabiri", "connected"),
+        ("notion", "needs-auth"),
+        ("playwright", "connected"),
+    ]));
+    neuve.finir(REUSSIE);
+    attendre_etat(&projet, 1, "repondu");
+    let etats = json!({"absent": "introuvable", "notion": "a-connecter"});
+    assert_eq!(vue(&projet)["mcp"], etats);
+    assert_eq!(fil(&projet)["mcp"], etats);
+    // Rien d'autre que le nom et l'état.
+    let tout = [
+        vue(&projet).to_string(),
+        contenu(&projet, FIL),
+        donnees(&projet, "discussions").to_string(),
+    ]
+    .concat();
+    for secret in ["adresse-cachee", "commande-cachee", "jeton-secret"] {
+        assert!(!tout.contains(secret), "{secret} : {tout}");
+    }
+
+    // Une discussion nouvelle a le même choix, et ses propres états.
+    let autre = envoyer_dans(&projet, "nouvelle", "Ailleurs");
+    assert_eq!(autre["mcp"], json!({}));
+    let appel = session(&projet, 4);
+    assert!(!strict(&appel));
+    appel.finir(REUSSIE);
+    attendre_etat_de(&projet, &id_de(&autre), 0, "repondu");
+
+    // Après un redémarrage, et jusqu'à la réponse suivante : une session sans `init` n'en est pas
+    // une qui les change.
+    drop(kabiri);
+    let _kabiri = lancer(&projet, "0");
+    assert_eq!(vue(&projet)["mcp"], etats);
+    envoyer(&projet, "Sans début");
+    let appel = session(&projet, 5);
+    assert_eq!(vue(&projet)["mcp"], etats);
+    appel.finir(REUSSIE);
+    attendre_etat(&projet, 2, "repondu");
+    assert_eq!(vue(&projet)["mcp"], etats);
+    envoyer(&projet, "Tous là");
+    let appel = session(&projet, 6);
+    appel.ecrire_au_flux(&init(&[
+        ("absent", "connected"),
+        ("notion", "connected"),
+        ("playwright", "connected"),
+    ]));
+    appel.finir(REUSSIE);
+    attendre_etat(&projet, 3, "repondu");
+    assert_eq!(vue(&projet)["mcp"], json!({}));
+}
+
+#[test]
+fn REQ073_AC6_AC7_une_liste_ou_un_fichier_illisible_n_empeche_pas_de_repondre() {
+    let projet = projet_livre();
+    let faux = projet.memoire("faux-mcp");
+    fs::create_dir_all(&faux).expect("faux claude");
+    fs::write(faux.join("erreur"), "").expect("erreur");
+    cocher(&projet, &["notion", "playwright"]);
+    let _kabiri = lancer_et(
+        &projet,
+        "0",
+        &[("KABIRI_DELAI_MCP", "300"), ("KABIRI_SURVEILLANCE", "20")],
+    );
+    let echec = json!({"notion": "echec", "playwright": "echec"});
+
+    // Liste en échec, puis trop lente : la réponse vient, sans aucun MCP coché.
+    for (rang, lente) in [false, true].into_iter().enumerate() {
+        if lente {
+            fs::remove_file(faux.join("erreur")).expect("erreur");
+            fs::write(faux.join("attendre"), "").expect("attendre");
+        }
+        envoyer(&projet, "Une idée");
+        let appel = session(&projet, rang + 1);
+        assert!(strict(&appel));
+        assert_eq!(
+            appel.option("--allowedTools"),
+            "WebSearch,WebFetch,mcp__kabiri__proposer"
+        );
+        appel.ecrire_au_flux(&init(&[("kabiri", "connected")]));
+        appel.finir(REUSSIE);
+        attendre_etat(&projet, rang, "repondu");
+        assert_eq!(vue(&projet)["mcp"], echec);
+    }
+
+    // Fichier illisible : la liste n'est pas lue, la discussion marche et le dit.
+    let lue = fs::read_to_string(faux.join("appels")).expect("liste lue");
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    ecrire(&projet, CHOIX_MCP, "{abîmé");
+    assert!(page.message(Duration::from_secs(2)), "{}", page.recu());
+    assert_eq!(mcp_coches(&projet), Value::Null);
+    envoyer(&projet, "Encore");
+    let appel = session(&projet, 3);
+    assert!(strict(&appel));
+    appel.finir(REUSSIE);
+    attendre_etat(&projet, 2, "repondu");
+    assert_eq!(
+        fs::read_to_string(faux.join("appels")).expect("liste lue"),
+        lue
+    );
+
+    // Réparé, puis abîmé et supprimé : la page en est prévenue chaque fois.
+    for (repare, attendu) in [(true, json!(["notion"])), (false, json!([]))] {
+        ecrire(&projet, CHOIX_MCP, "{abîmé");
+        attendre_que("illisible", || mcp_coches(&projet).is_null());
+        while page.message(Duration::from_millis(100)) {}
+        if repare {
+            cocher(&projet, &["notion"]);
+        } else {
+            fs::remove_file(projet.dossier.join(CHOIX_MCP)).expect("mcp.json");
+        }
+        assert!(page.message(Duration::from_secs(2)), "{}", page.recu());
+        assert_eq!(mcp_coches(&projet), attendu);
+    }
+}
+
+#[test]
+fn REQ053_AC3_REQ073_AC5_arretee_pendant_la_lecture_des_mcp_la_session_ne_part_pas() {
+    let projet = projet_livre();
+    let faux = projet.memoire("faux-mcp");
+    fs::create_dir_all(&faux).expect("faux claude");
+    fs::write(faux.join("attendre"), "").expect("attendre");
+    cocher(&projet, &["notion"]);
+    let _kabiri = lancer(&projet, "0");
+    let message = envoyer(&projet, "Une idée")["messages"][0].clone();
+    let lecture = Appel::attendre(faux.clone());
+    let processus = lecture.processus();
+
+    let rendue = faire(&projet, json!({"action": "arreter"}));
+    assert_eq!(rendue["messages"][0]["etat"], "arrete");
+    assert_eq!(rendue["messages"][0]["texte"], "Une idée");
+    attendre_que("processus arrêtés", || !processus.iter().any(|p| vit(p)));
+    assert_eq!(rendue["mcp"], json!({}));
+    pas_de_session(&projet, 1);
+
+    // Renvoyée : la liste est relue, et la session part.
+    fs::remove_file(faux.join("attendre")).expect("attendre");
+    renvoyer(&projet, &message);
+    let appel = session(&projet, 1);
+    assert!(!strict(&appel));
+    appel.finir(REUSSIE);
+    attendre_etat(&projet, 0, "repondu");
 }

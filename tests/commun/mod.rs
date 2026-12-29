@@ -862,6 +862,11 @@ impl Appel {
         texte.split_terminator('\0').map(String::from).collect()
     }
 
+    /// Les réglages passés à la session.
+    pub fn reglages(&self) -> Value {
+        serde_json::from_str(&self.option("--settings")).expect("JSON")
+    }
+
     /// La valeur qui suit cette option.
     pub fn option(&self, nom: &str) -> String {
         let arguments = self.arguments();
@@ -991,6 +996,8 @@ pub fn attente(projet: &Projet) -> Value {
 /// L'avis, sans son début en gras, quand le kanban est illisible.
 pub const KANBAN_ILLISIBLE: &str = "Le fichier .kabiri/factory/suivis/kanban.json est illisible. Corrige-le ou restaure-le\u{a0}: la page se mettra à jour seule.";
 
+/// Les choix de MCP du projet.
+pub const CHOIX_MCP: &str = ".kabiri/mcp.json";
 /// Ce que dit Kabiri de choix de MCP illisibles.
 pub const MCP_ILLISIBLE: &str = "Le fichier .kabiri/mcp.json est illisible. Corrige-le ou supprime-le : sans lui, tous les MCP sont actifs dans les sessions et aucun n'est donné aux agents.";
 

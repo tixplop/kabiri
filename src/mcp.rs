@@ -18,7 +18,7 @@ use crate::memoire::Memoire;
 use crate::relais;
 use crate::tickets::Erreur;
 
-const FICHIER: &str = "mcp.json";
+pub(crate) const FICHIER: &str = "mcp.json";
 /// Tenu de la lecture à l'écriture des choix : deux pages peuvent cliquer en même temps.
 const VERROU: &str = "mcp.lock";
 /// Le message de tout ce qu'un fichier de choix illisible empêche.
@@ -110,6 +110,18 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Objet<T> {
     }
 }
 
+/// Le nom d'un MCP dans celui de ses outils, comme Claude Code l'écrit ; rien d'autre ne s'ajoute
+/// ainsi à une ligne `tools:` ou à un motif.
+pub(crate) fn nom_d_outil(nom: &str) -> String {
+    let permis = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    nom.replace(|c| !permis(c), "_")
+}
+
+/// Le temps laissé à Claude Code pour donner la liste.
+pub(crate) fn delai() -> Duration {
+    duree_reglee(REGLAGE_LIMITE, LIMITE)
+}
+
 /// L'objet JSON d'un fichier de la mémoire, ou sa valeur par défaut s'il n'existe pas ; `None`
 /// s'il est là sans pouvoir être compris.
 pub(crate) fn lire_objet<T: Default + DeserializeOwned>(memoire: &Memoire, nom: &str) -> Option<T> {
@@ -175,7 +187,7 @@ pub(crate) async fn vue(memoire: &Memoire, claude: &Claude) -> Vue {
     if let Err(e) = lire(memoire) {
         return illisible(e);
     }
-    let serveurs = match claude.mcp(duree_reglee(REGLAGE_LIMITE, LIMITE)).await {
+    let serveurs = match claude.mcp(delai(), None).await {
         Ok(serveurs) => serveurs,
         Err(cause) => return Vue::Echec { cause },
     };

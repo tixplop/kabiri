@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use aws_lc_rs::digest::{SHA256, digest};
 
+use crate::mcp::nom_d_outil;
+
 /// Chemin, contenu et droits de chaque fichier du plugin (`build.rs`).
 const FICHIERS: &[(&str, &[u8], u32)] = include!(concat!(env!("OUT_DIR"), "/factory.rs"));
 /// Il porte la version de Kabiri, que la vue Versions affiche.
@@ -52,12 +54,7 @@ pub(crate) fn avec_mcp<'a>(
     factory: &Path,
     mcp: impl IntoIterator<Item = &'a str>,
 ) -> Result<PathBuf, String> {
-    // Un nom ne doit rien ajouter d'autre à la ligne `tools:`.
-    let permis = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
-    let mcp: BTreeSet<String> = mcp
-        .into_iter()
-        .map(|nom| nom.replace(|c| !permis(c), "_"))
-        .collect();
+    let mcp: BTreeSet<String> = mcp.into_iter().map(nom_d_outil).collect();
     if mcp.is_empty() {
         return Ok(factory.to_path_buf());
     }
