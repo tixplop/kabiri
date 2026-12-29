@@ -1035,6 +1035,32 @@ fn REQ059_AC8_les_regles_propres_restent() {
     );
 }
 
+#[test]
+#[allow(non_snake_case)]
+fn REQ059_AC9_AC10_un_test_e2e_verifie_la_presence_avant_d_agir() {
+    let rouge_d_abord = entre(
+        &point_tests_d_abord(),
+        "\n   **Rouge d'abord**",
+        "\n   Un test déjà vert",
+    );
+    contient(
+        &rouge_d_abord,
+        &[
+            "En e2e, un `expect` de présence (`toBeVisible`, `toHaveCount`…) précède la première action (clic, saisie, défilement) sur un élément que la tâche crée",
+            "Un rouge dû au timeout d'une action ne compte pas comme un test vu rouge sur son assertion",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ059_AC11_playwright_n_a_pas_de_delai_global_pour_les_actions() {
+    let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("playwright.config.mjs");
+    let config = std::fs::read_to_string(config).expect("playwright.config.mjs");
+    assert!(config.contains("defineConfig"), "{config}");
+    assert!(!config.contains("actionTimeout"), "{config}");
+}
+
 /// La ligne « ROUGE: » du rapport du développeur, avec sa variante.
 const FORMAT_ROUGE: &str = "`ROUGE: n/m tests vus rouges avant le code — <les autres, et pourquoi>`, ou `ROUGE: aucun nouveau test`";
 
