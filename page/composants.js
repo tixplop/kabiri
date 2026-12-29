@@ -663,6 +663,46 @@ export function tableauChoix({ colonnes, lignes, action }) {
   };
 }
 
+// C-024 : les MCP de la discussion, à la fin de la ligne des mesures. `maj(noms, etats)` : `noms`,
+// les MCP cochés, ou `null` si leur fichier est illisible ; `etats`, l'état de ceux qui ne se sont
+// pas connectés. Seule la liste est refaite, et seulement si elle change : le lien garde le focus.
+const ETATS_MCP = { 'a-connecter': '(à connecter)', introuvable: '(introuvable)' };
+export function mcpDeDiscussion() {
+  const liste = h('span', null);
+  const choisir = h('a', { href: '#/configuration' }, 'Choisir les MCP');
+  const etatEnMots = (texte) => h('span', { class: 'etat-mcp' }, texte);
+  let affiche;
+  return {
+    element: h('span', { class: 'mcp' }, ' · ', liste, ' · ', choisir),
+    maj(noms, etats = {}) {
+      const coches =
+        noms &&
+        [...noms]
+          .sort((a, b) => a.localeCompare(b, 'fr'))
+          .map((nom) => [
+            nom,
+            Object.hasOwn(etats, nom) ? (ETATS_MCP[etats[nom]] ?? '(en échec)') : null,
+          ]);
+      const contenu = JSON.stringify(coches);
+      if (contenu === affiche) return;
+      affiche = contenu;
+      if (!coches) {
+        liste.replaceChildren(
+          'MCP : aucun, ',
+          etatEnMots('le fichier .kabiri/mcp.json est illisible'),
+        );
+        return;
+      }
+      const mots = coches.flatMap(([nom, etat], i) => [
+        i ? ', ' : '',
+        nom,
+        ...(etat ? [' ', etatEnMots(etat)] : []),
+      ]);
+      liste.replaceChildren('MCP : ', ...(coches.length ? mots : ['aucun']));
+    },
+  };
+}
+
 // C-016. Le texte d'un rapport mis en forme : `code`, **gras**, titres, listes, tables, blocs de
 // code, paragraphes. Tout reste du texte, sauf, avec `liens`, les adresses http et https.
 const FORMES = /(`[^`]+`|\*\*[^*]+\*\*)/;

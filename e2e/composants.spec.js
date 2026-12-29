@@ -623,7 +623,10 @@ test('REQ046_AC11_AC16_AC18_REQ047_AC7_AC8 C-014 tableau à cocher : noms, état
   const sessions = (nom) => tableau.getByRole('checkbox', { name: `Activer ${nom} dans les sessions` });
   const agents = (nom) => tableau.getByRole('checkbox', { name: `Rendre ${nom} utilisable par les agents` });
   await expect(tableau).toHaveClass('choix');
-  await expect(tableau.getByRole('columnheader')).toHaveText(['MCP', 'Actif dans les sessions', 'Utilisable par les agents']);
+  const discussion = (nom) => tableau.getByRole('checkbox', { name: `Rendre ${nom} utilisable en discussion` });
+  await expect(tableau.getByRole('columnheader')).toHaveText(
+    ['MCP', 'Actif dans les sessions', 'Utilisable par les agents', 'Utilisable en discussion'],
+  );
 
   // L'état en mots, à côté du nom, avec sa variante ; un nom reste du texte.
   const html = '<img src=x onerror="window.injecte=1">';
@@ -641,7 +644,9 @@ test('REQ046_AC11_AC16_AC18_REQ047_AC7_AC8 C-014 tableau à cocher : noms, état
     await expect(sessions(nom)).toHaveCount(1);
     await expect(agents(nom)).toBeChecked({ checked: nom === 'n'.repeat(60) });
     await expect(sessions(nom)).toBeChecked({ checked: nom !== 'figma' });
+    await expect(discussion(nom)).toBeChecked({ checked: nom === 'figma' });
   }
+  await expect(discussion('figma')).toBeEnabled();
   await expect(agents('figma')).toBeDisabled();
   await expect(agents('figma')).toHaveAccessibleDescription('Désactivé dans les sessions');
   await expect(rangee(3).locator('td').nth(1).locator('.aide')).toHaveText('Désactivé dans les sessions');
@@ -659,8 +664,11 @@ test('REQ046_AC11_AC16_AC18_REQ047_AC7_AC8 C-014 tableau à cocher : noms, état
   for (const nom of noms) {
     await expect(sessions(nom)).toBeFocused();
     await page.keyboard.press('Tab');
-    if (nom === 'figma') continue;
-    await expect(agents(nom)).toBeFocused();
+    if (nom !== 'figma') {
+      await expect(agents(nom)).toBeFocused();
+      await page.keyboard.press('Tab');
+    }
+    await expect(discussion(nom)).toBeFocused();
     await page.keyboard.press('Tab');
   }
   await sessions('context7').focus();
@@ -716,15 +724,19 @@ test('REQ046_AC11_AC16_AC18_REQ047_AC7_AC8 C-014 tableau à cocher : noms, état
     await desactivee.hover();
     await expect(desactivee).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 
-    // À 1280px, colonnes de 200px ; à 390px, 96px, tout visible et aucun défilement de côté.
-    for (const [width, colonne] of [[1280, 200], [390, 96]]) {
+    // À 1280px, colonnes de 120px ; à 390px, 74px, les trois cases de chaque ligne visibles et
+    // aucun défilement de côté.
+    for (const [width, colonne] of [[1280, 120], [390, 74]]) {
       await page.setViewportSize({ width, height: 800 });
       for (const entete of (await tableau.getByRole('columnheader').all()).slice(1)) {
-        expect(Math.round((await entete.boundingBox()).width)).toBe(colonne);
+        // Comme dans la maquette, « discussion » élargit sa colonne de moins d'un pixel à 390px.
+        expect(Math.floor((await entete.boundingBox()).width)).toBe(colonne);
       }
     }
+    await expect(tableau.getByRole('checkbox')).toHaveCount(18);
     for (const saisie of await tableau.getByRole('checkbox').all()) {
-      await saisie.scrollIntoViewIfNeeded();
+      // Au milieu de la fenêtre : au bord, un quart de pixel d'arrondi la ferait dire coupée.
+      await saisie.evaluate((e) => e.scrollIntoView({ block: 'center' }));
       await expect(saisie).toBeInViewport({ ratio: 1 });
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
@@ -3223,4 +3235,115 @@ test('REQ071_AC10_AC12_AC14_AC15_AC16 C-024 réponse qui s’écrit : par étape
 
   expect(images).toEqual([]);
   expect(erreurs).toEqual([]);
+});
+
+test('REQ073_AC12_AC13_AC14_AC15 C-024 MCP de la discussion : liste, états en mots, 390px, clavier, question ouverte', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => window.galerie.monterLaDiscussion());
+  const mcp = page.locator('.mesures .mcp');
+  const lien = page.getByRole('link', { name: 'Choisir les MCP' });
+  const nouvelle = page.getByRole('button', { name: 'Nouvelle discussion' });
+  const etats = mcp.locator('.etat-mcp');
+  const maj = (noms, etat = {}) =>
+    page.evaluate(([n, e]) => window.galerie.mcp.maj(n, e), [noms, etat]);
+
+  // Triés comme en français ; chaque état en mots, rien pour un MCP connecté, « (en échec) » pour
+  // tout autre état ; l'état d'un MCP non coché est ignoré.
+  const noms = ['playwright', 'figma', 'Étude', 'context7', 'claude.ai Notion', 'postgres-recettes', 'constructor'];
+  const rates = {
+    'claude.ai Notion': 'a-connecter',
+    figma: 'introuvable',
+    'postgres-recettes': 'echec',
+    context7: 'etat-nouveau',
+    absent: 'echec',
+  };
+  await maj(noms, rates);
+  const liste =
+    ' · MCP : claude.ai Notion (à connecter), constructor, context7 (en échec), Étude, figma (introuvable), playwright, postgres-recettes (en échec) · Choisir les MCP';
+  await expect(mcp).toHaveText(liste);
+  await expect(etats).toHaveText(['(à connecter)', '(en échec)', '(introuvable)', '(en échec)']);
+  await expect(etats.first()).toHaveCSS('color', 'rgb(255, 192, 92)');
+  await expect(lien).toHaveAttribute('href', '#/configuration');
+  await expect(lien).toHaveCSS('text-decoration-line', 'underline');
+  await expect(lien).toHaveCSS('white-space', 'nowrap');
+
+  // Du texte simple, hors de toute zone annoncée ; le lien est juste avant « Nouvelle discussion ».
+  expect(
+    await mcp.evaluate((m) => {
+      const annonce = '[role="status"], [role="alert"], [aria-live]';
+      return [m.closest(annonce), m.querySelector(annonce)];
+    }),
+  ).toEqual([null, null]);
+  await lien.focus();
+  await page.keyboard.press('Tab');
+  await expect(nouvelle).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(lien).toBeFocused();
+
+  // Le même contenu, dans un autre ordre, ne change rien au DOM.
+  const changements = await page.evaluate(
+    ([n, e]) => {
+      const { mcp } = window.galerie;
+      const vu = new MutationObserver(() => {});
+      vu.observe(mcp.element, { subtree: true, childList: true, characterData: true, attributes: true });
+      mcp.maj([...n].reverse(), { ...e, autre: 'introuvable' });
+      return vu.takeRecords().length;
+    },
+    [noms, rates],
+  );
+  expect(changements).toBe(0);
+
+  // Aucun MCP, fichier illisible puis réparé : le lien reste le même nœud et garde le focus, et la
+  // sélection voisine reste.
+  await lien.evaluate((a) => {
+    window.galerie.lien = a;
+    const cout = a.closest('.mesures').firstElementChild;
+    getSelection().selectAllChildren(cout);
+  });
+  const reste = async () => {
+    await expect(lien).toBeFocused();
+    expect(await lien.evaluate((a) => a === window.galerie.lien)).toBe(true);
+    expect(await page.evaluate(() => getSelection().toString())).toBe('Coût estimé de la discussion : 0,42 $');
+  };
+  await maj([]);
+  await expect(mcp).toHaveText(' · MCP : aucun · Choisir les MCP');
+  await expect(etats).toHaveCount(0);
+  await reste();
+  await maj(null);
+  await expect(mcp).toHaveText(' · MCP : aucun, le fichier .kabiri/mcp.json est illisible · Choisir les MCP');
+  await expect(etats).toHaveText(['le fichier .kabiri/mcp.json est illisible']);
+  await reste();
+  // Un nom reste du texte.
+  const html = '<img src=x onerror="window.injecte=1">';
+  await maj([html]);
+  await expect(mcp).toHaveText(` · MCP : ${html} · Choisir les MCP`);
+  await expect(mcp.locator('img')).toHaveCount(0);
+  await reste();
+
+  // À 390px, un nom de 60 caractères sans espace ne fait pas défiler de côté.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await maj(['n'.repeat(60)], { ['n'.repeat(60)]: 'echec' });
+  await expect(mcp).toContainText(`${'n'.repeat(60)} (en échec)`);
+  await expect(mcp).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  // Une question ouverte : jusqu'à 640px, la liste et son lien sont cachés ; au-delà, ils restent.
+  await page.evaluate(() => {
+    const { questions, formulaire, collee } = window.galerie;
+    questions.montrer([formulaire('Portée')], false);
+    collee.element.before(questions.element);
+  });
+  await expect(page.getByRole('region', { name: "Question de l'agent" })).toBeVisible();
+  for (const [width, visible] of [[390, false], [640, false], [641, true], [1280, true]]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(mcp).toBeVisible({ visible });
+    await expect(lien).toBeVisible({ visible });
+  }
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(mcp).toBeHidden();
+  await page.evaluate(() => window.galerie.questions.element.remove());
+  await expect(mcp).toBeVisible();
+  await expect(lien).toBeVisible();
 });

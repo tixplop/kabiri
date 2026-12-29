@@ -116,6 +116,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
   - case de réglage (C-003, REQ-050) : mise à jour en place, confirmation ou erreur — reglage()
   - panneau (C-009) : il porte la pile des toasts tant qu'il est ouvert et rend le focus sans défiler (REQ-010) — panneau(), placerPile(), rendreFocus()
   - guide (REQ-034) : bouton d'aide de l'en-tête (`surAide`), variante `guide` du panneau, variante `capture` des images — entete(), maquettes()
+- page/composants.js, MCP de la discussion — liste des MCP cochés, leur état en mots et lien « Choisir les MCP » (C-024), troisième colonne du tableau à cocher (C-014) dans composants.css (REQ-073) — mcpDeDiscussion(), tableauChoix()
 - page/composants.js, discussion — messages du fil, question finie, saisie collée (C-024, C-012 ; serrée sous une question, ligne du curseur montrée), liens d'une réponse (C-016), en nœuds DOM sans HTML interprété (REQ-053, REQ-055) — echange(), questionFinie(), fil(), saisieCollee()
 - page/composants.js, proposition — tickets proposés (C-025) : lire, retoucher, ordonner, retirer, erreurs avant création, puis liste des tickets créés (REQ-056, REQ-057, REQ-058) — proposition(), ticketsCrees()
 - page/composants.js, zone du fil — zone qui défile et « Aller en bas » (C-024) : suivre le fil ou garder ce qu'on lit, élément atteint au clavier montré ; styles dans composants.css (champ « Texte » de C-025 compris), posée par la vue Discussion (REQ-070, REQ-055, REQ-056) — zoneDeFil()
@@ -142,8 +143,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - e2e/aides.js — aides des tests Playwright
   - Kabiri : lancement avec ou sans mot de passe, ouverture de l'adresse à jeton (connecter()), arrêt (le projet n'est effacé qu'une fois Kabiri fini), relance, écriture dans `.kabiri/`, relecture provoquée, changement du mot de passe — lancerKabiri()
   - page : bouton par son nom, boutons d'un panneau sans ses toasts, contrôles du logo avec les noms et du pied de page — bouton(), boutonsDe(), verifierLogo(), verifierPied()
-- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009 (réglage de C-003 compris, REQ-050), C-012, C-014 (à cocher, REQ-046, REQ-047), C-017, C-021, C-022 (journal, REQ-045), C-023 (REQ-048, REQ-049), variantes du guide comprises (REQ-034)
-- e2e/galerie.html, à la demande — C-024 et C-012 collée (REQ-053), question ouverte dans la discussion entière (REQ-053, REQ-070), C-025 (REQ-056, REQ-057, REQ-058) ; essayée par composants.spec.js
+- e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009 (réglage de C-003 compris, REQ-050), C-012, C-014 (à cocher, REQ-046, REQ-047, REQ-073), C-017, C-021, C-022 (journal, REQ-045), C-023 (REQ-048, REQ-049), variantes du guide comprises (REQ-034)
+- e2e/galerie.html, à la demande — C-024 et C-012 collée (REQ-053), question ouverte et MCP dans la discussion entière (REQ-053, REQ-070, REQ-073), C-025 (REQ-056, REQ-057, REQ-058) ; essayée par composants.spec.js
   - à la demande aussi, C-026 à côté d'une longue discussion (REQ-065) — montrerHistorique()
   - à la demande aussi, la zone du fil seule, à une hauteur donnée (REQ-070) — zonerLeFil()
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test, tests d'un même fichier répartis entre les workers)
@@ -208,6 +209,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-053 discuter d'une idée, REQ-054 en lecture seule, REQ-055 garder le fil → src/discussion.rs, src/claude.rs, src/relais.rs, src/questions.rs, src/serveur/api.rs, src/serveur/changements.rs, page/composants.js, page/vues/discussion.js, page/app.js, page/donnees.js, page/notifications.js, page/avis.js, tests/discussion.rs, tests/sessions.rs, e2e/composants.spec.js, e2e/discussion.spec.js
 - REQ-071 lire la réponse pendant qu’elle s’écrit → page/composants.js, src/claude.rs, src/discussion.rs, src/serveur/changements.rs, tests/discussion.rs, tests/faux-claude/claude, page/vues/discussion.js, e2e/discussion.spec.js, e2e/aides.js, tests/sessions.rs, e2e/composants.spec.js
 - REQ-072 part du contexte utilisée par une discussion → src/claude.rs, src/discussion.rs, page/vues/discussion.js, tests/discussion.rs, e2e/discussion.spec.js
+- REQ-073 MCP de la discussion, en composants → page/composants.js, page/styles/composants.css, e2e/composants.spec.js, e2e/galerie.html
 - REQ-070 faire défiler le fil, pas la page → page/composants.js, page/styles/composants.css, page/vues/discussion.js, page/vues/proposition.js, e2e/composants.spec.js, e2e/discussion.spec.js
 - REQ-065 retrouver et continuer une discussion → src/discussion.rs, src/memoire.rs, src/serveur/api.rs, src/serveur/changements.rs, tests/discussion.rs, page/composants.js, page/styles/composants.css, page/vues/discussion.js, page/vues/proposition.js, page/donnees.js, page/app.js, page/notifications.js, e2e/composants.spec.js, e2e/discussion.spec.js
 - REQ-064 donner un titre à chaque discussion → src/discussion.rs, src/claude.rs, src/serveur/mod.rs, page/vues/discussion.js, tests/discussion.rs, e2e/discussion.spec.js

@@ -316,7 +316,7 @@ button.agent .tache { color:var(--doux); display:-webkit-box; -webkit-box-orient
 .entree .genre.outil { overflow-wrap:anywhere; }
 /* REQ-046, REQ-047 (C-014, variante choix) : une ligne par MCP, une case par colonne. */
 table.choix { width:100%; border-collapse:collapse; font-size:var(--t-m); margin-top:var(--e-16); }
-table.choix th, table.choix td { padding:var(--e-8); vertical-align:middle; white-space:normal; border-top:1px solid var(--trait); text-align:center; width:200px; }
+table.choix th, table.choix td { padding:var(--e-8); vertical-align:middle; white-space:normal; border-top:1px solid var(--trait); text-align:center; width:120px; }
 table.choix thead th { border-top:0; color:var(--doux); font-size:var(--t-s); font-weight:600; vertical-align:bottom; }
 table.choix th:first-child { width:auto; text-align:left; padding-left:0; overflow-wrap:anywhere; }
 table.choix tbody th { font-weight:600; }
@@ -328,7 +328,9 @@ table.choix label:hover { background:var(--survol); }
 table.choix label:has(:disabled) { cursor:default; background:none; }
 table.choix input { width:18px; height:18px; margin:0; accent-color:var(--accent); }
 table.choix td .aide { margin:0; }
-@media (max-width:640px) { table.choix th, table.choix td { width:96px; padding:var(--e-8) var(--e-4); } }
+/* REQ-073 (C-014, variante choix) : trois colonnes de cases, et ce qu'on lit avant de cocher. */
+.avant-tableau { font-size:var(--t-m); margin:var(--e-8) 0 0; }
+@media (max-width:640px) { table.choix th, table.choix td { width:74px; padding:var(--e-8) var(--e-2); } table.choix thead th { font-size:var(--t-xs); } }
 /* REQ-048 (C-023) : liste d'éléments, un contrôle par ligne. */
 .carte.modeles .avis { margin:var(--e-16) 0 0; }
 ul.elements { list-style:none; margin:var(--e-16) 0 0; padding:0; }
@@ -368,6 +370,11 @@ ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var
 .echange .attente { margin:0; }
 .echange fieldset.q { margin:0; } .echange .repondu { margin:var(--e-4) 0 0; }
 @media (max-width:640px) { .echange.toi .carte { max-width:100%; } .discussion .outils > :nth-child(2) { text-align:left; } }
+/* REQ-073 (C-024) : MCP de la discussion, à la suite du coût. */
+.discussion .mesures { overflow-wrap:anywhere; }
+.mesures a { white-space:nowrap; text-decoration:underline; }
+.mesures .etat-mcp { color:var(--alerte-texte); }
+@media (max-width:640px) { .discussion:has(> .a-repondre) .mcp { display:none; } }
 /* REQ-053, REQ-070 (C-012, variante collée) : la saisie, sous la zone qui défile. */
 .carte.collee { margin-top:var(--e-12); border-color:var(--neutre); }
 .collee textarea.saisie { display:block; max-height:40dvh; }

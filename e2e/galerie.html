@@ -13,7 +13,7 @@
 <script type="module">
 // Page réservée aux tests : des exemplaires de C-001 à C-009 (C-003 : variante `réglage`
 // comprise), C-012, C-014 (variante `choix`), C-017, C-021, C-022, C-023, C-025 et C-026, la zone du
-// fil et la question ouverte de C-024, et le journal de leurs actions.
+// fil, la question ouverte et les MCP de C-024, et le journal de leurs actions.
 import * as C from '../page/composants.js';
 import { toast } from '../page/toasts.js';
 import { suivreQuestion } from '../page/vues/question.js';
@@ -228,9 +228,10 @@ const monterLaDiscussion = () => {
   const saisie = C.champ({ libelle: 'Ton message', libelleCache: true, variante: 'courte', exemple: 'Ton message' });
   const collee = C.saisieCollee({ champ: saisie, actions: [C.bouton('Envoyer', { principal: true }), C.bouton('Arrêter la réponse')] });
   collee.dire("Question de l'agent : réponds-lui au-dessus.");
+  const mcp = C.mcpDeDiscussion();
   const outils = C.h('div', { class: 'outils' },
     C.h('div', null, C.h('h2', null, 'Partager une recette sans créer de compte'),
-      C.h('p', { class: 'doux petit' }, 'Coût estimé de la discussion : 0,42 $')),
+      C.h('p', { class: 'doux petit mesures' }, C.h('span', null, 'Coût estimé de la discussion : 0,42 $'), mcp.element)),
     C.h('div', null, C.bouton('Nouvelle discussion')));
   const limites = [{ nom: 'Session', reste: 14 }, { nom: 'Semaine, tous les modèles', reste: 62 }, { nom: 'Semaine, Opus', reste: 88 }];
   const page = document.querySelector('main');
@@ -251,7 +252,7 @@ const monterLaDiscussion = () => {
     b.dataset.envoi = '';
     return b;
   };
-  Object.assign(window.galerie, { zone, questions, collee, saisie, formulaire });
+  Object.assign(window.galerie, { zone, questions, collee, saisie, formulaire, mcp });
 };
 
 // C-025, à la demande, seul dans la page. `creer` note les demandes reçues.
@@ -262,13 +263,14 @@ const proposer = (demandes, texteMax = 4000) => {
 };
 
 // C-014, variante `choix`. Comme le ferait son appelant : la seconde case d'une ligne dépend de la
-// première.
-const ligne = (nom, texte, variante, [actif, agents], erreur) => ({
+// première, la troisième est libre.
+const ligne = (nom, texte, variante, [actif, agents, discussion], erreur) => ({
   nom,
   pastille: { texte, variante },
   cases: [
     { nom: `Activer ${nom} dans les sessions`, coche: actif },
     { nom: `Rendre ${nom} utilisable par les agents`, coche: agents, raison: actif ? null : 'Désactivé dans les sessions' },
+    { nom: `Rendre ${nom} utilisable en discussion`, coche: discussion },
   ],
   erreur,
 });
@@ -276,12 +278,12 @@ const lignes = [
   ligne('context7', 'Connecté', 'fait', [true]),
   ligne('claude.ai Notion', 'À connecter', 'alerte', [true]),
   ligne('postgres-recettes', 'En échec', 'erreur', [true], 'Choix non enregistré : le fichier .kabiri/mcp.json ne peut pas être écrit. Réessaie.'),
-  ligne('figma', 'Désactivé dans Claude Code', 'neutre', [false]),
+  ligne('figma', 'Désactivé dans Claude Code', 'neutre', [false, false, true]),
   ligne('n'.repeat(60), 'Connexion en cours', 'information', [true, true]),
   ligne(HTML, 'État inconnu', 'neutre', [true]),
 ];
 const tableau = C.tableauChoix({
-  colonnes: ['MCP', 'Actif dans les sessions', 'Utilisable par les agents'],
+  colonnes: ['MCP', 'Actif dans les sessions', 'Utilisable par les agents', 'Utilisable en discussion'],
   lignes,
   action(i, j, coche) {
     journal.push([i, j, coche]);
