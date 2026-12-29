@@ -376,6 +376,28 @@ ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var
 /* En plus de la maquette : un élément qui prend le focus ne passe pas sous la saisie, dont
    `saisieCollee` mesure la hauteur. Pas tant qu'on y écrit : la page défilerait à chaque frappe. */
 html:has(.carte.collee:not(:focus-within)) { scroll-padding-bottom:calc(var(--h-saisie, 0px) + var(--e-16)); }
+/* REQ-065 (C-026) : historique des discussions, à gauche du fil. */
+.avec-historique { display:grid; grid-template-columns:260px minmax(0,800px); gap:var(--e-24); justify-content:center; align-items:start; }
+.avec-historique > .discussion { width:100%; } .avec-historique .discussion > .outils:first-child { margin-top:0; }
+.historique { position:sticky; top:var(--e-16); min-width:0; display:flex; flex-direction:column; max-height:calc(100dvh - 4 * var(--e-48)); }
+.historique h2 { flex:none; margin:0 0 var(--e-8); padding:0 var(--e-16); }
+.historique .ouvrir { display:none; } .historique > .aide { margin:0; padding:0 var(--e-16); }
+.historique ul { list-style:none; margin:0; padding:var(--e-4); min-height:0; display:flex; flex-direction:column; gap:var(--e-4); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--neutre) transparent; }
+.historique li { flex:none; }
+.historique li a { display:flex; flex-direction:column; gap:var(--e-4); min-height:var(--h-controle); padding:var(--e-8) var(--e-12); border:1px solid transparent; border-radius:var(--r-s); color:var(--texte); font-size:var(--t-m); line-height:1.4; overflow-wrap:anywhere; }
+.historique li a:hover { background:var(--survol); text-decoration:none; }
+.historique li a[aria-current] { background:var(--fond-attente); border-color:var(--accent); font-weight:600; }
+.historique .detail { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--e-4) var(--e-8); font-size:var(--t-s); font-weight:400; color:var(--doux); }
+.historique .pastille-s { align-self:center; } .historique a[aria-current] .pastille-s.mineure { background:var(--carte); }
+.collee .aide a { text-decoration:underline; }
+@media (max-width:800px) {
+  .avec-historique { grid-template-columns:minmax(0,1fr); gap:var(--e-16); }
+  .historique { position:static; max-height:none; } .historique h2 { display:none; }
+  .historique .ouvrir { display:inline-flex; align-items:center; gap:var(--e-8); align-self:flex-start; }
+  .historique:not(.ouvert) > :not(.ouvrir) { display:none; }
+  .historique ul { margin-top:var(--e-8); max-height:50dvh; background:var(--carte); border:1px solid var(--trait); border-radius:var(--r-s); }
+  .historique > .aide { margin-top:var(--e-8); padding:0; }
+}
 /* REQ-056 (C-025) : proposition de tickets. */
 .proposition { margin-top:var(--e-24); overflow-wrap:anywhere; }
 .proposition h2 { margin:0; }

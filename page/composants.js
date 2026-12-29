@@ -891,9 +891,123 @@ export function saisieCollee({ champ: saisie, actions }) {
   addEventListener('resize', degager);
   return {
     element,
-    // Récrit à l'identique, un `role="status"` peut être annoncé à nouveau.
-    dire(texte) {
-      if (etat.textContent !== texte) etat.textContent = texte;
+    // `contenu` : un texte, ou une liste de textes et de nœuds. Récrit à l'identique, un
+    // `role="status"` peut être annoncé à nouveau, et son lien perdrait le focus.
+    dire(contenu) {
+      const neufs = [contenu]
+        .flat()
+        .filter((x) => x !== '')
+        .map((x) => (typeof x === 'string' ? document.createTextNode(x) : x));
+      const pareil =
+        neufs.length === etat.childNodes.length &&
+        neufs.every((n, i) => n.isEqualNode(etat.childNodes[i]));
+      if (!pareil) etat.replaceChildren(...neufs);
+    },
+  };
+}
+
+// C-026. Le signalement d'une ligne : un seul, la question l'emporte.
+function signalement({ illisible, question: posee, dernier }) {
+  if (illisible) return pastille('Illisible', { variante: 'erreur' });
+  if (posee) return pastille('Question pour toi', { variante: 'alerte' });
+  return dernier?.etat === 'en-cours'
+    ? pastille("L'agent répond", { variante: 'information' })
+    : null;
+}
+
+// C-026. La liste des discussions, repliée derrière son bouton sur un écran étroit. `montrer`
+// reçoit les lignes de `discussions.json`, dans l'ordre à afficher, et l'identifiant de la
+// discussion ouverte, ou null. `choisir(id)` est appelé au clic sur une ligne, la liste repliée.
+export function historique({ choisir }) {
+  const fleche = h('span', { 'aria-hidden': 'true' }, '▾');
+  const deplier = (ouvert) => {
+    element.classList.toggle('ouvert', ouvert);
+    ouvrir.setAttribute('aria-expanded', ouvert);
+    fleche.textContent = ouvert ? '▴' : '▾';
+  };
+  const ouvrir = bouton('Historique', {
+    action: () => deplier(!element.classList.contains('ouvert')),
+  });
+  ouvrir.classList.add('ouvrir');
+  ouvrir.setAttribute('aria-expanded', 'false');
+  ouvrir.setAttribute('aria-controls', 'anciennes');
+  ouvrir.append(fleche);
+  const liste = h('ul', { id: 'anciennes' });
+  const vide = h('p', { class: 'aide' }, "Tes discussions s'afficheront ici.");
+  const echap = (evenement) => {
+    if (evenement.key !== 'Escape' || !element.classList.contains('ouvert')) return;
+    deplier(false);
+    ouvrir.focus();
+  };
+  const element = h(
+    'nav',
+    { class: 'historique', 'aria-label': 'Historique', on: { keydown: echap } },
+    ouvrir,
+    h('h2', null, 'Historique'),
+    liste,
+  );
+  // Par identifiant : la ligne, son lien et ce qu'il montre.
+  const lignes = new Map();
+
+  function ligneDe(id) {
+    const surChoix = () => {
+      deplier(false);
+      choisir(id);
+    };
+    const lien = h('a', { href: `#/discussion/${id}`, on: { click: surChoix } });
+    const ligne = { element: h('li', null, lien), lien, cle: '' };
+    lignes.set(id, ligne);
+    return ligne;
+  }
+
+  function ecrire(ligne, discussion, ouverte) {
+    const { lien } = ligne;
+    const { titre, activite } = discussion;
+    const date = activite ? h('time', { datetime: activite }, heureMessage(activite)) : null;
+    const marque = signalement(discussion);
+    const cle = JSON.stringify([titre, activite, date?.textContent, marque?.textContent]);
+    if (cle !== ligne.cle) {
+      lien.replaceChildren(titre ?? 'Discussion', h('span', { class: 'detail' }, date, marque));
+      ligne.cle = cle;
+    }
+    if (!ouverte) lien.removeAttribute('aria-current');
+    else if (!lien.ariaCurrent) lien.setAttribute('aria-current', 'page');
+  }
+
+  return {
+    element,
+    montrer({ discussions, ouverte }) {
+      // Déplacer une ligne lui retire le focus, et le navigateur peut faire défiler la liste pour
+      // suivre ce qu'elle montrait : les deux sont rendus.
+      const actif = document.activeElement;
+      const defile = liste.scrollTop;
+      const gardees = new Set(discussions.map((d) => d.id));
+      for (const [id, ligne] of lignes) {
+        if (gardees.has(id)) continue;
+        ligne.element.remove();
+        lignes.delete(id);
+      }
+      discussions.forEach((discussion, rang) => {
+        const ligne = lignes.get(discussion.id) ?? ligneDe(discussion.id);
+        ecrire(ligne, discussion, discussion.id === ouverte);
+        const place = liste.children[rang] ?? null;
+        if (place !== ligne.element) liste.insertBefore(ligne.element, place);
+      });
+      if (discussions.length) vide.replaceWith(liste);
+      else liste.replaceWith(vide);
+      if (liste.contains(actif) && document.activeElement !== actif) {
+        actif.focus({ preventScroll: true });
+      }
+      if (liste.scrollTop !== defile) liste.scrollTop = defile;
+    },
+    // Fait défiler la liste seule : `scrollIntoView` ferait aussi défiler la page.
+    rendreVisible(id) {
+      const ligne = lignes.get(id)?.element;
+      if (!ligne) return;
+      const { top, bottom } = ligne.getBoundingClientRect();
+      const cadre = liste.getBoundingClientRect();
+      if (top < cadre.top) liste.scrollTop -= cadre.top - top;
+      else if (bottom > cadre.bottom) liste.scrollTop += bottom - cadre.bottom;
     },
   };
 }

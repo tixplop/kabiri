@@ -1,4 +1,4 @@
-// Composants C-001 à C-009 (C-003 : variante `réglage` comprise), C-012, C-014 (`choix`), C-017, C-021, C-022, C-023 et C-025 du design system (et leurs variantes du guide,
+// Composants C-001 à C-009 (C-003 : variante `réglage` comprise), C-012, C-014 (`choix`), C-017, C-021, C-022, C-023, C-025 et C-026 du design system (et leurs variantes du guide,
 // REQ-034), C-024, C-012 (`collée`) et C-016 (`liens`) : états, clavier, accessibilité et mise en page, sur e2e/galerie.html.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -2132,4 +2132,234 @@ test('REQ056_AC11_AC14_REQ058_AC11_AC12_AC14 C-025 proposition lue, refusée, en
   });
   await expect(titre).toHaveText('1 ticket créé');
   await expect(region.locator('.aide')).toHaveCount(0);
+});
+
+// C-026. Une ligne de la liste des discussions, telle que Kabiri la donne.
+const rangee = (id, titre, autres = {}) => ({
+  id,
+  titre,
+  activite: '2026-12-29T14:02:00',
+  illisible: false,
+  dernier: { id: 'm1', etat: 'repondu', texte: 'Bonjour' },
+  question: null,
+  proposition: null,
+  ...autres,
+});
+const rangees = (nombre) =>
+  Array.from({ length: nombre }, (_, i) => rangee(`d${i + 1}`, `Discussion numéro ${i + 1}`));
+const montrer = (page, discussions, ouverte = null) =>
+  page.evaluate(
+    (etat) => window.galerie.historique.montrer(etat),
+    { discussions, ouverte },
+  );
+// Compte les changements du DOM sous `lieu` pendant `agir`.
+const changements = async (lieu, agir) => {
+  const compte = await lieu.evaluateHandle((e) => {
+    const vus = [];
+    const suivi = new MutationObserver((m) => vus.push(...m));
+    suivi.observe(e, { subtree: true, childList: true, attributes: true, characterData: true });
+    return { vus, suivi };
+  });
+  await agir();
+  return compte.evaluate(({ vus, suivi }) => vus.length + suivi.takeRecords().length);
+};
+
+test('REQ065_AC1_AC9_AC15_AC19_AC20_AC21_AC27 C-026 historique : lignes, signalements, dates, mise à jour en place, lien de la ligne d’état', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.clock.setFixedTime(new Date('2026-12-29T15:00:00'));
+  await page.evaluate(() => window.galerie.montrerHistorique());
+  const historique = page.getByRole('navigation', { name: 'Historique' });
+  const liens = historique.getByRole('link');
+  const lien = (nom) => historique.getByRole('link', { name: nom });
+
+  await montrer(page, []);
+  await expect(historique.getByText("Tes discussions s'afficheront ici.")).toBeVisible();
+  await expect(historique.getByRole('list')).toHaveCount(0);
+
+  const balise = '<img src=x onerror="window.injecte=1">';
+  const liste = [
+    rangee('a', 'Aujourd’hui'),
+    rangee('b', 'En décembre', {
+      activite: '2026-12-26T14:02:00',
+      dernier: { id: 'm2', etat: 'en-cours', texte: '' },
+    }),
+    rangee('c', balise, {
+      activite: '2025-12-26T14:02:00',
+      dernier: { id: 'm3', etat: 'en-cours', texte: '' },
+      question: { id: 'q1', questions: [{ header: 'Partage', question: 'Qui ?' }] },
+    }),
+    rangee('d', null, { activite: null, illisible: true, dernier: null }),
+  ];
+  await montrer(page, liste, 'b');
+  await expect(historique.getByText("Tes discussions s'afficheront ici.")).toHaveCount(0);
+  await expect(historique.getByRole('heading', { level: 2 })).toHaveText('Historique');
+  await expect(historique.getByRole('listitem')).toHaveCount(4);
+  for (const [rang, id] of ['a', 'b', 'c', 'd'].entries()) {
+    await expect(liens.nth(rang)).toHaveAttribute('href', `#/discussion/${id}`);
+  }
+  const courantes = () =>
+    historique.locator('[aria-current]').evaluateAll((l) => l.map((e) => [e.getAttribute('href'), e.ariaCurrent]));
+  expect(await courantes()).toEqual([['#/discussion/b', 'page']]);
+  await montrer(page, liste, 'c');
+  expect(await courantes()).toEqual([['#/discussion/c', 'page']]);
+  await montrer(page, liste, null);
+  expect(await courantes()).toEqual([]);
+
+  // Les dates, et les signalements : un seul par ligne, la question l'emporte.
+  await expect(liens.locator('time')).toHaveText(['14:02', '26 déc., 14:02', '26 déc. 2025, 14:02']);
+  await expect(liens.nth(1).locator('time')).toHaveAttribute('datetime', '2026-12-26T14:02:00');
+  await expect(liens.nth(0).locator('.pastille-s')).toHaveCount(0);
+  await expect(liens.nth(1).locator('.pastille-s')).toHaveText(["L'agent répond"]);
+  await expect(liens.nth(1).locator('.pastille-s')).toHaveClass('pastille-s mineure');
+  await expect(liens.nth(2).locator('.pastille-s')).toHaveText(['Question pour toi']);
+  await expect(liens.nth(2).locator('.pastille-s')).toHaveClass('pastille-s majeure');
+  await expect(liens.nth(2)).toContainText(balise);
+  await expect(liens.locator('img')).toHaveCount(0);
+  await expect(liens.nth(3)).toHaveText('DiscussionIllisible');
+  await expect(liens.nth(3).locator('.pastille-s')).toHaveText(['Illisible']);
+  await expect(liens.nth(3).locator('time')).toHaveCount(0);
+
+  // Une longue liste défile seule, dans la hauteur de la fenêtre.
+  const longue = rangees(30);
+  await montrer(page, longue, 'd1');
+  const ul = historique.getByRole('list');
+  const defilement = () => ul.evaluate((e) => [e.scrollTop, scrollY]);
+  expect(await ul.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+  expect((await historique.boundingBox()).height).toBeLessThanOrEqual(720 - 4 * 48);
+  await expect(ul).toHaveCSS('overscroll-behavior-y', 'contain');
+  await ul.hover();
+  await page.mouse.wheel(0, 300);
+  await expect.poll(async () => (await defilement())[0]).toBe(300);
+  expect((await defilement())[1]).toBe(0);
+  // Au clavier : Tab suit les lignes, la liste suit le focus, Entrée choisit.
+  await lien('Discussion numéro 1 14:02').focus();
+  for (let i = 0; i < 19; i++) await page.keyboard.press('Tab');
+  const vingtieme = lien('Discussion numéro 20 14:02');
+  await expect(vingtieme).toBeFocused();
+  await expect(vingtieme).toBeInViewport({ ratio: 1 });
+  expect((await defilement())[1]).toBe(0);
+  await page.keyboard.press('Enter');
+  expect(await journal(page)).toEqual(['choisir d20 false']);
+  await expect(page).toHaveURL(/#\/discussion\/d20$/);
+
+  // La page et la liste défilées, puis la liste change : ordre, ajout, retrait, titre, signalement.
+  await page.evaluate(() => scrollTo(0, 100));
+  const avant = await defilement();
+  expect(avant[0]).toBeGreaterThan(0);
+  expect(avant[1]).toBe(100);
+  // Rien ne change : rien n'est récrit.
+  expect(await changements(historique, () => montrer(page, longue, 'd1'))).toBe(0);
+  const noeud = await vingtieme.elementHandle();
+  const change = [
+    rangee('neuve', 'Nouvelle venue'),
+    { ...longue[19], titre: 'Renommée', dernier: { id: 'm9', etat: 'en-cours', texte: '' } },
+    ...longue.slice(0, 19),
+    ...longue.slice(21).reverse(),
+  ];
+  await montrer(page, change, 'd1');
+  const hrefs = await liens.evaluateAll((l) => l.map((e) => e.hash.split('/').at(-1)));
+  expect(hrefs).toEqual(change.map((l) => l.id));
+  await expect(liens.nth(1)).toHaveText("Renommée14:02L'agent répond");
+  expect(await noeud.evaluate((e) => e === document.activeElement)).toBe(true);
+  expect(await defilement()).toEqual(avant);
+  // Le focus reste aussi à une ligne que d'autres dépassent.
+  await montrer(page, [...change.slice(2), change[0], change[1]], 'd1');
+  expect(await noeud.evaluate((e) => e === document.activeElement)).toBe(true);
+  expect(await defilement()).toEqual(avant);
+
+  // `rendreVisible` fait défiler la liste, jamais la page.
+  await montrer(page, longue, 'd30');
+  for (const id of ['d30', 'd1']) {
+    await page.evaluate((i) => window.galerie.historique.rendreVisible(i), id);
+    const cible = historique.locator(`a[href="#/discussion/${id}"]`);
+    const [boite, cadre] = [await cible.boundingBox(), await ul.boundingBox()];
+    expect(boite.y).toBeGreaterThanOrEqual(cadre.y - 1);
+    expect(boite.y + boite.height).toBeLessThanOrEqual(cadre.y + cadre.height + 1);
+    expect((await defilement())[1]).toBe(100);
+  }
+
+  // La ligne d'état accepte un lien : souligné, gardé avec le focus tant que le texte ne change pas.
+  await page.evaluate(() => window.galerie.discussion([]));
+  const etat = page.locator('.collee').getByRole('status');
+  const dire = (titre) =>
+    page.evaluate((t) => {
+      const { C, collee } = window.galerie;
+      collee.dire(['L’agent répond dans « ', C.h('a', { href: `#/discussion/${t}` }, t), ' ».']);
+    }, titre);
+  await dire('Recettes');
+  await expect(etat).toHaveText('L’agent répond dans « Recettes ».');
+  const vers = etat.getByRole('link', { name: 'Recettes' });
+  await expect(vers).toHaveAttribute('href', '#/discussion/Recettes');
+  await expect(vers).toHaveCSS('text-decoration-line', 'underline');
+  await vers.focus();
+  expect(await changements(etat, () => dire('Recettes'))).toBe(0);
+  await expect(vers).toBeFocused();
+  await dire('Menus');
+  await expect(etat).toHaveText('L’agent répond dans « Menus ».');
+  await page.evaluate(() => window.galerie.collee.dire('Fini.'));
+  await expect(etat).toHaveText('Fini.');
+  expect(await changements(etat, () => page.evaluate(() => window.galerie.collee.dire('Fini.')))).toBe(0);
+  await page.evaluate(() => window.galerie.collee.dire(''));
+  await expect(etat).toHaveText('');
+});
+
+test('REQ065_AC19_AC26 C-026 historique en 390px : bouton, clavier, repli par choix, bouton ou Échap', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date('2026-12-29T15:00:00'));
+  await page.evaluate(() => window.galerie.montrerHistorique());
+  const titre = `Unités_de_mesure_${'x'.repeat(63)}`;
+  await montrer(page, [rangee('long', titre), ...rangees(20)], 'long');
+  const historique = page.getByRole('navigation', { name: 'Historique' });
+  const bouton = historique.getByRole('button', { name: 'Historique', exact: true });
+  const ul = historique.getByRole('list');
+  const etatDuBouton = async (ouvert) => {
+    await expect(bouton).toHaveAttribute('aria-expanded', String(ouvert));
+    await expect(ul).toBeVisible({ visible: ouvert });
+  };
+
+  await expect(bouton).toBeVisible();
+  await expect(bouton).toHaveAttribute('aria-controls', 'anciennes');
+  await expect(historique.locator('#anciennes')).toHaveCount(1);
+  await expect(bouton.locator('[aria-hidden="true"]')).toHaveText('▾');
+  await expect(historique.getByRole('heading')).toBeHidden();
+  await etatDuBouton(false);
+
+  // Au clavier : Entrée déplie sous le bouton, Tab entre dans la liste, Échap replie.
+  await bouton.focus();
+  await page.keyboard.press('Enter');
+  await etatDuBouton(true);
+  await expect(bouton.locator('[aria-hidden="true"]')).toHaveText('▴');
+  const [haut, dessous] = [await bouton.boundingBox(), await ul.boundingBox()];
+  expect(dessous.y).toBeGreaterThanOrEqual(haut.y + haut.height);
+  expect(dessous.height).toBeLessThanOrEqual(844 / 2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.keyboard.press('Tab');
+  await expect(historique.getByRole('link').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await etatDuBouton(false);
+  await expect(bouton).toBeFocused();
+
+  await bouton.click();
+  await etatDuBouton(true);
+  await bouton.click();
+  await etatDuBouton(false);
+
+  // Choisir une discussion replie la liste, avant d'appeler `choisir`.
+  await bouton.click();
+  await historique.getByRole('link', { name: 'Discussion numéro 2 14:02' }).click();
+  await etatDuBouton(false);
+  expect(await journal(page)).toEqual(['choisir d2 false']);
+
+  // Au-dessus de 800px : toujours visible, sans bouton.
+  await page.setViewportSize({ width: 801, height: 844 });
+  await expect(bouton).toBeHidden();
+  await expect(ul).toBeVisible();
+  await expect(historique.getByRole('heading', { name: 'Historique' })).toBeVisible();
+  await page.setViewportSize({ width: 800, height: 844 });
+  await expect(bouton).toBeVisible();
+  await expect(ul).toBeHidden();
 });
