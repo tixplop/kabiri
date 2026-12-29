@@ -350,6 +350,127 @@ if t suite; then projet su
   verifier "REQ043_AC3 le lint garde 20 lignes" '[ $code = 0 ] && [ "$(journal | grep -c "^tout ")" = 400 ] && [ "$(journal | sed "1,/^--- lint/d")" = "$(seq -f "lint %g" 481 500)" ]'
 fi
 
+if t suite-lots; then projet sul
+  # Cœurs : faux nproc et faux sysctl en tête du PATH, sinon le résultat dépend de la machine.
+  mkdir "$TMP/bin"; printf '#!/bin/sh\n[ -n "$COEURS" ] && echo "$COEURS"\n' >"$TMP/bin/nproc"; printf '#!/bin/sh\n[ -n "$COEURS_BSD" ] && echo "$COEURS_BSD"\n' >"$TMP/bin/sysctl"
+  chmod +x "$TMP/bin/nproc" "$TMP/bin/sysctl"; export PATH="$TMP/bin:$PATH" COEURS=1 COEURS_BSD=
+  # t.sh : « préparer », « lint » ou « lot <x> ». ECHEC : « <nom> <code> » ; LENT : noms qui dépassent 1 s.
+  # ATTENTE : le lot a attend le début du b, puis a et b laissent au c le temps de démarrer trop tôt.
+  cat >t.sh <<'S'
+attendre() { i=0; while ! grep -qx "$1" .trace && [ $i -lt $2 ]; do sleep 0.02; i=$((i+1)); done; }
+n=$1
+if [ $1 = lot ]; then n=$2; echo "début $n" >>.trace; else echo "$n" >>.trace; fi
+if [ -n "${ATTENTE:-}" ]; then case $n in a) attendre "début b" $ATTENTE; attendre "début c" 15 ;; b) attendre "début c" 15 ;; esac; fi
+[ $n != a ] || [ -z "${APRES:-}" ] || attendre "$APRES" 250
+! grep -qx $n LENT 2>/dev/null || sleep 1.2
+case $n in
+  préparer) [ ! -e .test-data/vieux ] && : >.test-data/pret ;;
+  [abc]) mkdir -p .test-data/junit; echo "<testcase classname=\"lot\" name=\"$n\" time=\"1\"/>" >.test-data/junit/$n.xml ;;
+esac || exit 9
+seq -f "$n %g" ${LIGNES:-2}
+[ $1 != lot ] || echo "fin $n" >>.trace
+c=$(sed -n "s/^$n //p" ECHEC 2>/dev/null); exit ${c:-0}
+S
+  echo LENT >>.gitignore
+  sed -i 's/^- lint: .*/&\n- préparer: timeout -k 10 60 sh t.sh préparer\n- test lot serveur: timeout -k 10 60 sh t.sh lot a   (tests Rust)\n- test lot page web: `timeout -k 10 60 sh t.sh lot b`\n- test lot e2e: timeout -k 10 60 sh t.sh lot c/' .kabiri/factory/plan.md
+  cp .kabiri/factory/plan.md "$TMP/plan.md"; git add -A; git commit -qm lots
+  # suite [VAR=val…] : repart sans trace ni échec prévu, puis lance la suite.
+  suite() { : >.trace; lancer env "$@" "$X/suite.sh" --forcer; }
+  trace() { paste -sd"|" .trace; }
+  journal() { tail -n +2 .kabiri/factory/full-test.log; }
+  simultanes() { awk '/^début /{n++; if (n > m) m = n} /^fin /{n--} END {print m + 0}' .trace; }
+  un_par_un="préparer|début a|fin a|début b|fin b|début c|fin c|lint"
+  # section <titre> <préfixe> : le journal attendu d'un lot vert ou rouge, ses 40 dernières lignes sur 50.
+  section() { echo "--- $1"; seq -f "$2 %g" 11 50; }
+
+  mkdir .test-data; : >.test-data/vieux
+  suite
+  verifier "REQ067_AC1 préparer, puis tous les lots, puis le lint ; pas la commande test" '[ $code = 0 ] && echo "$sortie" | grep -q "^SUITE: verte" && [ "$(trace)" = "$un_par_un" ]'
+  verifier "REQ067_AC1 .test-data vidé une seule fois, avant préparer" '[ ! -e .test-data/vieux ] && [ -e .test-data/pret ] && [ "$(ls .test-data/junit | paste -sd" ")" = "a.xml b.xml c.xml" ]'
+  sed -i '/^- préparer:/d' .kabiri/factory/plan.md; rm -rf .test-data
+  suite
+  verifier "REQ067_AC1 sans ligne préparer : .test-data créé, lots puis lint" '[ $code = 0 ] && [ "$(trace)" = "${un_par_un#préparer|}" ] && [ -e .test-data/junit/c.xml ]'
+  cp "$TMP/plan.md" .kabiri/factory/plan.md
+
+  echo "préparer 7" >ECHEC
+  suite LIGNES=50
+  verifier "REQ067_AC2 préparer en échec : son code, ni lot ni lint" '[ $code = 7 ] && echo "$sortie" | grep -q "^SUITE: rouge · " && [ "$(trace)" = préparer ]'
+  verifier "REQ067_AC2 fin du journal de préparer, sous son nom" '[ "$(journal)" = "$(section préparer préparer)" ] && head -1 .kabiri/factory/full-test.log | grep -q " exit: 7 "'
+  rm ECHEC
+
+  suite COEURS=4 ATTENTE=250
+  verifier "REQ067_AC3 4 cœurs : deux lots en même temps, jamais trois" '[ $code = 0 ] && [ "$(simultanes)" = 2 ] && [ "$(grep "^début " .trace | sort | paste -sd"|")" = "début a|début b|début c" ]'
+  suite COEURS=3 ATTENTE=15
+  verifier "REQ067_AC3 3 cœurs : un par un" '[ $code = 0 ] && [ "$(trace)" = "$un_par_un" ]'
+  suite COEURS= ATTENTE=15
+  verifier "REQ067_AC3 nombre de cœurs inconnu : un par un" '[ $code = 0 ] && [ "$(trace)" = "$un_par_un" ]'
+  suite COEURS= COEURS_BSD=8 ATTENTE=250
+  verifier "REQ067_AC3 sans nproc (macOS) : sysctl donne les cœurs" '[ $code = 0 ] && [ "$(simultanes)" = 2 ]'
+
+  echo "a 3" >ECHEC
+  suite
+  verifier "REQ067_AC4 lot rouge : les autres vont au bout, pas de lint" '[ $code = 3 ] && echo "$sortie" | grep -q "^SUITE: rouge · " && [ "$(trace)" = "préparer|début a|fin a|début b|fin b|début c|fin c" ] && ! journal | grep -q "^--- lint"'
+
+  rm ECHEC
+  suite LIGNES=50
+  verifier "REQ067_AC5 fin du journal de chaque lot, sous son nom, sans celui de préparer" '[ "$(journal | sed "/^--- lint/,\$d")" = "$(section "lot serveur" a; section "lot page web" b; section "lot e2e" c)" ]'
+  printf '%s\n' "a 3" "b 5" >ECHEC
+  suite LIGNES=50 COEURS=8 APRES="fin b"
+  verifier "REQ067_AC5 lots rouges en dernier, dans l ordre du plan" '[ "$(journal)" = "$(section "lot e2e" c; section "lot serveur" a; section "lot page web" b)" ]'
+  verifier "REQ067_AC6 code du premier lot rouge du plan, fini après le second" '[ $code = 3 ] && echo "$sortie" | grep -q "^SUITE: rouge · " && [ "$(grep "^fin [ab]" .trace | paste -sd"|")" = "fin b|fin a" ]'
+  adopter
+  suite LIGNES=50
+  verifier "REQ067_AC5 projet pris en charge : 400 lignes par lot" '[ "$(journal | grep -c "^[abc] ")" = 150 ]'
+  cp "$TMP/plan.md" .kabiri/factory/plan.md
+
+  # printf sans fin de ligne : le titre suivant ne se colle pas au journal.
+  sed -i 's/^- test lot serveur: .*/- test lot serveur: timeout -k 10 60 printf fini/' .kabiri/factory/plan.md; rm ECHEC
+  suite
+  verifier "REQ067_AC5 journal sans fin de ligne : le titre suivant reste à part" 'journal | grep -qx fini && journal | grep -qx -- "--- lot page web"'
+  cp "$TMP/plan.md" .kabiri/factory/plan.md
+
+  sed -i 's/timeout -k 10 60 sh t.sh lot b/timeout -k 10 1 sh t.sh lot b/' .kabiri/factory/plan.md; echo b >LENT; echo "a 3" >ECHEC
+  suite
+  verifier "REQ067_AC6 lot coupé par sa limite : 124, avant le code d un lot rouge" '[ $code = 124 ] && echo "$sortie" | grep -q "^SUITE: rouge (limite de temps atteinte)" && [ "$(tail -1 .trace)" = "fin c" ]'
+  rm ECHEC
+  sed -i 's/ timeout -k 10 60 sh t.sh préparer/ timeout -k 10 1 sh t.sh préparer/' .kabiri/factory/plan.md; echo préparer >LENT
+  suite
+  verifier "REQ067_AC6 préparer coupé par sa limite : 124, aucun lot" '[ $code = 124 ] && echo "$sortie" | grep -q "^SUITE: rouge (limite de temps atteinte)" && [ "$(trace)" = préparer ]'
+  # Limites : un faux timeout note celle reçue par chaque commande, sans rien attendre (la coupure réelle : AC6).
+  rm LENT; printf '#!/bin/sh\nl=$3; shift 3; echo "$l $*" >>.limites; exec "$@"\n' >"$TMP/bin/timeout"; chmod +x "$TMP/bin/timeout"
+  limites() { grep -E 't\.sh (préparer|lot)' .limites | LC_ALL=C sort | paste -sd"|"; }
+  relevees() { echo "$1 sh t.sh lot b|$1 sh t.sh préparer|60 sh t.sh lot a|60 sh t.sh lot c"; }
+  : >.limites; rm -rf .kabiri/factory/durees .kabiri/factory/full-test.log; : >.trace; lancer "$X/suite.sh" --forcer --limite 10
+  verifier "REQ067_AC7 --limite relève préparer et chaque lot" '[ $code = 0 ] && [ "$(limites)" = "$(relevees 10)" ]'
+  mkdir -p .kabiri/factory/durees; printf 'd\tc\t5\t5\t0\t1\n' >.kabiri/factory/durees/suites.tsv; : >.limites
+  suite
+  verifier "REQ067_AC7 trois fois la dernière suite verte relève préparer et chaque lot" '[ $code = 0 ] && [ "$(limites)" = "$(relevees 15)" ]'
+  cp "$TMP/plan.md" .kabiri/factory/plan.md; rm -rf .kabiri/factory/durees .kabiri/factory/full-test.log
+  : >.limites; : >.trace; lancer "$X/suite.sh" --forcer --limite 1
+  verifier "REQ067_AC7 --limite plus courte que la sienne : la sienne reste" '[ $code = 0 ] && [ "$(limites)" = "60 sh t.sh lot a|60 sh t.sh lot b|60 sh t.sh lot c|60 sh t.sh préparer" ]'
+  rm "$TMP/bin/timeout" .limites
+
+  rm -rf .kabiri/factory/durees
+  : >.trace; APRES=libre "$X/suite.sh" --forcer >"$TMP/premiere.log" 2>&1 & p1=$!
+  for i in $(seq 100); do grep -qx "début a" .trace && break; sleep 0.05; done
+  lancer "$X/suite.sh" --forcer
+  verifier "REQ067_AC8 seconde suite pendant les lots : refusée" '[ $code = 75 ] && echo "$sortie" | grep -q "TESTS DÉJÀ EN COURS"'
+  lancer "$X/test-tache.sh"
+  verifier "REQ067_AC8 test de tâche pendant les lots : refusé" '[ $code = 75 ]'
+  sleep 1; echo libre >>.trace; wait $p1; code=$?
+  verifier "REQ067_AC8 durees.sh reçoit la durée de la suite entière et les tests de tous les lots" '[ $code = 0 ] && awk -F"\t" "{ exit !(\$3 >= 1 && \$5 == 3) }" .kabiri/factory/durees/suites.tsv && [ "$(cut -f1 .kabiri/factory/durees/tests.tsv | sort | paste -sd"|")" = "lot › a|lot › b|lot › c" ]'
+  # Sans flock (macOS) : le dossier verrou est rendu à la fin d'une suite en lots.
+  echo 'command() { [ "$*" != "-v flock" ] && builtin command "$@"; }' >"$TMP/sansflock.sh"
+  rm -f .kabiri/factory/.tests.lock
+  suite BASH_ENV="$TMP/sansflock.sh"
+  verifier "REQ067_AC8 sans flock : verrou rendu après les lots" '[ $code = 0 ] && [ "$(trace)" = "$un_par_un" ] && [ ! -e .kabiri/factory/.tests.lock ] && [ ! -e .kabiri/factory/.tests.lock.d ]'
+
+  sed -i '/^- test lot /d' .kabiri/factory/plan.md; sed -i 's/ timeout -k 10 60 sh t.sh tout .*/ timeout -k 10 60 sh t.sh tout/' .kabiri/factory/plan.md
+  mkdir -p .test-data; : >.test-data/vieux
+  suite
+  verifier "REQ067_AC9 sans ligne test lot : commande test puis lint, préparer ignorée, aucun titre de lot" '[ $code = 0 ] && [ "$(trace)" = "tout|lint" ] && ! journal | grep -q "^--- \(lot\|préparer\)"'
+fi
+
 if t durees; then projet du
   # rapport <durée du test REQ001_AC1> <facteur> : 6 tests de 1 s, 2 s… multipliés par le facteur, et un test suivi
   rapport() { mkdir -p .test-data/junit; { echo '<testsuites><testsuite name="s">'

@@ -89,8 +89,9 @@ limiter() {
 # Le verrou des tests (descripteur 8) n'est pas transmis : un serveur oublié par un test ne le garderait pas.
 lancer() { (exec 8>&-; cd "$S" && set -o pipefail && bash -c "$1" 2>&1 | tail -"${2:-40}"); }
 
-# Une seule commande de test à la fois : chacune vide .test-data/. Pris par test-tache.sh et suite.sh jusqu'à leur
-# fin ; déjà pris : code 75. Sans flock (macOS) : dossier verrou qui porte le pid, repris si ce processus n'existe plus.
+# Une seule commande de test à la fois : chacune vide .test-data/ (les lots de suite.sh le partagent). Pris par
+# test-tache.sh et suite.sh jusqu'à leur fin ; déjà pris : code 75. Sans flock (macOS) : dossier verrou qui porte le
+# pid, repris si ce processus n'existe plus.
 verrou_tests() {
   if command -v flock >/dev/null; then exec 8>"$F/.tests.lock"; flock -n 8 && return 0
   else

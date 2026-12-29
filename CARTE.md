@@ -115,6 +115,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 
 ## Factory jointe
 - factory/plugin/ — copie du plugin simple-factory 0.38.0, hors du lint : agents et skills adaptés à Kabiri (adopt, build, ideate, improve, release, review, security), plus l'agent `direct` (ticket simple, REQ-062) ; scripts bash : mémoire dans `.kabiri/`, code à la racine ; suivi.sh et kanban.sh relaient vers `kabiri suivi` et `kabiri kanban` — scripts/lib.sh, scripts/suivi.sh
+- factory/plugin/scripts/suite.sh — suite complète puis lint, tracés dans `full-test.log` ; avec des lignes « test lot » dans plan.md : `préparer`, puis les lots, deux à la fois dès 4 cœurs (REQ-067) — lancer_lots(), travailler()
 - factory/plugin/scripts/adopt.sh — prise en charge d'un projet existant (REQ-036, REQ-037, REQ-038) : `etat` (arrêts au départ, première étape non finie), `tests` (installation puis suite une fois, exclusions), `version` et `tag` (version de départ), `verifier` (après verifier-plan.sh), `clore` ; faits dans `.kabiri/factory/prise-en-charge.tsv`
 - factory/tests/ — tests des scripts : blocs de run.sh, un test Rust par bloc dans scripts.rs (cible `scripts_factory`), qui teste aussi le relais suivi.sh et le texte des consignes ; run.sh impose le Kabiri compilé (`KABIRI_TESTE`), jamais le `KABIRI_PROGRAMME` reçu
 - factory/schemas/ — schémas JSON des fichiers de suivi

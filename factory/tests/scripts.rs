@@ -58,6 +58,7 @@ blocs! {
     req006_ac3_bloquer => "bloquer",
     req006_ac3_compteur => "compteur",
     req006_ac3_suite => "suite",
+    req067_suite_lots => "suite-lots",
     req006_ac3_durees => "durees",
     req006_ac3_etat => "etat",
     req006_ac3_verifier_plan => "verifier-plan",
