@@ -348,7 +348,7 @@ fn REQ046_AC19_AC20_AC21_des_choix_de_mcp_illisibles_ne_font_rien_demarrer() {
         let corps = json!({"action": action}).to_string();
         refus(page(&projet, &corps), MCP_ILLISIBLE);
     }
-    let choix = r#"{"nom": "notion", "sessions": false, "agents": false}"#;
+    let choix = r#"{"nom": "notion", "sessions": false, "agents": false, "discussion": false}"#;
     refus(poster(&projet, "/api/mcp", choix), MCP_ILLISIBLE);
     let mut apres = fichiers(&projet.dossier.join(".kabiri"));
     // Le verrou des choix, vide, n'est pas un changement.

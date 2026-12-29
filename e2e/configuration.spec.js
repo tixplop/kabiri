@@ -1,4 +1,4 @@
-// V-014 — l'onglet Configuration : les MCP des sessions et ceux des agents.
+// V-014 — l'onglet Configuration : les MCP des sessions, des agents et de la discussion.
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -63,6 +63,8 @@ const sessions = (page, nom) =>
   page.getByRole('checkbox', { name: `Activer ${nom} dans les sessions`, exact: true });
 const agents = (page, nom) =>
   page.getByRole('checkbox', { name: `Rendre ${nom} utilisable par les agents`, exact: true });
+const discussion = (page, nom) =>
+  page.getByRole('checkbox', { name: `Rendre ${nom} utilisable en discussion`, exact: true });
 const onglet = (page, nom) =>
   page.getByRole('navigation', { name: 'Vues' }).getByRole('link', { name: nom, exact: true });
 const titre = (page) => page.getByRole('heading', { level: 2, name: 'Configuration du projet' });
@@ -76,12 +78,13 @@ const enregistre = (page, nom) =>
   expect(page.getByRole('status').filter({ hasText: 'Choix enregistré' })).toHaveText(
     `Choix enregistré pour ${nom}.`,
   );
-const coches = async (page, nom, dansLesSessions, pourLesAgents) => {
+const coches = async (page, nom, dansLesSessions, pourLesAgents, enDiscussion = false) => {
   await expect(sessions(page, nom)).toBeChecked({ checked: dansLesSessions });
   await expect(agents(page, nom)).toBeChecked({ checked: pourLesAgents });
+  await expect(discussion(page, nom)).toBeChecked({ checked: enDiscussion });
 };
 
-test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9 : choisir les MCP du projet (P-013)', async ({
+test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9_REQ073_AC9_AC10 : choisir les MCP du projet (P-013)', async ({
   page,
 }) => {
   faux('liste', RECETTES);
@@ -111,6 +114,7 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9 : choisir les 
     'MCP',
     'Actif dans les sessions',
     'Utilisable par les agents',
+    'Utilisable en discussion',
   ]);
   expect(await nomsDesLignes(page)).toEqual(NOMS);
   await expect(lignes(page).locator('.pastille-s')).toHaveText([
@@ -124,10 +128,14 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9 : choisir les 
   for (const nom of NOMS) await coches(page, nom, true, false);
   const carte = page.locator('.contenu .carte').filter({ has: page.getByRole('table') });
   await expect(carte.locator('p').first()).toHaveText(
-    'Choisis les MCP chargés dans les sessions de ce projet, et ceux que les agents de la factory peuvent utiliser.',
+    'Choisis les MCP chargés dans les sessions de ce projet, ceux que les agents de la factory peuvent utiliser, et ceux de la discussion.',
   );
-  await expect(carte).toContainText(
-    'Chaque clic est enregistré tout de suite et vaut à partir de la prochaine session. Une session en cours garde ses MCP.',
+  // L'aide, puis, juste au-dessus du tableau, ce que permet un MCP coché en discussion.
+  await expect(carte.locator('table').locator('xpath=preceding-sibling::*[2]')).toHaveText(
+    'Chaque clic est enregistré tout de suite. Il vaut à partir de la prochaine session, et dès le message suivant dans la discussion. Une session en cours garde ses MCP.',
+  );
+  await expect(carte.locator('table').locator('xpath=preceding-sibling::*[1]')).toHaveText(
+    "Un MCP coché en discussion s'utilise sans te demander. Il peut aussi modifier ou envoyer des données, si ses outils le permettent.",
   );
   await expect(carte.getByText(DESIGNER, { exact: true })).toBeVisible();
   await expect(carte.getByRole('button')).toHaveCount(0);
@@ -138,7 +146,7 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9 : choisir les 
   await page.keyboard.press('Tab');
   await expect(bouton(page, 'Nouveau modèle')).toBeFocused();
   for (const nom of NOMS) {
-    for (const boite of [sessions(page, nom), agents(page, nom)]) {
+    for (const boite of [sessions(page, nom), agents(page, nom), discussion(page, nom)]) {
       await page.keyboard.press('Tab');
       await expect(boite).toBeFocused();
     }
@@ -166,6 +174,18 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9 : choisir les 
   await coches(page, notion, true, false);
   await expect(agents(page, notion)).not.toHaveAttribute('aria-describedby');
   await page.keyboard.press('Space');
+  // La discussion est à part : la case reste utilisable, et aucune des deux autres ne la change.
+  await coches(page, notion, false, false);
+  await discussion(page, notion).focus();
+  await page.keyboard.press('Space');
+  await enregistre(page, notion);
+  await expect(discussion(page, notion)).toBeFocused();
+  await coches(page, notion, false, false, true);
+  await sessions(page, notion).check();
+  await coches(page, notion, true, false, true);
+  await sessions(page, notion).uncheck();
+  await coches(page, notion, false, false, true);
+  await expect(discussion(page, notion)).toBeEnabled();
   await agents(page, 'context7').focus();
   await page.keyboard.press('Space');
   await enregistre(page, 'context7');
@@ -183,7 +203,7 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9 : choisir les 
   await kabiri.couper();
   await kabiri.relancer();
   await page.reload();
-  await coches(page, notion, false, false);
+  await coches(page, notion, false, false, true);
   await expect(agents(page, notion)).toBeDisabled();
   await coches(page, 'context7', true, true);
 
@@ -208,7 +228,7 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9 : choisir les 
   await expect(page.getByText(DESIGNER)).toHaveCount(0);
 });
 
-test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisible, téléphone et Kabiri arrêté', async ({
+test('REQ046_AC13_AC14_AC17_AC18_AC22_REQ073_AC9 : aucun MCP, choix refusé, fichier illisible, téléphone et Kabiri arrêté', async ({
   page,
 }) => {
   faux('liste', []);
@@ -230,7 +250,7 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisi
   await onglet(page, 'Configuration').click();
   await expect(lignes(page)).toHaveCount(3);
   for (const nom of ['context7', 'notion', long]) {
-    for (const boite of [sessions(page, nom), agents(page, nom)]) {
+    for (const boite of [sessions(page, nom), agents(page, nom), discussion(page, nom)]) {
       await boite.scrollIntoViewIfNeeded();
       await expect(boite).toBeInViewport({ ratio: 1 });
     }
@@ -244,6 +264,9 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisi
   kabiri.ecrire('mcp.json', 'abîmé');
   await sessions(page, 'context7').click();
   const erreur = lignes(page).filter({ hasText: 'context7' }).locator('th .erreur[role=alert]');
+  await expect(erreur).toHaveText(`Choix non enregistré : ${MESSAGE} Réessaie.`);
+  await coches(page, 'context7', true, true);
+  await discussion(page, 'context7').click();
   await expect(erreur).toHaveText(`Choix non enregistré : ${MESSAGE} Réessaie.`);
   await coches(page, 'context7', true, true);
   await expect(agents(page, 'context7')).toBeEnabled();
@@ -263,11 +286,11 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisi
   // Chaque case montre déjà le nouveau choix.
   await coches(page, 'notion', true, false);
   await coches(page, 'context7', true, true);
-  expect(await envoye(0)).toEqual({ nom: 'notion', sessions: false, agents: false });
+  expect(await envoye(0)).toEqual({ nom: 'notion', sessions: false, agents: false, discussion: false });
   await retenus[0].continue();
-  expect(await envoye(1)).toEqual({ nom: 'context7', sessions: true, agents: true });
+  expect(await envoye(1)).toEqual({ nom: 'context7', sessions: true, agents: true, discussion: false });
   await retenus[1].continue();
-  expect(await envoye(2)).toEqual({ nom: 'notion', sessions: true, agents: false });
+  expect(await envoye(2)).toEqual({ nom: 'notion', sessions: true, agents: false, discussion: false });
   await retenus[2].continue();
   await enregistre(page, 'notion');
 
@@ -279,14 +302,26 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisi
   await sessions(page, 'notion').click();
   await envoye(3);
   await retenus[3].abort();
-  expect(await envoye(4)).toEqual({ nom: long, sessions: true, agents: true });
+  expect(await envoye(4)).toEqual({ nom: long, sessions: true, agents: true, discussion: false });
   await retenus[4].continue();
   await enregistre(page, long);
+  // Une case de la discussion échoue comme les autres.
+  await discussion(page, 'context7').click();
+  await coches(page, 'context7', true, true, true);
+  expect(await envoye(5)).toEqual({
+    nom: 'context7',
+    sessions: true,
+    agents: true,
+    discussion: true,
+  });
+  await retenus[5].abort();
+  await coches(page, 'context7', true, true);
+  await expect(erreur).toHaveText('Choix non enregistré : Kabiri ne répond pas. Réessaie.');
   await coches(page, 'notion', true, false);
   await expect(lignes(page).filter({ hasText: 'notion' }).getByRole('alert')).toHaveText(
     'Choix non enregistré : Kabiri ne répond pas. Réessaie.',
   );
-  expect(retenus).toHaveLength(5);
+  expect(retenus).toHaveLength(6);
   await page.unroute('**/api/mcp');
 
   // Fichier illisible : l'avis et « Réessayer », sans tableau.
@@ -324,7 +359,7 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22 : aucun MCP, choix refusé, fichier illisi
   const cases = page.getByRole('table').getByRole('checkbox');
   await expect(sessions(page, 'context7')).toBeDisabled();
   await expect(lignes(page)).toHaveCount(3);
-  await expect(cases).toHaveCount(6);
+  await expect(cases).toHaveCount(9);
   for (const boite of await cases.all()) await expect(boite).toHaveAttribute('disabled', '');
   // Pas encore lue : le titre seul, et la lecture part au retour de Kabiri.
   await onglet(page, 'Kanban').click();

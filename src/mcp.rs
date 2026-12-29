@@ -1,5 +1,6 @@
 //! Les MCP du projet : la liste que Claude Code en donne et les choix de l'humain, gardés dans
-//! `.kabiri/mcp.json` (les MCP désactivés dans les sessions, ceux donnés aux agents).
+//! `.kabiri/mcp.json` (les MCP désactivés dans les sessions, ceux donnés aux agents, ceux de la
+//! discussion).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -32,6 +33,9 @@ const REGLAGE_LIMITE: &str = "KABIRI_DELAI_MCP";
 pub(crate) struct Choix {
     desactives: BTreeSet<String>,
     agents: BTreeSet<String>,
+    /// Absent d'un fichier écrit avant ce choix.
+    #[serde(default)]
+    discussion: BTreeSet<String>,
 }
 
 impl Choix {
@@ -46,6 +50,12 @@ impl Choix {
     pub(crate) fn donnes(&self) -> impl Iterator<Item = &str> {
         let noms = self.agents.iter().map(String::as_str);
         noms.filter(|&nom| nom != relais::SERVEUR && self.agent(nom))
+    }
+
+    /// Les MCP cochés pour la discussion.
+    pub(crate) fn discussion(&self) -> impl Iterator<Item = &str> {
+        let noms = self.discussion.iter().map(String::as_str);
+        noms.filter(|&nom| nom != relais::SERVEUR)
     }
 
     /// Chargé dans les sessions : tout MCP que l'humain n'a pas désactivé.
@@ -65,6 +75,7 @@ pub(crate) struct Ligne {
     nom: String,
     sessions: bool,
     agents: bool,
+    discussion: bool,
 }
 
 /// Ce que la page lit.
@@ -121,6 +132,7 @@ pub(crate) fn choisir(memoire: &Memoire, ligne: Ligne) -> Result<Ligne, Erreur> 
         nom,
         sessions,
         agents,
+        discussion,
     } = &ligne;
     if nom.is_empty() || nom.chars().any(char::is_control) {
         return Err(Erreur::refus("nom de MCP invalide"));
@@ -138,6 +150,7 @@ pub(crate) fn choisir(memoire: &Memoire, ligne: Ligne) -> Result<Ligne, Erreur> 
     let mut choix = lire(memoire)?;
     retenir(&mut choix.desactives, nom, !sessions);
     retenir(&mut choix.agents, nom, *agents);
+    retenir(&mut choix.discussion, nom, *discussion);
     memoire
         .ecrire(FICHIER, &format!("{}\n", json!(choix)), 0o600)
         .map_err(panne)?;
@@ -171,12 +184,20 @@ pub(crate) async fn vue(memoire: &Memoire, claude: &Claude) -> Vue {
         Ok(choix) => choix,
         Err(e) => return illisible(e),
     };
+    let discussion: BTreeSet<&str> = choix.discussion().collect();
     let mcp = serveurs
         .into_iter()
         .filter(|(nom, _)| nom != relais::SERVEUR)
         .map(|(nom, etat)| {
             let (sessions, agents) = (choix.sessions(&nom), choix.agent(&nom));
-            json!({"nom": nom, "etat": etat, "sessions": sessions, "agents": agents})
+            let discussion = discussion.contains(nom.as_str());
+            json!({
+                "nom": nom,
+                "etat": etat,
+                "sessions": sessions,
+                "agents": agents,
+                "discussion": discussion,
+            })
         })
         .collect();
     Vue::Lu { mcp }
@@ -192,7 +213,19 @@ mod tests {
     use crate::memoire_de_test as memoire;
 
     fn envoyer(memoire: &Memoire, nom: &str, sessions: bool, agents: bool) -> Result<(), String> {
-        let demande = json!({"nom": nom, "sessions": sessions, "agents": agents});
+        cocher(memoire, nom, sessions, agents, false)
+    }
+
+    fn cocher(
+        memoire: &Memoire,
+        nom: &str,
+        sessions: bool,
+        agents: bool,
+        discussion: bool,
+    ) -> Result<(), String> {
+        let demande = json!(
+            {"nom": nom, "sessions": sessions, "agents": agents, "discussion": discussion}
+        );
         let ligne = serde_json::from_value(demande).expect("ligne");
         choisir(memoire, ligne).map(drop).map_err(|e| e.to_string())
     }
@@ -206,11 +239,57 @@ mod tests {
         assert!(!memoire.chemin(FICHIER).exists());
     }
 
+    fn coches(memoire: &Memoire) -> Vec<String> {
+        let choix = lire(memoire).expect("choix");
+        choix.discussion().map(String::from).collect()
+    }
+
+    #[test]
+    fn REQ073_AC1_le_choix_de_la_discussion_est_decoche_d_office_et_garde() {
+        let memoire = memoire("mcp-discussion");
+        assert!(coches(&memoire).is_empty());
+
+        // Un fichier écrit avant ce choix reste valable, et se complète.
+        let ancien = r#"{"desactives": ["notion"], "agents": ["context7"]}"#;
+        memoire.ecrire(FICHIER, ancien, 0o600).expect("fichier");
+        assert!(coches(&memoire).is_empty());
+        cocher(&memoire, "playwright", true, false, true).expect("choix");
+        assert_eq!(coches(&memoire), ["playwright"]);
+        let choix = lire(&memoire).expect("choix");
+        assert!(!choix.sessions("notion") && choix.agent("context7"));
+
+        cocher(&memoire, "playwright", true, false, false).expect("choix");
+        assert!(coches(&memoire).is_empty());
+
+        // Le MCP de Kabiri, écrit à la main, n'est pas coché.
+        let main = r#"{"desactives": [], "agents": [], "discussion": ["kabiri", "notion"]}"#;
+        memoire.ecrire(FICHIER, main, 0o600).expect("fichier");
+        assert_eq!(coches(&memoire), ["notion"]);
+    }
+
+    #[test]
+    fn REQ073_AC2_le_choix_de_la_discussion_est_independant_des_deux_autres() {
+        let memoire = memoire("mcp-independant");
+        // Désactivé dans les sessions, coché en discussion : la discussion seule l'a.
+        cocher(&memoire, "notion", false, false, true).expect("choix");
+        let choix = lire(&memoire).expect("choix");
+        assert!(!choix.sessions("notion") && !choix.agent("notion"));
+        assert_eq!(coches(&memoire), ["notion"]);
+        // Changer les deux autres ne le change pas.
+        cocher(&memoire, "notion", true, true, true).expect("choix");
+        assert_eq!(coches(&memoire), ["notion"]);
+        // Le décocher ne change pas les deux autres.
+        cocher(&memoire, "notion", true, true, false).expect("choix");
+        let choix = lire(&memoire).expect("choix");
+        assert!(choix.sessions("notion") && choix.agent("notion"));
+        assert!(coches(&memoire).is_empty());
+    }
+
     #[test]
     fn REQ046_AC19_un_fichier_de_choix_illisible_est_refuse_et_reste_tel_quel() {
         let memoire = memoire("mcp-illisible");
         let fichier = memoire.chemin(FICHIER);
-        let formes: [&[u8]; 9] = [
+        let formes: [&[u8]; 10] = [
             b"",
             b"{",
             b"null",
@@ -219,6 +298,7 @@ mod tests {
             br#"{"agents": []}"#,
             br#"{"desactives": "notion", "agents": []}"#,
             br#"{"desactives": [], "agents": [], "actifs": []}"#,
+            br#"{"desactives": [], "agents": [], "discussion": "notion"}"#,
             b"\xff\xfe",
         ];
         for forme in formes {

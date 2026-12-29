@@ -1,5 +1,5 @@
 // V-014 — Configuration : les recommandations que Kabiri suit seul, les modèles de tickets du
-// projet, puis les MCP chargés dans ses sessions, et ceux des agents.
+// projet, puis les MCP chargés dans ses sessions, ceux des agents et ceux de la discussion.
 import {
   attente,
   avis,
@@ -16,9 +16,11 @@ import { parNom } from '../modeles.js';
 import { ouvrirModeleDeTicket } from './modele.js';
 
 const INTRO =
-  'Choisis les MCP chargés dans les sessions de ce projet, et ceux que les agents de la factory peuvent utiliser.';
+  'Choisis les MCP chargés dans les sessions de ce projet, ceux que les agents de la factory peuvent utiliser, et ceux de la discussion.';
 const AIDE =
-  'Chaque clic est enregistré tout de suite et vaut à partir de la prochaine session. Une session en cours garde ses MCP.';
+  'Chaque clic est enregistré tout de suite. Il vaut à partir de la prochaine session, et dès le message suivant dans la discussion. Une session en cours garde ses MCP.';
+const EN_DISCUSSION =
+  "Un MCP coché en discussion s'utilise sans te demander. Il peut aussi modifier ou envoyer des données, si ses outils le permettent.";
 const DESIGNER =
   'Le designer peut toujours utiliser playwright pour ses maquettes, sauf si tu le désactives dans les sessions.';
 const ETATS = {
@@ -29,6 +31,9 @@ const ETATS = {
   disabled: { texte: 'Désactivé dans Claude Code', variante: 'neutre' },
 };
 const INCONNU = { texte: 'État inconnu', variante: 'neutre' };
+
+// Le champ que change chaque colonne de cases.
+const CHAMPS = ['sessions', 'agents', 'discussion'];
 
 // Les envois des choix, un à la fois.
 let envois = Promise.resolve();
@@ -54,8 +59,8 @@ function envoyerChoix(suivi, envoi, echoue) {
 function choix(mcp, figees) {
   const rangees = [...mcp]
     .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'))
-    .map(({ nom, etat, sessions, agents }) => {
-      const garde = { sessions, agents };
+    .map(({ nom, etat, sessions, agents, discussion }) => {
+      const garde = { sessions, agents, discussion };
       // `garde` : le dernier choix enregistré ; `voulu` : celui que montrent les cases.
       return { nom, etat, garde, voulu: garde, erreur: '', echecs: 0 };
     });
@@ -70,19 +75,24 @@ function choix(mcp, figees) {
         coche: voulu.agents,
         raison: voulu.sessions ? null : 'Désactivé dans les sessions',
       },
+      { nom: `Rendre ${nom} utilisable en discussion`, coche: voulu.discussion },
     ],
   });
   const confirmation = h('p', { class: 'aide', role: 'status' });
   const table = tableauChoix({
-    colonnes: ['MCP', 'Actif dans les sessions', 'Utilisable par les agents'],
+    colonnes: [
+      'MCP',
+      'Actif dans les sessions',
+      'Utilisable par les agents',
+      'Utilisable en discussion',
+    ],
     lignes: rangees.map(ligne),
     action: (i, colonne, coche) => {
       const rangee = rangees[i];
+      const voulu = { ...rangee.voulu, [CHAMPS[colonne]]: coche };
       // Désactivé dans les sessions, un MCP est aussi retiré aux agents.
-      rangee.voulu =
-        colonne === 0
-          ? { sessions: coche, agents: coche && rangee.voulu.agents }
-          : { ...rangee.voulu, agents: coche };
+      voulu.agents &&= voulu.sessions;
+      rangee.voulu = voulu;
       rangee.erreur = '';
       dessiner(i);
       envoyer(i);
@@ -121,6 +131,7 @@ function choix(mcp, figees) {
       { class: 'carte' },
       h('p', null, INTRO),
       h('p', { class: 'aide' }, AIDE),
+      h('p', { class: 'avant-tableau' }, EN_DISCUSSION),
       table.element,
       confirmation,
       mcp.some((m) => m.nom === 'playwright') ? h('p', { class: 'aide' }, DESIGNER) : null,

@@ -531,7 +531,7 @@ fn outils_du_developpeur(factory: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn REQ046_AC3_AC4_REQ047_AC5_chaque_session_suit_les_mcp_desactives_du_moment() {
+async fn REQ046_AC3_AC4_REQ047_AC5_REQ073_AC2_chaque_session_suit_les_mcp_desactives_du_moment() {
     let projet = Projet::nouveau();
     let claude = lanceur(&projet, &[]);
     let factory = factory::installer(&projet.cache).expect("factory");
@@ -545,7 +545,13 @@ async fn REQ046_AC3_AC4_REQ047_AC5_chaque_session_suit_les_mcp_desactives_du_mom
     );
 
     // `kabiri` écrit à la main est ignoré : les questions passent par lui.
-    choisir_les_mcp(&projet, &["claude.ai Claude Docs", "kabiri", "notion"], &[]);
+    // Coché en discussion, notion reste refusé aux sessions.
+    let choix = json!({
+        "desactives": ["claude.ai Claude Docs", "kabiri", "notion"],
+        "agents": [],
+        "discussion": ["notion"],
+    });
+    ecrire(&projet, CHOIX_MCP, &choix.to_string());
     let desactives = json!([{"serverName": "claude.ai Claude Docs"}, {"serverName": "notion"}]);
     for (travail, reprise) in [
         (TICKET_7, false),

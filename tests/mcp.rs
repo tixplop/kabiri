@@ -23,18 +23,20 @@ fn choisir(projet: &Projet, corps: &str) -> (u16, Value) {
     poster(projet, "/api/mcp", corps)
 }
 
-fn choix(nom: &str, sessions: bool, agents: bool) -> Value {
-    json!({"nom": nom, "sessions": sessions, "agents": agents})
+fn choix(nom: &str, sessions: bool, agents: bool, discussion: bool) -> Value {
+    json!({"nom": nom, "sessions": sessions, "agents": agents, "discussion": discussion})
 }
 
 /// Le choix, accepté et rendu tel qu'enregistré.
-fn accepte(projet: &Projet, nom: &str, sessions: bool, agents: bool) {
-    let voulu = choix(nom, sessions, agents);
+fn accepte(projet: &Projet, nom: &str, sessions: bool, agents: bool, discussion: bool) {
+    let voulu = choix(nom, sessions, agents, discussion);
     assert_eq!(choisir(projet, &voulu.to_string()), (200, voulu));
 }
 
-fn ligne(nom: &str, etat: &str, sessions: bool, agents: bool) -> Value {
-    json!({"nom": nom, "etat": etat, "sessions": sessions, "agents": agents})
+fn ligne(nom: &str, etat: &str, sessions: bool, agents: bool, discussion: bool) -> Value {
+    let mut ligne = choix(nom, sessions, agents, discussion);
+    ligne["etat"] = etat.into();
+    ligne
 }
 
 fn enregistre(projet: &Projet) -> Value {
@@ -43,7 +45,7 @@ fn enregistre(projet: &Projet) -> Value {
 }
 
 #[test]
-fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_la_liste_et_les_choix() {
+fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_REQ073_AC1_AC2_AC8_la_liste_et_les_choix() {
     let projet = Projet::nouveau();
     let faux = projet.memoire("faux-mcp");
     fs::create_dir_all(&faux).expect("faux claude");
@@ -62,15 +64,16 @@ fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_la_liste_et_les_choix() {
         {"name": "kabiri", "status": "connected"},
     ]);
     fs::write(faux.join("liste"), serveurs.to_string()).expect("liste");
-    let attendue = |notion: bool, context7: bool| {
+    // `discute` : notion, coché en discussion.
+    let attendue = |notion: bool, context7: bool, discute: bool| {
         json!({"etat": "lu", "mcp": [
-            ligne("notion", "needs-auth", notion, false),
-            ligne("context7", "connected", true, context7),
-            ligne("plugin:outils:base", "failed", true, false),
-            ligne("claude.ai Claude Docs", "pending", true, false),
+            ligne("notion", "needs-auth", notion, false, discute),
+            ligne("context7", "connected", true, context7, false),
+            ligne("plugin:outils:base", "failed", true, false, false),
+            ligne("claude.ai Claude Docs", "pending", true, false, false),
         ]})
     };
-    assert_eq!(liste(&projet), attendue(true, false));
+    assert_eq!(liste(&projet), attendue(true, false, false));
     // Lue dans le projet, avec ses réglages et ses MCP, sans session de travail.
     let appel = Appel(faux.clone());
     assert_eq!(
@@ -89,32 +92,42 @@ fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_la_liste_et_les_choix() {
     assert!(!projet.memoire("session").exists());
 
     // Désactivé, donné aux agents : le MCP désactivé reste dans la liste, et se réactive.
-    accepte(&projet, "notion", false, false);
-    accepte(&projet, "context7", true, true);
-    assert_eq!(liste(&projet), attendue(false, true));
-    accepte(&projet, "notion", true, false);
-    assert_eq!(liste(&projet), attendue(true, true));
-    accepte(&projet, "notion", false, false);
+    accepte(&projet, "notion", false, false, false);
+    accepte(&projet, "context7", true, true, false);
+    assert_eq!(liste(&projet), attendue(false, true, false));
+    // Désactivé dans les sessions, il se coche en discussion, sans rien changer d'autre.
+    accepte(&projet, "notion", false, false, true);
+    assert_eq!(liste(&projet), attendue(false, true, true));
+    accepte(&projet, "notion", true, false, true);
+    assert_eq!(liste(&projet), attendue(true, true, true));
+    accepte(&projet, "notion", false, false, true);
     // Le choix d'un MCP absent de la liste est gardé.
-    accepte(&projet, "disparu", false, false);
-    let gardes = json!({"desactives": ["disparu", "notion"], "agents": ["context7"]});
+    accepte(&projet, "disparu", false, false, false);
+    let gardes = json!({
+        "desactives": ["disparu", "notion"],
+        "agents": ["context7"],
+        "discussion": ["notion"],
+    });
     assert_eq!(enregistre(&projet), gardes);
     let droits = fs::metadata(projet.dossier.join(FICHIER)).expect("droits");
     assert_eq!(droits.permissions().mode() & 0o777, 0o600);
 
     // Choix invalides : un message, rien d'enregistré.
     let invalides = [
-        (choix("", false, false).to_string(), "nom de MCP invalide"),
         (
-            choix("a\nb", false, false).to_string(),
+            choix("", false, false, false).to_string(),
             "nom de MCP invalide",
         ),
         (
-            choix("kabiri", false, false).to_string(),
+            choix("a\nb", false, false, false).to_string(),
+            "nom de MCP invalide",
+        ),
+        (
+            choix("kabiri", false, false, false).to_string(),
             "ce MCP est réservé à Kabiri",
         ),
         (
-            choix("context7", false, true).to_string(),
+            choix("context7", false, true, false).to_string(),
             "un MCP désactivé dans les sessions ne peut pas être donné aux agents",
         ),
         (
@@ -126,7 +139,11 @@ fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_la_liste_et_les_choix() {
             "requête illisible",
         ),
         (
-            r#"["context7", false, false]"#.to_string(),
+            r#"["context7", false, false, false]"#.to_string(),
+            "requête illisible",
+        ),
+        (
+            r#"{"nom": "context7", "sessions": true, "agents": false}"#.to_string(),
             "requête illisible",
         ),
         ("context7".to_string(), "requête illisible"),
@@ -139,9 +156,9 @@ fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_la_liste_et_les_choix() {
         );
     }
     // Un choix valable sans le type JSON n'est pas lu ; au-delà de 64 Ko, le corps n'est pas reçu.
-    let valable = choix("context7", false, false).to_string();
+    let valable = choix("context7", false, false, false).to_string();
     refuser_sans_type(&projet, "/api/mcp", &valable);
-    let gros = choix(&"n".repeat(64 * 1024), false, false);
+    let gros = choix(&"n".repeat(64 * 1024), false, false, false);
     let recu = poster_gros(&projet, "/api/mcp", &gros.to_string());
     assert_eq!(recu.statut, 413);
     assert_eq!(enregistre(&projet), gardes);
@@ -163,7 +180,7 @@ fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_la_liste_et_les_choix() {
     attendre_que("claude arrêté", || !processus.iter().any(|p| vit(p)));
     fs::remove_file(faux.join("attendre")).expect("attendre");
     assert_eq!(enregistre(&projet), gardes);
-    assert_eq!(liste(&projet), attendue(false, true));
+    assert_eq!(liste(&projet), attendue(false, true, true));
 
     // Fichier illisible : dit sans lancer Claude Code, tout choix refusé, fichier intact.
     ecrire(&projet, FICHIER, "{abîmé");
@@ -174,7 +191,7 @@ fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_la_liste_et_les_choix() {
     );
     assert_eq!(Appel(faux.clone()).lire("appels"), appels);
     assert_eq!(
-        choisir(&projet, &choix("notion", true, false).to_string()),
+        choisir(&projet, &choix("notion", true, false, true).to_string()),
         (400, json!({"erreur": MCP_ILLISIBLE}))
     );
     let abime = fs::read_to_string(projet.dossier.join(FICHIER)).expect("mcp.json");
@@ -184,16 +201,16 @@ fn REQ046_AC1_AC2_AC5_AC6_AC7_AC9_AC21_REQ047_AC1_la_liste_et_les_choix() {
     // Les choix restent après un redémarrage.
     drop(kabiri);
     let _kabiri = projet.lancer(&[]);
-    assert_eq!(liste(&projet), attendue(false, true));
+    assert_eq!(liste(&projet), attendue(false, true, true));
 
     // Avec un mot de passe, il faut être connecté pour lire comme pour changer.
-    let voulu = choix("notion", true, false).to_string();
+    let voulu = choix("notion", true, false, true).to_string();
     let lus = "/donnees/mcp.json";
     exiger_la_connexion(&projet, lus, "/api/mcp", &voulu, "context7", || {
         assert_eq!(enregistre(&projet), gardes);
     });
     assert_eq!(
         enregistre(&projet),
-        json!({"desactives": ["disparu"], "agents": ["context7"]})
+        json!({"desactives": ["disparu"], "agents": ["context7"], "discussion": ["notion"]})
     );
 }
