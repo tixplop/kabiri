@@ -71,8 +71,6 @@ impl Sources {
                 modeles::vue(memoire),
                 reglages::vue(memoire),
                 lue(self.discussion.liste()),
-                // Le repère : tant qu'une page sans identifiant le suit, l'ouvrir se voit.
-                lue(discussion::viser(memoire, None).map(|id| json!(id))),
             ]),
             suivis: page::SUIVIS
                 .iter()

@@ -112,8 +112,9 @@ type Fil = (Arc<Memoire>, Arc<Discussion>);
 struct Echange {
     #[serde(default)]
     action: String,
-    /// La discussion visée ; absente, celle du repère.
-    discussion: Option<String>,
+    /// La discussion visée.
+    #[serde(default)]
+    discussion: String,
     #[serde(default)]
     texte: String,
     /// L'identifiant du message à renvoyer.
@@ -138,7 +139,7 @@ async fn lire_la_discussion(
 ) -> Response {
     let demandee = demande.remove("id");
     let lue = hors_des_requetes(move || {
-        let visee = discussion::viser(&memoire, demandee.as_deref())?;
+        let visee = demandee.filter(|id| discussion::enregistree(&memoire, id));
         visee.map(|id| fil.vue(&id)).transpose()
     });
     trouvee(lue.await)
@@ -168,11 +169,11 @@ async fn discuter(
         let memoire = memoire.clone();
         let demandee = demande.discussion.clone();
         let envoi = demande.action == "envoyer";
-        hors_des_requetes(move || match demandee.as_deref() {
-            Some(discussion::NOUVELLE) if envoi => memoire::alea()
+        hors_des_requetes(move || match demandee.as_str() {
+            discussion::NOUVELLE if envoi => memoire::alea()
                 .map(Some)
                 .map_err(|e| Erreur::Panne(e.to_string())),
-            demandee => discussion::viser(&memoire, demandee),
+            id => Ok(discussion::enregistree(&memoire, id).then(|| demandee.clone())),
         })
     };
     let id = match visee.await {
@@ -186,17 +187,11 @@ async fn discuter(
     };
     let fait = hors_des_requetes(move || {
         arret?;
-        let mut id = id;
         let mut deja = false;
         match demande.action.as_str() {
             "envoyer" => fil.envoyer(&id, &demande.texte)?,
             "renvoyer" => fil.renvoyer(&id, &demande.message)?,
             "repondre" => discussion::repondre(&memoire, &id, &demande.reponse)?,
-            "nouvelle" => {
-                fil.nouvelle()?;
-                // La vue rendue est celle du fil qu'elle vient d'ouvrir.
-                id = discussion::viser(&memoire, None)?.unwrap_or(id);
-            }
             "arreter" => {}
             "creer" => {
                 let proposition = &demande.proposition;
