@@ -70,7 +70,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/index.html, page/app.js — la page : thème posé avant l'affichage, en-tête, onglets, avis, vue de l'adresse ; un bloc redessiné garde focus et défilements (colonnes du kanban comprises) — dessiner()
 - page/avis.js — tous les avis : questions, pause, attentes des tickets, construction ou prise en charge interrompue, kanban illisible ou attente que Kabiri ne peut pas lire (REQ-015, REQ-040, REQ-042), choix de MCP illisibles (REQ-046), arrêt de Kabiri — lesAvis()
 - page/notifications.js — ce qui est arrivé entre deux lectures (questions, colonnes des tickets, pause) : son, notification du navigateur ou, sans accord, toast, clic sur une annonce, fermeture quand une question n'attend plus, accord au premier bouton (REQ-010, REQ-033) — aAnnoncer(), notifier(), demanderAccord()
-- page/notifications.js, discussion — réponse, question et proposition, annoncées sauf si l'onglet « Discussion » est affiché et visible ; le clic y mène (REQ-010, REQ-053)
+- page/notifications.js, discussion — réponse, question et proposition de chaque ligne de `discussions.json`, comparées par identifiant, annoncées sauf pour la discussion affichée et visible ; le clic mène à l'onglet (REQ-010, REQ-053) — aAnnoncer()
 - page/son.js — REQ-033 : le son des annonces, deux notes en Web Audio, abandonné s'il est bloqué — jouer()
 - page/toasts.js — C-021 : pile `.toasts`, trois toasts de 8 s (arrêt au survol, au focus, page masquée), focus rendu (REQ-010) — toast()
 - page/notification.png — icône des notifications du navigateur, servie par src/serveur/page.rs (REQ-010)

@@ -1314,9 +1314,10 @@ test('REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée h
   await proposer(...demandes('Créer un lien', 'Ouvrir le lien', 'Retirer un lien'));
   await repondre(3, 'Voici trois tickets.', 0.1);
   await expect(toasts.locator('b')).toHaveText([PROPOSITION, REPONSE]);
+  // Un message long n'est annoncé que par son début.
   await expect(toasts.locator('.texte')).toHaveText([
     'Créer un lien · Ouvrir le lien · Retirer un lien',
-    long,
+    long.slice(0, 200),
   ]);
   for (const t of [toast(PROPOSITION), toast(REPONSE)]) await expect(t).toHaveClass('toast');
   // Le texte long est coupé à deux lignes, le titre entier.
@@ -1360,16 +1361,32 @@ test('REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée h
   await expect(toasts).toHaveCount(0);
   expect(await page.evaluate(() => scrollY)).toBe(100);
 
+  // Même onglet, mais une autre discussion affichée : annoncé.
+  avant = await sons();
+  await envoyerLeMessage(page, 'Et les quantités ?');
+  await kabiri.attendreSession(6);
+  kabiri.ecrire(REPERE, 'a'.repeat(64));
+  await expect(filDe(page)).toHaveCount(0);
+  await expect(toasts).toHaveCount(0);
+  await repondre(6, 'Oui.', 0.4);
+  await expect(toasts.locator('b')).toHaveText([REPONSE]);
+  await expect(toasts.locator('.texte')).toHaveText(['Et les quantités ?']);
+  expect(await sons()).toBe(avant + 1);
+  await toast(REPONSE).click();
+  await expect(toasts).toHaveCount(0);
+  rmSync(enMemoire(REPERE));
+  await expect(deMoi(page).last()).toContainText('Et les quantités ?');
+
   // Une réponse en erreur, depuis le Kanban : ni son ni toast.
   avant = await sons();
   await envoyerLeMessage(page, 'Encore ?');
-  await kabiri.attendreSession(6);
+  await kabiri.attendreSession(7);
   await onglet('Kanban');
   const erreurLue = page.waitForResponse(
     async (r) =>
       r.url().endsWith('/donnees/discussion.json') && (await r.json()).messages.at(-1).etat === 'erreur',
   );
-  await repondreErreur(6, "limite d'usage atteinte.");
+  await repondreErreur(7, "limite d'usage atteinte.");
   await erreurLue;
   // Une lecture plus récente est dessinée : celle de l'erreur a donc été traitée.
   kabiri.kanban(['soumettre', 'à-trier'], 'Témoin de lecture');

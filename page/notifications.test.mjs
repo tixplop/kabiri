@@ -158,11 +158,28 @@ test('REQ040_AC5_AC7 : une question de la prise en charge est annoncée sous son
   ]);
 });
 
-// Le fil de la discussion : ses messages, puis la proposition.
-const fil = (messages = [], proposition = null) => ({
-  ...lu(),
-  discussion: { illisible: false, messages, proposition },
-});
+// La liste des discussions, comme la rend `discussions.json`.
+const liste = (...discussions) => ({ ...lu(), discussions: { produit: true, discussions } });
+// La ligne d'une discussion, d'après ses messages puis sa proposition.
+const ligne = (id, messages, proposee = null) => {
+  const dernier = messages.at(-1);
+  const attendue = messages.flatMap((m) => m.questions).find((q) => q.attend);
+  return {
+    id,
+    illisible: false,
+    dernier: { id: dernier.id, etat: dernier.etat, texte: dernier.texte },
+    question: attendue ? { id: attendue.id, questions: attendue.questions } : null,
+    proposition: proposee && {
+      id: proposee.id,
+      titres: proposee.demandes.map((d) => d.titre),
+      creee: proposee.tickets !== null,
+    },
+  };
+};
+const ILLISIBLE = { id: 'd1', illisible: true, dernier: null, question: null, proposition: null };
+// Une seule discussion, `d1` ; sans message, elle n'est pas dans la liste.
+const fil = (messages = [], proposee = null) =>
+  liste(...(messages.length ? [ligne('d1', messages, proposee)] : []));
 const message = (etat, autres) => ({
   id: 'm1',
   texte: 'Partager une recette ?',
@@ -182,18 +199,18 @@ const proposition = (titresProposes, autres) => ({
 const REPONDU = {
   titre: "L'agent t'a répondu",
   texte: 'Partager une recette ?',
-  discussion: true,
+  discussion: 'd1',
 };
 const PROPOSE = {
   titre: "L'agent propose 3 tickets",
   texte: 'Créer · Ouvrir · Retirer',
-  discussion: true,
+  discussion: 'd1',
 };
 const DEMANDE = {
   titre: "L'agent te pose une question",
   texte: 'Durée\u00a0: Combien de temps ?',
   attend: true,
-  discussion: true,
+  discussion: 'd1',
   question: {
     id: 'q1',
     activite: 'discussion',
@@ -235,9 +252,18 @@ test('REQ010_AC26 : une réponse, une question ou une proposition qui arrive est
   // Une proposition qui en remplace une autre est neuve.
   const autre = fil([message('en-cours')], proposition(['Autre'], { id: 'p2' }));
   assert.deepEqual(titres(aAnnoncer(propose, autre)), ["L'agent propose 1 ticket"]);
-  // Fil pas encore lu ou illisible avant, illisible après : rien.
+  // Un message suivant, répondu entre deux lectures.
+  const suivante = fil([message('repondu', { id: 'm2', texte: 'Et les images ?' })]);
+  assert.deepEqual(aAnnoncer(repondue, suivante), [{ ...REPONDU, texte: 'Et les images ?' }]);
+  // Une discussion absente de la liste précédente : tout y est neuf.
+  const neuve = ligne('d2', [message('en-cours', { questions: [posee()] })], troisProposes);
+  assert.deepEqual(aAnnoncer(repondue, liste(neuve, ...repondue.discussions.discussions)), [
+    { ...PROPOSE, discussion: 'd2' },
+    { ...DEMANDE, discussion: 'd2' },
+  ]);
+  // Liste pas encore lue, ligne illisible avant ou après : rien.
   const apres = fil([message('repondu', { questions: [posee()] })], troisProposes);
-  const illisible = { ...lu(), discussion: { illisible: true, messages: [], proposition: null } };
+  const illisible = liste(ILLISIBLE);
   assert.deepEqual(aAnnoncer(lu(), apres), []);
   assert.deepEqual(aAnnoncer({}, apres), []);
   assert.deepEqual(aAnnoncer(illisible, apres), []);
@@ -254,19 +280,26 @@ test('REQ010_AC27 : la discussion affichée tait ses annonces, et elles seules',
   };
   const avant = { ...enCours, kanban: { tickets: [ticket('en-cours')], questions: [] } };
   const tickets = ['#8 est fait', 'En pause', '#9 demande une autorisation'];
-  assert.deepEqual(titres(aAnnoncer(avant, apres, undefined, true)), tickets);
+  assert.deepEqual(titres(aAnnoncer(avant, apres, undefined, 'd1')), tickets);
   // Autre onglet ou page masquée : elles partent.
-  assert.equal(aAnnoncer(enCours, demandee, undefined, false).length, 1);
-  assert.deepEqual(aAnnoncer(enCours, demandee, undefined, true), []);
+  assert.equal(aAnnoncer(enCours, demandee, undefined, null).length, 1);
+  assert.deepEqual(aAnnoncer(enCours, demandee, undefined, 'd1'), []);
+  // Deux discussions, dont une affichée : seule l'autre est annoncée.
+  const deux = (...etats) => liste(...etats.map(([id, etat]) => ligne(id, [message(etat)])));
+  const enAttente = deux(['d1', 'en-cours'], ['d2', 'en-cours']);
+  const repondues = deux(['d2', 'repondu'], ['d1', 'repondu']);
+  assert.deepEqual(aAnnoncer(enAttente, repondues, undefined, 'd1'), [
+    { ...REPONDU, discussion: 'd2' },
+  ]);
+  assert.deepEqual(aAnnoncer(enAttente, repondues, undefined, 'd2'), [REPONDU]);
 });
 
 test('REQ010_AC11 : tickets, proposition, réponse, pause puis questions, discussion comprise', () => {
   const question = { id: 'a', ticket: 9, outil: 'Bash', entree: {} };
   const avant = { ...enCours, kanban: { tickets: [ticket('en-cours')], questions: [] } };
-  const apres = fil(
-    [message('repondu'), message('en-cours', { id: 'm2', questions: [posee()] })],
-    troisProposes,
-  );
+  const repondue = ligne('d1', [message('repondu')], troisProposes);
+  const interrogee = ligne('d2', [message('en-cours', { questions: [posee()] })]);
+  const apres = liste(interrogee, repondue);
   const discussion = [PROPOSE.titre, REPONDU.titre];
   // Trois au plus : les trois dernières.
   assert.deepEqual(
@@ -303,6 +336,23 @@ test('REQ010_AC29 : arrêt, interruption, erreur, nouvelle discussion et créati
   assert.deepEqual(aAnnoncer(repondue, fil()), []);
   const creee = proposition(['Créer', 'Ouvrir', 'Retirer'], { tickets: [{ id: 3 }] });
   assert.deepEqual(aAnnoncer(repondue, fil([message('repondu')], creee)), []);
+  // Une ancienne discussion ouverte : le fil affiché change, pas la liste.
+  const premiere = [message('repondu')];
+  const ancienne = [message('repondu', { id: 'm2' })];
+  const anciennes = liste(ligne('d1', premiere, troisProposes), ligne('d2', ancienne));
+  const ouverte = (id, messages, proposee = null) => ({
+    ...anciennes,
+    discussion: { id, illisible: false, messages, proposition: proposee },
+  });
+  for (const vue of [null, 'd2']) {
+    const annonces = aAnnoncer(
+      ouverte('d1', premiere, troisProposes),
+      ouverte('d2', ancienne),
+      undefined,
+      vue,
+    );
+    assert.deepEqual(annonces, [], String(vue));
+  }
   // Créée ailleurs avant d'avoir été lue ici.
   assert.deepEqual(aAnnoncer(fil([message('repondu')]), fil([message('repondu')], creee)), []);
 });

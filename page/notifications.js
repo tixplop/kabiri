@@ -50,48 +50,55 @@ function colonnesChangees(avant, apres, tu) {
   });
 }
 
-const lue = (discussion) => Boolean(discussion) && !discussion.illisible;
+// La question qui attend dans la ligne d'une discussion, à la forme de celles du kanban.
+const questionDeLigne = ({ question }) =>
+  question && {
+    id: question.id,
+    activite: 'discussion',
+    outil: DEMANDER,
+    entree: { questions: question.questions },
+  };
+const questionsDesLignes = (etat) =>
+  (etat.discussions?.discussions ?? []).map(questionDeLigne).filter(Boolean);
 
-const questionsDuFil = (discussion) => (discussion?.messages ?? []).flatMap((m) => m.questions);
-// Les questions du fil qui attendent, à la forme de celles du kanban.
-const enAttente = (discussion) =>
-  questionsDuFil(discussion)
-    .filter((q) => q.attend)
-    .map(({ id, questions }) => ({
-      id,
-      activite: 'discussion',
-      outil: DEMANDER,
-      entree: { questions },
-    }));
+// Chaque discussion à comparer d'une liste à l'autre, `[ancienne, ligne]` : ni celle sous les yeux,
+// ni une illisible avant ou après. Sans ancienne, tout y est neuf.
+function lignesSuivies(avant, apres, vue) {
+  if (!avant.discussions || !apres.discussions) return [];
+  const connues = new Map(avant.discussions.discussions.map((l) => [l.id, l]));
+  return apres.discussions.discussions.flatMap((ligne) => {
+    const ancienne = connues.get(ligne.id);
+    const tue = ligne.id === vue || ligne.illisible || ancienne?.illisible;
+    return tue ? [] : [[ancienne, ligne]];
+  });
+}
 
-// La proposition neuve, puis les réponses terminées, d'une lecture du fil à l'autre.
-function proposeEtRepondu(avant, apres) {
+// La proposition neuve, puis la réponse terminée, d'une ligne à la suivante.
+function proposeEtRepondu([ancienne, { id, proposition, dernier }]) {
   const annonces = [];
-  const { proposition } = apres;
-  if (proposition && !proposition.tickets && proposition.id !== avant.proposition?.id) {
+  if (proposition && !proposition.creee && proposition.id !== ancienne?.proposition?.id) {
     annonces.push({
-      titre: `L'agent propose ${pluriel(proposition.demandes.length, 'ticket')}`,
-      texte: proposition.demandes.map((d) => d.titre).join(' · '),
-      discussion: true,
+      titre: `L'agent propose ${pluriel(proposition.titres.length, 'ticket')}`,
+      texte: proposition.titres.join(' · '),
+      discussion: id,
     });
   }
-  const etats = new Map(avant.messages.map((m) => [m.id, m.etat]));
-  for (const { id, etat, texte } of apres.messages) {
-    if (etat !== 'repondu' || etats.get(id) === 'repondu') continue;
-    annonces.push({ titre: "L'agent t'a répondu", texte, discussion: true });
+  const dejaRepondu = ancienne?.dernier.id === dernier.id && ancienne.dernier.etat === 'repondu';
+  if (dernier.etat === 'repondu' && !dejaRepondu) {
+    annonces.push({ titre: "L'agent t'a répondu", texte: dernier.texte, discussion: id });
   }
   return annonces;
 }
 
 // Les annonces de `avant` à `apres` : `{ titre, texte, attend, question, discussion }`, les trois
 // dernières au plus, dans l'ordre tickets, discussion, pause, questions. `tu` : les tickets qu'une
-// action d'ici vise. `discussionVue` : la discussion est sous les yeux, rien d'elle n'est annoncé.
+// action d'ici vise. `vue` : la discussion sous les yeux, rien d'elle n'est annoncé, ou `null`.
 // Ce qui n'a pas encore été lu n'annonce rien, un import non plus.
-export function aAnnoncer(avant, apres, tu = () => false, discussionVue = false) {
+export function aAnnoncer(avant, apres, tu = () => false, vue = null) {
   if (avant.projet?.import || apres.projet?.import) return [];
   const annonces = colonnesChangees(avant, apres, tu);
-  const suivie = !discussionVue && lue(avant.discussion) && lue(apres.discussion);
-  if (suivie) annonces.push(...proposeEtRepondu(avant.discussion, apres.discussion));
+  const suivies = lignesSuivies(avant, apres, vue);
+  annonces.push(...suivies.flatMap(proposeEtRepondu));
   const pause = apres.traitement?.pause;
   const nouvelle = JSON.stringify(pause) !== JSON.stringify(avant.traitement?.pause);
   // L'arrêt demandé ici n'apprend rien à cette page.
@@ -101,21 +108,24 @@ export function aAnnoncer(avant, apres, tu = () => false, discussionVue = false)
   }
   const questions = [];
   if (avant.kanban !== undefined) questions.push(...(apres.kanban?.questions ?? []));
-  if (suivie) questions.push(...enAttente(apres.discussion));
-  const dejaLa = [...(avant.kanban?.questions ?? []), ...questionsDuFil(avant.discussion)];
+  const posees = questions.map((question) => ({ question }));
+  for (const [, ligne] of suivies) {
+    const question = questionDeLigne(ligne);
+    if (question) posees.push({ question, discussion: ligne.id });
+  }
+  const dejaLa = [...(avant.kanban?.questions ?? []), ...questionsDesLignes(avant)];
   const connues = new Set(dejaLa.map((q) => q.id));
-  for (const question of questions) {
+  for (const { question, ...ou } of posees) {
     if (connues.has(question.id)) continue;
-    const discussion = question.activite === 'discussion' ? { discussion: true } : {};
     const texte = texteDe(question);
-    annonces.push({ titre: annonce(question), texte, attend: true, question, ...discussion });
+    annonces.push({ titre: annonce(question), texte, attend: true, question, ...ou });
   }
   return annonces.slice(-3);
 }
 
 const attendEncore = (etat, { id, activite }) => {
   const ouvertes =
-    activite === 'discussion' ? enAttente(etat.discussion) : (etat.kanban?.questions ?? []);
+    activite === 'discussion' ? questionsDesLignes(etat) : (etat.kanban?.questions ?? []);
   return ouvertes.some((q) => q.id === id);
 };
 
@@ -161,10 +171,10 @@ function notifierLeNavigateur({ titre, texte }, action) {
 // De quoi fermer l'annonce de chaque question, notification ou toast.
 const fermeturesDesQuestions = new Map();
 let vu = {};
-export function notifier(etat, discussionAffichee) {
-  const annonces = aAnnoncer(vu, etat, viseIci, discussionAffichee && !document.hidden);
-  const { projet, kanban, traitement, historique, discussion } = etat;
-  vu = { projet, kanban, traitement, historique, discussion };
+export function notifier(etat, affichee) {
+  const annonces = aAnnoncer(vu, etat, viseIci, document.hidden ? null : affichee);
+  const { projet, kanban, traitement, historique, discussions } = etat;
+  vu = { projet, kanban, traitement, historique, discussions };
   for (const [question, fermer] of fermeturesDesQuestions) {
     if (attendEncore(etat, question)) continue;
     fermer();

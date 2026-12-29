@@ -23,6 +23,7 @@ const SOURCES = {
   modeles: 'modeles.json',
   reglages: 'reglages.json',
   discussion: 'discussion.json',
+  discussions: 'discussions.json',
 };
 // Ce que rend aussi une action : une lecture partie avant elle ne le défait pas.
 const RENDUES = [
