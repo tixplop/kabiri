@@ -68,6 +68,14 @@
       "minimum": 0,
       "description": "Temps de travail en secondes : pauses de plus de 15 min entre deux appels exclues."
     },
+    "commits": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Commits faits depuis le début de la commande, avec ou sans tâche ; null si git ne le dit pas ou pour une commande reprise des transcriptions, absent des lignes plus anciennes."
+    },
     "agents": {
       "$ref": "#/$defs/agents"
     },

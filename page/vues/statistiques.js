@@ -582,7 +582,9 @@ function demande(commandes, c) {
   const statut = { échec: 'en échec', arrêté: 'arrêtée' }[c.statut] ?? 'terminée';
   let livraison = null;
   if (c.produit) livraison = `${c.version ? 'a livré ' : 'livrée dans '}${c.produit}`;
-  else if (c.commande === 'improve') livraison = 'pas encore livrée';
+  else if (c.commande === 'improve') {
+    livraison = c.rienALivrer ? 'Rien à livrer' : 'pas encore livrée';
+  }
   return [
     fil(
       h('a', { href: TOUTES }, '← Toutes les demandes'),

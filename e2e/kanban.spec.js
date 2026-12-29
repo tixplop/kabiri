@@ -2,7 +2,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { AVIS_ILLISIBLE, boutonsDe, contenuKanban, lancerKabiri, verifierPied } from './aides.js';
+import {
+  AVIS_ILLISIBLE,
+  boutonsDe,
+  commande as commandePassee,
+  contenuKanban,
+  historique,
+  lancerKabiri,
+  verifierPied,
+} from './aides.js';
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
@@ -269,6 +277,78 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
   await expect(carte(page, 'Taguer et pousser une version')).toBeDisabled();
   await carte(page, 'Exporter en PDF A4').click();
   await expect(boutonsDe(panneau(page))).toHaveText(['Fermer']);
+});
+
+test('REQ069_AC2_AC3_AC4_AC5 : une demande sans commit porte « Rien à livrer » et ne part pas', async ({
+  page,
+}) => {
+  const faire = (jour, nom, autres) =>
+    commandePassee(jour, 'improve', { arguments: nom, ...autres });
+  const vide = faire('03', 'Changer le plan', { commits: 0 });
+  const ranger = (...commandes) =>
+    kabiri.ecrire('factory/suivis/historique.js', historique(commandes));
+  const mention = 'Rien à livrer';
+  const ouvrirLivraison = () => carte(page, 'Taguer et pousser une version').click();
+  ecrireKanban([{ ...ticket(1, 'Changer le plan', 'fait'), commande: vide.debut }]);
+  ranger(
+    vide,
+    faire('04', 'Trier par durée', {
+      commits: 1,
+      taches: [{ id: 'T-001', titre: 'Tri', corrections: 0, commit: 'abc1234', agents: [] }],
+    }),
+    faire('05', 'Corriger la régression', { commits: 1 }),
+    faire('06', 'Ancienne demande'),
+    faire('07', 'Demande sans git', { commits: null }),
+  );
+  await page.goto(`${kabiri.adresse}/#/kanban`);
+
+  // La mention, sur la seule demande sans commit : carte, panneau et page de détail.
+  const aLivrer = [
+    'Demande sans git',
+    'Ancienne demande',
+    'Corriger la régression',
+    'Trier par durée',
+  ];
+  await expect(titres(page, 'Fait')).toHaveText([...aLivrer, 'Changer le plan']);
+  await expect(carte(page, 'Changer le plan').getByText(mention, { exact: true })).toBeVisible();
+  await expect(page.getByText(mention, { exact: true })).toHaveCount(1);
+  await carte(page, 'Changer le plan').click();
+  await expect(panneau(page).getByText('Ticket #1 · Rien à livrer', { exact: true })).toBeVisible();
+  await cliquer(page, 'Voir tout le détail');
+  await expect(page.locator('.versions')).toContainText(mention);
+  await expect(page.locator('.versions')).not.toContainText('pas encore livrée');
+  await page.goBack();
+  for (const titre of aLivrer) {
+    await carte(page, titre).click();
+    await expect(panneau(page).getByText('pas encore livré', { exact: true })).toBeVisible();
+    await cliquer(page, 'Fermer');
+  }
+  await carte(page, 'Trier par durée').click();
+  await cliquer(page, 'Voir tout le détail');
+  await expect(page.locator('.versions')).toContainText('pas encore livrée');
+  await page.goBack();
+
+  // La livraison ne cite que les autres, puis rien.
+  await ouvrirLivraison();
+  await expect(panneau(page).getByRole('heading', { name: 'Ce qui part' })).toBeVisible();
+  for (const titre of aLivrer) await expect(panneau(page)).toContainText(titre);
+  await expect(panneau(page)).not.toContainText('Changer le plan');
+  await cliquer(page, 'Fermer');
+  ranger(vide);
+  await expect(titres(page, 'Fait')).toHaveText(['Changer le plan']);
+  await ouvrirLivraison();
+  await expect(panneau(page)).toContainText("Rien de nouveau à livrer pour l'instant.");
+  await expect(panneau(page)).not.toContainText('Changer le plan');
+  await cliquer(page, 'Fermer');
+
+  // La version suivante l'emporte, sans la mention.
+  ranger(vide, commandePassee('08', 'release', { version: 'v0.2.0', commits: 0 }));
+  await expect(titres(page, 'Livré')).toHaveText(['v0.2.0']);
+  await expect(titres(page, 'Fait')).toHaveCount(0);
+  await carte(page, 'v0.2.0').click();
+  await panneau(page).getByRole('link', { name: 'Changer le plan' }).click();
+  await expect(page.locator('.versions')).toContainText('livrée dans v0.2.0');
+  await expect(page.locator('.versions')).not.toContainText(mention);
 });
 
 test('REQ009_AC11_AC18 REQ024_AC3_AC5 : en 390 px, le kanban défile dans sa zone et « Prêt » se range aux boutons', async ({

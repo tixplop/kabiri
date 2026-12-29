@@ -881,7 +881,9 @@ impl Projet {
             .filter_map(|l| l.strip_prefix("demande(")?.strip_suffix(");"))
             .map(|l| {
                 let demande: Value = serde_json::from_str(l).expect("JSON");
-                let champs: Vec<&String> = demande.as_object().expect("objet").keys().collect();
+                let mut champs: Vec<&String> = demande.as_object().expect("objet").keys().collect();
+                // Absent des lignes d'une version précédente.
+                champs.retain(|c| *c != "commits");
                 assert_eq!(champs, attendus);
                 demande
             })
@@ -989,7 +991,7 @@ fn REQ031_AC1_AC3_REQ030_AC2_une_commande_finie_est_rangee() {
             concat!(
                 r#"projet({{"$schema": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json", "format": 1, "produit": "demo"}});"#,
                 "\n",
-                r#"demande({{"debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:40:00Z", "commande": "improve", "arguments": "un \"export\"", "statut": "terminé", "factory": ["{version}"], "version": null, "actif": 600, "agents": {agents}, "etapes": [{{"id": "boucle", "actif": 600, "usd": 10.0000}}], "#,
+                r#"demande({{"debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:40:00Z", "commande": "improve", "arguments": "un \"export\"", "statut": "terminé", "factory": ["{version}"], "version": null, "actif": 600, "commits": 2, "agents": {agents}, "etapes": [{{"id": "boucle", "actif": 600, "usd": 10.0000}}], "#,
                 r#""taches": [{{"id": "T-002", "titre": "ajouter la recherche", "statut": "fait", "corrections": 0, "relances": 0, "commit": "{premier}", "debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:40:00Z", "actif": 600, "agents": {agents}, "#,
                 r#""phases": [{{"phase": "développement", "duree": 300, "usd": 2.0000}}, {{"phase": "relecture", "duree": 2100, "usd": 8.0000}}]}}]}});"#,
                 "\n",
@@ -1182,6 +1184,26 @@ fn REQ031_AC4_la_version_livree_est_celle_du_dernier_tag_pas_encore_note() {
     assert_eq!(derniere(), "v0.11.0");
 }
 
+#[test]
+fn REQ069_AC1_le_nombre_de_commits_depuis_le_debut_avec_ou_sans_tache() {
+    let projet = Projet::nouveau();
+    let dernier = || projet.demandes().pop().expect("demande")["commits"].clone();
+    projet.a("08:00", &["début", "improve", "sans dépôt"]);
+    projet.a("08:01", &["fin", "terminé"]);
+    assert_eq!(projet.demandes()[0].get("commits"), Some(&Value::Null));
+
+    projet.depot();
+    projet.commiter("09:00", "feat(T-001): avant la commande");
+    projet.a("10:00", &["début", "improve", "le plan seul"]);
+    projet.a("10:10", &["fin", "terminé"]);
+    assert_eq!(dernier(), 0);
+    projet.a("11:00", &["début", "improve", "une régression"]);
+    projet.commiter("11:05", "fix: corriger la régression");
+    projet.a("11:10", &["fin", "terminé"]);
+    assert_eq!(dernier(), 1);
+    historique_valide(&projet);
+}
+
 /// Un `historique.js` écrit par `suivi.sh` de la version 0.3.4 (factory 0.38.0).
 const HISTORIQUE_0_3_4: &str = r#"projet({"$schema": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json", "format": 1, "produit": "demo"});
 demande({"debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:10:00Z", "commande": "improve", "arguments": "un \"export\" \\ é", "statut": "terminé", "factory": ["0.38.0"], "version": null, "actif": 600, "agents": [{"agent": "orchestrateur", "modele": "claude-opus-5-5", "appels": 1, "entree": 1000000, "cache_ecriture": 0, "cache_lecture": 0, "sortie": 0, "usd": 4.0000, "sans_tarif": 0}], "etapes": [{"id": "boucle", "actif": 600, "usd": 4.0000}], "taches": [{"id": "T-002", "titre": "ajouter la recherche", "statut": "en-cours", "corrections": 0, "relances": 0, "commit": "93dbc12", "debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:10:00Z", "actif": 600, "agents": [{"agent": "orchestrateur", "modele": "claude-opus-5-5", "appels": 1, "entree": 1000000, "cache_ecriture": 0, "cache_lecture": 0, "sortie": 0, "usd": 4.0000, "sans_tarif": 0}], "phases": [{"phase": "développement", "duree": 300, "usd": 4.0000}, {"phase": "relecture", "duree": 300, "usd": 0.0000}]}]});
@@ -1259,7 +1281,7 @@ fn demarrer(projet: &Projet, session: &str) -> String {
 }
 
 #[test]
-fn REQ031_AC6_AC7_les_commandes_passees_sont_reprises_des_transcriptions() {
+fn REQ031_AC6_AC7_REQ069_AC1_les_commandes_passees_sont_reprises_des_transcriptions() {
     let projet = Projet::sans_historique();
     projet.depot();
     let commit = projet.commiter("09:10", r#"feat(T-001): Le "titre""#);
@@ -1348,6 +1370,7 @@ fn REQ031_AC6_AC7_les_commandes_passees_sont_reprises_des_transcriptions() {
     assert_eq!(tache["titre"], r#"Le "titre""#);
     assert_eq!(tache["statut"], "fait");
     assert_eq!(tache["commit"], commit.as_str());
+    assert_eq!(demandes[0].get("commits"), Some(&Value::Null));
     assert_eq!(tache["debut"], "2026-01-01T09:05:00Z");
     assert_eq!(tache["fin"], "2026-01-01T09:10:00Z");
     let agents = tache["agents"].as_array().expect("agents");

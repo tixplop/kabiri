@@ -244,7 +244,7 @@ function carteDemande(etat, c) {
     cle: `d${c.id}`,
     titre: nomCommande(etat, c),
     numero: t?.id,
-    details: [`${taches}${dureeActive(c.actif)} · ${prix(c)}`],
+    details: [`${taches}${dureeActive(c.actif)} · ${prix(c)}`, c.rienALivrer ? 'Rien à livrer' : []],
     on: cliquer(() => ouvrirBilan(etat, c.id)),
   });
 }

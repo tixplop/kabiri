@@ -43,12 +43,14 @@ pub(super) fn ranger(memoire: &Memoire, suivi: &mut Suivi) -> Result<(), Erreur>
             !autres.any(|l| l.contains(&notee))
         });
 
+    let (nombre, commits) = commits(memoire.projet(), &suivi.debut);
     let ligne = ligne(
         suivi,
         &en_ligne(&suivi.arguments)?,
         &appels,
         &phases,
-        &commits(memoire.projet(), &suivi.debut),
+        nombre,
+        &commits,
         livree.as_deref(),
     )?;
     let entete = entete(memoire)?;
@@ -93,22 +95,26 @@ fn dernier_tag(projet: &Path) -> Option<String> {
     tickets::plus_grande(tickets::tags_atteignables(projet).ok()?)
 }
 
-/// Le commit de chaque tâche depuis cette date, lu dans les messages « type(T-nnn) » ; le plus
-/// ancien s'il y en a plusieurs.
-fn commits(projet: &Path, debut: &str) -> HashMap<String, String> {
+/// Le nombre de commits depuis cette date, avec ou sans tâche, `None` si git ne le dit pas ; et le
+/// commit de chaque tâche, lu dans les messages « type(T-nnn) », le plus ancien s'il y en a
+/// plusieurs.
+fn commits(projet: &Path, debut: &str) -> (Option<usize>, HashMap<String, String>) {
     let depuis = format!("--since={debut}");
     let Ok(sortie) = tickets::git(projet, &["log", &depuis, "--format=%h %s"]) else {
-        return HashMap::new();
+        return (None, HashMap::new());
     };
+    let lignes = String::from_utf8_lossy(&sortie.stdout);
+    let nombre = sortie.status.success().then(|| lignes.lines().count());
     // Du plus récent au plus ancien : le dernier inséré reste.
-    String::from_utf8_lossy(&sortie.stdout)
+    let par_tache = lignes
         .lines()
         .filter_map(|ligne| {
             let (commit, sujet) = ligne.split_once(' ')?;
             let (tache, _) = tache_du_sujet(sujet)?;
             Some((tache.to_string(), commit.to_string()))
         })
-        .collect()
+        .collect();
+    (nombre, par_tache)
 }
 
 /// La tâche d'un sujet de commit « type(T-nnn) », et ce qui suit.
@@ -159,12 +165,13 @@ struct Phase<'a> {
 
 /// La ligne `demande(…)` d'une commande, telle que le suivi la laisse ; sans fin, elle est
 /// « arrêtée » à sa dernière mise à jour. `arguments` est déjà écrit en JSON ; `appels` est trié ;
-/// `phases` est le texte de `.phases.tsv`.
+/// `phases` est le texte de `.phases.tsv` ; `nombre`, celui des commits, s'il est connu.
 pub(super) fn ligne(
     suivi: &mut Suivi,
     arguments: &str,
     appels: &[Appel],
     phases: &str,
+    nombre: Option<usize>,
     commits: &HashMap<String, String>,
     livree: Option<&str>,
 ) -> Result<String, Erreur> {
@@ -211,8 +218,8 @@ pub(super) fn ligne(
 
     Ok(format!(
         "demande({{\"debut\": {}, \"fin\": {}, \"commande\": {}, \"arguments\": {arguments}, \
-         \"statut\": {}, \"factory\": {}, \"version\": {}, \"actif\": {}, \"agents\": {}, \
-         \"etapes\": {}, \"taches\": {}}});",
+         \"statut\": {}, \"factory\": {}, \"version\": {}, \"actif\": {}, \"commits\": {}, \
+         \"agents\": {}, \"etapes\": {}, \"taches\": {}}});",
         en_ligne(&suivi.debut)?,
         en_ligne(&suivi.fin)?,
         en_ligne(&suivi.commande)?,
@@ -220,6 +227,7 @@ pub(super) fn ligne(
         en_ligne(&suivi.factory)?,
         en_ligne(&livree)?,
         actif(appels, &suivi.debut, fin),
+        en_ligne(&nombre)?,
         en_ligne(&agents(appels, &suivi.debut, fin))?,
         en_ligne(&etapes)?,
         en_ligne(&taches)?,

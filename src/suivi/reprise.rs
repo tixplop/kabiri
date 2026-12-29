@@ -672,7 +672,7 @@ fn lignes(
         // Les arguments restent le texte échappé de la transcription.
         let saisis = format!("\"{}\"", passee.arguments);
         lignes.push(historique::ligne(
-            &mut suivi, &saisis, &usage, &phases, &commits, livree,
+            &mut suivi, &saisis, &usage, &phases, None, &commits, livree,
         )?);
     }
     Ok(lignes)

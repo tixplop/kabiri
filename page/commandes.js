@@ -27,6 +27,7 @@ const cout = (agents = []) => ({
 });
 
 // Dans l'ordre de leur début. `produit` : la version qui a livré la commande, sinon `null`.
+// `rienALivrer` : finie sans aucun commit ; un nombre de commits inconnu ne le dit pas.
 export function lireCommandes(texte) {
   const lues = new Map();
   for (const ligne of texte.split('\n')) {
@@ -54,6 +55,7 @@ export function lireCommandes(texte) {
     const livraison =
       c.commande === 'improve' ? commandes.find((x) => x.version && x.fin >= c.fin) : null;
     c.produit = c.version || livraison?.version || null;
+    c.rienALivrer = !c.produit && c.commits === 0;
   }
   return commandes;
 }

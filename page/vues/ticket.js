@@ -442,7 +442,7 @@ function ceQuiPart(etat, fin) {
   const pret = colonneDe(etat, 'prêt').slice(0, fin);
   return [
     ...demandesFaites(commandesDe(etat))
-      .filter((c) => !c.produit)
+      .filter((c) => !c.produit && !c.rienALivrer)
       .map((c) => [nomCommande(etat, c), 'fait']),
     ...demandes('en-cours').map(nom('en cours')),
     ...pret.filter((t) => t.type === 'demande').map(nom('prêt')),
@@ -750,10 +750,11 @@ export function ouvrirBilan(etat, id) {
   const roles = new Map();
   for (const a of c.agents) roles.set(a.agent, (roles.get(a.agent) ?? 0) + a.usd);
   const nom = nomCommande(etat, c);
+  const attendue = c.rienALivrer ? 'Rien à livrer' : 'pas encore livré';
   const corrections = (q) => (q.corrections ? `${q.corrections} corr. · ` : '');
   montrer({
     titre: nom.length > 90 ? `${nom.slice(0, 88)}…` : nom,
-    sousTitre: `${t ? `Ticket #${t.id} · ` : ''}${c.produit ? `livré dans la ${c.produit}` : 'pas encore livré'}`,
+    sousTitre: `${t ? `Ticket #${t.id} · ` : ''}${c.produit ? `livré dans la ${c.produit}` : attendue}`,
     contenu: [
       nom !== texteCommande(c) || nom.length > 90
         ? h('p', { class: 'demande' }, texteCommande(c))
