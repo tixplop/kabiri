@@ -1269,13 +1269,20 @@ pub fn projet() -> Projet {
 
 /// Lance Kabiri ; `delai` : les secondes qu'un ticket passe dans « Prêt ».
 pub fn lancer(projet: &Projet, delai: &str) -> Kabiri {
+    lancer_et(projet, delai, &[])
+}
+
+/// Comme `lancer`, avec ces variables d'environnement en plus.
+pub fn lancer_et(projet: &Projet, delai: &str, reglages: &[(&str, &str)]) -> Kabiri {
     let claude = projet.cache.join("claude");
-    projet.lancer_avec(&[
+    let mut tous = vec![
         ("KABIRI_DELAI", delai),
         // Ni les transcriptions de ce poste, ni le dépôt de Kabiri.
         ("CLAUDE_CONFIG_DIR", claude.to_str().expect("chemin")),
         ("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR")),
-    ])
+    ];
+    tous.extend_from_slice(reglages);
+    projet.lancer_avec(&tous)
 }
 
 /// Une action de la page, qui doit réussir.

@@ -142,6 +142,8 @@ pub async fn servir(
     if let Err(e) = discussion::clore_l_interrompu(&memoire) {
         eprintln!("Impossible de signaler le message interrompu : {e}");
     }
+    // Liste faite avant de servir la page : un premier message envoyé ensuite n'y est pas.
+    discussion::titrer_les_discussions(memoire.clone(), claude.clone());
     let traitement = Traitement::new(
         memoire.clone(),
         claude.clone(),

@@ -336,7 +336,7 @@ impl Claude {
                 if !essayees.insert((id, texte.to_string())) {
                     continue;
                 }
-                let Some(titre) = self.titre(texte).await else {
+                let Some(titre) = self.titre(POUR_TITRE, texte).await else {
                     continue;
                 };
                 let pose = tickets::modifier(&self.memoire, |kanban| {
@@ -351,14 +351,14 @@ impl Claude {
     }
 
     /// Un appel court à un petit modèle, sans outil ni réglage du projet.
-    async fn titre(&self, demande: &str) -> Option<String> {
+    pub(crate) async fn titre(&self, consigne: &str, demande: &str) -> Option<String> {
         let mut commande = self.commande();
         commande
             .current_dir(std::env::temp_dir())
             .args(["-p", "--model", "haiku", "--tools", ""])
             .args(["--strict-mcp-config", "--setting-sources", ""])
             .args(["--disable-slash-commands", "--no-session-persistence"])
-            .args(["--system-prompt", POUR_TITRE]);
+            .args(["--system-prompt", consigne]);
         let entree = format!("<demande>\n{demande}\n</demande>");
         let sortie = self
             .lancer(commande, &entree, Some(DELAI_TITRE), None)
