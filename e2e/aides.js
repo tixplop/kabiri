@@ -431,6 +431,15 @@ export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } =
     ecrire(`sessions/${rang}/fin.tmp`, sortie);
     renameSync(session(rang, 'fin.tmp'), session(rang, 'fin'));
   };
+  // Ajoute au fichier `flux` de la session de ce rang les lignes d'un morceau de texte de l'agent,
+  // lu avant sa fin ; `bloc` : il commence un nouveau bloc, comme après une recherche.
+  const ecrireTexte = (rang, texte, { bloc = false } = {}) => {
+    const ligne = (event) =>
+      `${JSON.stringify({ type: 'stream_event', event, parent_tool_use_id: null })}\n`;
+    const debut = bloc ? ligne({ type: 'content_block_start', content_block: { type: 'text' } }) : '';
+    const delta = { type: 'text_delta', text: texte };
+    appendFileSync(session(rang, 'flux'), debut + ligne({ type: 'content_block_delta', delta }));
+  };
   // Ajoute des lignes à la transcription de la session de ce rang, ou à celle de son sous-agent
   // `agent`, que `meta` décrit.
   const transcrire = (rang, lignes, { agent, meta } = {}) => {
@@ -457,6 +466,7 @@ export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } =
     proposer,
     session,
     attendreSession,
+    ecrireTexte,
     finir,
     arreter,
     couper,

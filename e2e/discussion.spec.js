@@ -372,6 +372,245 @@ test('REQ070_AC2_AC3_AC5_AC11_REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ06
   expect(argument(3, '--session-id')).not.toBe(argument(1, '--session-id'));
 });
 
+test('REQ071_AC1_AC2_AC3_AC4_AC5_AC6_AC7_AC11_AC12_AC14_AC15_AC16_REQ053_AC1_AC14 : la réponse lue pendant qu’elle s’écrit (P-018)', async ({
+  page,
+  context,
+}) => {
+  livrer();
+  const autreId = 'd'.repeat(64);
+  const ecrireDelta = (titre) =>
+    kabiri.ecrire(filDeId(autreId), {
+      titre,
+      session: null,
+      cout_anterieur: 0,
+      cout_session: 0,
+      messages: Array.from({ length: 12 }, (_, i) =>
+        echangeEcrit(`e${i}`, `Question ${i}`, `Réponse ${i}`),
+      ),
+    });
+  ecrireDelta('Delta');
+  await page.goto(`${kabiri.adresse}/#/discussion/nouvelle`);
+  const champ = champDe(page);
+  const envoyer = bouton(page, 'Envoyer');
+  const arreter = bouton(page, 'Arrêter la réponse');
+  const nouvelle = bouton(page, 'Nouvelle discussion');
+  const vite = { timeout: 2000 };
+  const textes = (p) => filDe(p).locator('.echange.agent .texte-md');
+  const reponse = textes(page).last();
+  const agent = agents(page).last();
+  const heure = agent.locator('.qui time');
+  const attente = page.getByText(ATTENTE);
+  const conseil = 'Je te conseille **30 jours** par défaut, voir [le guide](https://guide.test/a).';
+  const code = `\`\`\`\n${'const duree = 30; '.repeat(20)}\n\`\`\``;
+  const sources = (debut, fin) =>
+    Array.from({ length: fin - debut }, (_, i) => `- Source ${debut + i}`).join('\n');
+  const paragraphe = reponse.locator('p', { hasText: 'Je te conseille' });
+  const lien = reponse.getByRole('link', { name: 'le guide' });
+  const bloc = reponse.locator('pre');
+
+  // Avant le premier texte : l'attente, et rien d'autre à envoyer.
+  await envoyerLeMessage(page, 'Combien de temps doit-il marcher ?');
+  const id = await idRecu(page);
+  await kabiri.attendreSession(1);
+  await expect(deMoi(page).locator('.texte')).toHaveText('Combien de temps doit-il marcher ?');
+  await expect(filDe(page).getByText(ATTENTE)).toBeVisible();
+  await expect(envoyer).toHaveAttribute('disabled', '');
+  await expect(envoyer).toHaveAccessibleDescription(SUITE);
+  await expect(arreter).toBeEnabled();
+  await expect(nouvelle).toBeEnabled();
+  await expect(champ).toBeEditable();
+
+  // Une autre page montre une autre discussion, remontée, avec un message en cours.
+  const autre = await context.newPage();
+  await autre.goto(`${kabiri.adresse}/#/discussion/${autreId}`);
+  await expect(deMoi(autre)).toHaveCount(12);
+  await champDe(autre).fill('Ailleurs');
+  await remonter(autre);
+  await defiler(autre, 80);
+  const filAilleurs = await filDe(autre).textContent();
+
+  // Ici, un message en cours et son curseur.
+  await page.bringToFront();
+  await champ.fill('La suite');
+  await champ.focus();
+  await champ.evaluate((e) => e.setSelectionRange(2, 2));
+  const selectionner = () =>
+    deMoi(page).first().locator('.texte').evaluate((e) => getSelection().selectAllChildren(e));
+  const selection = () => page.evaluate(() => getSelection().toString());
+  const intacte = async () => {
+    await expect(champ).toBeFocused();
+    await expect(champ).toHaveValue('La suite');
+    expect(await champ.evaluate((e) => [e.selectionStart, e.selectionEnd])).toEqual([2, 2]);
+  };
+
+  // Le premier texte prend la place de l'attente, sans heure ni annonce.
+  kabiri.ecrireTexte(1, "Je regarde d'abord le **projet**.", { bloc: true });
+  await expect(reponse.locator('b')).toHaveText('projet', vite);
+  await expect(attente).toHaveCount(0);
+  await expect(agents(page)).toHaveCount(1);
+  await expect(agent.locator('.qui b')).toHaveText('Agent');
+  await expect(heure).toHaveCount(0);
+  expect(await reponse.evaluate((e) => e.closest('[role="status"], [role="alert"], [aria-live]'))).toBeNull();
+  await expect(ligneEtat(page)).toHaveText(SUITE);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(envoyer).toHaveAttribute('disabled', '');
+  await expect(arreter).toBeEnabled();
+  await intacte();
+
+  // Une sélection dans un autre message. Après une recherche : à la suite, dans un paragraphe à part.
+  await selectionner();
+  kabiri.ecrireTexte(1, `${conseil}\n\n${code}\n\n`, { bloc: true });
+  await expect(lien).toBeVisible(vite);
+  await expect(reponse.locator('p')).toHaveText([/^Je regarde d'abord le projet\.$/, /^Je te conseille/]);
+  await expect(champ).toBeFocused();
+  await expect(champ).toHaveValue('La suite');
+  expect(await selection()).toBe('Combien de temps doit-il marcher ?');
+
+  // L'autre page n'en montre rien et ne bouge pas.
+  await autre.bringToFront();
+  // Un changement fait après ces textes : quand elle le montre, elle a relu ses données depuis.
+  ecrireDelta('Delta relu');
+  await expect(titreDe(autre)).toHaveText('Delta relu', vite);
+  await expect(autre.getByText('Je regarde')).toHaveCount(0);
+  expect(await filDe(autre).textContent()).toBe(filAilleurs);
+  expect(await positionDe(autre)).toBe(80);
+  await expect(champDe(autre)).toHaveValue('Ailleurs');
+  // Ouverte sur celle-ci en cours de réponse, puis rechargée : le texte déjà écrit.
+  await aller(autre, id);
+  await expect(textes(autre)).toContainText("Je regarde d'abord le projet.", vite);
+  await autre.reload();
+  await expect(textes(autre)).toContainText('Je te conseille 30 jours');
+
+  // Un lien a le focus, un bloc de code est défilé : la suite arrive, les deux pages l'ont.
+  await page.bringToFront();
+  await lien.focus();
+  await bloc.evaluate((e) => {
+    e.scrollLeft = 120;
+  });
+  kabiri.ecrireTexte(1, `${sources(0, 30)}\n`);
+  await expect(reponse.getByRole('listitem')).toHaveCount(30, vite);
+  await expect(heure).toHaveCount(0);
+  await expect(lien).toBeFocused();
+  expect(await bloc.evaluate((e) => e.scrollLeft)).toBe(120);
+  kabiri.ecrireTexte(1, sources(30, 60));
+  await expect(reponse.getByRole('listitem')).toHaveCount(60, vite);
+  // En bas, le fil suit.
+  await enBas(page);
+  await autre.bringToFront();
+  await expect(textes(autre).getByRole('listitem')).toHaveCount(60, vite);
+
+  // Remonté dans le texte : il ne bouge pas quand la suite arrive.
+  await page.bringToFront();
+  await zoneDe(page).evaluate((zone) => {
+    const premier = zone.querySelector('.echange.agent .texte-md p');
+    zone.scrollTop += premier.getBoundingClientRect().top - zone.getBoundingClientRect().top;
+  });
+  await expect(allerEnBas(page)).toBeVisible();
+  const y = await yDe(paragraphe);
+  const enPlace = async () => expect(Math.abs((await yDe(paragraphe)) - y)).toBeLessThanOrEqual(1);
+  kabiri.ecrireTexte(1, '\n- Source 60');
+  await expect(reponse.getByRole('listitem')).toHaveCount(61, vite);
+  await enPlace();
+
+  // Une question ne cache pas le texte ; répondue, elle se place avant lui sans le déplacer.
+  const posee = demander(question('Destinataires', 'À qui iront les liens ?', 'Aux amis'));
+  await expect(groupe(page, 'Destinataires')).toBeVisible();
+  await expect(reponse).toContainText('Je te conseille');
+  await expect(attente).toHaveCount(0);
+  await groupe(page, 'Destinataires').getByRole('radio', { name: 'Aux amis' }).check();
+  await bouton(page, 'Envoyer la réponse').click();
+  await posee;
+  await expect(agents(page)).toHaveCount(2);
+  await expect(agents(page).first()).toContainText('Ta réponse : Aux amis');
+  await expect(attente).toHaveCount(0);
+  await enPlace();
+
+  // La réponse finale remplace tout le texte provisoire : ce qu'on lit reste, le focus aussi.
+  await lien.focus({ preventScroll: true });
+  await selectionner();
+  const finale = `${conseil}\n\n${code}\n\n${sources(0, 61)}`;
+  await repondre(1, finale, 0.1);
+  await expect(heure).toHaveCount(1, vite);
+  await expect(reponse).not.toContainText('Je regarde');
+  await expect(agents(page)).toHaveCount(2);
+  await expect(lien).toBeFocused();
+  await enPlace();
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
+  await expect(champ).toHaveValue('La suite');
+  expect(await selection()).toBe('Combien de temps doit-il marcher ?');
+  expect(JSON.parse(fichier(page)).messages[0].reponse.texte).toBe(finale);
+  await autre.bringToFront();
+  await expect(textes(autre)).not.toContainText('Je regarde', vite);
+  await autre.close();
+  await page.bringToFront();
+
+  // Arrêtée : le texte disparaît, et le focus qui y était va à la conversation.
+  await envoyerLeMessage(page, 'Et les autres carnets ?');
+  await kabiri.attendreSession(2);
+  expect(argument(2, '--resume')).toBe(argument(1, '--session-id'));
+  kabiri.ecrireTexte(2, 'Début arrêté, voir [ici](https://ici.test/).', { bloc: true });
+  await reponse.getByRole('link', { name: 'ici' }).focus();
+  expect((await poster(context, { action: 'arreter', discussion: id })).ok()).toBe(true);
+  const moi = deMoi(page).last();
+  await expect(pastilleDe(moi)).toHaveText('Arrêté');
+  await expect(moi.locator('.suite p')).toHaveText('Tu as arrêté la réponse.');
+  await expect(page.getByText('Début arrêté')).toHaveCount(0);
+  await expect(zoneDe(page)).toBeFocused();
+
+  // Renvoyé : l'ancien texte ne revient pas. En erreur, même chose qu'à l'arrêt.
+  await bouton(page, 'Renvoyer').click();
+  await kabiri.attendreSession(3);
+  await expect(attente).toBeVisible();
+  await expect(page.getByText('Début arrêté')).toHaveCount(0);
+  kabiri.ecrireTexte(3, 'Début en erreur, voir [là](https://la.test/).', { bloc: true });
+  await expect(reponse).toHaveText('Début en erreur, voir là (la.test).', vite);
+  await reponse.getByRole('link', { name: 'là' }).focus();
+  await repondreErreur(3, 'jeton refusé.');
+  await expect(pastilleDe(moi)).toHaveText('Sans réponse');
+  await expect(bouton(page, 'Renvoyer')).toBeEnabled();
+  await expect(page.getByText('Début en erreur')).toHaveCount(0);
+  await expect(zoneDe(page)).toBeFocused();
+
+  // Aucun paragraphe lu n'est dans la réponse finale : le fil ne défile pas.
+  await bouton(page, 'Renvoyer').click();
+  await kabiri.attendreSession(4);
+  const lignes = (mot) => Array.from({ length: 40 }, (_, i) => `${mot} ${i}.`).join('\n\n');
+  kabiri.ecrireTexte(4, lignes('Brouillon'), { bloc: true });
+  await expect(reponse.locator('p')).toHaveCount(40, vite);
+  await zoneDe(page).evaluate((zone) => {
+    zone.scrollTop = zone.scrollHeight - zone.clientHeight - 300;
+  });
+  await expect(allerEnBas(page)).toBeVisible();
+  const position = await positionDe(page);
+  // La saisie, son curseur et le focus restent aussi à la fin.
+  await champ.fill('La suite');
+  await champ.focus();
+  await champ.evaluate((e) => e.setSelectionRange(2, 2));
+  await repondre(4, lignes('Définitif'), 0.2);
+  await expect(heure).toHaveCount(1, vite);
+  expect(await positionDe(page)).toBe(position);
+  await intacte();
+
+  // La réponse finale n'a plus le lien qui a le focus : il va à la conversation.
+  await envoyerLeMessage(page, 'Sans le lien ?');
+  await kabiri.attendreSession(5);
+  kabiri.ecrireTexte(5, 'Voir [ceci](https://ceci.test/).', { bloc: true });
+  await reponse.getByRole('link', { name: 'ceci' }).focus();
+  await repondre(5, 'Plus aucun lien.', 0.3);
+  await expect(reponse).toHaveText('Plus aucun lien.', vite);
+  await expect(zoneDe(page)).toBeFocused();
+
+  // Kabiri arrêté : le texte déjà reçu reste lisible.
+  await envoyerLeMessage(page, 'Encore ?');
+  await kabiri.attendreSession(6);
+  kabiri.ecrireTexte(6, 'Déjà reçu.', { bloc: true });
+  await expect(reponse).toHaveText('Déjà reçu.', vite);
+  await kabiri.couper();
+  await expect(envoyer).toHaveAttribute('disabled', '');
+  await expect(arreter).toBeDisabled();
+  await expect(reponse).toHaveText('Déjà reçu.');
+});
+
 test('REQ070_AC9_REQ064_AC4_AC5_AC9_AC13_AC14 : le début du message, puis le titre reçu', async ({ page, context }) => {
   livrer();
   writeFileSync(join(kabiri.titre, 'attendre'), '');

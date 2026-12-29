@@ -12,6 +12,7 @@ import {
   fil,
   h,
   historique,
+  majReponse,
   questionFinie,
   saisieCollee,
   texteMisEnForme,
@@ -72,7 +73,8 @@ function suiviDe(id) {
       id,
       // Construite à son premier dessin.
       vue: null,
-      // Les messages du fil, par clé : `{ signature, element }`.
+      // Les messages du fil, par clé : `{ signature, element, ecrit }`, `ecrit` pour la réponse qui
+      // s'écrit.
       poses: new Map(),
       // Le formulaire de chaque demande ouverte, par identifiant : ses choix restent.
       formulaires: new Map(),
@@ -319,8 +321,22 @@ function elementDeQuestion(cle, { id, date, questions, reponses }) {
   };
 }
 
-// Les éléments du fil : la signature dit quand l'élément est à refaire.
-function elementsDuFil(suivi, messages) {
+// La réponse de l'agent, finie ou, sans `date`, qui s'écrit : mise à jour sur place.
+function elementDeReponse(cle, { date, texte }) {
+  return {
+    cle: `${cle}/reponse`,
+    signature: [date, texte],
+    ecrit: !date,
+    creer: () =>
+      echange({ auteur: 'agent', date, contenu: texteMisEnForme(texte, { liens: true }) }),
+    maj: (element) => majReponse(element, { date, texte }),
+  };
+}
+
+// Les éléments du fil : la signature dit quand l'élément est à refaire, ou à mettre à jour par
+// `maj`, qui rend `false` s'il a perdu le focus. `provisoire` : le texte déjà écrit de la réponse
+// attendue.
+function elementsDuFil(suivi, messages, provisoire) {
   return messages.flatMap((message, rang) => {
     const { id, date, texte, etat: sort, cause, reponse } = message;
     const dernier = rang === messages.length - 1;
@@ -332,17 +348,9 @@ function elementsDuFil(suivi, messages) {
     };
     // Ouverte, une question n'est pas dans le fil.
     const agent = message.questions.filter((q) => !q.attend).map((q) => elementDeQuestion(id, q));
-    if (reponse) {
-      agent.push({
-        cle: `${id}/reponse`,
-        signature: [reponse.date, reponse.texte],
-        creer: () =>
-          echange({
-            auteur: 'agent',
-            date: reponse.date,
-            contenu: texteMisEnForme(reponse.texte, { liens: true }),
-          }),
-      });
+    const ecrite = reponse ?? (sort === 'en-cours' && provisoire ? { texte: provisoire } : null);
+    if (ecrite) {
+      agent.push(elementDeReponse(id, ecrite));
     } else if (sort === 'en-cours' && !etat.arrete && !attendUneReponse(message)) {
       agent.push({
         cle: `${id}/attente`,
@@ -377,23 +385,31 @@ function remplacer(saisie, ancien, neuf) {
   if (yEtait) saisie.saisie.focus({ preventScroll: true });
 }
 
-// N'ajoute ou ne remplace que les éléments qui changent : les autres gardent leur sélection.
+// N'ajoute, ne met à jour ou ne remplace que les éléments qui changent : les autres gardent leur
+// sélection. Le focus perdu avec un texte retiré ou réécrit va à la conversation.
 function mettreAJourLeFil({ vue, poses }, voulus) {
   const liste = vue.echanges;
   const cles = new Set(voulus.map((v) => v.cle));
   for (const [cle, { element }] of poses) {
     if (cles.has(cle)) continue;
+    const avecLeFocus = element.contains(document.activeElement);
     element.remove();
     poses.delete(cle);
+    if (avecLeFocus) vue.zone.prendreLeFocus();
   }
-  voulus.forEach(({ cle, signature, creer }, rang) => {
+  voulus.forEach(({ cle, signature, ecrit, creer, maj }, rang) => {
     const texte = JSON.stringify(signature);
     let pose = poses.get(cle);
     if (pose?.signature !== texte) {
-      const element = creer();
-      if (pose) remplacer(vue.saisie, pose.element, element);
-      pose = { signature: texte, element };
-      poses.set(cle, pose);
+      if (pose && maj) {
+        if (!maj(pose.element)) vue.zone.prendreLeFocus();
+      } else {
+        const element = creer();
+        if (pose) remplacer(vue.saisie, pose.element, element);
+        pose = { element };
+        poses.set(cle, pose);
+      }
+      Object.assign(pose, { signature: texte, ecrit });
     }
     if (liste.children[rang] !== pose.element) {
       liste.insertBefore(pose.element, liste.children[rang] ?? null);
@@ -440,7 +456,14 @@ function ligneAilleurs({ id, titre, question }) {
 function remplir(suivi, discussion, ligne) {
   const { vue } = suivi;
   const charge = !discussion;
-  const { illisible = false, titre, cout, messages = [], proposition } = discussion ?? ligne ?? {};
+  const {
+    illisible = false,
+    titre,
+    cout,
+    messages = [],
+    proposition,
+    provisoire,
+  } = discussion ?? ligne ?? {};
   const enCours = messages.at(-1)?.etat === 'en-cours';
   const vide = !charge && !illisible && !messages.length;
   // `null` : le fil est illisible.
@@ -460,7 +483,7 @@ function remplir(suivi, discussion, ligne) {
   // Le style de la liste et des boutons l'emporte sur `hidden` : absents, ils sont retirés.
   if (!messages.length) vue.echanges.remove();
   else if (!vue.echanges.parentNode) vue.accueil.after(vue.echanges);
-  mettreAJourLeFil(suivi, elementsDuFil(suivi, messages));
+  mettreAJourLeFil(suivi, elementsDuFil(suivi, messages, provisoire));
   poserLesQuestions(suivi, messages);
   if (discussion) {
     poserProposition(suivi.proposition, etat, discussion, vue.zone.contenu, redessiner);
@@ -636,7 +659,9 @@ export function vueDiscussion(recu, dessiner) {
   if (suivi) {
     // Par `#/discussion`, l'onglet est rouvert, même sur la discussion déjà affichée.
     if (ouverture || !demandee) suivi.aDefiler = true;
-    suivi.vue.zone.changer(() => remplir(suivi, discussion, ouverte));
+    // La réponse qui s'écrit, avant ce dessin : un de ses paragraphes lus garde sa place.
+    const lecture = [...suivi.poses.values()].find((pose) => pose.ecrit)?.element;
+    suivi.vue.zone.changer(() => remplir(suivi, discussion, ouverte), lecture);
     if (suivi.aDefiler && discussion) placerEnBas(suivi);
   }
 
