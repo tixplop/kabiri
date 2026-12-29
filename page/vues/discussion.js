@@ -200,6 +200,12 @@ function construire(suivi) {
   const outils = h('div', { class: 'outils' }, h('div', null, titre, cout), zoneNouvelle);
   const enChargement = attente('Chargement de la discussion…');
   enChargement.id = 'chargement-discussion';
+  // Prend sa place quand Kabiri arrêté ne peut pas la donner.
+  const horsLigne = h(
+    'p',
+    { id: 'discussion-hors-ligne', role: 'status' },
+    "Cette discussion ne peut pas être lue pour l'instant. Elle s'affichera au retour de Kabiri.",
+  );
   const element = h('section', { class: 'discussion' }, outils, accueil, collee.element);
   return {
     element,
@@ -215,6 +221,7 @@ function construire(suivi) {
     echanges,
     outils,
     enChargement,
+    horsLigne,
     avisIllisible: null,
   };
 }
@@ -304,6 +311,7 @@ function etatDe(suivi, { id, etat: sort, cause }, dernier) {
   if (dernier) {
     const surClic = () => renvoyer(suivi, action, id);
     action = quandEnvoyable(etat, bouton('Renvoyer', { action: surClic }));
+    action.dataset.renvoi = '';
   }
   return { pastille, variante, phrase: phrase(cause ?? ''), action };
 }
@@ -364,6 +372,18 @@ function ligneEtat({ arrivee }, { illisible, messages, proposition }) {
     : "L'agent a répondu.";
 }
 
+// La ligne d'état quand l'agent répond dans une autre discussion, `titre` menant à elle.
+function ligneAilleurs({ id, titre, question }) {
+  // Ouvre comme la liste : le focus va au titre.
+  const surClic = () => {
+    aOuvrir = id;
+  };
+  const lien = h('a', { href: `#/discussion/${id}`, on: { click: surClic } }, titre);
+  return question
+    ? ["L'agent attend ta réponse dans « ", lien, " ». Réponds-lui avant d'envoyer ton message."]
+    : ["L'agent répond dans « ", lien, " ». Tu pourras envoyer ton message après sa réponse."];
+}
+
 // `discussion` : son fil, ou `undefined` tant qu'il se charge ; `ligne` : la sienne dans la liste,
 // qui donne alors le titre.
 function remplir(suivi, discussion, ligne) {
@@ -381,8 +401,12 @@ function remplir(suivi, discussion, ligne) {
   const texteCout = `Coût estimé de la discussion\u00a0: ${somme}`;
   if (vue.cout.textContent !== texteCout) vue.cout.textContent = texteCout;
   vue.accueil.hidden = !vide;
-  if (!charge) vue.enChargement.remove();
-  else if (!vue.enChargement.parentNode) vue.outils.after(vue.enChargement);
+  // Tant que le fil n'est pas lu, une phrase tient sa place.
+  const aSaPlace = etat.arrete ? vue.horsLigne : vue.enChargement;
+  for (const phrase of [vue.enChargement, vue.horsLigne]) {
+    if (!charge || phrase !== aSaPlace) phrase.remove();
+    else if (!phrase.parentNode) vue.outils.after(phrase);
+  }
   // Le style de la liste et des boutons l'emporte sur `hidden` : absents, ils sont retirés.
   if (!messages.length) vue.echanges.remove();
   else if (!vue.echanges.parentNode) vue.accueil.after(vue.echanges);
@@ -401,12 +425,31 @@ function remplir(suivi, discussion, ligne) {
   else if (!vue.boutonNouvelle.parentNode) vue.zoneNouvelle.append(vue.boutonNouvelle);
   vue.boutonNouvelle.disabled = etat.arrete;
 
-  vue.collee.dire(charge ? '' : ligneEtat(suivi, { illisible, messages, proposition }));
   const { boutonEnvoyer, boutonArreter } = vue;
+  // La discussion qui répond, si ce n'est pas celle-ci. Kabiri arrêté, plus aucune ne répond ; et
+  // pendant l'envoi d'ici, la liste peut déjà montrer la discussion qu'il crée.
+  const ailleurs =
+    etat.arrete || charge || illisible || enCours || boutonEnvoyer.hasAttribute('aria-busy')
+      ? undefined
+      : etat.discussions.discussions.find((d) => d.id !== suivi.id && d.dernier?.etat === 'en-cours');
+  // À la fin de sa réponse, la ligne se vide : une réponse d'ici n'est plus à annoncer.
+  if (ailleurs) suivi.arrivee = null;
+  let ligneDite = '';
+  if (ailleurs) ligneDite = ligneAilleurs(ailleurs);
+  else if (!charge) ligneDite = ligneEtat(suivi, { illisible, messages, proposition });
+  vue.collee.dire(ligneDite);
+  const raisonDeLaLigne = vue.collee.element.dataset.etat;
+  // « Renvoyer » change sur place : le fil n'est pas refait, sa sélection reste.
+  for (const b of vue.echanges.querySelectorAll('[data-renvoi]:not([aria-busy])')) {
+    b.disabled = etat.arrete || Boolean(ailleurs);
+    // Sinon, la phrase de son message, juste avant lui.
+    b.setAttribute('aria-describedby', ailleurs ? raisonDeLaLigne : b.previousElementSibling.id);
+  }
   if (!boutonEnvoyer.hasAttribute('aria-busy')) {
-    boutonEnvoyer.disabled = etat.arrete || charge || illisible || enCours;
-    const raison = charge ? vue.enChargement.id : vue.collee.element.dataset.etat;
-    if (charge || illisible || enCours) boutonEnvoyer.setAttribute('aria-describedby', raison);
+    const retenu = charge || illisible || enCours || Boolean(ailleurs);
+    boutonEnvoyer.disabled = etat.arrete || retenu;
+    const raison = charge ? aSaPlace.id : raisonDeLaLigne;
+    if (retenu) boutonEnvoyer.setAttribute('aria-describedby', raison);
     else boutonEnvoyer.removeAttribute('aria-describedby');
   }
   if (!boutonArreter.hasAttribute('aria-busy')) {

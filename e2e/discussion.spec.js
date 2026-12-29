@@ -13,6 +13,12 @@ const ATTENTE = "L'agent prépare sa réponse…";
 const SUITE = 'Tu pourras envoyer la suite après sa réponse.';
 const QUESTION = "L'agent te pose une question. Réponds-lui dans le fil, ou arrête la réponse.";
 const SANS_REPONSE = 'Pas de réponse. Le détail est dans le fil.';
+const repondAilleurs = (titre) =>
+  `L'agent répond dans « ${titre} ». Tu pourras envoyer ton message après sa réponse.`;
+const demandeAilleurs = (titre) =>
+  `L'agent attend ta réponse dans « ${titre} ». Réponds-lui avant d'envoyer ton message.`;
+const HORS_LIGNE =
+  "Cette discussion ne peut pas être lue pour l'instant. Elle s'affichera au retour de Kabiri.";
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
@@ -651,7 +657,7 @@ test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et
   expect(await page.evaluate(() => window.sons.length)).toBe(1);
 });
 
-test('REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7 : deux pages, Kabiri coupé puis relancé', async ({ page, context }) => {
+test('REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7_AC17_AC24 : deux pages, Kabiri coupé puis relancé', async ({ page, context }) => {
   livrer();
   const autre = await context.newPage();
   await autre.setViewportSize({ width: 900, height: 500 });
@@ -784,6 +790,38 @@ test('REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7 : deux pages, Kabiri coupé puis 
   await expect(moi.locator('.suite p')).toHaveText('Claude Code a rendu une erreur : jeton refusé.');
   await expect(renvoyer).toBeEnabled();
   await expect(deMoi(page)).toHaveCount(2);
+
+  // Une discussion jamais lue ici, qui répond : coupé, plus rien ne répond.
+  const autreId = 'd'.repeat(64);
+  const enCours = { ...echangeEcrit('z', 'Question delta', ''), etat: 'en-cours', reponse: null };
+  kabiri.ecrire(filDeId(autreId), {
+    titre: 'Delta',
+    session: null,
+    cout_anterieur: 0,
+    cout_session: 0,
+    messages: [enCours],
+  });
+  await expect(ligneEtat(page)).toHaveText(repondAilleurs('Delta'));
+  await expect(renvoyer).toHaveAttribute('disabled', '');
+  await kabiri.couper();
+  await attribut(envoyer, renvoyer, nouvelle);
+  await expect(ligneEtat(page)).toHaveText('');
+  await expect(renvoyer).toHaveAccessibleDescription('Claude Code a rendu une erreur : jeton refusé.');
+
+  // La liste reste lisible ; la discussion pas encore chargée le dit, sans le fil d'une autre.
+  await expect(historiqueDe(page).getByRole('link')).toHaveText([/^Un/, /^Delta/]);
+  await ligneDe(page, 'Delta').click();
+  await expect(titreDe(page)).toHaveText('Delta');
+  await expect(page.locator('.discussion').getByText(HORS_LIGNE)).toBeVisible();
+  await expect(page.getByText('Chargement de la discussion…')).toHaveCount(0);
+  await expect(filDe(page)).toHaveCount(0);
+  await expect(envoyer).toHaveAttribute('disabled', '');
+  await expect(envoyer).toHaveAccessibleDescription(HORS_LIGNE);
+  await expect(champ).toBeEditable();
+  await kabiri.relancer();
+  await expect(deMoi(page).locator('.texte')).toHaveText(['Question delta']);
+  await expect(page.getByText(HORS_LIGNE)).toHaveCount(0);
+  await expect(envoyer).toBeEnabled();
 });
 
 const propositionDe = (page) => page.getByRole('region', { name: 'Proposition de tickets' });
@@ -1322,8 +1360,9 @@ test('REQ058_AC4_AC5_AC7_AC8_AC13_AC15_REQ057_AC3 : créer depuis deux pages ouv
   await expect(carte.locator('.aide')).toHaveCount(0);
 });
 
-test('REQ065_AC2_AC3_AC4_AC5_AC11_AC16_AC24_AC25_AC28 : retrouver et continuer une ancienne discussion (P-022)', async ({
+test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_AC24 : retrouver et continuer une ancienne discussion (P-022)', async ({
   page,
+  context,
 }) => {
   livrer();
   const [a, b, c] = ['a', 'b', 'c'].map((x) => x.repeat(64));
@@ -1536,6 +1575,10 @@ test('REQ065_AC2_AC3_AC4_AC5_AC11_AC16_AC24_AC25_AC28 : retrouver et continuer u
   // Ouverte depuis une ligne hors de vue, la liste se place pour la montrer.
   await aller(page, neuve);
   await expect(titreDe(page)).toHaveText('Une idée neuve');
+  // La liste à jour d'abord : une ligne arrivée après le clic décalerait la dernière, et une mise
+  // à jour ne fait pas défiler la liste.
+  await expect(liste).toHaveCount(15);
+  await expect(liste.filter({ hasText: "L'agent répond" })).toHaveCount(0);
   const derniere = ligneDe(page, 'Ancienne 9');
   await expect(derniere).not.toBeInViewport();
   await derniere.dispatchEvent('click');
@@ -1555,9 +1598,130 @@ test('REQ065_AC2_AC3_AC4_AC5_AC11_AC16_AC24_AC25_AC28 : retrouver et continuer u
   await page.goBack();
   await expect(titreDe(page)).toHaveText('Ancienne 9');
   await expect(derniere).toBeInViewport({ ratio: 0.9 });
+
+  // Une discussion arrêtée, à renvoyer, pendant qu'une réponse part dans une autre.
+  const d = 'd'.repeat(64);
+  ecrire(d, 'Delta', '01', {
+    session: null,
+    cout_session: 0.4,
+    messages: [{ ...echangeEcrit('m', 'Question Delta', ''), etat: 'arrete', reponse: null }],
+  });
+  await ouvrir('Delta');
+  const renvoyer = bouton(page, 'Renvoyer');
+  const arreter = bouton(page, 'Arrêter la réponse');
+  await expect(renvoyer).toBeEnabled();
+  await expect(renvoyer).toHaveAccessibleDescription('Tu as arrêté la réponse.');
+  await expect(ligneEtat(page)).toHaveText('');
+  const boutonDAvant = await renvoyer.elementHandle();
+  await deMoi(page).locator('.texte').evaluate((e) => getSelection().selectAllChildren(e));
+  const delta = () => readFileSync(enMemoire(filDeId(d)), 'utf8');
+  const deltaAvant = delta();
+  const envoyerDansAlpha = async (texte) => {
+    expect((await poster(context, { action: 'envoyer', discussion: a, texte })).ok()).toBe(true);
+  };
+  await envoyerDansAlpha('Pendant Delta');
+  await kabiri.attendreSession(5);
+
+  // Tout se lit, rien ne part, la page dit qui attend ; « Renvoyer » change sur place.
+  const inactifs = async (phrase) => {
+    await expect(ligneEtat(page)).toHaveText(phrase);
+    await expect(envoyer).toHaveAttribute('disabled', '');
+    await expect(envoyer).toHaveAccessibleDescription(phrase);
+    await expect(arreter).toHaveCount(0);
+    await expect(champ).toBeEditable();
+  };
+  const renvoiInactif = async (phrase) => {
+    await inactifs(phrase);
+    await expect(renvoyer).toHaveAttribute('disabled', '');
+    await expect(renvoyer).toHaveAccessibleDescription(phrase);
+  };
+  await renvoiInactif(repondAilleurs('Alpha'));
+  await expect(ligneEtat(page).getByRole('link', { name: 'Alpha', exact: true })).toBeVisible();
+  await expect(deMoi(page).locator('.texte')).toHaveText(['Question Delta']);
+  expect(await renvoyer.evaluate((actuel, avant) => actuel === avant, boutonDAvant)).toBe(true);
+  expect(await page.evaluate(() => getSelection().toString())).toBe('Question Delta');
+  await expect(nouvelle).toBeEnabled();
+  // La liste le signale par un texte, sur cette seule ligne.
+  await expect(ligneDe(page, 'Alpha')).toContainText("L'agent répond");
+  await expect(liste.filter({ hasText: "L'agent répond" })).toHaveCount(1);
+  await champ.fill('Brouillon delta');
+
+  // Fil vide compris.
+  await nouvelle.click();
+  await expect(filDe(page)).toHaveCount(0);
+  await inactifs(repondAilleurs('Alpha'));
+  await ouvrir('Delta');
+  await expect(champ).toHaveValue('Brouillon delta');
+
+  // Une question ailleurs : l'autre phrase, et la liste la signale.
+  const ailleurs = demander(question('Saison', 'Quelle saison ?', 'Été'));
+  await renvoiInactif(demandeAilleurs('Alpha'));
+  await expect(ligneDe(page, 'Alpha')).toContainText('Question pour toi');
+  await expect(liste.filter({ hasText: 'Question pour toi' })).toHaveCount(1);
+  await expect(groupe(page, 'Saison')).toHaveCount(0);
+
+  // Le lien de la ligne ouvre comme la liste.
+  await ligneEtat(page).getByRole('link', { name: 'Alpha', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`#/discussion/${a}$`));
+  await expect(titreDe(page)).toHaveText('Alpha');
+  await expect(titreDe(page)).toBeFocused();
+  await expect(courante).toContainText('Alpha');
+  await expect(courante).toBeInViewport({ ratio: 0.9 });
+  await expect(arreter).toBeEnabled();
+  await groupe(page, 'Saison').getByRole('radio', { name: 'Été' }).check();
+  await bouton(page, 'Envoyer la réponse').click();
+  await ailleurs;
+  await ouvrir('Delta');
+  await renvoiInactif(repondAilleurs('Alpha'));
+
+  // La proposition, la réponse et le coût vont dans la discussion du message.
+  await proposer(...demandes('Trier par saison'));
+  await repondre(5, 'Voici pour alpha.', 0.5);
+  await expect(ligneEtat(page)).toHaveText('');
+  await expect(envoyer).toBeEnabled();
+  await expect(envoyer).not.toHaveAttribute('aria-describedby', /./);
+  await expect(renvoyer).toBeEnabled();
+  await expect(renvoyer).toHaveAccessibleDescription('Tu as arrêté la réponse.');
+  await expect(liste.filter({ hasText: /L'agent répond|Question pour toi/ })).toHaveCount(0);
+  await expect(deMoi(page).locator('.texte')).toHaveText(['Question Delta']);
+  await expect(agents(page)).toHaveCount(0);
+  await expect(propositionDe(page)).toHaveCount(0);
+  await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,40 $');
+  expect(delta()).toBe(deltaAvant);
+  await ouvrir('Alpha');
+  await expect(agents(page).last().locator('.texte-md')).toHaveText('Voici pour alpha.');
+  await expect(titresDe(page)).toHaveText(['1. Trier par saison']);
+  await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,50 $');
+
+  // Une réponse ailleurs remplace « L'agent a répondu. » ; à sa fin, la ligne se vide.
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu. Il propose 1 ticket, sous le fil.");
+  expect((await poster(context, { action: 'envoyer', discussion: b, texte: 'Et beta ?' })).ok()).toBe(true);
+  await expect(ligneEtat(page)).toHaveText(repondAilleurs('Beta'));
+  expect((await poster(context, { action: 'arreter', discussion: b })).ok()).toBe(true);
+  await expect(ligneEtat(page)).toHaveText('');
+
+  // La page en retard sur Kabiri : le message est refusé, et dit où l'agent répond.
+  await ouvrir('Delta');
+  const ancienneListe = await (await context.request.get(`${kabiri.adresse}/donnees/discussions.json`)).text();
+  await page.route('**/donnees/discussions.json', (route) =>
+    route.fulfill({ contentType: 'application/json', body: ancienneListe }),
+  );
+  await envoyerDansAlpha('Encore pendant Delta');
+  await expect(envoyer).toBeEnabled();
+  await champ.fill('Trop tôt');
+  await envoyer.click();
+  await expect(page.getByRole('alert')).toHaveText(
+    "Message non envoyé : l'agent répond dans « Alpha ». Attends la fin de sa réponse.",
+  );
+  await expect(champ).toHaveValue('Trop tôt');
+  await expect(deMoi(page)).toHaveCount(1);
+  expect(delta()).toBe(deltaAvant);
+  await page.unroute('**/donnees/discussions.json');
+  kabiri.relire();
+  await renvoiInactif(repondAilleurs('Alpha'));
 });
 
-test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {
+test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {
   livrer();
   const colonnes = Array.from({ length: 12 }, (_, i) => `Colonne ${i}`);
   const tableau = [colonnes, colonnes.map(() => '---'), colonnes.map((c) => `Valeur ${c}`)]
@@ -1585,8 +1749,22 @@ test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 : un fil long, à 390, 768 et 1280 p
       echangeEcrit('b', 'Le dernier envoyé', large),
     ],
   });
+  // De quoi faire défiler la liste, toutes plus anciennes ; la première répond, et la ligne
+  // d'état porte alors son titre de 80 caractères sans espace.
+  for (let i = 0; i < 16; i += 1) {
+    const ancien = echangeEcrit('m', 'Avant', 'Vu.', `2026-11-${String(28 - i)}T10:00:00Z`);
+    kabiri.ecrire(filDeId(i.toString(16).repeat(64)), {
+      titre: i ? `Ancienne ${i}` : 'Trierlesrecettes'.repeat(5),
+      session: null,
+      cout_anterieur: 0,
+      cout_session: 0,
+      messages: [i ? ancien : { ...ancien, etat: 'en-cours', reponse: null }],
+    });
+  }
   const champ = champDe(page);
   const envoyer = bouton(page, 'Envoyer');
+  const liens = historiqueDe(page).getByRole('link');
+  const deplier = historiqueDe(page).getByRole('button', { name: 'Historique' });
   const lien = (nom) => page.getByRole('link', { name: nom });
   // Le lien qui a le focus est entier, au-dessus de la saisie.
   const degage = async (nom) => {
@@ -1650,6 +1828,47 @@ test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 : un fil long, à 390, 768 et 1280 p
     await page.getByRole('link', { name: 'Discussion', exact: true }).click();
     await expect(page).toHaveURL(ADRESSE);
     await expect(deMoi(page).last()).toBeInViewport({ ratio: 0.99 });
+
+    // La liste, au clavier seul : repliée sur un écran étroit, elle défile seule.
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect(ligneEtat(page)).toContainText('Trierlesrecettes'.repeat(5));
+    const etroit = width <= 800;
+    if (etroit) {
+      await expect(liens.first()).toBeHidden();
+      await expect(deplier).toHaveAttribute('aria-expanded', 'false');
+      await deplier.focus();
+      await page.keyboard.press('Enter');
+      await expect(deplier).toHaveAttribute('aria-expanded', 'true');
+    } else {
+      await expect(deplier).toBeHidden();
+    }
+    // La molette fait défiler la liste jusqu'au bout, pas la page.
+    const liste = historiqueDe(page).getByRole('list');
+    const cadre = await liste.boundingBox();
+    await page.mouse.move(cadre.x + cadre.width / 2, cadre.y + 20);
+    await page.mouse.wheel(0, 5000);
+    await expect.poll(() => liste.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThan(1);
+    expect(await page.evaluate(() => scrollY), `${width}`).toBe(0);
+    await liste.evaluate((e) => {
+      e.scrollTop = 0;
+    });
+    if (etroit) await page.keyboard.press('Tab');
+    else await liens.first().focus();
+    await expect(liens.first()).toBeFocused();
+    for (let i = 1; i < 17; i += 1) await page.keyboard.press('Tab');
+    await expect(liens.last()).toBeFocused();
+    await expect(liens.last()).toBeInViewport({ ratio: 0.9 });
+    expect(await liste.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
+    // Étroit, la liste est au-dessus de la saisie : la page avance pour ne pas cacher le focus.
+    if (etroit) await degage(/^Ancienne 15/);
+    else expect(await page.evaluate(() => scrollY), `${width}`).toBe(0);
+    expect(await deborde('html'), `${width}`).toBe(0);
+    await expect(champ).toBeInViewport({ ratio: 1 });
+    await expect(envoyer).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Enter');
+    await expect(titreDe(page)).toHaveText('Ancienne 15');
+    await expect(titreDe(page)).toBeFocused();
+    if (etroit) await expect(liens.first()).toBeHidden();
   }
 });
 

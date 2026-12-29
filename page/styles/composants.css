@@ -390,6 +390,8 @@ html:has(.carte.collee:not(:focus-within)) { scroll-padding-bottom:calc(var(--h-
 .historique .detail { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--e-4) var(--e-8); font-size:var(--t-s); font-weight:400; color:var(--doux); }
 .historique .pastille-s { align-self:center; } .historique a[aria-current] .pastille-s.mineure { background:var(--carte); }
 .collee .aide a { text-decoration:underline; }
+/* Au-dessus de 800 px, la liste est à côté de la saisie, pas dessous : y prendre le focus ne fait pas défiler la page. */
+@media (min-width:801px) { html:has(.carte.collee):has(.historique :focus) { scroll-padding-bottom:0; } }
 @media (max-width:800px) {
   .avec-historique { grid-template-columns:minmax(0,1fr); gap:var(--e-16); }
   .historique { position:static; max-height:none; } .historique h2 { display:none; }
