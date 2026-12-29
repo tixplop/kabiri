@@ -160,16 +160,19 @@ pub struct Fin {
 /// Ce que rend la discussion à un message.
 #[derive(Debug, PartialEq)]
 pub enum Replique {
-    /// `cout` est celui de la session entière, en dollars.
+    /// `cout` est celui de la session entière, en dollars ; `contexte`, la part de la fenêtre du
+    /// modèle qu'occupe son dernier appel, en pour cent, si elle a pu être mesurée.
     Reponse {
         texte: String,
         cout: Option<f64>,
+        contexte: Option<f64>,
     },
     /// Claude Code n'a plus la session à reprendre.
     SessionInconnue,
     Erreur {
         cause: String,
         cout: Option<f64>,
+        contexte: Option<f64>,
     },
 }
 
@@ -335,12 +338,15 @@ impl Claude {
         let entree = format!("{PREMIERE_LIGNE}\n{texte}");
         let session = Some((sujet, id));
         texte_de(provisoire).clear();
-        let lancee = self.lancer(commande, &entree, None, session, Some(provisoire));
-        match lancee.await {
-            Ok(sortie) => replique(&sortie),
+        let mut mesure = Mesure::default();
+        let flux = Some((provisoire, &mut mesure));
+        let lancee = self.lancer(commande, &entree, None, session, flux).await;
+        match lancee {
+            Ok(sortie) => replique(&sortie, &mesure),
             Err(e) => Replique::Erreur {
                 cause: cause_de_lancement(e),
                 cout: None,
+                contexte: None,
             },
         }
     }
@@ -461,15 +467,15 @@ impl Claude {
 
     /// Lance la commande dans son propre groupe de processus, pour l'arrêter avec ses enfants.
     /// Une session, de travail ou de discussion (`session` : son sujet et son identifiant), est
-    /// notée tant qu'elle tourne. Avec `provisoire`, la sortie est celle d'un flux, lue pendant
-    /// qu'elle s'écrit : seul son résultat est rendu.
+    /// notée tant qu'elle tourne. Avec `flux` (le texte provisoire et la mesure à remplir), la
+    /// sortie est lue pendant qu'elle s'écrit : seul son résultat est rendu.
     async fn lancer(
         &self,
         mut commande: Command,
         entree: &str,
         limite: Option<Duration>,
         session: Option<(Sujet, &str)>,
-        provisoire: Option<&Mutex<String>>,
+        flux: Option<(&Mutex<String>, &mut Mesure)>,
     ) -> io::Result<Output> {
         commande
             .process_group(0)
@@ -504,7 +510,7 @@ impl Claude {
             }
         };
         let echange = async {
-            let Some(provisoire) = provisoire else {
+            let Some((provisoire, mesure)) = flux else {
                 ecriture.await;
                 return processus.wait_with_output().await;
             };
@@ -517,7 +523,7 @@ impl Claude {
             let mut stderr = Vec::new();
             let (_, stdout, lues) = tokio::join!(
                 ecriture,
-                lire_le_flux(BufReader::new(sortie), provisoire),
+                lire_le_flux(BufReader::new(sortie), provisoire, mesure),
                 erreurs.read_to_end(&mut stderr)
             );
             lues?;
@@ -678,12 +684,62 @@ pub(crate) fn texte_de(provisoire: &Mutex<String>) -> MutexGuard<'_, String> {
     provisoire.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Ce que le flux d'une session dit du contexte de sa conversation principale.
+#[derive(Default)]
+struct Mesure {
+    /// Le modèle de la conversation.
+    modele: String,
+    /// Le modèle et les tokens d'entrée, cache compris, de chaque appel, dans l'ordre.
+    appels: Vec<(String, u64)>,
+}
+
+impl Mesure {
+    /// Garde l'appel que commence ce message ; ignoré si un de ses nombres manque.
+    fn noter(&mut self, message: &Value) {
+        let usage = &message["usage"];
+        let nombres = [
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ];
+        let tokens: Option<u64> = nombres.iter().map(|nom| usage[nom].as_u64()).sum();
+        if let (Some(modele), Some(tokens @ 1..)) = (message["model"].as_str(), tokens) {
+            self.appels.push((modele.to_string(), tokens));
+        }
+    }
+
+    /// La part de la fenêtre qu'occupe le dernier appel du modèle de la conversation, en pour
+    /// cent ; la taille de la fenêtre vient de ce résultat.
+    fn contexte(&self, resultat: &Value) -> Option<f64> {
+        let modele = &resultat["modelUsage"][&self.modele];
+        let fenetre = modele["contextWindow"].as_f64().filter(|&f| f > 0.0)?;
+        // Un appel peut nommer le modèle autrement que la session : son nom courant, ou daté.
+        let noms = [
+            &self.modele,
+            modele["canonicalModel"].as_str().unwrap_or(""),
+        ]
+        .map(sans_date);
+        let (_, tokens) =
+            (self.appels.iter().rev()).find(|(modele, _)| noms.contains(&sans_date(modele)))?;
+        Some(*tokens as f64 * 100.0 / fenetre)
+    }
+}
+
+/// Le nom d'un modèle sans la date qui le finit (`-20251001`).
+fn sans_date(modele: &str) -> &str {
+    match modele.rsplit_once('-') {
+        Some((nom, date)) if date.len() == 8 && date.bytes().all(|o| o.is_ascii_digit()) => nom,
+        _ => modele,
+    }
+}
+
 /// Lit la sortie `stream-json` de la discussion ligne par ligne : ajoute à `provisoire` le texte
-/// de l'agent, chaque nouveau bloc dans un paragraphe à part, et rend la dernière ligne
-/// `result`, ou rien. Toute autre ligne, même coupée ou illisible, est ignorée.
+/// de l'agent, chaque nouveau bloc dans un paragraphe à part, remplit `mesure`, et rend la
+/// dernière ligne `result`, ou rien. Toute autre ligne, même coupée ou illisible, est ignorée.
 async fn lire_le_flux(
     mut sortie: impl AsyncBufRead + Unpin,
     provisoire: &Mutex<String>,
+    mesure: &mut Mesure,
 ) -> io::Result<Vec<u8>> {
     let mut resultat = Vec::new();
     let mut ligne = Vec::new();
@@ -695,12 +751,20 @@ async fn lire_le_flux(
             continue;
         }
         ligne.clear();
-        // Ce qu'écrit un sous-agent n'est pas la réponse.
+        if lue["type"] == "system"
+            && lue["subtype"] == "init"
+            && let Some(modele) = lue["model"].as_str()
+        {
+            mesure.modele = modele.to_string();
+        }
+        // Ce que fait un sous-agent n'est ni la réponse, ni le contexte de la discussion.
         if lue["type"] != "stream_event" || !lue["parent_tool_use_id"].is_null() {
             continue;
         }
         let evenement = &lue["event"];
-        if evenement["type"] == "content_block_start" {
+        if evenement["type"] == "message_start" {
+            mesure.noter(&evenement["message"]);
+        } else if evenement["type"] == "content_block_start" {
             nouveau_bloc |= evenement["content_block"]["type"] == "text";
         } else if evenement["type"] == "content_block_delta"
             && evenement["delta"]["type"] == "text_delta"
@@ -717,24 +781,31 @@ async fn lire_le_flux(
 }
 
 /// Ce que dit la sortie JSON d'un message de la discussion.
-fn replique(sortie: &Output) -> Replique {
+fn replique(sortie: &Output, mesure: &Mesure) -> Replique {
     let resultat: Value = serde_json::from_slice(&sortie.stdout).unwrap_or_default();
     if resultat["startup_failure_reason"] == "resume_target_not_found" {
         return Replique::SessionInconnue;
     }
     let cout = resultat["total_cost_usd"].as_f64();
+    let contexte = mesure.contexte(&resultat);
     let Fin { reussie, cause } = fin(sortie);
     match resultat["result"].as_str() {
         // La réponse entière : la cause d'une fin, elle, est coupée.
         Some(texte) if reussie && !texte.trim().is_empty() => Replique::Reponse {
             texte: texte.to_string(),
             cout,
+            contexte,
         },
         _ if reussie => Replique::Erreur {
             cause: "réponse vide".to_string(),
             cout,
+            contexte,
         },
-        _ => Replique::Erreur { cause, cout },
+        _ => Replique::Erreur {
+            cause,
+            cout,
+            contexte,
+        },
     }
 }
 
@@ -837,14 +908,17 @@ mod tests {
     /// Le texte provisoire et la réplique tirés de cette sortie.
     async fn lue(sortie: &[u8]) -> (String, Replique) {
         let provisoire = Mutex::default();
-        let stdout = lire_le_flux(sortie, &provisoire).await.expect("flux");
+        let mut mesure = Mesure::default();
+        let stdout = lire_le_flux(sortie, &provisoire, &mut mesure)
+            .await
+            .expect("flux");
         let sortie = Output {
             status: std::process::ExitStatus::default(),
             stdout,
             stderr: Vec::new(),
         };
         let texte = provisoire.lock().expect("texte").clone();
-        (texte, replique(&sortie))
+        (texte, replique(&sortie, &mesure))
     }
 
     #[tokio::test]
@@ -878,7 +952,14 @@ mod tests {
         let fin = r#"{"type": "result", "is_error": false, "result": "Voilà"}"#;
         let (_, replique) = lue(format!("{sortie}{fin}\n").as_bytes()).await;
         let texte = "Voilà".to_string();
-        assert_eq!(replique, Replique::Reponse { texte, cout: None });
+        assert_eq!(
+            replique,
+            Replique::Reponse {
+                texte,
+                cout: None,
+                contexte: None,
+            }
+        );
     }
 
     #[tokio::test]
@@ -894,6 +975,7 @@ mod tests {
         let attendue = Replique::Reponse {
             texte: "fin".to_string(),
             cout: Some(0.5),
+            contexte: None,
         };
         assert_eq!(replique, attendue);
 
@@ -902,11 +984,106 @@ mod tests {
         let attendue = Replique::Erreur {
             cause: "quota".to_string(),
             cout: Some(1.0),
+            contexte: None,
         };
         assert_eq!(lue(&entoure(erreur)).await.1, attendue);
 
         let perdue = r#"{"type": "result", "is_error": true, "startup_failure_reason": "resume_target_not_found"}"#;
         assert_eq!(lue(&entoure(perdue)).await.1, Replique::SessionInconnue);
+    }
+
+    /// La ligne qui commence un appel de ce modèle, avec ces tokens d'entrée, lus et écrits dans
+    /// le cache.
+    fn appel(modele: &str, tokens: [u32; 3], parent: Value) -> String {
+        let usage = json!({
+            "input_tokens": tokens[0],
+            "cache_read_input_tokens": tokens[1],
+            "cache_creation_input_tokens": tokens[2],
+            "output_tokens": 900,
+        });
+        let message = json!({"model": modele, "usage": usage});
+        evenement(json!({"type": "message_start", "message": message}), parent)
+    }
+
+    const PRINCIPAL: &str = "claude-grand-4-5";
+
+    /// Le contexte tiré de ces lignes d'une session de `PRINCIPAL`, puis d'un résultat.
+    async fn contexte(lignes: &[String], usage_par_modele: Value) -> Option<f64> {
+        let init = json!({"type": "system", "subtype": "init", "model": PRINCIPAL});
+        let fin = json!({
+            "type": "result", "is_error": false, "result": "fin", "modelUsage": usage_par_modele,
+            "usage": {"input_tokens": 100, "cache_read_input_tokens": 150_000,
+                "cache_creation_input_tokens": 20_000},
+        });
+        let sortie = format!("{init}\n{}{fin}\n", lignes.concat());
+        match lue(sortie.as_bytes()).await.1 {
+            Replique::Reponse { contexte, .. } => contexte,
+            autre => panic!("{autre:?}"),
+        }
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn REQ072_AC1_AC2_AC3_le_dernier_appel_de_la_conversation_est_rapporte_a_la_fenetre() {
+        let fenetres = json!({
+            "claude-petit-1": {"contextWindow": 1000},
+            PRINCIPAL: {"contextWindow": 200_000, "canonicalModel": PRINCIPAL},
+        });
+        let dernier = appel(PRINCIPAL, [8_000, 50_000, 10_000], Value::Null);
+        let lignes = [
+            appel(PRINCIPAL, [2, 90_000, 9_998], Value::Null),
+            dernier.clone(),
+            // Ni un sous-agent, même du même modèle, ni un autre modèle.
+            appel(PRINCIPAL, [1, 1, 1], json!("toolu_1")),
+            appel("claude-petit-1", [2, 2, 2], Value::Null),
+            appel("claude-grand-4", [3, 3, 3], Value::Null),
+        ];
+        assert_eq!(contexte(&lignes, fenetres.clone()).await, Some(34.0));
+
+        // La fenêtre est celle que donne Claude Code, pour le même modèle.
+        let grande = json!({PRINCIPAL: {"contextWindow": 1_000_000}});
+        assert_eq!(contexte(&[dernier], grande).await, Some(6.8));
+
+        // L'appel nomme le modèle avec sa date, ou par son nom courant.
+        let date = appel("claude-grand-4-5-20251001", [68_000, 0, 0], Value::Null);
+        assert_eq!(contexte(&[date], fenetres).await, Some(34.0));
+        let courant = appel("claude-autre-nom", [68_000, 0, 0], Value::Null);
+        let nomme =
+            json!({PRINCIPAL: {"contextWindow": 200_000, "canonicalModel": "claude-autre-nom"}});
+        assert_eq!(contexte(&[courant], nomme).await, Some(34.0));
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn REQ072_AC6_une_mesure_absente_ou_incomplete_n_en_est_pas_une() {
+        let fenetres = json!({PRINCIPAL: {"contextWindow": 200_000}});
+        let complet = appel(PRINCIPAL, [8_000, 50_000, 10_000], Value::Null);
+        let message = json!({"model": PRINCIPAL, "usage": {"input_tokens": 5}});
+        let incomplet = evenement(
+            json!({"type": "message_start", "message": message}),
+            Value::Null,
+        );
+        let nul = appel(PRINCIPAL, [0, 0, 0], Value::Null);
+        for lignes in [vec![], vec![incomplet.clone()], vec![nul.clone()]] {
+            assert_eq!(
+                contexte(&lignes, fenetres.clone()).await,
+                None,
+                "{lignes:?}"
+            );
+        }
+        for sans_fenetre in [
+            Value::Null,
+            json!({}),
+            json!({"claude-petit-1": {"contextWindow": 1000}}),
+            json!({PRINCIPAL: {"inputTokens": 5}}),
+            json!({PRINCIPAL: {"contextWindow": 0}}),
+        ] {
+            let mesure = contexte(std::slice::from_ref(&complet), sans_fenetre.clone()).await;
+            assert_eq!(mesure, None, "{sans_fenetre}");
+        }
+        // Le dernier appel complet reste la dernière valeur connue.
+        let lignes = [complet, incomplet, nul];
+        assert_eq!(contexte(&lignes, fenetres).await, Some(34.0));
     }
 
     #[tokio::test]
@@ -957,19 +1134,24 @@ mod tests {
             stdout: stdout.into(),
             stderr: Vec::new(),
         };
+        let mesure = Mesure::default();
         // Plus long que la cause d'une erreur, et sur plusieurs lignes.
         let longue = format!("Un.\n\n- {}", "a".repeat(400));
         let json = json!({"is_error": false, "result": longue, "total_cost_usd": 0.25});
         assert_eq!(
-            replique(&sortie(0, &json.to_string())),
+            replique(&sortie(0, &json.to_string()), &mesure),
             Replique::Reponse {
                 texte: longue,
-                cout: Some(0.25)
+                cout: Some(0.25),
+                contexte: None,
             }
         );
         let inconnue = r#"{"is_error": true, "errors": ["No conversation found"],
             "startup_failure_reason": "resume_target_not_found"}"#;
-        assert_eq!(replique(&sortie(1, inconnue)), Replique::SessionInconnue);
+        assert_eq!(
+            replique(&sortie(1, inconnue), &mesure),
+            Replique::SessionInconnue
+        );
         for (code, stdout, cause, cout) in [
             (
                 1,
@@ -1000,8 +1182,16 @@ mod tests {
             (143, "", "session arrêtée (code 143)", None),
         ] {
             let cause = cause.to_string();
-            let attendue = Replique::Erreur { cause, cout };
-            assert_eq!(replique(&sortie(code, stdout)), attendue, "{stdout}");
+            let attendue = Replique::Erreur {
+                cause,
+                cout,
+                contexte: None,
+            };
+            assert_eq!(
+                replique(&sortie(code, stdout), &mesure),
+                attendue,
+                "{stdout}"
+            );
         }
     }
 }

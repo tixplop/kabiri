@@ -767,6 +767,7 @@ async fn REQ053_AC5_REQ054_AC1_AC2_AC3_AC4_AC8_AC9_REQ056_AC7_AC8_la_discussion_
         let attendue = Replique::Reponse {
             texte: "fini".to_string(),
             cout: None,
+            contexte: None,
         };
         assert_eq!(replique.await.expect("réplique"), attendue);
     }

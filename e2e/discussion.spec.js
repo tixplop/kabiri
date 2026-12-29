@@ -2724,3 +2724,46 @@ test('REQ070_AC14_REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est
       .toBe(false);
   }
 });
+
+test('REQ072_AC1_AC5_AC8 la part du contexte utilisée est écrite à côté du coût, sans annonce', async ({
+  page,
+}) => {
+  livrer();
+  const autre = 'a'.repeat(64);
+  const ecrire = (id, contexte) =>
+    kabiri.ecrire(filDeId(id), {
+      titre: id === autre ? 'Ancienne' : 'Mesurée',
+      session: null,
+      cout_anterieur: 0,
+      cout_session: 0.42,
+      ...contexte,
+      messages: [echangeEcrit('m', 'Une idée', 'Vu.')],
+    });
+  ecrire('premiere', { contexte: 34.2 });
+  ecrire(autre, {});
+  const mesures = page.locator('.discussion .outils p');
+  const seul = 'Coût estimé de la discussion : au moins 0,42 $';
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${kabiri.adresse}/#/discussion/premiere`);
+  await expect(mesures).toHaveText(`${seul} · Contexte utilisé : 34 %`);
+  await expect(mesures).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  // Du texte seul : ni focus possible, ni annonce.
+  await expect(mesures.locator('a, button, [tabindex]')).toHaveCount(0);
+  const annonce = page.locator('[role="status"], [role="alert"], [aria-live]');
+  await expect(annonce.filter({ hasText: 'Contexte utilisé' })).toHaveCount(0);
+
+  // Une nouvelle mesure, plus basse : le focus reste dans la saisie.
+  await champDe(page).fill('La suite');
+  ecrire('premiere', { contexte: 0.3 });
+  await expect(mesures).toHaveText(`${seul} · Contexte utilisé : moins de 1 %`);
+  await expect(champDe(page)).toBeFocused();
+  await expect(champDe(page)).toHaveValue('La suite');
+
+  // Sans mesure, dans un fil d'avant ou un fil vide : rien.
+  await aller(page, autre);
+  await expect(titreDe(page)).toHaveText('Ancienne');
+  await expect(mesures).toHaveText(seul);
+  await aller(page, 'nouvelle');
+  await expect(mesures).toHaveText('Coût estimé de la discussion : 0,00 $');
+});

@@ -74,7 +74,7 @@ fn vue_sans_fil(fichier: &str, illisible: bool) -> Value {
     json!({
         "id": id,
         "produit": true, "illisible": illisible, "fichier": fichier,
-        "cout": 0.0, "messages": [], "proposition": null, "provisoire": null,
+        "cout": 0.0, "contexte": null, "messages": [], "proposition": null, "provisoire": null,
         "titre": if illisible { Value::Null } else { json!("Nouvelle discussion") },
     })
 }
@@ -2490,4 +2490,81 @@ fn REQ071_AC3_AC7_le_texte_provisoire_disparait_avec_la_reponse() {
         !garde.contains("essai") && !garde.contains("cherche"),
         "{garde}"
     );
+}
+
+/// Un appel au modèle de la discussion, qui occupe `tokens` tokens.
+fn appel_au_modele(tokens: u32) -> String {
+    let init = json!({"type": "system", "subtype": "init", "model": "claude-grand"});
+    let usage = json!({"input_tokens": 0, "cache_read_input_tokens": tokens,
+        "cache_creation_input_tokens": 0});
+    let message = json!({"model": "claude-grand", "usage": usage});
+    let evenement = json!({"type": "message_start", "message": message});
+    let debut = json!({"type": "stream_event", "event": evenement, "parent_tool_use_id": null});
+    format!("{init}\n{debut}\n")
+}
+
+/// Le résultat d'une réponse, avec la taille de la fenêtre.
+fn resultat_mesure(erreur: bool) -> String {
+    let fenetres = json!({"claude-grand": {"contextWindow": 200_000}});
+    json!({"is_error": erreur, "result": "ok", "modelUsage": fenetres}).to_string()
+}
+
+#[test]
+fn REQ072_AC4_AC5_AC6_AC7_la_part_du_contexte_est_gardee_avec_le_fil() {
+    let (projet, kabiri) = livre();
+    drop(kabiri);
+    // Un fil d'avant cette évolution : lu, sans mesure.
+    let avant = fil_date("Ancienne", "2026-01-01T00:00:00Z");
+    assert_eq!(avant.get("contexte"), None);
+    ecrire(&projet, FIL, &avant.to_string());
+    let kabiri = lancer(&projet, "0");
+    assert_eq!(vue(&projet)["illisible"], false);
+    assert_eq!(vue(&projet)["messages"].as_array().map(Vec::len), Some(1));
+    assert_eq!(vue(&projet)["contexte"], Value::Null);
+
+    let echanger = |rang: usize, flux: &str, fin: &str, etat: &str| {
+        envoyer(&projet, "Suite");
+        let appel = session(&projet, rang);
+        appel.ecrire_au_flux(flux);
+        appel.finir(fin);
+        attendre_etat(&projet, rang, etat);
+        vue(&projet)["contexte"].clone()
+    };
+    let (reussie, erreur) = (resultat_mesure(false), resultat_mesure(true));
+    assert_eq!(
+        echanger(1, &appel_au_modele(68_000), &reussie, "repondu"),
+        34.0
+    );
+    // Il peut baisser ; une erreur mesurée compte aussi, une réponse sans mesure ne change rien.
+    assert_eq!(
+        echanger(2, &appel_au_modele(20_000), &reussie, "repondu"),
+        10.0
+    );
+    assert_eq!(
+        echanger(3, &appel_au_modele(24_000), &erreur, "erreur"),
+        12.0
+    );
+    assert_eq!(echanger(4, "", &reussie, "repondu"), 12.0);
+    envoyer(&projet, "À arrêter");
+    let appel = session(&projet, 5);
+    appel.ecrire_au_flux(&appel_au_modele(100_000));
+    faire(&projet, json!({"action": "arreter"}));
+    assert_eq!(vue(&projet)["contexte"], 12.0);
+
+    // La même après un redémarrage.
+    drop(kabiri);
+    let _kabiri = lancer(&projet, "0");
+    assert_eq!(vue(&projet)["contexte"], 12.0);
+
+    // Session perdue : effacée dès la session neuve, jusqu'à sa mesure.
+    envoyer(&projet, "Encore");
+    let perdue = session(&projet, 6);
+    assert_eq!(vue(&projet)["contexte"], 12.0);
+    perdue.finir(INCONNUE);
+    let neuve = session(&projet, 7);
+    assert_eq!(vue(&projet)["contexte"], Value::Null);
+    neuve.ecrire_au_flux(&appel_au_modele(8_000));
+    neuve.finir(&reussie);
+    attendre_etat(&projet, 6, "repondu");
+    assert_eq!(vue(&projet)["contexte"], 4.0);
 }

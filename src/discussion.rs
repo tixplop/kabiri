@@ -54,6 +54,10 @@ pub struct Fil {
     /// Le coût des sessions remplacées, puis celui de la session actuelle.
     pub cout_anterieur: f64,
     pub cout_session: f64,
+    /// La part de la fenêtre du modèle occupée au dernier appel mesuré de la session actuelle, en
+    /// pour cent ; absente tant qu'elle n'a pas été mesurée.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contexte: Option<f64>,
     pub messages: Vec<Message>,
     /// La dernière proposition de tickets de l'agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -582,6 +586,7 @@ impl Discussion {
             "illisible": illisible,
             "fichier": format!("{}/{chemin}", memoire::DOSSIER),
             "cout": fil.cout_anterieur + fil.cout_session,
+            "contexte": fil.contexte,
             "titre": titre,
             "messages": fil.messages,
             "proposition": proposee,
@@ -698,6 +703,7 @@ impl Discussion {
                         replique = Replique::Erreur {
                             cause: e.to_string(),
                             cout: None,
+                            contexte: None,
                         };
                     }
                 }
@@ -755,11 +761,12 @@ fn avec_cause(echec: &str, erreur: Erreur) -> Erreur {
 }
 
 /// Remplace la session perdue : son identifiant neuf, et l'entrée qui lui redonne le fil. Le
-/// coût de l'ancienne est mis de côté.
+/// coût de l'ancienne est mis de côté, son contexte oublié.
 fn repartir(memoire: &Memoire, discussion: &str) -> Result<(String, String), Erreur> {
     let neuve = memoire::uuid().map_err(panne)?;
     modifier(memoire, discussion, |fil| {
         fil.cout_anterieur += mem::take(&mut fil.cout_session);
+        fil.contexte = None;
         fil.session = Some(neuve.clone());
         let entree = entree_de_reprise(&fil.messages, fil.proposition.as_ref())?;
         Ok((neuve, entree))
@@ -851,8 +858,12 @@ fn finir(
 ) -> Result<(), Erreur> {
     modifier(memoire, discussion, |fil| {
         // Cumulé par la session : le plus grand reçu, jamais une somme.
-        if let Replique::Reponse { cout, .. } | Replique::Erreur { cout, .. } = &replique {
+        if let Replique::Reponse { cout, contexte, .. } | Replique::Erreur { cout, contexte, .. } =
+            &replique
+        {
             fil.cout_session = fil.cout_session.max(cout.unwrap_or_default());
+            // Sans mesure, la dernière connue reste.
+            fil.contexte = contexte.or(fil.contexte);
         }
         let message = fil
             .messages

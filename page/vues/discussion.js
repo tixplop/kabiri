@@ -21,7 +21,7 @@ import {
   zoneErreur,
 } from '../composants.js';
 import { agirSurLaDiscussion, discussionDeLAdresse, NOUVELLE, relire } from '../donnees.js';
-import { montant, pluriel, sansPoint } from '../format.js';
+import { montant, pluriel, pourcentage, sansPoint } from '../format.js';
 import { poserProposition, suiviDeProposition, suivreProposition } from './proposition.js';
 import { contenuDe, DEMANDER, libelleDEnvoi, quandEnvoyable } from './question.js';
 import { envoyeur } from './ticket.js';
@@ -184,7 +184,9 @@ function construire(suivi) {
   const boutonEnvoyer = bouton('Envoyer', { principal: true, action: () => envoyer(suivi) });
   const boutonArreter = bouton('Arrêter la réponse', { action: () => arreter(suivi) });
   const collee = saisieCollee({ champ: saisie, actions: [boutonEnvoyer] });
-  const cout = h('p', { class: 'doux petit' });
+  const cout = h('span', null);
+  const contexte = h('span', null);
+  const mesures = h('p', { class: 'doux petit' }, cout, contexte);
   const boutonNouvelle = bouton('Nouvelle discussion', { action: commencer });
   const zoneNouvelle = h('div', null);
   const accueil = h(
@@ -199,7 +201,7 @@ function construire(suivi) {
   );
   const echanges = fil([]);
   const titre = h('h2', { tabindex: '-1' });
-  const outils = h('div', { class: 'outils' }, h('div', null, titre, cout), zoneNouvelle);
+  const outils = h('div', { class: 'outils' }, h('div', null, titre, mesures), zoneNouvelle);
   const enChargement = attente('Chargement de la discussion…');
   enChargement.id = 'chargement-discussion';
   // Prend sa place quand Kabiri arrêté ne peut pas la donner.
@@ -220,6 +222,8 @@ function construire(suivi) {
     collee,
     titre,
     cout,
+    contexte,
+    mesures,
     boutonNouvelle,
     zoneNouvelle,
     accueil,
@@ -451,6 +455,13 @@ function ligneAilleurs({ id, titre, question }) {
     : ["L'agent répond dans « ", lien, " ». Tu pourras envoyer ton message après sa réponse."];
 }
 
+// À la suite du coût ; rien tant que Kabiri n'a pas de mesure.
+function direLeContexte(part) {
+  if (typeof part !== 'number') return '';
+  const arrondie = Math.round(part);
+  return `\u00a0· Contexte utilisé\u00a0: ${arrondie ? '' : 'moins de '}${pourcentage(arrondie || 1)}`;
+}
+
 // `discussion` : son fil, ou `undefined` tant qu'il se charge ; `ligne` : la sienne dans la liste,
 // qui donne alors le titre.
 function remplir(suivi, discussion, ligne) {
@@ -460,6 +471,7 @@ function remplir(suivi, discussion, ligne) {
     illisible = false,
     titre,
     cout,
+    contexte,
     messages = [],
     proposition,
     provisoire,
@@ -469,10 +481,12 @@ function remplir(suivi, discussion, ligne) {
   // `null` : le fil est illisible.
   const texteTitre = titre ?? 'Discussion';
   if (vue.titre.textContent !== texteTitre) vue.titre.textContent = texteTitre;
-  vue.cout.hidden = charge || illisible;
+  vue.mesures.hidden = charge || illisible;
   const somme = cout ? `au moins ${montant(cout)}` : montant(0);
   const texteCout = `Coût estimé de la discussion\u00a0: ${somme}`;
   if (vue.cout.textContent !== texteCout) vue.cout.textContent = texteCout;
+  const texteContexte = direLeContexte(contexte);
+  if (vue.contexte.textContent !== texteContexte) vue.contexte.textContent = texteContexte;
   vue.accueil.hidden = !vide;
   // Tant que le fil n'est pas lu, une phrase tient sa place.
   const aSaPlace = etat.arrete ? vue.horsLigne : vue.enChargement;
