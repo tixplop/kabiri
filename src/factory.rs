@@ -220,11 +220,12 @@ mod tests {
     }
 
     #[test]
-    fn REQ047_AC2_AC3_AC6_chaque_liste_a_sa_copie_ou_les_sept_agents_ont_ses_seuls_mcp() {
+    fn REQ047_AC2_AC3_AC6_chaque_liste_a_sa_copie_ou_les_huit_agents_ont_ses_seuls_mcp() {
         let cache = crate::dossier_de_test("factory-mcp");
         let base = installer(&cache).expect("factory");
         let origine = outils(&base);
-        assert_eq!(origine.len(), 7);
+        assert_eq!(origine.len(), 8);
+        assert!(origine.iter().any(|(nom, _)| nom == "direct.md"));
 
         // Aucun MCP choisi : la copie d'aujourd'hui.
         assert_eq!(avec_mcp(&base, []), Ok(base.clone()));

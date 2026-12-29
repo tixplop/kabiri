@@ -1105,3 +1105,185 @@ fn REQ060_AC8_le_format_de_la_ligne_rouge_est_le_meme_partout() {
         contient(&texte_de(nom), &[FORMAT_ROUGE]);
     }
 }
+
+fn consignes_direct() -> String {
+    texte_de("agents/direct.md")
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ062_AC1_la_factory_a_un_agent_direct_en_opus_effort_medium() {
+    let direct = consignes_direct();
+    let entete = |texte: &str| entre(texte, "---\n", "\n---\n");
+    let champs = |texte: &str| {
+        entete(texte)
+            .lines()
+            .map(|l| l.split(':').next().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(champs(&direct), champs(&texte_de("agents/developer.md")));
+    let lignes = entete(&direct);
+    for attendue in [
+        "name: direct",
+        "model: opus",
+        "effort: medium",
+        "maxTurns: 150",
+    ] {
+        assert!(lignes.lines().any(|l| l == attendue), "{attendue}");
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ062_AC2_il_ecrit_la_req_puis_une_tache_puis_code_teste_et_met_la_carte_a_jour() {
+    let ordre = entre(&consignes_direct(), "\n## Ordre\n", "\n## Rapport\n");
+    let mut reste = ordre.as_str();
+    for etape in [
+        "**Lire**",
+        "**Décider**",
+        "**Copier**",
+        "**Écrire la REQ et la tâche** : la REQ et ses AC dans `spec.md`, puis une seule tâche dans `plan.md`, au format actuel",
+        "verifier-plan.sh",
+        "suivi.sh tâche T-nnn développement \"direct\"",
+        "**Effacer les copies**",
+        "**Coder**",
+        "**Tester**",
+        "`CARTE.md`",
+        "test-tache.sh",
+    ] {
+        let (_, suite) = reste
+            .split_once(etape)
+            .unwrap_or_else(|| panic!("consigne sans « {etape} », ou pas à sa place"));
+        reste = suite;
+    }
+}
+
+/// Le bloc ```bash qui suit ce repère dans les consignes de l'agent direct.
+fn commande_direct(repere: &str) -> String {
+    let (_, suite) = consignes_direct()
+        .split_once(repere)
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        .expect(repere);
+    entre(&suite, "```bash\n", "```")
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ062_AC3_cycle_complet_remet_spec_et_plan_comme_avant_sans_toucher_au_code() {
+    contient(
+        &consignes_direct(),
+        &[
+            "Tu t'arrêtes avant de coder : `CYCLE COMPLET: <raison>` en première ligne de ta réponse",
+            "plusieurs tâches",
+            "nouvelle vue ou un nouveau composant",
+            "changement du design system",
+            "choix de stack ou de données à trancher",
+            "allègement de tests",
+            "`Origine: code existant`",
+            "Dans le doute aussi",
+        ],
+    );
+    let copier = commande_direct("**Copier**");
+    let remettre = commande_direct("**Remettre**");
+    for archive_avant in [false, true] {
+        let projet = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!(".test-data/scripts/direct-{archive_avant}"));
+        let _ = std::fs::remove_dir_all(&projet);
+        let memoire = projet.join(".kabiri/factory");
+        std::fs::create_dir_all(&memoire).expect("mémoire");
+        let ecrire = |nom: &str, texte: &str| {
+            std::fs::write(memoire.join(nom), texte).expect(nom);
+        };
+        let lire = |nom: &str| std::fs::read_to_string(memoire.join(nom)).ok();
+        let lancer = |commande: &str| {
+            let statut = Command::new("bash")
+                .args(["-c", commande])
+                .current_dir(&projet)
+                .status()
+                .expect("bash");
+            assert!(statut.success(), "{commande}");
+        };
+        ecrire("spec.md", "spec avant\n");
+        ecrire("plan.md", "plan avant\n");
+        if archive_avant {
+            ecrire("spec-archive.md", "archive avant\n");
+        }
+        // Un dossier resté d'un ancien appel ne doit rien remettre.
+        std::fs::create_dir_all(memoire.join("direct-avant")).expect("reste");
+        ecrire("direct-avant/spec-archive.md", "reste\n");
+        lancer(&copier);
+        ecrire("spec.md", "spec après\n");
+        ecrire("plan.md", "plan après\n");
+        ecrire("spec-archive.md", "archive après\n");
+        lancer(&remettre);
+        assert_eq!(lire("spec.md").as_deref(), Some("spec avant\n"));
+        assert_eq!(lire("plan.md").as_deref(), Some("plan avant\n"));
+        assert_eq!(
+            lire("spec-archive.md").as_deref(),
+            archive_avant.then_some("archive avant\n")
+        );
+        assert!(!memoire.join("direct-avant").exists());
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ062_AC4_il_renvoie_aux_regles_du_developpeur_sans_les_recopier() {
+    let direct = consignes_direct();
+    contient(
+        &direct,
+        &[
+            "`<Outils>/../agents/developer.md`, en entier",
+            "**Données de test**, **Commandes longues**, **Version** et **Interdits**",
+        ],
+    );
+    let developpeur = texte_de("agents/developer.md");
+    for titre in [
+        "**Données de test**",
+        "**Commandes longues**",
+        "**Version**",
+        "**Interdits**",
+    ] {
+        assert!(developpeur.contains(titre), "{titre}");
+    }
+    // Aucune phrase du développeur n'est recopiée.
+    for phrase in developpeur.split(['.', '\n']).map(str::trim) {
+        assert!(
+            phrase.chars().count() < 60 || !direct.contains(phrase),
+            "recopié : {phrase}"
+        );
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ062_AC5_un_test_par_comportement_demande_nomme_par_ses_ac() {
+    contient(
+        &consignes_direct(),
+        &[
+            "Un test pour chaque comportement demandé par le ticket",
+            "un même test peut en couvrir plusieurs",
+            "Le nom d'un test cite les AC qu'il prouve, seul ou groupés (`REQ012_AC1_AC2`)",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ062_AC6_pour_un_bug_un_test_de_reproduction_vu_rouge_et_la_ligne_rouge() {
+    contient(
+        &consignes_direct(),
+        &[
+            "**Bug** : d'abord un test qui le reproduit, vu rouge avant la correction. Ton rapport a alors la ligne « ROUGE: »",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ062_AC7_hors_bug_ni_tests_avant_le_code_ni_ligne_rouge() {
+    contient(
+        &consignes_direct(),
+        &["**Hors bug** : ni les tests avant le code, ni la ligne « ROUGE: » ne sont exigés"],
+    );
+}
