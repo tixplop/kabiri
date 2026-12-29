@@ -1,10 +1,12 @@
-//! La discussion : un seul fil, gardé dans `.kabiri/factory/suivis/discussion.json`, avec les
-//! questions de l'agent et les réponses de l'humain ; envoyer, renvoyer, arrêter et recommencer,
-//! une réponse à la fois. Rien n'en passe par le kanban, le suivi ni les activités.
+//! La discussion : un fil par fichier dans `.kabiri/factory/suivis/`, un seul ouvert à la fois,
+//! avec les questions de l'agent et les réponses de l'humain ; envoyer, renvoyer, arrêter et
+//! recommencer sans rien effacer, une réponse à la fois. Rien n'en passe par le kanban, le suivi
+//! ni les activités.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
+use std::iter;
 use std::mem;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -21,9 +23,14 @@ use crate::questions::{self, Activite, Reponse, Sujet};
 use crate::tickets::{self, Erreur};
 use crate::traitement::hors_des_requetes;
 
+/// Le fil de la première discussion, d'identifiant `PREMIERE`, ouverte sans repère.
 const FICHIER: &str = "factory/suivis/discussion.json";
+const PREMIERE: &str = "premiere";
+/// Les fils des autres discussions.
+const DOSSIER_FILS: &str = "factory/suivis/discussions";
+/// Le seul identifiant du fil ouvert.
+const REPERE: &str = "factory/suivis/discussion-ouverte";
 const VERROU: &str = "factory/suivis/.discussion.lock";
-const ILLISIBLE: &str = "Le fichier .kabiri/factory/suivis/discussion.json est illisible.";
 const SUJET: Sujet = Sujet::Activite(Activite::Discussion);
 /// En caractères, pas en octets.
 const LONGUEUR_MAX: usize = 4000;
@@ -34,8 +41,8 @@ const A_TRAITER: &str = "</fil>\n\nMessage à traiter :\n";
 const DEJA: &str = "Message non envoyé : l'agent répond déjà. Attends la fin de sa réponse.";
 const REMPLACEE: &str =
     "Aucun ticket créé. Cette proposition a été remplacée. Relis la nouvelle avant de créer.";
-const EFFACEE: &str =
-    "Aucun ticket créé. Cette proposition a été effacée par une nouvelle discussion.";
+const ANCIENNE: &str =
+    "Aucun ticket créé. Cette proposition est restée dans l'ancienne discussion.";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Fil {
@@ -48,6 +55,33 @@ pub struct Fil {
     /// La dernière proposition de tickets de l'agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposition: Option<Proposition>,
+    /// La date du premier message, et celle de la dernière activité : message envoyé ou renvoyé,
+    /// question, réponse, proposition ou création des tickets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activite: Option<String>,
+}
+
+impl Fil {
+    /// Les dates qui manquent, déduites des messages.
+    fn completer_les_dates(&mut self) {
+        if self.creation.is_none() {
+            self.creation = self.messages.first().map(|message| message.date.clone());
+        }
+        if self.activite.is_none() {
+            let dates = self.messages.iter().flat_map(|message| {
+                let questions = message.questions.iter().map(|question| &question.date);
+                let reponse = message.reponse.iter().map(|reponse| &reponse.date);
+                iter::once(&message.date).chain(questions).chain(reponse)
+            });
+            self.activite = dates.max().cloned();
+        }
+    }
+
+    fn dater(&mut self) {
+        self.activite = Some(tickets::maintenant());
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -93,9 +127,48 @@ fn panne(e: impl ToString) -> Erreur {
     Erreur::Panne(e.to_string())
 }
 
-/// Le fil, vide tant qu'il n'a pas de fichier ; refusé si le fichier ne peut pas être compris.
+/// Le seul passage d'un identifiant de discussion à un chemin ; aucun pour tout autre texte.
+fn chemin_du_fil(id: &str) -> Option<String> {
+    if id == PREMIERE {
+        return Some(FICHIER.to_string());
+    }
+    let tire = id.len() == 64 && id.bytes().all(|octet| octet.is_ascii_hexdigit());
+    tire.then(|| format!("{DOSSIER_FILS}/{id}.json"))
+}
+
+/// Le chemin du fil ouvert, selon le repère, relu à chaque fois : le relais est un autre
+/// processus. Repère absent ou abîmé : la première discussion. Un repère qui ne se lit pas est une
+/// panne : se replier ferait écrire dans un autre fil.
+fn ouvert(memoire: &Memoire) -> Result<String, Erreur> {
+    let repere = match memoire.lire(REPERE) {
+        Ok(repere) => repere,
+        // Pas du texte : abîmé.
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => None,
+        Err(e) => {
+            let dossier = memoire::DOSSIER;
+            let cause = format!("Le fichier {dossier}/{REPERE} ne se lit pas ({e}).");
+            return Err(panne(cause));
+        }
+    };
+    Ok(repere
+        .and_then(|id| chemin_du_fil(&id))
+        .unwrap_or_else(|| FICHIER.to_string()))
+}
+
+/// Le fil de ce chemin, vide tant qu'il n'a pas de fichier ; refusé si le fichier ne peut pas
+/// être compris.
+fn lire_le_fil(memoire: &Memoire, chemin: &str) -> Result<Fil, Erreur> {
+    let mut fil: Fil = lire_objet(memoire, chemin).ok_or_else(|| {
+        let dossier = memoire::DOSSIER;
+        Erreur::refus(format!("Le fichier {dossier}/{chemin} est illisible."))
+    })?;
+    fil.completer_les_dates();
+    Ok(fil)
+}
+
+/// Le fil ouvert.
 pub fn lire(memoire: &Memoire) -> Result<Fil, Erreur> {
-    lire_objet(memoire, FICHIER).ok_or_else(|| Erreur::refus(ILLISIBLE))
+    lire_le_fil(memoire, &ouvert(memoire)?)
 }
 
 fn verrouiller(memoire: &Memoire) -> io::Result<File> {
@@ -104,29 +177,35 @@ fn verrouiller(memoire: &Memoire) -> io::Result<File> {
 }
 
 /// À appeler sous le verrou.
-fn ecrire(memoire: &Memoire, fil: &Fil) -> Result<(), Erreur> {
+fn ecrire(memoire: &Memoire, chemin: &str, fil: &mut Fil) -> Result<(), Erreur> {
+    fil.completer_les_dates();
     let texte = serde_json::to_string(fil).map_err(panne)?;
+    fs::create_dir_all(memoire.chemin(DOSSIER_FILS)).map_err(panne)?;
     memoire
-        .ecrire(FICHIER, &format!("{texte}\n"), 0o600)
+        .ecrire(chemin, &format!("{texte}\n"), 0o600)
         .map_err(panne)
 }
 
-/// Lit, modifie et réécrit le fil sous verrou ; un refus ou un fichier illisible n'écrit rien.
+/// Lit, modifie et réécrit le fil ouvert sous verrou ; un refus ou un fichier illisible n'écrit
+/// rien.
 pub fn modifier<T>(
     memoire: &Memoire,
     action: impl FnOnce(&mut Fil) -> Result<T, Erreur>,
 ) -> Result<T, Erreur> {
     let _verrou = verrouiller(memoire).map_err(panne)?;
-    let mut fil = lire(memoire)?;
+    let chemin = ouvert(memoire)?;
+    let mut fil = lire_le_fil(memoire, &chemin)?;
     let resultat = action(&mut fil)?;
-    ecrire(memoire, &fil)?;
+    ecrire(memoire, &chemin, &mut fil)?;
     Ok(resultat)
 }
 
-/// Remplace le fil par un fil vide, sans le lire : seul moyen de sortir d'un fichier illisible.
-pub fn remplacer(memoire: &Memoire) -> Result<(), Erreur> {
+/// Ouvre un fil vide, sans toucher aux autres : seul le repère est écrit, le fichier du fil vient
+/// à son premier message.
+pub fn nouvelle(memoire: &Memoire) -> Result<(), Erreur> {
     let _verrou = verrouiller(memoire).map_err(panne)?;
-    ecrire(memoire, &Fil::default())
+    let id = memoire::alea().map_err(panne)?;
+    memoire.ecrire(REPERE, &id, 0o600).map_err(panne)
 }
 
 /// Au lancement : un message resté en cours n'aura plus de réponse. Un fil illisible reste tel
@@ -165,6 +244,7 @@ pub fn poser(memoire: &Memoire, entree: &Value) -> Result<String, Erreur> {
             reponses: None,
             attend: true,
         });
+        fil.dater();
         Ok(())
     })?;
     Ok(id)
@@ -187,6 +267,7 @@ pub fn proposer(memoire: &Memoire, arguments: &Value) -> Result<usize, Erreur> {
         let recue = proposition::recevoir(arguments, message, &alea)?;
         let demandes = recue.demandes.len();
         fil.proposition = Some(recue);
+        fil.dater();
         Ok(demandes)
     })
 }
@@ -196,11 +277,12 @@ pub fn proposer(memoire: &Memoire, arguments: &Value) -> Result<usize, Erreur> {
 pub fn creer(memoire: &Memoire, id: &str, demandes: Vec<Demande>) -> Result<bool, Erreur> {
     let non_cree = |erreur| avec_cause("Aucun ticket créé", erreur);
     let _verrou = verrouiller(memoire).map_err(|e| non_cree(panne(e)))?;
-    let mut fil = lire(memoire).map_err(non_cree)?;
+    let chemin = ouvert(memoire).map_err(non_cree)?;
+    let mut fil = lire_le_fil(memoire, &chemin).map_err(non_cree)?;
     let proposee = fil
         .proposition
         .as_mut()
-        .ok_or_else(|| Erreur::refus(EFFACEE))?;
+        .ok_or_else(|| Erreur::refus(ANCIENNE))?;
     if proposee.id != id {
         return Err(Erreur::refus(REMPLACEE));
     }
@@ -209,8 +291,11 @@ pub fn creer(memoire: &Memoire, id: &str, demandes: Vec<Demande>) -> Result<bool
     }
     let (crees, deja) = proposition::creer(memoire, proposee, demandes).map_err(non_cree)?;
     proposee.tickets = Some(crees);
+    if !deja {
+        fil.dater();
+    }
     // Les tickets sont créés : sans leurs numéros dans le fil, la vue les prend au kanban.
-    if let Err(e) = ecrire(memoire, &fil) {
+    if let Err(e) = ecrire(memoire, &chemin, &mut fil) {
         eprintln!("Les tickets de la discussion sont créés, mais le fil n'est pas écrit : {e}");
     }
     Ok(deja)
@@ -250,6 +335,7 @@ pub fn repondre(memoire: &Memoire, reponse: &Reponse) -> Result<(), Erreur> {
             &reponse.reponses,
         )?);
         question.attend = false;
+        fil.dater();
         Ok(())
     })
 }
@@ -316,7 +402,8 @@ impl Discussion {
 
     /// Ce que la page lit : sans la session.
     pub(crate) fn vue(&self) -> Result<Value, Erreur> {
-        let fil = lire(&self.memoire).ok();
+        let chemin = ouvert(&self.memoire)?;
+        let fil = lire_le_fil(&self.memoire, &chemin).ok();
         let illisible = fil.is_none();
         let fil = fil.unwrap_or_default();
         // Sans le contenu de sa note.
@@ -337,6 +424,7 @@ impl Discussion {
         Ok(json!({
             "produit": activites::livre(&self.memoire)?,
             "illisible": illisible,
+            "fichier": format!("{}/{chemin}", memoire::DOSSIER),
             "cout": fil.cout_anterieur + fil.cout_session,
             "messages": fil.messages,
             "proposition": proposee,
@@ -402,6 +490,7 @@ impl Discussion {
         let neuve = memoire::uuid().map_err(|e| non_envoye(panne(e)))?;
         let (message, texte, session, reprise) = modifier(&self.memoire, |fil| {
             choisir(fil)?;
+            fil.dater();
             let reprise = fil.session.is_some();
             // Enregistrée avant le lancement.
             let session = fil.session.get_or_insert(neuve).clone();
@@ -468,7 +557,7 @@ impl Discussion {
         Ok(())
     }
 
-    /// Remplace le fil, même illisible, par un fil vide ; refusé pendant une réponse.
+    /// Ouvre un fil vide, même à la place d'un fil illisible ; refusé pendant une réponse.
     pub(crate) fn nouvelle(self: &Arc<Self>) -> Result<(), Erreur> {
         let inchangee = |cause: &str| {
             format!(
@@ -479,7 +568,7 @@ impl Discussion {
         let _prise = self
             .prendre()
             .ok_or_else(|| Erreur::refus(inchangee("L'agent répond encore")))?;
-        remplacer(&self.memoire).map_err(|e| Erreur::Panne(inchangee(&e.to_string())))
+        nouvelle(&self.memoire).map_err(|e| Erreur::Panne(inchangee(&e.to_string())))
     }
 }
 
@@ -615,6 +704,9 @@ fn finir(memoire: &Memoire, id: &str, replique: Replique, arretee: bool) -> Resu
             Replique::SessionInconnue => (Etat::Erreur, Some("session introuvable".to_string())),
             Replique::Erreur { cause, .. } => (Etat::Erreur, Some(cause)),
         };
+        if message.etat == Etat::Repondu {
+            fil.dater();
+        }
         Ok(())
     })
 }
@@ -746,7 +838,7 @@ mod tests {
     }
 
     #[test]
-    fn REQ055_AC8_un_fil_illisible_est_refuse_sans_etre_touche_puis_remplace() {
+    fn REQ055_AC8_un_fil_illisible_est_refuse_sans_etre_touche_meme_apres_une_nouvelle() {
         let memoire = memoire_de_test("discussion-illisible");
         // Sans fichier, le fil est vide.
         let vide = lire(&memoire).expect("fil vide");
@@ -759,7 +851,8 @@ mod tests {
             memoire.ecrire(FICHIER, contenu, 0o600).expect("fichier");
             let refus = |erreur: Erreur| {
                 assert!(matches!(erreur, Erreur::Refus(_)), "{contenu} : {erreur:?}");
-                assert_eq!(erreur.to_string(), ILLISIBLE, "{contenu}");
+                let illisible = "Le fichier .kabiri/factory/suivis/discussion.json est illisible.";
+                assert_eq!(erreur.to_string(), illisible, "{contenu}");
             };
             refus(lire(&memoire).expect_err("lecture"));
             refus(modifier(&memoire, |_| Ok(())).expect_err("écriture"));
@@ -770,8 +863,94 @@ mod tests {
             assert_eq!(reste.as_deref(), Some(contenu), "intact");
         }
 
-        remplacer(&memoire).expect("remplacé");
-        assert!(lire(&memoire).expect("relu").messages.is_empty());
+        // Une nouvelle discussion le laisse tel quel, et son fil marche.
+        nouvelle(&memoire).expect("nouvelle");
+        assert!(lire(&memoire).expect("vide").messages.is_empty());
+        ajouter(&memoire, Etat::EnCours);
+        assert_eq!(lire(&memoire).expect("relu").messages.len(), 1);
+        let reste = memoire.lire(FICHIER).expect("lecture");
+        assert_eq!(reste.as_deref(), Some(r#"[null, 0, 0, []]"#), "intact");
+    }
+
+    #[test]
+    fn REQ055_AC15_les_dates_qui_manquent_se_deduisent_du_fil() {
+        let memoire = memoire_de_test("discussion-dates");
+        let jour = |n: u8| format!("2026-01-0{n}T00:00:00Z");
+        fs::create_dir_all(memoire.chemin(tickets::DOSSIER)).expect("dossier");
+        // La date la plus récente : celle d'un message, d'une question, puis d'une réponse.
+        for [message_2, question, reponse] in [[5, 3, 4], [3, 5, 4], [3, 4, 5]] {
+            let ancien = json!({
+                "session": null, "cout_anterieur": 0.0, "cout_session": 0.0,
+                "messages": [
+                    {"id": "m1", "date": jour(2), "texte": "Une", "etat": "repondu",
+                     "cause": null, "reponse": {"date": jour(reponse), "texte": "Oui"},
+                     "questions": [{"id": "q", "date": jour(question), "questions": [],
+                                    "reponses": null, "attend": false}]},
+                    {"id": "m2", "date": jour(message_2), "texte": "Deux", "etat": "arrete",
+                     "cause": null, "reponse": null, "questions": []},
+                ],
+            });
+            memoire
+                .ecrire(FICHIER, &ancien.to_string(), 0o600)
+                .expect("fil");
+            let lu = lire(&memoire).expect("lu");
+            assert_eq!(lu.creation, Some(jour(2)));
+            assert_eq!(lu.activite, Some(jour(5)));
+        }
+        // Un fil vide n'a pas de date.
+        nouvelle(&memoire).expect("nouvelle");
+        let vide = lire(&memoire).expect("vide");
+        assert_eq!((vide.creation, vide.activite), (None, None));
+    }
+
+    #[test]
+    fn REQ055_AC20_un_identifiant_ne_mene_qu_au_fichier_d_une_discussion() {
+        let id = "0123456789abcdef".repeat(4);
+        assert_eq!(chemin_du_fil("premiere").as_deref(), Some(FICHIER));
+        assert_eq!(
+            chemin_du_fil(&id),
+            Some(format!("factory/suivis/discussions/{id}.json"))
+        );
+        let refuses = [
+            String::new(),
+            "../../../etc/passwd".to_string(),
+            "/etc/passwd".to_string(),
+            "../kanban".to_string(),
+            format!("../{}", &id[3..]),
+            id[1..].to_string(),
+            format!("{id}0"),
+            format!("g{}", &id[1..]),
+        ];
+        for refuse in &refuses {
+            assert_eq!(chemin_du_fil(refuse), None, "{refuse}");
+        }
+
+        // Un repère abîmé mène à la première discussion, sans toucher le fichier visé.
+        let memoire = memoire_de_test("discussion-repere");
+        let vise = memoire.chemin("factory/vise.json");
+        fs::create_dir_all(memoire.chemin("factory/suivis/discussions")).expect("dossier");
+        fs::write(&vise, "intact").expect("visé");
+        for repere in ["../../vise", vise.to_str().expect("chemin"), "{abîmé"] {
+            memoire.ecrire(REPERE, repere, 0o600).expect("repère");
+            ajouter(&memoire, Etat::Repondu);
+            assert_eq!(fs::read_to_string(&vise).expect("visé"), "intact");
+        }
+        fs::write(memoire.chemin(REPERE), [0xff]).expect("octets");
+        ajouter(&memoire, Etat::Repondu);
+        memoire.supprimer(REPERE).expect("sans repère");
+        assert_eq!(lire(&memoire).expect("première").messages.len(), 4);
+
+        // Un repère qui ne se lit pas n'est pas un repère abîmé : rien n'est lu ni écrit.
+        fs::create_dir(memoire.chemin(REPERE)).expect("dossier");
+        let avant = memoire.lire(FICHIER).expect("première");
+        for erreur in [
+            lire(&memoire).expect_err("lecture"),
+            modifier(&memoire, |_| Ok(())).expect_err("écriture"),
+        ] {
+            let debut = "Le fichier .kabiri/factory/suivis/discussion-ouverte ne se lit pas (";
+            assert!(erreur.to_string().starts_with(debut), "{erreur}");
+        }
+        assert_eq!(memoire.lire(FICHIER).expect("première"), avant);
     }
 
     #[test]

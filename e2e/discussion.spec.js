@@ -42,7 +42,15 @@ const poster = (context, corps) =>
     headers: { Origin: kabiri.adresse },
     data: corps,
   });
-const fichier = () => readFileSync(join(kabiri.dossier, '.kabiri', FICHIER), 'utf8');
+const enMemoire = (nom) => join(kabiri.dossier, '.kabiri', nom);
+const REPERE = 'factory/suivis/discussion-ouverte';
+// Le fil ouvert, celui que le repère désigne.
+const fichier = () => {
+  const ouvert = existsSync(enMemoire(REPERE))
+    ? `factory/suivis/discussions/${readFileSync(enMemoire(REPERE), 'utf8')}.json`
+    : FICHIER;
+  return readFileSync(enMemoire(ouvert), 'utf8');
+};
 
 // La réponse du faux claude à la session de ce rang.
 async function repondre(rang, result, total_cost_usd) {
@@ -301,7 +309,8 @@ test('REQ053_AC11_AC21 REQ055_AC8_AC12 : sans produit livré, puis repartir d’
   await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 $');
   await expect(envoyer).toBeEnabled();
   await expect(champDe(page)).toBeFocused();
-  expect(JSON.parse(fichier()).messages).toEqual([]);
+  // Le fichier illisible reste tel quel.
+  expect(readFileSync(enMemoire(FICHIER), 'utf8')).toBe('{ abîmé');
 });
 
 test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et erreur (P-018)', async ({
@@ -987,7 +996,7 @@ test('REQ058_AC4_AC5_AC7_AC13_AC15_REQ057_AC3 : créer depuis deux pages ouverte
   await expect(propositionDe(autre)).toHaveCount(0);
   envoi.lacher();
   await expect(page.getByRole('alert').filter({ hasText: 'Aucun ticket créé' })).toHaveText(
-    'Aucun ticket créé. Cette proposition a été effacée par une nouvelle discussion.',
+    "Aucun ticket créé. Cette proposition est restée dans l'ancienne discussion.",
   );
   await expect(carte).toHaveCount(0);
   expect(titresEcrits()).toEqual([]);
@@ -997,7 +1006,7 @@ test('REQ058_AC4_AC5_AC7_AC13_AC15_REQ057_AC3 : créer depuis deux pages ouverte
   await expect(titres).toHaveText(['1. Avant']);
   // L'avis du refus reste au-dessus de la proposition qui suit.
   await expect(avis).toHaveText([
-    'Aucun ticket créé. Cette proposition a été effacée par une nouvelle discussion.',
+    "Aucun ticket créé. Cette proposition est restée dans l'ancienne discussion.",
   ]);
   await retoucher();
   await page.getByRole('link', { name: 'Kanban', exact: true }).click();

@@ -21,11 +21,45 @@ use commun::{
     texte, ticket, vit,
 };
 
+/// Le fil de la première discussion, ouverte tant qu'il n'y a pas de repère.
 const FIL: &str = ".kabiri/factory/suivis/discussion.json";
+const REPERE: &str = ".kabiri/factory/suivis/discussion-ouverte";
+const NOUVEAUX: &str = ".kabiri/factory/suivis/discussions";
+
+/// Le chemin du fil ouvert, depuis la racine du projet, comme le repère le dit.
+fn ouvert(projet: &Projet) -> String {
+    match fs::read_to_string(projet.dossier.join(REPERE)) {
+        Ok(id) => format!("{NOUVEAUX}/{id}.json"),
+        Err(_) => FIL.to_string(),
+    }
+}
+
+fn contenu(projet: &Projet, chemin: &str) -> String {
+    fs::read_to_string(projet.dossier.join(chemin)).expect(chemin)
+}
 
 fn fil(projet: &Projet) -> Value {
-    let texte = fs::read_to_string(projet.dossier.join(FIL)).expect("discussion.json");
-    serde_json::from_str(&texte).expect("discussion.json lisible")
+    serde_json::from_str(&contenu(projet, &ouvert(projet))).expect("fil lisible")
+}
+
+/// Les fils des nouvelles discussions enregistrées.
+fn nouveaux_fils(projet: &Projet) -> Vec<String> {
+    let Ok(entrees) = fs::read_dir(projet.dossier.join(NOUVEAUX)) else {
+        return Vec::new();
+    };
+    let mut noms: Vec<String> = entrees
+        .map(|e| e.expect("fil").file_name().to_string_lossy().into_owned())
+        .collect();
+    noms.sort();
+    noms
+}
+
+/// La vue d'un fil vide, ou illisible.
+fn vue_sans_fil(fichier: &str, illisible: bool) -> Value {
+    json!({
+        "produit": true, "illisible": illisible, "fichier": fichier,
+        "cout": 0.0, "messages": [], "proposition": null,
+    })
 }
 
 /// Un fil au seul message, qui attend sa réponse.
@@ -150,10 +184,38 @@ fn renvoyer(projet: &Projet, message: &Value) -> Value {
 
 /// Refusée avec ce message, sans rien changer au fichier du fil.
 fn sans_effet(projet: &Projet, action: Value, message: &str) {
-    let avant = fs::read_to_string(projet.dossier.join(FIL)).ok();
+    let chemin = projet.dossier.join(ouvert(projet));
+    let avant = fs::read_to_string(&chemin).ok();
     refus(demander(projet, &action), message);
-    let apres = fs::read_to_string(projet.dossier.join(FIL)).ok();
+    let apres = fs::read_to_string(&chemin).ok();
     assert_eq!(apres, avant, "{action}");
+}
+
+/// L'agent du premier message pose cette question par le relais, à l'appel 1 : son identifiant,
+/// une fois qu'elle est dans le fil.
+fn poser(projet: &Projet, relais: &mut Relais, question: &str) -> Value {
+    let entree = json!({"questions": [{"question": question}]});
+    relais.appeler(1, "AskUserQuestion", entree);
+    attendre_que("question", || {
+        vue(projet)["messages"][0]["questions"][0].is_object()
+    });
+    vue(projet)["messages"][0]["questions"][0]["id"].clone()
+}
+
+/// Répond depuis la page à la question posée par `poser`, et l'agent continue : la vue rendue.
+fn repondre(
+    projet: &Projet,
+    relais: &mut Relais,
+    id: &Value,
+    question: &str,
+    reponse: &str,
+) -> Value {
+    let rendue = faire(
+        projet,
+        json!({"action": "repondre", "question": id, "reponses": {question: reponse}}),
+    );
+    assert_eq!(relais.decision(1)["behavior"], "allow");
+    rendue
 }
 
 /// Attend que le message de ce rang ait cet état, et le rend.
@@ -165,9 +227,7 @@ fn attendre_etat(projet: &Projet, rang: usize, etat: &str) -> Value {
 #[test]
 fn REQ053_AC1_AC2_AC4_AC10_un_message_recoit_sa_reponse_puis_le_fil_recommence() {
     let (projet, _kabiri) = livre();
-    let vide = json!({
-        "produit": true, "illisible": false, "cout": 0.0, "messages": [], "proposition": null,
-    });
+    let vide = vue_sans_fil(FIL, false);
     assert_eq!(vue(&projet), vide);
 
     // Vide ou trop long : un message clair, et rien n'est écrit ni lancé.
@@ -254,8 +314,11 @@ fn REQ053_AC1_AC2_AC4_AC10_un_message_recoit_sa_reponse_puis_le_fil_recommence()
     couteux["cout_session"] = json!(0.5);
     ecrire(&projet, FIL, &couteux.to_string());
     assert_eq!(vue(&projet)["cout"], 0.75);
-    assert_eq!(faire(&projet, json!({"action": "nouvelle"})), vide);
-    assert_eq!(fil(&projet)["session"], Value::Null);
+    let neuve = faire(&projet, json!({"action": "nouvelle"}));
+    assert_eq!(neuve, vue_sans_fil(&ouvert(&projet), false));
+    assert_ne!(ouvert(&projet), FIL);
+    // Aucun fichier avant le premier message.
+    assert!(!projet.dossier.join(ouvert(&projet)).exists());
     envoyer(&projet, "Une autre idée");
     let neuve = session(&projet, 3);
     assert_ne!(neuve.option("--session-id"), id);
@@ -281,22 +344,13 @@ fn REQ053_AC3_AC6_REQ055_AC4_une_reponse_arretee_ou_en_erreur_se_renvoie() {
     let id = discussion.option("--session-id");
 
     // Une question posée et répondue depuis la page, une autre laissée sans réponse.
-    let entree_de_question = json!({"questions": [{"question": "Quelle base ?"}]});
     let mut relais = Relais::de_la_session(&projet, &discussion);
-    relais.appeler(1, "AskUserQuestion", entree_de_question.clone());
-    attendre_que("question", || {
-        vue(&projet)["messages"][0]["questions"][0].is_object()
-    });
-    let premiere = vue(&projet)["messages"][0]["questions"][0]["id"].clone();
-    let rendue = faire(
-        &projet,
-        json!({"action": "repondre", "question": premiere,
-               "reponses": {"Quelle base ?": "Aucune"}}),
-    );
+    let premiere = poser(&projet, &mut relais, "Quelle base ?");
+    let rendue = repondre(&projet, &mut relais, &premiere, "Quelle base ?", "Aucune");
     let gardee = &rendue["messages"][0]["questions"][0];
     assert_eq!(gardee["reponses"], json!({"Quelle base ?": "Aucune"}));
-    assert_eq!(relais.decision(1)["behavior"], "allow");
-    relais.appeler(2, "AskUserQuestion", entree_de_question);
+    let entree = json!({"questions": [{"question": "Quelle base ?"}]});
+    relais.appeler(2, "AskUserQuestion", entree);
     attendre_que("seconde question", || {
         vue(&projet)["messages"][0]["questions"][1]["attend"] == true
     });
@@ -423,10 +477,7 @@ fn REQ053_AC11_AC12_REQ055_AC8_REQ058_AC10_sans_produit_fil_illisible_puis_mot_d
 
     // Fil illisible : la page le dit, il n'est pas touché et les messages sont refusés.
     ecrire(&projet, FIL, "{abîmé");
-    let illisible = json!({
-        "produit": true, "illisible": true, "cout": 0.0, "messages": [], "proposition": null,
-    });
-    assert_eq!(vue(&projet), illisible);
+    assert_eq!(vue(&projet), vue_sans_fil(FIL, true));
     let non_envoye = "Message non envoyé : le fichier .kabiri/factory/suivis/discussion.json est illisible. Réessaie.";
     sans_effet(&projet, action.clone(), non_envoye);
     sans_effet(
@@ -435,28 +486,36 @@ fn REQ053_AC11_AC12_REQ055_AC8_REQ058_AC10_sans_produit_fil_illisible_puis_mot_d
         non_envoye,
     );
     pas_de_session(&projet, 1);
-    let remplacee = faire(&projet, json!({"action": "nouvelle"}));
-    assert_eq!(remplacee["illisible"], false);
-    assert_eq!(fil(&projet)["messages"], json!([]));
+    // « Nouvelle discussion » le laisse tel quel et ouvre un fil vide qui marche.
+    let neuve = faire(&projet, json!({"action": "nouvelle"}));
+    let second = ouvert(&projet);
+    assert_eq!(neuve, vue_sans_fil(&second, false));
+    assert_eq!(contenu(&projet, FIL), "{abîmé");
 
     // Devenu illisible pendant une réponse : le fichier reste, la réponse est perdue.
     envoyer(&projet, "Une idée");
+    assert_eq!(fil(&projet)["messages"][0]["texte"], "Une idée");
     let appel = session(&projet, 1);
-    ecrire(&projet, FIL, "{abîmé");
+    ecrire(&projet, &second, "{abîmé");
     appel.finir(REUSSIE);
     // L'arrêt ne rend la main qu'une fois la fin traitée.
     demander(&projet, &json!({"action": "arreter"}));
-    let reste = fs::read_to_string(projet.dossier.join(FIL)).expect("fil");
-    assert_eq!(reste, "{abîmé");
+    assert_eq!(contenu(&projet, &second), "{abîmé");
+    // La page nomme ce fichier-là.
+    assert_eq!(vue(&projet), vue_sans_fil(&second, true));
+    let non_envoye = format!("Message non envoyé : le fichier {second} est illisible. Réessaie.");
+    sans_effet(&projet, action.clone(), &non_envoye);
     faire(&projet, json!({"action": "nouvelle"}));
     envoyer(&projet, "secret de famille");
+    assert_eq!(contenu(&projet, &second), "{abîmé");
+    assert_eq!(contenu(&projet, FIL), "{abîmé");
 
     // Avec un mot de passe, lire, écrire, arrêter, recommencer et créer les tickets demandent
     // d'être connecté.
     let session = session(&projet, 2);
     let mut propose = fil(&projet);
     propose["proposition"] = proposition_gardee();
-    ecrire(&projet, FIL, &propose.to_string());
+    ecrire(&projet, &ouvert(&projet), &propose.to_string());
     let creation = creer(json!([{"titre": "Exporter", "texte": "En CSV."}])).to_string();
     exiger_la_connexion(
         &projet,
@@ -615,21 +674,14 @@ fn REQ055_AC2_AC5_une_session_perdue_repart_du_fil_et_chaque_reponse_est_comptee
     let appel = session(&projet, 1);
     let ancienne = appel.option("--session-id");
     let mut relais = Relais::de_la_session(&projet, &appel);
-    relais.appeler(
-        1,
-        "AskUserQuestion",
-        json!({"questions": [{"question": "Quelle base ?"}]}),
-    );
-    attendre_que("question", || {
-        vue(&projet)["messages"][0]["questions"][0].is_object()
-    });
-    let question = vue(&projet)["messages"][0]["questions"][0]["id"].clone();
-    faire(
+    let question = poser(&projet, &mut relais, "Quelle base ?");
+    repondre(
         &projet,
-        json!({"action": "repondre", "question": question,
-               "reponses": {"Quelle base ?": "Des fichiers"}}),
+        &mut relais,
+        &question,
+        "Quelle base ?",
+        "Des fichiers",
     );
-    assert_eq!(relais.decision(1)["behavior"], "allow");
     drop(relais);
     appel.finir(r#"{"is_error": false, "result": "Premier avis", "total_cost_usd": 0.25}"#);
     attendre_etat(&projet, 0, "repondu");
@@ -737,7 +789,8 @@ fn demandes(titres: &[&str]) -> Value {
 }
 
 #[test]
-fn REQ056_AC1_AC3_AC6_AC9_AC10_REQ053_AC10_une_proposition_se_garde_se_remplace_et_s_efface() {
+fn REQ056_AC1_AC3_AC6_AC9_AC10_REQ053_AC10_une_proposition_se_garde_se_remplace_et_reste_avec_son_fil()
+ {
     let (projet, mut kabiri) = livre();
     // Un fil enregistré avant cette évolution, sans le champ, reste lisible.
     let ancien = json!({
@@ -861,10 +914,11 @@ fn REQ056_AC1_AC3_AC6_AC9_AC10_REQ053_AC10_une_proposition_se_garde_se_remplace_
     appel.finir(REUSSIE);
     attendre_etat(&projet, 2, "repondu");
 
-    // Nouvelle discussion : plus de proposition.
+    // Nouvelle discussion : plus de proposition ; l'ancien fil garde la sienne.
+    let ancien = contenu(&projet, FIL);
     let rendue = faire(&projet, json!({"action": "nouvelle"}));
     assert_eq!(rendue["proposition"], Value::Null);
-    assert_eq!(fil(&projet).get("proposition"), None);
+    assert_eq!(contenu(&projet, FIL), ancien);
 }
 
 #[test]
@@ -909,8 +963,8 @@ fn REQ056_AC2_seule_la_discussion_recoit_l_outil_qui_propose() {
 
 const REMPLACEE: &str =
     "Aucun ticket créé. Cette proposition a été remplacée. Relis la nouvelle avant de créer.";
-const EFFACEE: &str =
-    "Aucun ticket créé. Cette proposition a été effacée par une nouvelle discussion.";
+const ANCIENNE: &str =
+    "Aucun ticket créé. Cette proposition est restée dans l'ancienne discussion.";
 const NOTE: &str = "2026-01-02-0123456789abcdef.md";
 
 /// Une proposition d'une demande, telle que le fil la garde.
@@ -1110,10 +1164,26 @@ fn REQ058_AC2_AC5_une_demande_refusee_ou_une_proposition_perimee_ne_cree_rien() 
     sans_effet(&projet, perimee, REMPLACEE);
     pas_de_ticket(&projet);
 
-    // Effacée par une nouvelle discussion.
+    // Restée dans l'ancienne discussion, qui ne change pas.
+    let ancien = contenu(&projet, FIL);
     faire(&projet, json!({"action": "nouvelle"}));
-    sans_effet(&projet, une_demande(), EFFACEE);
+    sans_effet(&projet, une_demande(), ANCIENNE);
     pas_de_ticket(&projet);
+    assert_eq!(contenu(&projet, FIL), ancien);
+
+    // La nouvelle a sa propre proposition : l'ancienne est dite remplacée, les deux restent.
+    let mut autre = json!({
+        "session": null, "cout_anterieur": 0.0, "cout_session": 0.0, "messages": [],
+        "proposition": proposition_gardee(),
+    });
+    autre["proposition"]["id"] = json!("fedcba9876543210");
+    let second = ouvert(&projet);
+    fs::create_dir_all(projet.dossier.join(NOUVEAUX)).expect("dossier");
+    ecrire(&projet, &second, &autre.to_string());
+    sans_effet(&projet, une_demande(), REMPLACEE);
+    pas_de_ticket(&projet);
+    assert_eq!(contenu(&projet, &second), autre.to_string());
+    assert_eq!(contenu(&projet, FIL), ancien);
 }
 
 #[test]
@@ -1203,4 +1273,246 @@ fn REQ058_AC7_note_ou_kanban_non_ecrit_aucun_ticket_puis_on_reessaie() {
     );
     assert_eq!(tickets_ecrits(&projet).len(), 1);
     assert_eq!(notes(&projet), [NOTE]);
+}
+
+fn droits(projet: &Projet, chemin: &str) -> u32 {
+    let lus = fs::metadata(projet.dossier.join(chemin)).expect(chemin);
+    lus.permissions().mode() & 0o777
+}
+
+#[test]
+fn REQ053_AC10_REQ055_AC14_AC16_AC19_nouvelle_discussion_garde_l_ancien_fil_entier() {
+    let (projet, _kabiri) = livre();
+    // Un fichier non commité : les tickets créés attendent dans « Prêt ».
+    ecrire(&projet, "brouillon.txt", "en cours");
+    envoyer(&projet, "Une idée");
+    let appel = session(&projet, 1);
+    let ancienne = appel.option("--session-id");
+    let mut relais = Relais::de_la_session(&projet, &appel);
+    let question = poser(&projet, &mut relais, "Nom ?");
+    repondre(&projet, &mut relais, &question, "Nom ?", "Kabiri");
+    let (rendu, erreur) =
+        relais.proposer(json!({"besoin": "Exporter", "demandes": demandes(&["Exporter"])}));
+    assert!(!erreur, "{rendu}");
+    drop(relais);
+    appel.finir(r#"{"is_error": false, "result": "Voilà", "total_cost_usd": 0.42}"#);
+    attendre_etat(&projet, 0, "repondu");
+    let proposition = vue(&projet)["proposition"].clone();
+    faire(
+        &projet,
+        json!({"action": "creer", "proposition": proposition["id"],
+               "demandes": demandes(&["Exporter"])}),
+    );
+    let garde = contenu(&projet, FIL);
+    let lu = fil(&projet);
+    assert_eq!(lu["session"], ancienne.as_str());
+    assert_eq!(lu["cout_session"], 0.42);
+    assert_eq!(lu["messages"][0]["reponse"]["texte"], "Voilà");
+    assert_eq!(
+        lu["messages"][0]["questions"][0]["reponses"],
+        json!({"Nom ?": "Kabiri"})
+    );
+    assert_eq!(
+        lu["proposition"]["tickets"],
+        json!([{"id": 1, "titre": "Exporter"}])
+    );
+    let (tickets_avant, notes_avant) = (tickets_ecrits(&projet), notes(&projet));
+    assert_eq!((tickets_avant.len(), notes_avant.len()), (1, 1));
+
+    // Plusieurs clics n'enregistrent aucune discussion.
+    for _ in 0..3 {
+        let neuve = faire(&projet, json!({"action": "nouvelle"}));
+        assert_eq!(neuve, vue_sans_fil(&ouvert(&projet), false));
+    }
+    assert_eq!(nouveaux_fils(&projet), Vec::<String>::new());
+    assert_eq!(contenu(&projet, FIL), garde);
+    assert_eq!(tickets_ecrits(&projet), tickets_avant);
+    assert_eq!(notes(&projet), notes_avant);
+
+    // Le premier message l'enregistre, dans une session neuve ; l'ancien fil ne bouge plus.
+    envoyer(&projet, "Une autre idée");
+    let appel = session(&projet, 2);
+    assert_ne!(appel.option("--session-id"), ancienne);
+    let second = ouvert(&projet);
+    let id = fs::read_to_string(projet.dossier.join(REPERE)).expect("repère");
+    assert_eq!(id.len(), 64, "{id}");
+    assert!(id.bytes().all(|o| o.is_ascii_hexdigit()), "{id}");
+    assert_eq!(nouveaux_fils(&projet), [format!("{id}.json")]);
+    appel.finir(r#"{"is_error": false, "result": "ok", "total_cost_usd": 0.1}"#);
+    attendre_etat(&projet, 0, "repondu");
+    assert_eq!(vue(&projet)["cout"], 0.1);
+    assert_eq!(contenu(&projet, FIL), garde);
+    for chemin in [FIL, REPERE, second.as_str()] {
+        assert_eq!(droits(&projet, chemin), 0o600, "{chemin}");
+    }
+
+    // Kabiri ne peut pas écrire : le fil reste ouvert et affiché.
+    let avant = vue(&projet);
+    let suivis = projet.memoire("factory/suivis");
+    let permettre =
+        |mode| fs::set_permissions(&suivis, fs::Permissions::from_mode(mode)).expect("droits");
+    permettre(0o500);
+    let (statut, corps) = demander(&projet, &json!({"action": "nouvelle"}));
+    permettre(0o700);
+    assert_eq!(statut, 500, "{corps}");
+    let message = corps["erreur"].as_str().expect("erreur");
+    assert!(
+        message.starts_with("La discussion n'a pas changé. "),
+        "{message}"
+    );
+    assert!(message.ends_with(". Réessaie."), "{message}");
+    assert_eq!(vue(&projet), avant);
+    assert_eq!(ouvert(&projet), second);
+}
+
+const JADIS: &str = "2000-01-01T00:00:00Z";
+
+/// Recule la dernière activité du fil ouvert, pour voir ensuite si elle change.
+fn vieillir(projet: &Projet) {
+    let mut vieux = fil(projet);
+    vieux["activite"] = json!(JADIS);
+    ecrire(projet, &ouvert(projet), &vieux.to_string());
+}
+
+fn activite(projet: &Projet) -> String {
+    fil(projet)["activite"]
+        .as_str()
+        .expect("activite")
+        .to_string()
+}
+
+#[test]
+fn REQ055_AC15_une_discussion_garde_son_identifiant_et_ses_dates() {
+    let (projet, mut kabiri) = livre();
+    ecrire(&projet, "brouillon.txt", "en cours");
+    faire(&projet, json!({"action": "nouvelle"}));
+    let chemin = ouvert(&projet);
+    envoyer(&projet, "Une idée");
+    session(&projet, 1);
+    let creation = fil(&projet)["messages"][0]["date"].clone();
+    assert_eq!(fil(&projet)["creation"], creation);
+    assert!(activite(&projet).as_str() >= creation.as_str().expect("date"));
+
+    // Ni un arrêt ni une erreur ne sont une activité.
+    vieillir(&projet);
+    faire(&projet, json!({"action": "arreter"}));
+    assert_eq!(activite(&projet), JADIS);
+    let message = vue(&projet)["messages"][0].clone();
+    renvoyer(&projet, &message);
+    assert_ne!(activite(&projet), JADIS, "renvoyé");
+    let appel = session(&projet, 2);
+    vieillir(&projet);
+    appel.finir(r#"{"is_error": true, "result": "quota"}"#);
+    attendre_etat(&projet, 0, "erreur");
+    assert_eq!(activite(&projet), JADIS);
+
+    // Une session perdue repart sans dater le fil.
+    renvoyer(&projet, &message);
+    let perdue = session(&projet, 3);
+    vieillir(&projet);
+    perdue.finir(INCONNUE);
+    let appel = session(&projet, 4);
+    assert_eq!(activite(&projet), JADIS);
+
+    let mut relais = Relais::de_la_session(&projet, &appel);
+    let question = poser(&projet, &mut relais, "Nom ?");
+    assert_ne!(activite(&projet), JADIS, "question");
+    vieillir(&projet);
+    repondre(&projet, &mut relais, &question, "Nom ?", "Kabiri");
+    assert_ne!(activite(&projet), JADIS, "réponse de l'humain");
+    vieillir(&projet);
+    let (rendu, erreur) =
+        relais.proposer(json!({"besoin": "Exporter", "demandes": demandes(&["Exporter"])}));
+    assert!(!erreur, "{rendu}");
+    assert_ne!(activite(&projet), JADIS, "proposition");
+    drop(relais);
+    vieillir(&projet);
+    appel.finir(REUSSIE);
+    attendre_etat(&projet, 0, "repondu");
+    assert_ne!(activite(&projet), JADIS, "réponse de l'agent");
+
+    vieillir(&projet);
+    let proposition = vue(&projet)["proposition"].clone();
+    let creer = json!({"action": "creer", "proposition": proposition["id"],
+                       "demandes": demandes(&["Exporter"])});
+    faire(&projet, creer.clone());
+    assert_ne!(activite(&projet), JADIS, "tickets créés");
+    // Un second clic ne crée rien, et ne date rien.
+    vieillir(&projet);
+    faire(&projet, creer);
+    assert_eq!(activite(&projet), JADIS);
+
+    // Coupé pendant une réponse : ni l'envoi ni la date ne bougent au lancement suivant.
+    envoyer(&projet, "La suite");
+    assert_ne!(activite(&projet), JADIS, "envoyé");
+    session(&projet, 5);
+    vieillir(&projet);
+    kabiri.arreter_par("KILL");
+    drop(kabiri);
+    let _kabiri = lancer(&projet, "0");
+    assert_eq!(vue(&projet)["messages"][1]["etat"], "interrompu");
+    assert_eq!(activite(&projet), JADIS);
+
+    // Le même identifiant et la même date de création tout du long.
+    assert_eq!(ouvert(&projet), chemin);
+    assert_eq!(nouveaux_fils(&projet).len(), 1);
+    assert_eq!(fil(&projet)["creation"], creation);
+}
+
+#[test]
+fn REQ055_AC17_AC18_le_fil_d_avant_reste_ouvert_et_toutes_les_discussions_restent() {
+    let (projet, mut kabiri) = livre();
+    kabiri.arreter_par("INT");
+    drop(kabiri);
+    // Un fil d'avant la mise à jour : sans dates, avec session, coût et proposition.
+    let ancienne = "11111111-2222-4333-8444-555555555555";
+    let avant = json!({
+        "session": ancienne, "cout_anterieur": 0.25, "cout_session": 0.5,
+        "messages": [{
+            "id": "m1", "date": "2026-01-01T00:00:00Z", "texte": "Une idée", "etat": "repondu",
+            "cause": null, "questions": [],
+            "reponse": {"date": "2026-01-01T00:01:00Z", "texte": "Oui"},
+        }],
+        "proposition": proposition_gardee(),
+    })
+    .to_string();
+    ecrire(&projet, FIL, &avant);
+    // Tué juste après le lancement, puis relancé.
+    let mut kabiri = lancer(&projet, "0");
+    kabiri.arreter_par("KILL");
+    drop(kabiri);
+    let mut kabiri = lancer(&projet, "0");
+    assert_eq!(contenu(&projet, FIL), avant);
+    let montree = vue(&projet);
+    assert_eq!(montree["fichier"], FIL);
+    assert_eq!(montree["cout"], 0.75);
+    assert_eq!(montree["messages"][0]["reponse"]["texte"], "Oui");
+    assert_eq!(montree["proposition"]["id"], "0123456789abcdef");
+    envoyer(&projet, "La suite");
+    let appel = session(&projet, 1);
+    assert_eq!(appel.option("--resume"), ancienne);
+    appel.finir(REUSSIE);
+    attendre_etat(&projet, 1, "repondu");
+    assert_eq!(fil(&projet)["creation"], "2026-01-01T00:00:00Z");
+
+    // Deux autres discussions, puis un fil vide : tout reste après un redémarrage.
+    faire(&projet, json!({"action": "nouvelle"}));
+    envoyer(&projet, "Deuxième");
+    session(&projet, 2).finir(REUSSIE);
+    attendre_etat(&projet, 0, "repondu");
+    let deuxieme = ouvert(&projet);
+    faire(&projet, json!({"action": "nouvelle"}));
+    let vide = ouvert(&projet);
+    let gardes = [contenu(&projet, FIL), contenu(&projet, &deuxieme)];
+    for signal in ["INT", "KILL"] {
+        kabiri.arreter_par(signal);
+        drop(kabiri);
+        kabiri = lancer(&projet, "0");
+        assert_eq!(vue(&projet), vue_sans_fil(&vide, false), "{signal}");
+        assert_eq!(
+            [contenu(&projet, FIL), contenu(&projet, &deuxieme)],
+            gardes,
+            "{signal}"
+        );
+    }
 }
