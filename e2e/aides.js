@@ -248,13 +248,16 @@ export async function lancerTraitement(context, ...titres) {
 }
 
 // Sans `motDePasse`, Kabiri est lancé sans saisie. `delai` : les secondes qu'un ticket passe dans
-// « Prêt » ; par défaut, il n'est pas traité pendant un test de la page.
-export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
+// « Prêt » ; par défaut, il n'est pas traité pendant un test de la page. Avec `titre`, les demandes
+// de titre vont au faux claude, dans le dossier `titre` rendu (voir `tests/faux-claude/claude`).
+export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } = {}) {
   mkdirSync(join(RACINE, '.test-data'), { recursive: true });
   const base = mkdtempSync(join(RACINE, '.test-data', 'e2e-'));
   const dossier = join(base, 'recettes');
   mkdirSync(dossier);
   const pid = join(base, 'pid');
+  const dossierTitre = titre ? join(base, 'titre') : undefined;
+  if (dossierTitre) mkdirSync(dossierTitre);
   const options = {
     cwd: dossier,
     env: {
@@ -273,6 +276,7 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
       KABIRI_SURVEILLANCE: '100',
       KABIRI: join(RACINE, 'target', 'debug', 'kabiri'),
       PID: pid,
+      FAUX_CLAUDE_TITRE: dossierTitre,
     },
   };
   let processus;
@@ -424,6 +428,7 @@ export async function lancerKabiri({ motDePasse, delai = 3600 } = {}) {
     transcrire,
     connecter,
     dossier,
+    titre: dossierTitre,
     ecrire,
     relire,
     changerMotDePasse,

@@ -1,7 +1,7 @@
 // V-016 — Discussion : écrire, lire, questions, arrêt, reprise et recommencer ; sans produit et fil
 // illisible (P-018, P-019) ; fil long sur trois largeurs.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { annonces, bouton, ecouterSons, espionner, lancerKabiri, lancerTraitement } from './aides.js';
@@ -16,7 +16,7 @@ const SANS_REPONSE = 'Pas de réponse. Le détail est dans le fil.';
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
-  kabiri = await lancerKabiri();
+  kabiri = await lancerKabiri({ titre: true });
   await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
 });
@@ -35,6 +35,7 @@ function livrer() {
 const champDe = (page) => page.getByRole('textbox', { name: 'Ton message' });
 const filDe = (page) => page.getByRole('list', { name: 'Fil de la discussion' });
 const deMoi = (page) => filDe(page).locator('.echange.toi');
+const titreDe = (page) => page.locator('.discussion h2');
 const cout = (page) => page.getByText(/^Coût estimé de la discussion/);
 const ligneEtat = (page) => page.locator('.collee [role="status"]');
 const poster = (context, corps) =>
@@ -116,7 +117,7 @@ async function cliquerSansConfirmation(page, element) {
   expect(vues).toEqual([]);
 }
 
-test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 REQ056_AC15 : écrire, lire la réponse, relancer, recommencer (P-018)', async ({
+test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 REQ056_AC15 REQ064_AC7_AC12 : écrire, lire la réponse, relancer, recommencer (P-018)', async ({
   page,
   context,
 }) => {
@@ -130,7 +131,7 @@ test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 REQ056_AC15 : écr
   const arreter = bouton(page, 'Arrêter la réponse');
 
   // Fil vide.
-  await expect(page.getByRole('heading', { name: 'Discussion', exact: true })).toBeVisible();
+  await expect(titreDe(page)).toHaveText('Nouvelle discussion');
   await expect(page.getByRole('heading', { name: 'De quoi veux-tu discuter ?' })).toBeVisible();
   await expect(page.getByText(/^Écris une idée/)).toHaveText(
     "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien. Quand l'idée est mûre, demande-lui des tickets\u00a0: tu les relis avant de les créer.",
@@ -263,7 +264,54 @@ test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 REQ056_AC15 : écr
   expect(argument(3, '--session-id')).not.toBe(argument(1, '--session-id'));
 });
 
-test('REQ053_AC11_AC20_AC21 REQ055_AC8_AC12_AC21 : sans produit livré, puis repartir d’un fil illisible (P-019)', async ({
+test('REQ064_AC4_AC5_AC9_AC13_AC14 : le début du message, puis le titre reçu', async ({ page, context }) => {
+  livrer();
+  writeFileSync(join(kabiri.titre, 'attendre'), '');
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await page.goto(`${kabiri.adresse}/#/discussion`);
+  const autre = await context.newPage();
+  await autre.goto(`${kabiri.adresse}/#/discussion`);
+  await expect(titreDe(autre)).toHaveText('Nouvelle discussion');
+
+  // En attendant le titre : le début du premier message, sur une ligne, la balise en texte.
+  await envoyerLeMessage(page, 'Partager <b>une  recette</b>\n\navec   mes amis, sans créer de compte ?');
+  const debut = 'Partager <b>une recette</b> avec mes amis, sans…';
+  for (const vue of [page, autre]) {
+    await expect(titreDe(vue)).toHaveText(debut, { useInnerText: true });
+    await expect(titreDe(vue).locator('*')).toHaveCount(0);
+  }
+  await repondre(1, Array.from({ length: 30 }, (_, i) => `- Point ${i}`).join('\n'), 0.1);
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
+
+  // Une saisie en cours, le focus et une page défilée.
+  const champ = champDe(page);
+  await champ.fill('La suite');
+  await champ.evaluate((e) => e.setSelectionRange(2, 2));
+  await page.evaluate(() => scrollTo(0, 150));
+  const avant = await page.evaluate(() => scrollY);
+  expect(avant).toBeGreaterThan(0);
+  const onglet = await page.title();
+  const noeud = await titreDe(page).elementHandle();
+
+  await expect.poll(() => existsSync(join(kabiri.titre, 'pid')), { message: 'titre demandé' }).toBe(true);
+  writeFileSync(join(kabiri.titre, 'titre'), 'Partager une recette sans créer de compte\n');
+  writeFileSync(join(kabiri.titre, 'fin'), '');
+  const recu = 'Partager une recette sans créer de compte';
+  await Promise.all(
+    [page, autre].map((vue) => expect(titreDe(vue)).toHaveText(recu, { timeout: 2000 })),
+  );
+
+  expect(await titreDe(page).evaluate((actuel, ancien) => actuel === ancien, noeud)).toBe(true);
+  expect(await titreDe(page).evaluate((e) => e.closest('[aria-live], [role="status"], [role="alert"]'))).toBeNull();
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
+  await expect(page).toHaveTitle(onglet);
+  await expect(champ).toHaveValue('La suite');
+  await expect(champ).toBeFocused();
+  expect(await champ.evaluate((e) => e.selectionStart)).toBe(2);
+  expect(await page.evaluate(() => scrollY)).toBe(avant);
+});
+
+test('REQ053_AC11_AC20_AC21 REQ055_AC8_AC12_AC21 REQ064_AC12 : sans produit livré, puis repartir d’un fil illisible (P-019)', async ({
   page,
   context,
 }) => {
@@ -300,6 +348,7 @@ test('REQ053_AC11_AC20_AC21 REQ055_AC8_AC12_AC21 : sans produit livré, puis rep
       `Le fil de la discussion est illisible. Kabiri ne touche pas au fichier .kabiri/${fil}. Répare-le pour retrouver ce fil, ou commence une nouvelle discussion : le fichier restera en place.`,
     );
     await expect(avis.locator('b')).toHaveText('Le fil de la discussion est illisible.');
+    await expect(titreDe(page)).toHaveText('Discussion');
     await expect(bouton(page, 'Nouvelle discussion')).toHaveCount(1);
     await expect(envoyer).toHaveAttribute('disabled', '');
     await expect(envoyer).toHaveAccessibleDescription('Le fil est illisible : aucun message ne peut partir.');
@@ -1098,7 +1147,7 @@ test('REQ058_AC4_AC5_AC7_AC13_AC15_REQ057_AC3 : créer depuis deux pages ouverte
   await expect(carte.locator('.aide')).toHaveCount(0);
 });
 
-test('REQ053_AC22_AC23 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {
+test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {
   livrer();
   const colonnes = Array.from({ length: 12 }, (_, i) => `Colonne ${i}`);
   const tableau = [colonnes, colonnes.map(() => '---'), colonnes.map((c) => `Valeur ${c}`)]
@@ -1123,7 +1172,10 @@ test('REQ053_AC22_AC23 : un fil long, à 390, 768 et 1280 px', async ({ page }) 
     questions: [],
     reponse: { date: '2026-12-01T10:01:00Z', texte: reponse },
   });
+  // 80 caractères sans espace, avec une balise.
+  const titre = `<b>${'Partagerunerecette'.repeat(5)}`.slice(0, 80);
   kabiri.ecrire(FICHIER, {
+    titre,
     session: '00000000-0000-4000-8000-000000000000',
     cout_anterieur: 0,
     cout_session: 0,
@@ -1160,6 +1212,18 @@ test('REQ053_AC22_AC23 : un fil long, à 390, 768 et 1280 px', async ({ page }) 
       await expect(envoyer).toBeInViewport({ ratio: 1 });
     }
     expect(await deborde('html'), `${width}`).toBe(0);
+    // Le titre est entier, comme du texte ; à 390 px, sur plusieurs lignes.
+    await expect(titreDe(page)).toHaveText(titre);
+    expect(await deborde('.discussion h2'), `${width}`).toBe(0);
+    if (width === 390) {
+      const place = await titreDe(page).evaluate((e) => {
+        const { left, right, height } = e.getBoundingClientRect();
+        return { left, right, lignes: height / Number.parseFloat(getComputedStyle(e).lineHeight) };
+      });
+      expect(place.left).toBeGreaterThanOrEqual(0);
+      expect(place.right).toBeLessThanOrEqual(width);
+      expect(place.lignes).toBeGreaterThan(1.5);
+    }
     // Le tableau et le bloc de code défilent dans leur zone.
     expect(await deborde('.echange .texte-md pre')).toBeGreaterThan(0);
     if (width === 390) expect(await deborde('.echange .defile')).toBeGreaterThan(0);

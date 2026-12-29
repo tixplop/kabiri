@@ -153,13 +153,14 @@ function construire() {
     ),
   );
   const echanges = fil([]);
+  const titre = h('h2', { tabindex: '-1' });
   const element = h(
     'section',
     { class: 'discussion' },
     h(
       'div',
       { class: 'outils' },
-      h('div', null, h('h2', { tabindex: '-1' }, 'Discussion'), cout),
+      h('div', null, titre, cout),
       zoneNouvelle,
     ),
     accueil,
@@ -171,6 +172,7 @@ function construire() {
     boutonEnvoyer,
     boutonArreter,
     collee,
+    titre,
     cout,
     boutonNouvelle,
     zoneNouvelle,
@@ -322,10 +324,13 @@ function ligneEtat({ illisible, messages, proposition }) {
     : "L'agent a répondu.";
 }
 
-function remplir({ illisible, cout, messages, proposition }) {
+function remplir({ illisible, titre, cout, messages, proposition }) {
   const reprendreLaPlace = retenirLaPlace();
   const enCours = messages.at(-1)?.etat === 'en-cours';
   const vide = !illisible && !messages.length;
+  // `null` : le fil est illisible.
+  const texteTitre = titre ?? 'Discussion';
+  if (vue.titre.textContent !== texteTitre) vue.titre.textContent = texteTitre;
   vue.cout.hidden = illisible;
   const somme = cout ? `au moins ${montant(cout)}` : montant(0);
   const texteCout = `Coût estimé de la discussion\u00a0: ${somme}`;
