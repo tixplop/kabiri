@@ -52,6 +52,9 @@ const MCP = [
 const DISCUSSION = [
   "Se servir de la discussion. Ouvre « Discussion », écris ton message, puis clique sur « Envoyer ». La réponse s'affiche au-dessus. L'agent lit le projet et cherche sur le net, mais il ne modifie rien dans le projet.",
   "Quand l'idée est mûre, demande-lui des tickets. Ouvre chaque ticket pour le relire. Tu peux changer son titre et son texte, le déplacer avec « Monter » et « Descendre », ou l'enlever avec « Retirer ». Puis crée-les avec le bouton du bas, par exemple « Créer les 3 tickets ». Ils vont dans « Prêt », donc ils démarrent seuls, l'un après l'autre.",
+  // Retrouver une discussion (AC-034-38, AC-034-40).
+  "Retrouver une discussion. Dans « Discussion », la liste « Historique » garde toutes tes discussions, la plus récente en haut. Sur un petit écran, elle s'ouvre avec le bouton « Historique ». Clique sur une discussion pour la relire. Pour la continuer, écris un message : l'agent se souvient de ce que vous avez dit.",
+  "L'agent ne répond qu'à un message à la fois. Pendant ce temps, tu peux relire les autres discussions ou préparer un message, puis l'envoyer après sa réponse.",
 ];
 const MODELES = [
   // biome-ignore lint/suspicious/noTemplateCurlyInString: texte affiché tel quel (AC-034-33).
@@ -80,7 +83,7 @@ const VOIE = [
 // Les débuts en gras de chaque partie, dans l'ordre.
 const GRAS = [
   ['Les MCP.', 'Un projet qui a déjà du code.'],
-  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Voie directe.', 'Modèles de tickets.'],
+  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Retrouver une discussion.', 'Voie directe.', 'Modèles de tickets.'],
   ['Être prévenu.', 'Une question.', 'Une autorisation.', 'Suivre les recommandations.'],
   ['Arrêter un ticket en cours.'],
   [
@@ -148,7 +151,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36 : le guide depuis les neuf onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40 : le guide depuis les neuf onglets (P-007)', async ({
   page,
   context,
   request,

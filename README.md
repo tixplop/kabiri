@@ -117,6 +117,14 @@ ticket complet.
 La discussion marche aussi pendant qu'un ticket est en cours. Elle consomme alors le budget Claude
 en même temps que lui.
 
+**Retrouver une discussion.** Dans « Discussion », la liste « Historique » garde toutes tes
+discussions, la plus récente en haut. Sur un petit écran, elle s'ouvre avec le bouton
+« Historique ». Clique sur une discussion pour la relire. Pour la continuer, écris un message :
+l'agent se souvient de ce que vous avez dit.
+
+L'agent ne répond qu'à un message à la fois. Pendant ce temps, tu peux relire les autres
+discussions ou préparer un message, puis l'envoyer après sa réponse.
+
 **Voie directe.** Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul agent fait
 tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.
 

@@ -332,7 +332,7 @@ fn REQ022_AC6_le_readme_presente_le_guide_et_son_bouton() {
 }
 
 #[test]
-fn REQ034_AC22_AC35_AC37_le_readme_dit_quand_choisir_un_des_trois_puis_la_voie_directe() {
+fn REQ034_AC22_AC35_AC37_AC39_AC41_le_readme_dit_comment_demander_un_changement() {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
     let blocs: Vec<String> = section(&readme, "Premier lancement")
         .split("\n\n")
@@ -352,11 +352,17 @@ fn REQ034_AC22_AC35_AC37_le_readme_dit_quand_choisir_un_des_trois_puis_la_voie_d
         "**Nouveau ticket.** Pour une demande simple, que tu peux décrire en quelques phrases.",
         "La discussion marche aussi pendant qu'un ticket est en cours. Elle consomme alors le \
          budget Claude en même temps que lui.",
+        "**Retrouver une discussion.** Dans « Discussion », la liste « Historique » garde toutes \
+         tes discussions, la plus récente en haut. Sur un petit écran, elle s'ouvre avec le bouton \
+         « Historique ». Clique sur une discussion pour la relire. Pour la continuer, écris un \
+         message : l'agent se souvient de ce que vous avez dit.",
+        "L'agent ne répond qu'à un message à la fois. Pendant ce temps, tu peux relire les autres \
+         discussions ou préparer un message, puis l'envoyer après sa réponse.",
         "**Voie directe.** Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul \
          agent fait tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.",
         "Pour demander le cycle complet, écris `cycle complet` dans le ticket. Tu peux alors \
          approuver les changements d'écran avant qu'ils soient faits.",
-        // Les deux paragraphes finissent la section.
+        // La voie directe finit la section.
         "### Un dossier que Kabiri ne connaît pas",
     ];
     assert_eq!(

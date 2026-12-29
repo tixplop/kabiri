@@ -135,7 +135,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
   - à la demande aussi, C-026 à côté d'une longue discussion (REQ-065) — montrerHistorique()
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
-- README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement et choix entre discussion, atelier et nouveau ticket (REQ-034), réglages de « Configuration », options de `kabiri`, projet qui a déjà du code (REQ-022), import, téléphone et WSL, limites connues
+- README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, choix entre discussion, atelier et nouveau ticket, historique des discussions (REQ-034), réglages de « Configuration », options de `kabiri`, projet qui a déjà du code (REQ-022), import, téléphone et WSL, limites connues
 - docs/captures/ — captures de la page faites une fois sur un projet d'exemple, à refaire sur demande : atelier, kanban et statistiques (README et guide), question (guide seul) ; incluses dans le programme
 - outils/installer.sh — installe nextest, les paquets npm, Chromium et les crates
 - outils/test-page.mjs — lance les tests de la page
