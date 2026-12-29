@@ -192,7 +192,7 @@ function construire(suivi) {
     h(
       'p',
       null,
-      "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien. Quand l'idée est mûre, demande-lui des tickets\u00a0: tu les relis avant de les créer.",
+      "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien. Tu peux aussi lui demander des tickets\u00a0: tu les relis avant de les créer.",
     ),
   );
   const echanges = fil([]);

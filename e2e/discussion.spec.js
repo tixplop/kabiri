@@ -161,7 +161,7 @@ test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ065_AC11_AC16 REQ055_AC9 R
   await expect(titreDe(page)).toHaveText('Nouvelle discussion');
   await expect(page.getByRole('heading', { name: 'De quoi veux-tu discuter ?' })).toBeVisible();
   await expect(page.getByText(/^Écris une idée/)).toHaveText(
-    "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien. Quand l'idée est mûre, demande-lui des tickets\u00a0: tu les relis avant de les créer.",
+    "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien. Tu peux aussi lui demander des tickets\u00a0: tu les relis avant de les créer.",
     { useInnerText: true },
   );
   await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 $');
