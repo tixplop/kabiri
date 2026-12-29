@@ -9,11 +9,11 @@ import { ouvrirTicket, ticketsDe } from './ticket.js';
 const AUCUN = 'Aucun ticket créé.';
 const AILLEURS = 'Créés depuis une autre page, sans les retouches faites ici.';
 
-// Le suivi d'une discussion. `posee`, sa proposition : `{ id, composant, element, perdues, creee }`,
-// puis `envoi` pendant la création, `parIci` si elle a créé les tickets, `perdue` si un envoi est
-// resté sans réponse, et `signature`, celle de leur liste. `refus`, celui d'une création :
-// `{ id, avis }`, `id` celui de la proposition refusée.
-export const suiviDeProposition = () => ({ posee: null, refus: null });
+// Le suivi d'une discussion. `discussion`, son identifiant ; `posee`, sa proposition :
+// `{ id, composant, element, perdues, creee }`, puis `envoi` pendant la création, `parIci` si elle a
+// créé les tickets, `perdue` si un envoi est resté sans réponse, et `signature`, celle de leur
+// liste. `refus`, celui d'une création : `{ id, avis }`, `id` celui de la proposition refusée.
+export const suiviDeProposition = () => ({ discussion: null, posee: null, refus: null });
 
 // Le dernier état reçu et de quoi redessiner, pour les actions.
 let etat;
@@ -51,7 +51,8 @@ async function creer(suivi, demandes) {
   envoyee.envoi = true;
   let echec;
   try {
-    const action = { action: 'creer', proposition: envoyee.id, demandes };
+    const { discussion } = suivi;
+    const action = { action: 'creer', discussion, proposition: envoyee.id, demandes };
     const { deja } = await agirSurLaDiscussion(action);
     envoyee.parIci = !deja;
   } catch (erreur) {
@@ -132,12 +133,13 @@ function montrerLesTickets(posee, crees) {
   (retour ?? liste.querySelector('h2')).focus({ preventScroll: true });
 }
 
-// Met la proposition lue avant `saisie`, ou retire celle qui n'est plus là.
-export function poserProposition(suivi, recu, saisie, dessiner) {
+// Met la proposition du fil avant `saisie`, ou retire celle qui n'est plus là.
+export function poserProposition(suivi, recu, fil, saisie, dessiner) {
   etat = recu;
   redessiner = dessiner;
+  suivi.discussion = fil.id;
   if (suivi.posee?.envoi) return;
-  const recue = etat.discussion.proposition;
+  const recue = fil.proposition;
   if (!recue) {
     retirer(suivi);
     const { refus } = suivi;

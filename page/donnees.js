@@ -22,7 +22,6 @@ const SOURCES = {
   budget: 'budget.json',
   modeles: 'modeles.json',
   reglages: 'reglages.json',
-  discussion: 'discussion.json',
   discussions: 'discussions.json',
 };
 // Ce que rend aussi une action : une lecture partie avant elle ne le défait pas.
@@ -33,14 +32,16 @@ const RENDUES = [
   'atelier',
   'modeles',
   'reglages',
-  'discussion',
 ];
+// Le fil vide, qui n'est pas encore une discussion : la page le fait, Kabiri ne le lit pas.
+export const NOUVELLE = 'nouvelle';
 export const SANS_REPONSE = 'Kabiri ne répond pas';
 const ARRET = `${SANS_REPONSE}. Relance kabiri, puis réessaie.`;
 // L'envoi attend le verrou des tickets : plus longtemps qu'une lecture.
 const DELAI_ENVOI = 30_000;
 
-const etat = { arrete: false };
+// `fils` : chaque discussion lue, par identifiant ; `null` quand aucune ne l'a.
+const etat = { arrete: false, fils: new Map() };
 let recevoir = () => {};
 // Compte les actions : une lecture partie avant l'une d'elles ne la défait pas.
 let actions = 0;
@@ -89,6 +90,22 @@ export async function lireMcp() {
   }
 }
 
+// Ce que l'adresse demande à l'onglet « Discussion » : un identifiant, `NOUVELLE`, ou '' pour la
+// plus récente ; `null` hors de l'onglet.
+export function discussionDeLAdresse() {
+  const [, nom, ...reste] = location.hash.split('/');
+  return nom === 'discussion' ? reste.join('/') : null;
+}
+
+// Le fil d'une discussion ; `null` quand aucune n'a cet identifiant, `undefined` s'il n'est pas lu.
+async function lireLeFil(id) {
+  const reponse = await chercher(`discussion.json?id=${encodeURIComponent(id)}`);
+  if (reponse.status === 403) throw new Error('accès fermé');
+  if (reponse.status === 404) return null;
+  if (!reponse.ok) return undefined;
+  return reponse.json().catch(() => undefined);
+}
+
 // La valeur d'un fichier, `null` s'il n'existe pas, `undefined` s'il est illisible.
 async function lire(nom) {
   const reponse = await chercher(nom);
@@ -114,7 +131,7 @@ function montrer() {
   if (etat.projet) recevoir(etat);
 }
 
-async function relire() {
+export async function relire() {
   if (enLecture) {
     demandee = true;
     return;
@@ -122,8 +139,14 @@ async function relire() {
   enLecture = true;
   demandee = false;
   const avant = actions;
+  // Seul le fil de l'adresse est lu, et rangé sous l'identifiant demandé.
+  const id = discussionDeLAdresse();
   try {
-    const valeurs = await Promise.all(Object.values(SOURCES).map(lire));
+    const [fil, ...valeurs] = await Promise.all([
+      id && id !== NOUVELLE ? lireLeFil(id) : undefined,
+      ...Object.values(SOURCES).map(lire),
+    ]);
+    if (fil !== undefined && actions === avant) etat.fils.set(id, fil);
     Object.keys(SOURCES).forEach((cle, i) => {
       // L'historique d'avant un import n'est pas repris non plus.
       const depassee = (RENDUES.includes(cle) || cle === 'historique') && actions !== avant;
@@ -180,6 +203,9 @@ export function suivre(surLecture) {
   recevoir = surLecture;
   ecouter();
   setInterval(montrer, PERIODE);
+  addEventListener('hashchange', () => {
+    if (discussionDeLAdresse()) relire();
+  });
 }
 
 // Les tickets que visent les actions envoyées d'ici, jusqu'à ce que leur réponse soit appliquée
@@ -239,8 +265,15 @@ export const supprimerModele = (nom) => remplacer('modeles', '/api/modeles/suppr
 // Les réglages du projet : `{ accepterRecommandations }`.
 export const enregistrerReglages = (corps) => remplacer('reglages', '/api/reglages', corps);
 
-// Une action de la discussion : envoyer, renvoyer, arrêter, recommencer.
-export const agirSurLaDiscussion = (corps) => remplacer('discussion', '/api/discussion', corps);
+// Une action d'une discussion : envoyer, renvoyer, arrêter, répondre, créer les tickets. La vue
+// rendue est rangée sous son identifiant, neuf pour un premier message.
+export async function agirSurLaDiscussion(corps) {
+  const recu = await poster('/api/discussion', corps);
+  actions += 1;
+  etat.fils.set(recu.id, recu);
+  recevoir(etat);
+  return recu;
+}
 
 async function envoyer(corps, { delai } = {}) {
   const recu = await poster('/api/kanban', corps, delai);

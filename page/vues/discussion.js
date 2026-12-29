@@ -1,5 +1,6 @@
 // V-016 — Discussion : le fil, gardé d'un dessin à l'autre, la proposition et la saisie collée en bas.
-// Chaque discussion a son état de page, gardé tant que la page est ouverte.
+// Chaque discussion a son adresse et son état de page, gardé tant que la page est ouverte ; la
+// liste des discussions est à côté.
 import {
   attente,
   avis,
@@ -9,13 +10,13 @@ import {
   echange,
   fil,
   h,
-  indisponible,
+  historique,
   questionFinie,
   saisieCollee,
   texteMisEnForme,
   zoneErreur,
 } from '../composants.js';
-import { agirSurLaDiscussion } from '../donnees.js';
+import { agirSurLaDiscussion, discussionDeLAdresse, NOUVELLE, relire } from '../donnees.js';
 import { montant, pluriel, sansPoint } from '../format.js';
 import {
   poserProposition,
@@ -30,7 +31,15 @@ const VIDE = "Écris ton message avant de l'envoyer.";
 const TROP_LONG = 'Message trop long\u00a0: 4 000 caractères au plus.';
 // En caractères, comme Kabiri.
 const LONGUEUR_MAX = 4000;
-const ATTENDS = 'Attends la fin de la réponse, ou arrête-la.';
+// Le fil d'une discussion à créer, tel que Kabiri le rendrait.
+const FIL_VIDE = {
+  id: NOUVELLE,
+  illisible: false,
+  titre: 'Nouvelle discussion',
+  cout: 0,
+  messages: [],
+  proposition: null,
+};
 // Pour chaque message sans réponse : sa pastille, sa variante et sa phrase.
 const SANS_REPONSE = {
   arrete: ['Arrêté', 'neutre', () => 'Tu as arrêté la réponse.'],
@@ -47,11 +56,22 @@ let etat;
 let redessiner;
 // Le suivi de chaque discussion, par identifiant.
 const suivis = new Map();
+// La discussion à montrer après un clic dans la liste, et le champ à prendre après « Nouvelle
+// discussion » : le focus y va au dessin qui suit.
+let aOuvrir = null;
+let aEcrire = false;
+// La discussion dont la ligne a été montrée dans la liste.
+let montree = null;
+// La liste et la discussion, puis la carte d'une adresse inconnue : construites une fois.
+let page;
+let inconnue;
 
 function suiviDe(id) {
   let suivi = suivis.get(id);
   if (!suivi) {
     suivi = {
+      // Change une fois, au premier message.
+      id,
       // Construite à son premier dessin.
       vue: null,
       // Les messages du fil, par clé : `{ signature, element }`.
@@ -62,8 +82,6 @@ function suiviDe(id) {
       arrivee: null,
       // Le dernier message envoyé est à montrer, à l'ouverture de l'onglet et après un envoi.
       aDefiler: false,
-      echecNouvelle: '',
-      remplacement: false,
       proposition: suiviDeProposition(),
     };
     suivis.set(id, suivi);
@@ -72,24 +90,36 @@ function suiviDe(id) {
 }
 
 // À chaque lecture, onglet ouvert ou non.
-export function suivreDiscussion({ discussion }) {
-  if (!discussion || discussion.illisible) return;
-  const suivi = suiviDe(discussion.id);
-  const { connus } = suivi;
-  const dernier = discussion.messages.at(-1);
-  if (connus && dernier && dernier.etat !== 'en-cours' && connus.get(dernier.id) !== dernier.etat) {
-    suivi.arrivee = dernier.id;
+export function suivreDiscussion({ fils }) {
+  for (const discussion of fils.values()) {
+    if (!discussion || discussion.illisible) continue;
+    const suivi = suiviDe(discussion.id);
+    const { connus } = suivi;
+    const dernier = discussion.messages.at(-1);
+    if (connus && dernier && dernier.etat !== 'en-cours' && connus.get(dernier.id) !== dernier.etat) {
+      suivi.arrivee = dernier.id;
+    }
+    suivi.connus = new Map(discussion.messages.map((m) => [m.id, m.etat]));
+    suivreProposition(suivi.proposition, discussion.proposition);
   }
-  suivi.connus = new Map(discussion.messages.map((m) => [m.id, m.etat]));
-  suivreProposition(suivi.proposition, discussion.proposition);
+}
+
+// Le premier message a fait du fil vide une discussion : son état de page la suit, et l'adresse,
+// si la page y est encore, devient la sienne sans étape de plus.
+function adopter(suivi, id) {
+  suivis.delete(NOUVELLE);
+  suivi.id = id;
+  suivis.set(id, suivi);
+  if (discussionDeLAdresse() === NOUVELLE) history.replaceState(null, '', `#/discussion/${id}`);
 }
 
 // Envoie une action, `element` en chargement ; `surEchec` reçoit le message de Kabiri.
-async function agirAvec(element, texte, corps, surEchec) {
+async function agirAvec(suivi, element, texte, corps, surEchec) {
   const reposer = chargement(element, texte);
   let fait = false;
   try {
-    await agirSurLaDiscussion(corps);
+    const { id } = await agirSurLaDiscussion({ ...corps, discussion: suivi.id });
+    if (suivi.id === NOUVELLE) adopter(suivi, id);
     fait = true;
   } catch (erreur) {
     surEchec(erreur.message);
@@ -114,9 +144,8 @@ async function envoyer(suivi) {
   if (!longueur) return saisie.signaler(VIDE);
   if (longueur > LONGUEUR_MAX) return saisie.signaler(TROP_LONG);
   saisie.montrer('');
-  suivi.echecNouvelle = '';
   const corps = { action: 'envoyer', texte };
-  if (!(await agirAvec(boutonEnvoyer, 'Envoi…', corps, saisie.signaler))) return;
+  if (!(await agirAvec(suivi, boutonEnvoyer, 'Envoi…', corps, saisie.signaler))) return;
   // Ce qui a été tapé pendant l'envoi reste.
   if (saisie.saisie.value === texte) saisie.saisie.value = '';
   apresEnvoi(suivi);
@@ -126,29 +155,19 @@ async function renvoyer(suivi, element, message) {
   const { saisie } = suivi.vue;
   saisie.montrer('');
   const corps = { action: 'renvoyer', message };
-  if (await agirAvec(element, 'Envoi…', corps, saisie.signaler)) apresEnvoi(suivi);
+  if (await agirAvec(suivi, element, 'Envoi…', corps, saisie.signaler)) apresEnvoi(suivi);
 }
 
 function arreter(suivi) {
   const { saisie, boutonArreter } = suivi.vue;
   saisie.montrer('');
-  agirAvec(boutonArreter, 'Arrêt en cours…', { action: 'arreter' }, saisie.signaler);
+  agirAvec(suivi, boutonArreter, 'Arrêt en cours…', { action: 'arreter' }, saisie.signaler);
 }
 
-async function recommencer(suivi) {
-  if (suivi.remplacement) return;
-  suivi.remplacement = true;
-  suivi.echecNouvelle = '';
-  try {
-    await agirSurLaDiscussion({ action: 'nouvelle' });
-    redessiner();
-    // La discussion ouverte à la place a sa propre saisie.
-    suiviDe(etat.discussion.id).vue?.saisie.saisie.focus({ preventScroll: true });
-  } catch (erreur) {
-    suivi.echecNouvelle = erreur.message;
-    redessiner();
-  }
-  suivi.remplacement = false;
+// Un fil vide, sur cette page seulement : une autre adresse, même pendant une réponse.
+function commencer() {
+  aEcrire = true;
+  location.hash = `#/discussion/${NOUVELLE}`;
 }
 
 // La vue d'une discussion, construite une fois : sa saisie garde son texte même en changeant
@@ -164,7 +183,7 @@ function construire(suivi) {
   const boutonArreter = bouton('Arrêter la réponse', { action: () => arreter(suivi) });
   const collee = saisieCollee({ champ: saisie, actions: [boutonEnvoyer] });
   const cout = h('p', { class: 'doux petit' });
-  const boutonNouvelle = bouton('Nouvelle discussion', { action: () => recommencer(suivi) });
+  const boutonNouvelle = bouton('Nouvelle discussion', { action: commencer });
   const zoneNouvelle = h('div', null);
   const accueil = h(
     'div',
@@ -178,18 +197,10 @@ function construire(suivi) {
   );
   const echanges = fil([]);
   const titre = h('h2', { tabindex: '-1' });
-  const element = h(
-    'section',
-    { class: 'discussion' },
-    h(
-      'div',
-      { class: 'outils' },
-      h('div', null, titre, cout),
-      zoneNouvelle,
-    ),
-    accueil,
-    collee.element,
-  );
+  const outils = h('div', { class: 'outils' }, h('div', null, titre, cout), zoneNouvelle);
+  const enChargement = attente('Chargement de la discussion…');
+  enChargement.id = 'chargement-discussion';
+  const element = h('section', { class: 'discussion' }, outils, accueil, collee.element);
   return {
     element,
     saisie,
@@ -202,13 +213,16 @@ function construire(suivi) {
     zoneNouvelle,
     accueil,
     echanges,
+    outils,
+    enChargement,
+    avisIllisible: null,
   };
 }
 
 const attendUneReponse = ({ questions }) => questions.some((q) => q.attend);
 
 // Une question encore ouverte, avec ses choix et « Envoyer la réponse ».
-function carteQuestion({ id, questions }) {
+function carteQuestion(suivi, { id, questions }) {
   const demande = { id, outil: DEMANDER, entree: { questions } };
   const carte = h('div', { class: 'carte' });
   const erreur = zoneErreur();
@@ -217,14 +231,14 @@ function carteQuestion({ id, questions }) {
     demande,
     envoyeur(carte, erreur),
     libelleDEnvoi(demande),
-    agirSurLaDiscussion,
+    (corps) => agirSurLaDiscussion({ ...corps, discussion: suivi.id }),
   );
   carte.append(...contenu, erreur, h('div', { class: 'actions' }, actions));
   return carte;
 }
 
 // Une question de l'agent dans le fil : ouverte, puis finie, construite une fois pour chacun.
-function elementDeQuestion(cle, question) {
+function elementDeQuestion(suivi, cle, question) {
   const { date, questions, reponses, attend } = question;
   return {
     cle: `${cle}/${question.id}`,
@@ -235,7 +249,7 @@ function elementDeQuestion(cle, question) {
         auteur: 'agent',
         date,
         contenu: attend
-          ? carteQuestion(question)
+          ? carteQuestion(suivi, question)
           : questions.flatMap((q) =>
               questionFinie({
                 sujet: q.header || 'Question',
@@ -259,7 +273,7 @@ function elementsDuFil(suivi, messages) {
       signature: Object.hasOwn(SANS_REPONSE, sort) ? [date, texte, sort, cause, dernier] : [date, texte],
       creer: () => echange({ auteur: 'toi', date, contenu: texte, etat: etatDe(suivi, message, dernier) }),
     };
-    const agent = message.questions.map((q) => elementDeQuestion(id, q));
+    const agent = message.questions.map((q) => elementDeQuestion(suivi, id, q));
     if (reponse) {
       agent.push({
         cle: `${id}/reponse`,
@@ -350,19 +364,25 @@ function ligneEtat({ arrivee }, { illisible, messages, proposition }) {
     : "L'agent a répondu.";
 }
 
-function remplir(suivi, { illisible, titre, cout, messages, proposition }) {
+// `discussion` : son fil, ou `undefined` tant qu'il se charge ; `ligne` : la sienne dans la liste,
+// qui donne alors le titre.
+function remplir(suivi, discussion, ligne) {
   const { vue } = suivi;
+  const charge = !discussion;
+  const { illisible = false, titre, cout, messages = [], proposition } = discussion ?? ligne ?? {};
   const reprendreLaPlace = retenirLaPlace(suivi.proposition);
   const enCours = messages.at(-1)?.etat === 'en-cours';
-  const vide = !illisible && !messages.length;
+  const vide = !charge && !illisible && !messages.length;
   // `null` : le fil est illisible.
   const texteTitre = titre ?? 'Discussion';
   if (vue.titre.textContent !== texteTitre) vue.titre.textContent = texteTitre;
-  vue.cout.hidden = illisible;
+  vue.cout.hidden = charge || illisible;
   const somme = cout ? `au moins ${montant(cout)}` : montant(0);
   const texteCout = `Coût estimé de la discussion\u00a0: ${somme}`;
   if (vue.cout.textContent !== texteCout) vue.cout.textContent = texteCout;
   vue.accueil.hidden = !vide;
+  if (!charge) vue.enChargement.remove();
+  else if (!vue.enChargement.parentNode) vue.outils.after(vue.enChargement);
   // Le style de la liste et des boutons l'emporte sur `hidden` : absents, ils sont retirés.
   if (!messages.length) vue.echanges.remove();
   else if (!vue.echanges.parentNode) vue.accueil.after(vue.echanges);
@@ -371,30 +391,23 @@ function remplir(suivi, { illisible, titre, cout, messages, proposition }) {
   for (const b of vue.echanges.querySelectorAll('[data-envoi]:not([aria-busy]), fieldset')) {
     b.disabled = etat.arrete;
   }
-  poserProposition(suivi.proposition, etat, vue.collee.element, redessiner);
+  if (discussion) {
+    poserProposition(suivi.proposition, etat, discussion, vue.collee.element, redessiner);
+  }
+  poserLAvisIllisible(vue, discussion);
 
   // Le bouton n'est déplacé que si sa place change : sinon il perdrait le focus.
-  let place = 'absent';
-  if (!illisible && !vide) place = enCours && !etat.arrete ? 'raison' : 'seul';
-  if (vue.zoneNouvelle.dataset.place !== place) {
-    vue.zoneNouvelle.dataset.place = place;
-    vue.boutonNouvelle.removeAttribute('aria-describedby');
-    const contenu = {
-      absent: () => [],
-      seul: () => [vue.boutonNouvelle],
-      raison: () => [indisponible(vue.boutonNouvelle, ATTENDS)],
-    };
-    vue.zoneNouvelle.replaceChildren(...contenu[place]());
-  }
-  vue.boutonNouvelle.disabled = etat.arrete || enCours;
+  if (illisible || vide) vue.boutonNouvelle.remove();
+  else if (!vue.boutonNouvelle.parentNode) vue.zoneNouvelle.append(vue.boutonNouvelle);
+  vue.boutonNouvelle.disabled = etat.arrete;
 
-  vue.collee.dire(ligneEtat(suivi, { illisible, messages, proposition }));
+  vue.collee.dire(charge ? '' : ligneEtat(suivi, { illisible, messages, proposition }));
   const { boutonEnvoyer, boutonArreter } = vue;
   if (!boutonEnvoyer.hasAttribute('aria-busy')) {
-    boutonEnvoyer.disabled = etat.arrete || illisible || enCours;
-    if (illisible || enCours) {
-      boutonEnvoyer.setAttribute('aria-describedby', vue.collee.element.dataset.etat);
-    } else boutonEnvoyer.removeAttribute('aria-describedby');
+    boutonEnvoyer.disabled = etat.arrete || charge || illisible || enCours;
+    const raison = charge ? vue.enChargement.id : vue.collee.element.dataset.etat;
+    if (charge || illisible || enCours) boutonEnvoyer.setAttribute('aria-describedby', raison);
+    else boutonEnvoyer.removeAttribute('aria-describedby');
   }
   if (!boutonArreter.hasAttribute('aria-busy')) {
     if (!enCours) boutonArreter.remove();
@@ -441,41 +454,121 @@ function sansProduit() {
   );
 }
 
-// Le refus de Kabiri, entier, sa première phrase en gras.
-function avisNouvelle(message) {
-  const inchangee = "La discussion n'a pas changé.";
-  const texte = message.startsWith(inchangee)
-    ? { debut: inchangee, texte: message.slice(inchangee.length).trimStart() }
-    : { texte: message };
-  return avis({ ...texte, echec: true });
+// L'avis d'un fil illisible, au-dessus de son titre ; construit une fois, pour être annoncé une
+// fois.
+function poserLAvisIllisible(vue, discussion) {
+  if (!discussion?.illisible) {
+    vue.avisIllisible?.remove();
+    vue.avisIllisible = null;
+    return;
+  }
+  if (!vue.avisIllisible) {
+    const action = bouton('Nouvelle discussion', { principal: true, action: commencer });
+    vue.avisIllisible = avis({
+      debut: 'Le fil de la discussion est illisible.',
+      texte: `Kabiri ne touche pas au fichier ${discussion.fichier}. Répare-le pour retrouver ce fil, ou commence une nouvelle discussion\u00a0: le fichier restera en place.`,
+      action: quandEnvoyable(etat, action),
+      echec: true,
+    });
+    vue.element.prepend(vue.avisIllisible);
+  }
+  vue.avisIllisible.querySelector('button').disabled = etat.arrete;
 }
 
-function avisIllisible(suivi, fichier) {
-  const surClic = () => recommencer(suivi);
-  const action = bouton('Nouvelle discussion', { principal: true, action: surClic });
-  return avis({
-    debut: 'Le fil de la discussion est illisible.',
-    texte: `Kabiri ne touche pas au fichier ${fichier}. Répare-le pour retrouver ce fil, ou commence une nouvelle discussion\u00a0: le fichier restera en place.`,
-    action: quandEnvoyable(etat, action),
-    echec: true,
-  });
+// La carte d'une adresse qui ne mène à aucune discussion.
+function introuvable() {
+  inconnue ??= h(
+    'section',
+    { class: 'discussion' },
+    h(
+      'div',
+      { class: 'carte dense', role: 'alert' },
+      h('h2', { tabindex: '-1' }, 'Discussion introuvable'),
+      h(
+        'p',
+        null,
+        "Aucune discussion n'a cette adresse. Choisis-en une dans « Historique », ou commence une nouvelle discussion.",
+      ),
+      h(
+        'div',
+        { class: 'actions' },
+        bouton('Nouvelle discussion', { principal: true, action: commencer }),
+      ),
+    ),
+  );
+  const nouvelle = inconnue.querySelector('button');
+  nouvelle.disabled = etat.arrete;
+  return inconnue;
+}
+
+// La liste à gauche, la discussion à droite.
+function cadre() {
+  if (!page) {
+    const liste = historique({
+      choisir: (id) => {
+        aOuvrir = id;
+        // Déjà à cette adresse, rien ne redessinerait.
+        if (discussionDeLAdresse() === id) redessiner();
+      },
+    });
+    page = { liste, element: h('div', { class: 'avec-historique' }, liste.element) };
+  }
+  return page;
+}
+
+// `#/discussion` : la discussion lisible la plus récemment active, sinon un fil vide ; l'adresse
+// devient la sienne.
+function ouvrirLaPlusRecente(discussions) {
+  const id = discussions.find((d) => !d.illisible)?.id ?? NOUVELLE;
+  history.replaceState(null, '', `#/discussion/${id}`);
+  relire();
+  return id;
 }
 
 export function vueDiscussion(recu, dessiner) {
   etat = recu;
   redessiner = dessiner;
-  const { discussion } = etat;
-  if (!discussion) return [];
-  if (!discussion.produit) return [sansProduit()];
-  const suivi = suiviDe(discussion.id);
-  suivi.vue ??= construire(suivi);
-  const { element } = suivi.vue;
-  if (!element.isConnected) suivi.aDefiler = true;
-  remplir(suivi, discussion);
-  if (suivi.aDefiler) defiler(suivi);
-  return [
-    discussion.illisible ? avisIllisible(suivi, discussion.fichier) : null,
-    suivi.echecNouvelle ? avisNouvelle(suivi.echecNouvelle) : null,
-    element,
-  ].filter(Boolean);
+  // Tout se lit dans la liste : sans elle, rien à montrer.
+  if (!etat.discussions) return [];
+  const { produit, discussions } = etat.discussions;
+  if (!produit) return [sansProduit()];
+  const demandee = discussionDeLAdresse();
+  const id = demandee || ouvrirLaPlusRecente(discussions);
+  const { element, liste } = cadre();
+  if (!element.isConnected) montree = null;
+  const ouverte = discussions.find((d) => d.id === id);
+  liste.montrer({ discussions, ouverte: ouverte ? id : null });
+
+  const discussion = id === NOUVELLE ? FIL_VIDE : etat.fils.get(id);
+  const suivi = discussion === null ? null : suiviDe(id);
+  if (suivi) suivi.vue ??= construire(suivi);
+  const section = suivi ? suivi.vue.element : introuvable();
+  const ouverture = !section.isConnected;
+  if (element.children[1] !== section) {
+    element.children[1]?.remove();
+    element.append(section);
+  }
+  if (suivi) {
+    // Par `#/discussion`, l'onglet est rouvert, même sur la discussion déjà affichée.
+    if (ouverture || !demandee) suivi.aDefiler = true;
+    remplir(suivi, discussion, ouverte);
+    if (suivi.aDefiler && discussion) defiler(suivi);
+  }
+
+  if (aOuvrir === id && section.isConnected) {
+    aOuvrir = null;
+    section.querySelector('h2').focus({ preventScroll: true });
+  }
+  if (aEcrire && id === NOUVELLE && section.isConnected) {
+    aEcrire = false;
+    suivi.vue.saisie.saisie.focus({ preventScroll: true });
+  }
+  // Au dessin suivant, la liste est dans la page. Une mise à jour ne la fait plus défiler. Sans
+  // ligne ouverte, la prochaine discussion est de nouveau à montrer.
+  if (!ouverte) montree = null;
+  else if (montree !== id) {
+    montree = id;
+    requestAnimationFrame(() => liste.rendreVisible(id));
+  }
+  return [element];
 }

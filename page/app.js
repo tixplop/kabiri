@@ -1,7 +1,7 @@
 // La page : en-tête et onglets, avis, vue de l'adresse, redessinés à chaque lecture.
 import { lesAvis } from './avis.js';
 import { budget, cacherBulle, entete, h } from './composants.js';
-import { suivre } from './donnees.js';
+import { discussionDeLAdresse, suivre } from './donnees.js';
 import { demanderAccord, notifier } from './notifications.js';
 import { vueAtelier } from './vues/atelier.js';
 import { vueConfiguration } from './vues/configuration.js';
@@ -167,7 +167,7 @@ addEventListener('resize', dessiner);
 demanderAccord();
 suivre((recu) => {
   etat = recu;
-  notifier(recu, route()[0] === 'discussion' ? (recu.discussion?.id ?? null) : null);
+  notifier(recu, discussionDeLAdresse());
   suivreDiscussion(recu);
   dessiner();
 });

@@ -134,7 +134,7 @@ function suivreAnnonce(etat, { question, discussion }) {
   // La discussion a son onglet, sous aucun panneau ; déjà affiché, il ne défile pas.
   if (discussion) {
     fermerPanneau();
-    location.hash = '#/discussion';
+    location.hash = `#/discussion/${discussion}`;
     return;
   }
   const panneau = document.querySelector('dialog[open]');
