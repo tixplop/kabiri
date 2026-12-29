@@ -52,6 +52,15 @@ const fichier = () => {
     : FICHIER;
   return readFileSync(enMemoire(ouvert), 'utf8');
 };
+// L'identifiant du repère ; `null` pour la première discussion.
+const repere = () => (existsSync(enMemoire(REPERE)) ? readFileSync(enMemoire(REPERE), 'utf8') : null);
+// La page suit le repère : lui rendre un identifiant montre de nouveau cette discussion, sans
+// recharger.
+function montrer(id) {
+  if (id) writeFileSync(enMemoire(REPERE), id);
+  else rmSync(enMemoire(REPERE));
+  kabiri.relire();
+}
 
 // La réponse du faux claude à la session de ce rang.
 async function repondre(rang, result, total_cost_usd) {
@@ -117,7 +126,7 @@ async function cliquerSansConfirmation(page, element) {
   expect(vues).toEqual([]);
 }
 
-test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 REQ056_AC15 REQ064_AC7_AC12 : écrire, lire la réponse, relancer, recommencer (P-018)', async ({
+test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ065_AC11 REQ055_AC9 REQ056_AC15 REQ064_AC7_AC12 : écrire, lire la réponse, relancer, recommencer (P-018)', async ({
   page,
   context,
 }) => {
@@ -249,7 +258,8 @@ test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 REQ056_AC15 REQ064
   await expect(deMoi(page)).toHaveCount(2);
   await page.unroute('**/api/discussion');
 
-  // Un clic suffit : fil vide, coût à zéro, le focus dans le champ, le texte gardé.
+  // Un clic suffit : fil vide, coût à zéro, le focus dans le champ, le texte resté avec l'ancienne.
+  const ancienne = repere();
   await cliquerSansConfirmation(page, nouvelle);
   await expect(page.getByRole('heading', { name: 'De quoi veux-tu discuter ?' })).toBeVisible();
   await expect(filDe(page)).toHaveCount(0);
@@ -257,7 +267,44 @@ test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 REQ056_AC15 REQ064
   await expect(nouvelle).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(champ).toBeFocused();
+  await expect(champ).toHaveValue('');
+  const neuve = repere();
+  await champ.fill('Autre idée');
+  montrer(ancienne);
+  await expect(deMoi(page)).toHaveCount(2);
   await expect(champ).toHaveValue('Gardé');
+  montrer(neuve);
+  await expect(filDe(page)).toHaveCount(0);
+  await expect(champ).toHaveValue('Autre idée');
+
+  // Un refus qui arrive quand la page en montre une autre : il est pour la discussion du départ.
+  montrer(ancienne);
+  await expect(deMoi(page)).toHaveCount(2);
+  let lacher;
+  const libre = new Promise((resoudre) => {
+    lacher = resoudre;
+  });
+  await page.route('**/api/discussion', async (route) => {
+    await libre;
+    await route.fulfill({ status: 400, json: { erreur: refus } });
+  });
+  await envoyer.click();
+  await expect(bouton(page, 'Envoi…')).toHaveAttribute('aria-busy', 'true');
+  montrer(neuve);
+  await expect(filDe(page)).toHaveCount(0);
+  await expect(envoyer).toBeEnabled();
+  const reponseRefusee = page.waitForResponse('**/api/discussion');
+  lacher();
+  await reponseRefusee;
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(champ).toHaveValue('Autre idée');
+  montrer(ancienne);
+  await expect(page.getByRole('alert')).toHaveText(refus);
+  await expect(champ).toHaveValue('Gardé');
+  await page.unroute('**/api/discussion');
+  montrer(neuve);
+  await expect(filDe(page)).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
   // Avec une session neuve.
   await envoyer.click();
   await kabiri.attendreSession(3);
@@ -663,7 +710,7 @@ const proposer = async (...liste) => {
 };
 const REMPLACEE = 'Nouvelle proposition. Elle remplace la précédente. Tes retouches sont perdues.';
 
-test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10 : proposition et retouches (P-020)', async ({
+test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10_AC11 : proposition et retouches (P-020)', async ({
   page,
   context,
 }) => {
@@ -823,16 +870,41 @@ test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10 : propo
   await expect(avis).toHaveText(REMPLACEE);
   await repondre(5, 'Refait.', 0.5);
   await expect(nouvelle).toBeEnabled();
+  await retoucher();
   await champ.fill('Gardé');
+  const ancienne = repere();
   await cliquerSansConfirmation(page, nouvelle);
   await expect(carte).toHaveCount(0);
   await expect(avis).toHaveCount(0);
   await expect(champ).toBeFocused();
+  await expect(champ).toHaveValue('');
+
+  // Une autre discussion puis retour : les retouches et la saisie sont là.
+  const neuve = repere();
+  montrer(ancienne);
+  await expect(titres).toHaveText(['1. À moi']);
   await expect(champ).toHaveValue('Gardé');
+
+  // Remplacée pendant qu'on en montre une autre : l'avis attend le retour.
+  expect((await poster(context, { action: 'envoyer', texte: 'Ailleurs.' })).ok()).toBe(true);
+  await kabiri.attendreSession(6);
+  await expect(deMoi(page).last()).toContainText('Ailleurs.');
+  montrer(neuve);
+  await expect(filDe(page)).toHaveCount(0);
+  await proposer(...demandes('Pendant ce temps'));
+  await repondre(6, 'Refait ailleurs.', 0.55);
+  await expect(carte).toHaveCount(0);
+  await expect(avis).toHaveCount(0);
+  montrer(ancienne);
+  await expect(titres).toHaveText(['1. Pendant ce temps']);
+  await expect(avis).toHaveText(REMPLACEE);
+  montrer(neuve);
+  await expect(filDe(page)).toHaveCount(0);
+  await expect(carte).toHaveCount(0);
 
   // Tickets créés : ils ne sont plus annoncés ni cités, et leur remplacement ne donne pas d'avis.
   await envoyerLeMessage(page, 'Prépare le ticket.');
-  await kabiri.attendreSession(6);
+  await kabiri.attendreSession(7);
   await proposer(...demandes('Créé'));
   await expect(enTete).toHaveText('1 ticket proposé');
   await expect(avis).toHaveCount(0);
@@ -841,10 +913,10 @@ test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10 : propo
   const creation = await poster(context, { action: 'creer', proposition: id, demandes: demandes('Créé') });
   expect(creation.ok()).toBe(true);
   await expect(ligneEtat(page)).toHaveText(SUITE);
-  await repondre(6, 'Fait.', 0.6);
+  await repondre(7, 'Fait.', 0.6);
   await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
   await envoyerLeMessage(page, 'La suite.');
-  await kabiri.attendreSession(7);
+  await kabiri.attendreSession(8);
   await proposer(...demandes('Après'));
   await expect(titres).toHaveText(['1. Après']);
   await expect(avis).toHaveCount(0);
@@ -1047,22 +1119,31 @@ test('REQ058_AC4_AC5_AC7_AC13_AC15_REQ057_AC3 : créer depuis deux pages ouverte
   envoi = await retenir(page);
   await bouton(page, 'Créer le ticket').click();
   await envoi.partie;
+  const ancienne = repere();
   expect((await poster(context, { action: 'nouvelle' })).ok()).toBe(true);
   await expect(propositionDe(autre)).toHaveCount(0);
+  await expect(carte).toHaveCount(0);
+  const refusee = page.waitForResponse('**/api/discussion');
   envoi.lacher();
-  await expect(page.getByRole('alert').filter({ hasText: 'Aucun ticket créé' })).toHaveText(
+  await refusee;
+  // Le refus reste avec sa discussion.
+  const restee = page.getByRole('alert').filter({ hasText: 'Aucun ticket créé' });
+  await expect(restee).toHaveCount(0);
+  const neuve = repere();
+  montrer(ancienne);
+  await expect(restee).toHaveText(
     "Aucun ticket créé. Cette proposition est restée dans l'ancienne discussion.",
   );
+  await expect(titres).toHaveText(['1. Neuf']);
+  montrer(neuve);
   await expect(carte).toHaveCount(0);
   expect(titresEcrits()).toEqual([]);
 
   // Recommencé ailleurs pendant qu'on est sur un autre onglet : la suivante ne remplace rien.
   await tour(context, 3, 'Avant');
   await expect(titres).toHaveText(['1. Avant']);
-  // L'avis du refus reste au-dessus de la proposition qui suit.
-  await expect(avis).toHaveText([
-    "Aucun ticket créé. Cette proposition est restée dans l'ancienne discussion.",
-  ]);
+  // Le refus de l'ancienne discussion ne passe pas dans la suivante.
+  await expect(carte.locator('.avis')).toHaveCount(0);
   await retoucher();
   await page.getByRole('link', { name: 'Kanban', exact: true }).click();
   const lue = (voulue) =>

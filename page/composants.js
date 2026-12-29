@@ -875,10 +875,18 @@ export function saisieCollee({ champ: saisie, actions }) {
     h('div', { class: 'actions' }, actions, etat),
   );
   const pile = document.querySelector('.toasts');
-  const degager = () => degagerLaSaisie(element, pile);
+  // Hors de la page, elle laisse la place à celle qui y est ; sans aucune, la pile reprend la
+  // sienne.
+  const degager = () => {
+    if (element.isConnected || !document.querySelector('.carte.collee')) {
+      degagerLaSaisie(element, pile);
+    }
+  };
   // Ce qui prend le focus ne passe pas dessous : le style réserve sa hauteur, qui suit le champ.
   const suivi = new ResizeObserver(() => {
-    document.documentElement.style.setProperty('--h-saisie', `${element.offsetHeight}px`);
+    if (element.isConnected) {
+      document.documentElement.style.setProperty('--h-saisie', `${element.offsetHeight}px`);
+    }
     // La carte bouge aussi quand ce qui la contient grandit, sans changer de taille elle-même.
     for (let e = element.parentElement; e && e !== document.body; e = e.parentElement) {
       suivi.observe(e);

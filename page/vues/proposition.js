@@ -1,6 +1,6 @@
 // V-016 — La proposition de tickets, entre le fil et la saisie : construite une fois par
 // identifiant, ses retouches et ses tickets ouverts restent d'un dessin à l'autre. Créée, la liste
-// de ses tickets la remplace.
+// de ses tickets la remplace. Chaque discussion a son suivi.
 import { avis, proposition, ticketsCrees } from '../composants.js';
 import { agirSurLaDiscussion } from '../donnees.js';
 import { ouvrirTicket, ticketsDe } from './ticket.js';
@@ -9,41 +9,43 @@ import { ouvrirTicket, ticketsDe } from './ticket.js';
 const AUCUN = 'Aucun ticket créé.';
 const AILLEURS = 'Créés depuis une autre page, sans les retouches faites ici.';
 
-// La proposition à l'écran : `{ id, composant, element, perdues, creee }`, puis `envoi` pendant la
-// création, `parIci` si elle a créé les tickets, `perdue` si un envoi est resté sans réponse, et
-// `signature`, celle de leur liste.
-let posee = null;
-// Le refus d'une création : `{ id, avis }`, `id` celui de la proposition refusée.
-let refus = null;
+// Le suivi d'une discussion. `posee`, sa proposition : `{ id, composant, element, perdues, creee }`,
+// puis `envoi` pendant la création, `parIci` si elle a créé les tickets, `perdue` si un envoi est
+// resté sans réponse, et `signature`, celle de leur liste. `refus`, celui d'une création :
+// `{ id, avis }`, `id` celui de la proposition refusée.
+export const suiviDeProposition = () => ({ posee: null, refus: null });
+
 // Le dernier état reçu et de quoi redessiner, pour les actions.
 let etat;
 let redessiner;
 
-export function oublierLeRefus() {
-  refus?.avis.remove();
-  refus = null;
+function oublierLeRefus(suivi) {
+  suivi.refus?.avis.remove();
+  suivi.refus = null;
 }
 
-function retirer() {
+function retirer(suivi) {
+  const { posee, refus } = suivi;
   if (!posee) return;
   // Le refus reste à la place de la proposition refusée, pas d'une qui l'a suivie.
-  if (refus && refus.id !== posee.id) oublierLeRefus();
+  if (refus && refus.id !== posee.id) oublierLeRefus(suivi);
   posee.element.remove();
-  posee = null;
+  suivi.posee = null;
 }
 
 // À chaque lecture, onglet ouvert ou non : des tickets créés ou un fil recommencé pendant qu'on est
 // ailleurs comptent. Pendant la création, sa réponse est attendue : elle dit qui a créé.
-export function suivreProposition(recue) {
+export function suivreProposition(suivi, recue) {
+  const { posee } = suivi;
   if (posee?.envoi) return;
-  if (!recue) retirer();
+  if (!recue) retirer(suivi);
   else if (recue.id === posee?.id) posee.creee = Boolean(recue.tickets);
 }
 
-const avisDe = ({ perdues }) => [refus?.avis, perdues].filter(Boolean);
+const avisDe = ({ refus, posee }) => [refus?.avis, posee.perdues].filter(Boolean);
 
-async function creer(demandes) {
-  const envoyee = posee;
+async function creer(suivi, demandes) {
+  const envoyee = suivi.posee;
   envoyee.composant.signaler('');
   envoyee.composant.occuper(true);
   envoyee.envoi = true;
@@ -60,24 +62,24 @@ async function creer(demandes) {
   envoyee.envoi = false;
   envoyee.composant.occuper(false);
   if (echec?.startsWith(AUCUN)) {
-    oublierLeRefus();
+    oublierLeRefus(suivi);
     const texte = echec.slice(AUCUN.length).trimStart();
-    refus = {
+    suivi.refus = {
       id: envoyee.id,
       avis: avis({ debut: AUCUN, texte, echec: true }),
     };
-    envoyee.composant.avertir(...avisDe(envoyee));
+    envoyee.composant.avertir(...avisDe(suivi));
   } else if (echec) envoyee.composant.signaler(echec);
   redessiner();
-  if (!echec) posee?.element.querySelector('h2').focus();
+  if (!echec) suivi.posee?.element.querySelector('h2').focus();
 }
 
-function remplacer(recue, saisie) {
-  const ancienne = posee;
+function remplacer(suivi, recue, saisie) {
+  const ancienne = suivi.posee;
   const composant = proposition({
     demandes: recue.demandes,
     texteMax: recue.texte_max,
-    creer,
+    creer: (demandes) => creer(suivi, demandes),
   });
   let perdues = null;
   if (ancienne && !ancienne.creee && ancienne.composant.retouchee()) {
@@ -87,21 +89,21 @@ function remplacer(recue, saisie) {
     });
   }
   const yEtait = ancienne?.element.contains(document.activeElement);
-  retirer();
-  posee = {
+  retirer(suivi);
+  suivi.posee = {
     id: recue.id,
     composant,
     element: composant.element,
     perdues,
     creee: Boolean(recue.tickets),
   };
-  composant.avertir(...avisDe(posee));
-  saisie.before(posee.element);
-  if (yEtait) posee.element.querySelector('h2').focus({ preventScroll: true });
+  composant.avertir(...avisDe(suivi));
+  saisie.before(composant.element);
+  if (yEtait) composant.element.querySelector('h2').focus({ preventScroll: true });
 }
 
 // La liste des tickets créés à la place de la proposition, refaite seulement si elle change.
-function montrerLesTickets(crees) {
+function montrerLesTickets(posee, crees) {
   const { kanban } = etat;
   const tickets = crees.map(({ id, titre }) => {
     const present = ticketsDe(etat).some((t) => t.id === id);
@@ -131,27 +133,29 @@ function montrerLesTickets(crees) {
 }
 
 // Met la proposition lue avant `saisie`, ou retire celle qui n'est plus là.
-export function poserProposition(recu, saisie, dessiner) {
+export function poserProposition(suivi, recu, saisie, dessiner) {
   etat = recu;
   redessiner = dessiner;
-  if (posee?.envoi) return;
+  if (suivi.posee?.envoi) return;
   const recue = etat.discussion.proposition;
   if (!recue) {
-    retirer();
+    retirer(suivi);
+    const { refus } = suivi;
     if (refus && refus.avis.parentNode !== saisie.parentNode) saisie.before(refus.avis);
     return;
   }
-  if (recue.id !== posee?.id) remplacer(recue, saisie);
-  suivreProposition(recue);
+  if (recue.id !== suivi.posee?.id) remplacer(suivi, recue, saisie);
+  suivreProposition(suivi, recue);
+  const { posee } = suivi;
   if (posee.creee) {
-    oublierLeRefus();
-    montrerLesTickets(recue.tickets);
+    oublierLeRefus(suivi);
+    montrerLesTickets(posee, recue.tickets);
   } else posee.composant.arreter(etat.arrete);
 }
 
 // À appeler avant de changer le fil : rend de quoi remettre à sa place à l'écran ce qui a le focus
 // dans la proposition.
-export function retenirLaPlace() {
+export function retenirLaPlace({ posee }) {
   const actif = document.activeElement;
   if (!posee?.element.contains(actif)) return () => {};
   const haut = actif.getBoundingClientRect().top;

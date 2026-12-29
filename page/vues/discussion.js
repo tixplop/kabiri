@@ -1,4 +1,5 @@
 // V-016 — Discussion : le fil, gardé d'un dessin à l'autre, la proposition et la saisie collée en bas.
+// Chaque discussion a son état de page, gardé tant que la page est ouverte.
 import {
   attente,
   avis,
@@ -16,7 +17,12 @@ import {
 } from '../composants.js';
 import { agirSurLaDiscussion } from '../donnees.js';
 import { montant, pluriel, sansPoint } from '../format.js';
-import { oublierLeRefus, poserProposition, retenirLaPlace, suivreProposition } from './proposition.js';
+import {
+  poserProposition,
+  retenirLaPlace,
+  suiviDeProposition,
+  suivreProposition,
+} from './proposition.js';
 import { contenuDe, DEMANDER, libelleDEnvoi, quandEnvoyable } from './question.js';
 import { envoyeur } from './ticket.js';
 
@@ -39,27 +45,43 @@ const SANS_REPONSE = {
 // Le dernier état reçu et de quoi redessiner, pour les actions.
 let etat;
 let redessiner;
-let vue;
-// Les messages du fil, par clé : `{ signature, element }`.
-const poses = new Map();
-// L'état de chaque message à la lecture précédente, et le dernier message dont la réponse, ou son
-// absence, est arrivée pendant que la page est ouverte.
-let connus = null;
-let arrivee = null;
-// Le dernier message envoyé est à montrer, à l'ouverture de l'onglet et après un envoi.
-let aDefiler = false;
-let echecNouvelle = '';
-let remplacement = false;
+// Le suivi de chaque discussion, par identifiant.
+const suivis = new Map();
+
+function suiviDe(id) {
+  let suivi = suivis.get(id);
+  if (!suivi) {
+    suivi = {
+      // Construite à son premier dessin.
+      vue: null,
+      // Les messages du fil, par clé : `{ signature, element }`.
+      poses: new Map(),
+      // L'état de chaque message à la lecture précédente, et le dernier message dont la réponse,
+      // ou son absence, est arrivée pendant que la page est ouverte.
+      connus: null,
+      arrivee: null,
+      // Le dernier message envoyé est à montrer, à l'ouverture de l'onglet et après un envoi.
+      aDefiler: false,
+      echecNouvelle: '',
+      remplacement: false,
+      proposition: suiviDeProposition(),
+    };
+    suivis.set(id, suivi);
+  }
+  return suivi;
+}
 
 // À chaque lecture, onglet ouvert ou non.
 export function suivreDiscussion({ discussion }) {
   if (!discussion || discussion.illisible) return;
+  const suivi = suiviDe(discussion.id);
+  const { connus } = suivi;
   const dernier = discussion.messages.at(-1);
   if (connus && dernier && dernier.etat !== 'en-cours' && connus.get(dernier.id) !== dernier.etat) {
-    arrivee = dernier.id;
+    suivi.arrivee = dernier.id;
   }
-  connus = new Map(discussion.messages.map((m) => [m.id, m.etat]));
-  suivreProposition(discussion.proposition);
+  suivi.connus = new Map(discussion.messages.map((m) => [m.id, m.etat]));
+  suivreProposition(suivi.proposition, discussion.proposition);
 }
 
 // Envoie une action, `element` en chargement ; `surEchec` reçoit le message de Kabiri.
@@ -78,69 +100,71 @@ async function agirAvec(element, texte, corps, surEchec) {
 }
 
 // Après un envoi ou un renvoi : le champ reprend le focus, le message vient en haut.
-function apresEnvoi() {
-  if (!vue.element.isConnected) return;
-  vue.saisie.saisie.focus({ preventScroll: true });
-  aDefiler = true;
-  defiler();
+function apresEnvoi(suivi) {
+  if (!suivi.vue.element.isConnected) return;
+  suivi.vue.saisie.saisie.focus({ preventScroll: true });
+  suivi.aDefiler = true;
+  defiler(suivi);
 }
 
-async function envoyer() {
-  const { saisie, boutonEnvoyer } = vue;
+async function envoyer(suivi) {
+  const { saisie, boutonEnvoyer } = suivi.vue;
   const texte = saisie.saisie.value;
   const longueur = [...texte.trim()].length;
   if (!longueur) return saisie.signaler(VIDE);
   if (longueur > LONGUEUR_MAX) return saisie.signaler(TROP_LONG);
   saisie.montrer('');
-  echecNouvelle = '';
+  suivi.echecNouvelle = '';
   const corps = { action: 'envoyer', texte };
   if (!(await agirAvec(boutonEnvoyer, 'Envoi…', corps, saisie.signaler))) return;
   // Ce qui a été tapé pendant l'envoi reste.
   if (saisie.saisie.value === texte) saisie.saisie.value = '';
-  apresEnvoi();
+  apresEnvoi(suivi);
 }
 
-async function renvoyer(element, message) {
-  vue.saisie.montrer('');
+async function renvoyer(suivi, element, message) {
+  const { saisie } = suivi.vue;
+  saisie.montrer('');
   const corps = { action: 'renvoyer', message };
-  if (await agirAvec(element, 'Envoi…', corps, vue.saisie.signaler)) apresEnvoi();
+  if (await agirAvec(element, 'Envoi…', corps, saisie.signaler)) apresEnvoi(suivi);
 }
 
-function arreter() {
-  vue.saisie.montrer('');
-  agirAvec(vue.boutonArreter, 'Arrêt en cours…', { action: 'arreter' }, vue.saisie.signaler);
+function arreter(suivi) {
+  const { saisie, boutonArreter } = suivi.vue;
+  saisie.montrer('');
+  agirAvec(boutonArreter, 'Arrêt en cours…', { action: 'arreter' }, saisie.signaler);
 }
 
-async function recommencer() {
-  if (remplacement) return;
-  remplacement = true;
-  echecNouvelle = '';
+async function recommencer(suivi) {
+  if (suivi.remplacement) return;
+  suivi.remplacement = true;
+  suivi.echecNouvelle = '';
   try {
     await agirSurLaDiscussion({ action: 'nouvelle' });
-    vue.saisie.montrer('');
-    oublierLeRefus();
     redessiner();
-    vue.saisie.saisie.focus({ preventScroll: true });
+    // La discussion ouverte à la place a sa propre saisie.
+    suiviDe(etat.discussion.id).vue?.saisie.saisie.focus({ preventScroll: true });
   } catch (erreur) {
-    echecNouvelle = erreur.message;
+    suivi.echecNouvelle = erreur.message;
     redessiner();
   }
-  remplacement = false;
+  suivi.remplacement = false;
 }
 
-// La vue, construite une fois : la saisie garde son texte même en changeant d'onglet.
-function construire() {
+// La vue d'une discussion, construite une fois : sa saisie garde son texte même en changeant
+// d'onglet ou de discussion.
+function construire(suivi) {
   const saisie = champ({
     libelle: 'Ton message',
     libelleCache: true,
     variante: 'courte',
     exemple: 'Ton message',
   });
-  const boutonEnvoyer = bouton('Envoyer', { principal: true, action: envoyer });
-  const boutonArreter = bouton('Arrêter la réponse', { action: arreter });
+  const boutonEnvoyer = bouton('Envoyer', { principal: true, action: () => envoyer(suivi) });
+  const boutonArreter = bouton('Arrêter la réponse', { action: () => arreter(suivi) });
   const collee = saisieCollee({ champ: saisie, actions: [boutonEnvoyer] });
   const cout = h('p', { class: 'doux petit' });
-  const boutonNouvelle = bouton('Nouvelle discussion', { action: recommencer });
+  const boutonNouvelle = bouton('Nouvelle discussion', { action: () => recommencer(suivi) });
   const zoneNouvelle = h('div', null);
   const accueil = h(
     'div',
@@ -225,7 +249,7 @@ function elementDeQuestion(cle, question) {
 }
 
 // Les éléments du fil : la signature dit quand l'élément est à refaire.
-function elementsDuFil(messages) {
+function elementsDuFil(suivi, messages) {
   return messages.flatMap((message, rang) => {
     const { id, date, texte, etat: sort, cause, reponse } = message;
     const dernier = rang === messages.length - 1;
@@ -233,7 +257,7 @@ function elementsDuFil(messages) {
       cle: id,
       // Refait seulement pour sa pastille : une réponse qui arrive garde la sélection de texte.
       signature: Object.hasOwn(SANS_REPONSE, sort) ? [date, texte, sort, cause, dernier] : [date, texte],
-      creer: () => echange({ auteur: 'toi', date, contenu: texte, etat: etatDe(message, dernier) }),
+      creer: () => echange({ auteur: 'toi', date, contenu: texte, etat: etatDe(suivi, message, dernier) }),
     };
     const agent = message.questions.map((q) => elementDeQuestion(id, q));
     if (reponse) {
@@ -259,28 +283,30 @@ function elementsDuFil(messages) {
 }
 
 // La pastille d'un message resté sans réponse ; « Renvoyer » sur le seul dernier message.
-function etatDe({ id, etat: sort, cause }, dernier) {
+function etatDe(suivi, { id, etat: sort, cause }, dernier) {
   if (!Object.hasOwn(SANS_REPONSE, sort)) return undefined;
   const [pastille, variante, phrase] = SANS_REPONSE[sort];
   let action = null;
   if (dernier) {
-    action = quandEnvoyable(etat, bouton('Renvoyer', { action: () => renvoyer(action, id) }));
+    const surClic = () => renvoyer(suivi, action, id);
+    action = quandEnvoyable(etat, bouton('Renvoyer', { action: surClic }));
   }
   return { pastille, variante, phrase: phrase(cause ?? ''), action };
 }
 
 // Le focus qui était dans l'élément remplacé va au champ du message. Pendant un envoi, le bouton
 // désactivé l'a déjà rendu à la page.
-function remplacer(ancien, neuf) {
+function remplacer(saisie, ancien, neuf) {
   const actif = document.activeElement;
   const yEtait =
     ancien.contains(actif) || (actif === document.body && ancien.querySelector('[aria-busy]'));
   ancien.replaceWith(neuf);
-  if (yEtait) vue.saisie.saisie.focus({ preventScroll: true });
+  if (yEtait) saisie.saisie.focus({ preventScroll: true });
 }
 
 // N'ajoute ou ne remplace que les éléments qui changent : les autres gardent leur sélection.
-function mettreAJourLeFil(liste, voulus) {
+function mettreAJourLeFil({ vue, poses }, voulus) {
+  const liste = vue.echanges;
   const cles = new Set(voulus.map((v) => v.cle));
   for (const [cle, { element }] of poses) {
     if (cles.has(cle)) continue;
@@ -292,7 +318,7 @@ function mettreAJourLeFil(liste, voulus) {
     let pose = poses.get(cle);
     if (pose?.signature !== texte) {
       const element = creer();
-      if (pose) remplacer(pose.element, element);
+      if (pose) remplacer(vue.saisie, pose.element, element);
       pose = { signature: texte, element };
       poses.set(cle, pose);
     }
@@ -302,7 +328,7 @@ function mettreAJourLeFil(liste, voulus) {
   });
 }
 
-function ligneEtat({ illisible, messages, proposition }) {
+function ligneEtat({ arrivee }, { illisible, messages, proposition }) {
   if (illisible) return 'Le fil est illisible\u00a0: aucun message ne peut partir.';
   const dernier = messages.at(-1);
   // Les tickets que le dernier message propose, et qui restent à créer.
@@ -324,8 +350,9 @@ function ligneEtat({ illisible, messages, proposition }) {
     : "L'agent a répondu.";
 }
 
-function remplir({ illisible, titre, cout, messages, proposition }) {
-  const reprendreLaPlace = retenirLaPlace();
+function remplir(suivi, { illisible, titre, cout, messages, proposition }) {
+  const { vue } = suivi;
+  const reprendreLaPlace = retenirLaPlace(suivi.proposition);
   const enCours = messages.at(-1)?.etat === 'en-cours';
   const vide = !illisible && !messages.length;
   // `null` : le fil est illisible.
@@ -339,12 +366,12 @@ function remplir({ illisible, titre, cout, messages, proposition }) {
   // Le style de la liste et des boutons l'emporte sur `hidden` : absents, ils sont retirés.
   if (!messages.length) vue.echanges.remove();
   else if (!vue.echanges.parentNode) vue.accueil.after(vue.echanges);
-  mettreAJourLeFil(vue.echanges, elementsDuFil(messages));
+  mettreAJourLeFil(suivi, elementsDuFil(suivi, messages));
   // Kabiri arrêté : les choix d'une question restent, inactifs.
   for (const b of vue.echanges.querySelectorAll('[data-envoi]:not([aria-busy]), fieldset')) {
     b.disabled = etat.arrete;
   }
-  poserProposition(etat, vue.collee.element, redessiner);
+  poserProposition(suivi.proposition, etat, vue.collee.element, redessiner);
 
   // Le bouton n'est déplacé que si sa place change : sinon il perdrait le focus.
   let place = 'absent';
@@ -361,7 +388,7 @@ function remplir({ illisible, titre, cout, messages, proposition }) {
   }
   vue.boutonNouvelle.disabled = etat.arrete || enCours;
 
-  vue.collee.dire(ligneEtat({ illisible, messages, proposition }));
+  vue.collee.dire(ligneEtat(suivi, { illisible, messages, proposition }));
   const { boutonEnvoyer, boutonArreter } = vue;
   if (!boutonEnvoyer.hasAttribute('aria-busy')) {
     boutonEnvoyer.disabled = etat.arrete || illisible || enCours;
@@ -379,10 +406,11 @@ function remplir({ illisible, titre, cout, messages, proposition }) {
 
 // Le dernier message de l'humain en haut de la fenêtre, sauf si la fin du fil est déjà visible.
 // Après le dessin : un changement d'adresse remonte d'abord la page.
-function defiler() {
+function defiler(suivi) {
   requestAnimationFrame(() => {
-    if (!aDefiler || !vue.element.isConnected) return;
-    aDefiler = false;
+    const { vue } = suivi;
+    if (!suivi.aDefiler || !vue.element.isConnected) return;
+    suivi.aDefiler = false;
     const dernier = [...vue.echanges.querySelectorAll(':scope > .toi')].at(-1);
     if (!dernier) return;
     const limite = Math.min(innerHeight, vue.collee.element.getBoundingClientRect().top);
@@ -422,8 +450,9 @@ function avisNouvelle(message) {
   return avis({ ...texte, echec: true });
 }
 
-function avisIllisible(fichier) {
-  const action = bouton('Nouvelle discussion', { principal: true, action: recommencer });
+function avisIllisible(suivi, fichier) {
+  const surClic = () => recommencer(suivi);
+  const action = bouton('Nouvelle discussion', { principal: true, action: surClic });
   return avis({
     debut: 'Le fil de la discussion est illisible.',
     texte: `Kabiri ne touche pas au fichier ${fichier}. Répare-le pour retrouver ce fil, ou commence une nouvelle discussion\u00a0: le fichier restera en place.`,
@@ -438,13 +467,15 @@ export function vueDiscussion(recu, dessiner) {
   const { discussion } = etat;
   if (!discussion) return [];
   if (!discussion.produit) return [sansProduit()];
-  vue ??= construire();
-  if (!vue.element.isConnected) aDefiler = true;
-  remplir(discussion);
-  if (aDefiler) defiler();
+  const suivi = suiviDe(discussion.id);
+  suivi.vue ??= construire(suivi);
+  const { element } = suivi.vue;
+  if (!element.isConnected) suivi.aDefiler = true;
+  remplir(suivi, discussion);
+  if (suivi.aDefiler) defiler(suivi);
   return [
-    discussion.illisible ? avisIllisible(discussion.fichier) : null,
-    echecNouvelle ? avisNouvelle(echecNouvelle) : null,
-    vue.element,
+    discussion.illisible ? avisIllisible(suivi, discussion.fichier) : null,
+    suivi.echecNouvelle ? avisNouvelle(suivi.echecNouvelle) : null,
+    element,
   ].filter(Boolean);
 }
