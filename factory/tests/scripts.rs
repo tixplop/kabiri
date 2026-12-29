@@ -144,7 +144,9 @@ fn req006_ac1_memoire_dans_kabiri() {
                 for (i, _) in ligne.match_indices(dossier) {
                     let avant = &ligne[..i];
                     let debut_de_chemin = !avant.ends_with(|c: char| c.is_alphanumeric());
-                    if debut_de_chemin && !avant.ends_with(".kabiri/") {
+                    // factory/plugin/ est du code du projet, pas la mémoire (REQ-063).
+                    let code = ligne[i..].starts_with("factory/plugin/");
+                    if debut_de_chemin && !avant.ends_with(".kabiri/") && !code {
                         fautes.push(format!("{nom}:{} : {dossier} sans .kabiri/", n + 1));
                     }
                 }
@@ -1285,5 +1287,244 @@ fn REQ062_AC7_hors_bug_ni_tests_avant_le_code_ni_ligne_rouge() {
     contient(
         &consignes_direct(),
         &["**Hors bug** : ni les tests avant le code, ni la ligne « ROUGE: » ne sont exigés"],
+    );
+}
+
+fn consignes_improve() -> String {
+    texte_de("skills/improve/SKILL.md")
+}
+
+/// La section d'`improve` qui choisit la voie, avant le premier appel à un agent.
+fn choix_de_la_voie() -> String {
+    entre(
+        &consignes_improve(),
+        "\n## Choisir la voie\n",
+        "\n## Voie directe\n",
+    )
+}
+
+/// La section d'`improve` qui déroule la voie directe.
+fn voie_directe() -> String {
+    entre(
+        &consignes_improve(),
+        "\n## Voie directe\n",
+        "\n## 1. Spécifier et planifier\n",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ061_AC1_la_voie_est_choisie_avant_tout_appel_a_un_agent() {
+    let improve = consignes_improve();
+    let avant = entre(
+        &improve,
+        "\n## 0. Pré-vérifications\n",
+        "\n## 1. Spécifier et planifier\n",
+    );
+    assert!(avant.contains("\n## Choisir la voie\n"), "{avant}");
+    contient(
+        &choix_de_la_voie(),
+        &[
+            "avant tout appel à un agent",
+            "**Voie directe** : le ticket est clair et tient en une seule tâche",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ061_AC2_chaque_cas_impose_le_cycle_complet() {
+    let cycle = entre(
+        &choix_de_la_voie(),
+        "**Cycle complet**",
+        "Dans le doute aussi",
+    );
+    contient(
+        &cycle,
+        &[
+            "plusieurs tâches",
+            "une nouvelle vue ou un nouveau composant",
+            "un changement du design system",
+            "un choix de stack ou de données à trancher",
+            "un allègement de tests",
+            "un projet pris en charge",
+            "`grep '^Origine: code existant' .kabiri/factory/plan.md`",
+            "une proposition de design à valider, ou des tâches `à-faire` restantes",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ061_AC3_la_demande_de_cycle_complet_est_suivie() {
+    contient(
+        &choix_de_la_voie(),
+        &["Le ticket demande « cycle complet » : suis-le"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ061_AC4_la_voie_et_sa_raison_sont_dites_au_suivi_et_au_rapport() {
+    contient(
+        &choix_de_la_voie(),
+        &[
+            "Dis la voie choisie et sa raison en une ligne",
+            "`bash <scripts>/suivi.sh message info \"Voie directe : <raison>\"`",
+            "`\"Cycle complet : <raison>\"`",
+        ],
+    );
+    contient(
+        &entre(&consignes_improve(), "\n## 4. ", "\nInterdits :"),
+        &["La voie suivie et sa raison, en une ligne"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ061_AC5_la_voie_directe_appelle_direct_puis_le_relecteur() {
+    let directe = voie_directe();
+    contient(
+        &directe,
+        &[
+            "L'agent `factory:direct` fait tout le travail, puis le `reviewer` le relit",
+            "n'appelle ni l'architecte, ni le designer, ni le développeur",
+            "`direct`, `Cibles: rien`, `Note:` = le texte exact du ticket",
+            "`direct` à la place du `developer`",
+            "`bash <scripts>/bump.sh <patch|minor|major>`",
+        ],
+    );
+    let (_, apres) = directe
+        .split_once("`direct`, `Cibles: rien`")
+        .expect("appel");
+    assert!(apres.contains("`reviewer`"), "{apres}");
+    // Coupé avant d'avoir écrit sa tâche, il reçoit de nouveau le ticket.
+    contient(
+        &directe,
+        &[
+            "`direct` neuf avec `Cibles: T-nnn`",
+            "une seule relance, sans `compteur.sh`",
+            "`Cibles: rien` et `Note: reprise après blocage`, suivi du texte exact du ticket",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ061_AC6_specifier_et_design_sont_ignorees() {
+    contient(
+        &voie_directe(),
+        &["`suivi.sh étape specifier ignorée \"voie directe\"`, puis de même `design`"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ061_AC7_cycle_complet_demarre_a_l_etape_1_avec_le_ticket() {
+    let suite = entre(&voie_directe(), "`CYCLE COMPLET: <raison>`", "\n5. ");
+    contient(
+        &suite,
+        &[
+            "ni `bump.sh` ni `compteur.sh`",
+            "`suivi.sh message info \"Cycle complet : <raison>\"`",
+            "dans le rapport",
+            "marque `boucle` `ignorée`, puis `specifier` `en-cours`",
+            "reprends à l'étape 1 avec le ticket d'origine",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ061_AC8_les_controles_restent_les_memes() {
+    let directe = voie_directe();
+    contient(
+        &directe,
+        &[
+            "`bash <scripts>/verifier-plan.sh`",
+            "`test-tache.sh`",
+            "`verifier-tache.sh`",
+            "`commit-tache.sh`",
+            "2 corrections au plus",
+            "l'étape 3 : suite complète et lint",
+        ],
+    );
+    contient(
+        &entre(&consignes_improve(), "\n## 3. Valider\n", "\n## 4. "),
+        &["Rouge : `developer` (voie directe : `direct`, `Cibles: rien`)"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ061_AC9_build_et_les_etapes_du_cycle_complet_ne_changent_pas() {
+    voie_directe();
+    let build = texte_de("skills/build/SKILL.md");
+    assert!(!build.contains("oie directe") && !build.contains("factory:direct"));
+    let cycle = entre(
+        &consignes_improve(),
+        "\n## 1. Spécifier et planifier\n",
+        "\n## 3. Valider\n",
+    );
+    assert!(!cycle.contains("oie directe") && !cycle.contains("`direct`"));
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ063_AC1_le_relecteur_recoit_la_voie_le_ticket_et_la_ligne_rouge() {
+    contient(
+        &voie_directe(),
+        &[
+            "`Note:` du `reviewer` = la mention « voie directe » et le texte exact du ticket",
+            "pour un bug, aussi la ligne « ROUGE: »",
+            "Hors bug, ne dis pas qu'elle manque",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ063_AC2_un_comportement_demande_et_non_teste_est_un_defaut_majeur() {
+    contient(
+        &axe_tests_du_relecteur(),
+        &[
+            "**Voie directe**",
+            "tout comportement demandé par le ticket et non testé est un défaut majeur, même si aucun AC ne le cite",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ063_AC3_hors_bug_l_absence_de_test_d_abord_n_est_pas_signalee() {
+    contient(
+        &axe_tests_du_relecteur(),
+        &[
+            "Sur cette voie et hors bug, ne signale ni l'absence de tests écrits avant le code ni celle de la ligne « ROUGE: »",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ063_AC4_un_diff_de_textes_et_d_images_n_est_pas_relu() {
+    contient(
+        &voie_directe(),
+        &[
+            "après `verifier-tache.sh` (qui indexe le diff), lis `git diff --cached --name-only --no-renames`",
+            "des `.md` ou des images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, `.webp`, `.ico`), hors `factory/plugin/`, n'appelle pas le `reviewer`",
+            "Les contrôles par script et la suite complète restent",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ063_AC5_le_plugin_et_tout_autre_fichier_sont_toujours_relus() {
+    contient(
+        &voie_directe(),
+        &[
+            "Un fichier de `factory/plugin/`, même `.md`, ou un seul fichier d'un autre type : relecture",
+        ],
     );
 }

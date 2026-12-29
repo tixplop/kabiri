@@ -178,6 +178,13 @@ if t verifier-tache; then projet vt
   printf '%s\n' "fn req001_ac1_ac2() {}" >srv/recherche.rs; echo "- REQ-001 recherche → srv/recherche.rs" >>CARTE.md
   lancer "$X/verifier-tache.sh" T-002 --auto
   verifier "auto-contrôle : sans le test tracé (périmé ici)" '[ $code = 0 ] && echo "$sortie" | grep -q "VERDICT: OK"'
+  printf '%s\n' "fn REQ001_AC1() {}" "fn REQ001_AC2() {}" >srv/recherche.rs
+  lancer "$X/verifier-tache.sh" T-002 --auto
+  verifier "REQ063_AC6 : un test seul par AC, accepté" '[ $code = 0 ] && echo "$sortie" | grep -q "VERDICT: OK"'
+  printf '%s\n' "fn REQ001_AC1_AC3() {}" >srv/recherche.rs
+  lancer "$X/verifier-tache.sh" T-002 --auto
+  verifier "REQ063_AC6 : test groupé qui oublie un AC, refusé" '[ $code = 1 ] && echo "$sortie" | grep -q "AC-001-2 sans test" && ! echo "$sortie" | grep -q "AC-001-1 sans test"'
+  printf '%s\n' "fn req001_ac1_ac2() {}" >srv/recherche.rs
   lancer "$X/verifier-tache.sh" T-002
   verifier "empreinte périmée détectée" '[ $code = 1 ] && echo "$sortie" | grep -q "ne couvre pas le diff"'
   "$X/test-tache.sh" >/dev/null
