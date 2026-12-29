@@ -853,6 +853,128 @@ export const questionFinie = ({ sujet, question: texte, reponse }) => [
 export const fil = (echanges) =>
   h('ol', { class: 'echanges', 'aria-label': 'Fil de la discussion' }, echanges);
 
+// C-024. La zone qui défile et « Aller en bas ». La vue pose le fil, puis la proposition, dans
+// `contenu`, et le met à jour par `changer(modifier)`. « Il suit » est retenu : un fil qui suit est
+// remis en bas après `changer` ou quand la zone change de taille ; sinon ce qu'on lit reste en place.
+export function zoneDeFil() {
+  const contenu = h('div');
+  const defile = h(
+    'section',
+    { class: 'defile', tabindex: '0', 'aria-label': 'Conversation' },
+    contenu,
+  );
+  const element = h('div', { class: 'zone' }, defile);
+  const aller = bouton('Aller en bas', {
+    action: () => {
+      placerEnBas();
+      defile.focus({ preventScroll: true });
+    },
+  });
+  aller.classList.add('en-bas');
+  let suit = true;
+  // La dernière position vue : un `scroll` en retard, sans déplacement, ne dit rien du suivi.
+  let position = 0;
+  let enChangement = false;
+
+  // « En bas », à quelques pixels près.
+  const enBas = () => defile.scrollHeight - defile.clientHeight - defile.scrollTop <= 4;
+
+  // Le bouton n'est là que si le fil n'est pas en bas ; son focus passe à la zone.
+  function accorder() {
+    position = defile.scrollTop;
+    if (!enBas()) {
+      if (aller.parentNode !== element) element.append(aller);
+      return;
+    }
+    if (document.activeElement === aller) defile.focus({ preventScroll: true });
+    aller.remove();
+  }
+
+  const descendre = () => {
+    defile.scrollTop = defile.scrollHeight;
+  };
+
+  function placerEnBas() {
+    suit = true;
+    descendre();
+    accorder();
+  }
+
+  function auDefilement() {
+    if (defile.scrollTop === position) return;
+    suit = enBas();
+    accorder();
+  }
+  defile.addEventListener('scroll', auDefilement, { passive: true });
+
+  const tailles = new ResizeObserver((vues) => {
+    if (!element.isConnected) return;
+    if (suit && vues.some((v) => v.target === defile)) descendre();
+    else suit = enBas();
+    accorder();
+  });
+  tailles.observe(defile);
+  tailles.observe(contenu);
+
+  // Un clic ne déplace rien, même sur un champ, que le navigateur dit pourtant `:focus-visible`.
+  let auPointeur = false;
+  defile.addEventListener('pointerdown', () => {
+    auPointeur = true;
+    // Après le `click`, qui peut encore donner le focus (un libellé).
+    const relacher = () => setTimeout(() => (auPointeur = false));
+    addEventListener('pointerup', relacher, { once: true, capture: true });
+    addEventListener('pointercancel', relacher, { once: true, capture: true });
+  });
+
+  // Ce qui est atteint au clavier se montre en entier, ou par son début s'il est plus grand que la
+  // place. Le navigateur ne le fait pas : d'un champ, il ne montre que le curseur.
+  defile.addEventListener('focusin', ({ target }) => {
+    if (auPointeur || enChangement || target === defile || !target.matches(':focus-visible')) return;
+    // Le focus a pu faire défiler avant le `scroll` : la place réservée au bouton en dépend.
+    auDefilement();
+    const cadre = defile.getBoundingClientRect();
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(defile);
+    const { top, bottom } = target.getBoundingClientRect();
+    const avantLeHaut = top - cadre.top - Number.parseFloat(scrollPaddingTop);
+    const apresLeBas = bottom - cadre.bottom + Number.parseFloat(scrollPaddingBottom);
+    if (avantLeHaut < 0) defile.scrollTop += avantLeHaut;
+    else if (apresLeBas > 0) defile.scrollTop += Math.min(apresLeBas, avantLeHaut);
+  });
+
+  // Ce qu'on lit : l'élément qui a le focus, puis les éléments visibles, avec leur place. Le
+  // premier encore là après le changement sert de repère.
+  function reperes() {
+    const cadre = defile.getBoundingClientRect();
+    const actif = document.activeElement;
+    const candidats = [...contenu.querySelectorAll('*')].filter((e) => !e.firstElementChild);
+    if (contenu.contains(actif)) candidats.unshift(actif);
+    return candidats
+      .map((e) => ({ element: e, rect: e.getBoundingClientRect() }))
+      .filter(({ rect }) => rect.height && rect.bottom > cadre.top && rect.top < cadre.bottom);
+  }
+
+  function changer(modifier) {
+    const avant = suit ? [] : reperes();
+    enChangement = true;
+    try {
+      modifier();
+    } finally {
+      enChangement = false;
+    }
+    if (suit) descendre();
+    else {
+      const repere = avant.find((r) => r.element.isConnected);
+      if (repere) {
+        defile.scrollTop += repere.element.getBoundingClientRect().top - repere.rect.top;
+      }
+      suit = enBas();
+    }
+    accorder();
+  }
+
+  return { element, contenu, placerEnBas, changer };
+}
+
 // C-021, « Place » : la pile des toasts garde sa place si elle tient sous la carte collée, sinon
 // elle passe au-dessus. `--sous-pile` : la hauteur à laisser sous elle.
 function degagerLaSaisie(carte, pile) {
@@ -947,13 +1069,23 @@ export function historique({ choisir }) {
     deplier(false);
     ouvrir.focus();
   };
+  // Un focus qui sort de la liste la replie. Sans nouvelle cible, il n'est pas sorti : une ligne
+  // que `montrer` déplace le perd un instant.
+  const sortie = ({ relatedTarget }) => {
+    if (relatedTarget && !element.contains(relatedTarget)) deplier(false);
+  };
   const element = h(
     'nav',
-    { class: 'historique', 'aria-label': 'Historique', on: { keydown: echap } },
+    { class: 'historique', 'aria-label': 'Historique', on: { keydown: echap, focusout: sortie } },
     ouvrir,
     h('h2', null, 'Historique'),
     liste,
   );
+  // Un clic ailleurs la replie aussi, même si ce qui le reçoit l'arrête.
+  const clicAilleurs = ({ target }) => {
+    if (!element.contains(target)) deplier(false);
+  };
+  document.addEventListener('click', clicAilleurs, true);
   // Par identifiant : la ligne, son lien et ce qu'il montre.
   const lignes = new Map();
 

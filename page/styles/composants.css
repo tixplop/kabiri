@@ -414,3 +414,15 @@ html:has(.carte.collee:not(:focus-within)) { scroll-padding-bottom:calc(var(--h-
 @media (max-width:640px) { .proposition li.propose { grid-template-columns:minmax(0,1fr); gap:0; padding-bottom:var(--e-16); } .proposition .ranger .bouton { flex:1 1 auto; padding:0 var(--e-12); } }
 /* REQ-057 (C-002, variante longue) */
 textarea.saisie.longue { min-height:240px; }
+/* REQ-070 (C-024) : le fil défile dans sa zone. Les noms `.zone` (graphiques) et `.defile`
+   (tableaux, dans les réponses aussi) servent ailleurs : d'où les sélecteurs d'enfant. */
+.discussion > .zone { --h-zone:240px; flex:1 0 var(--h-zone); min-height:var(--h-zone); position:relative; display:flex; margin:0 calc(-1 * var(--e-12)) 0 calc(-1 * var(--e-4)); border-top:1px solid var(--trait); cursor:auto; }
+/* Sans ancrage du navigateur : `zoneDeFil` garde déjà ce qu'on lit à sa place. */
+.zone > .defile { flex:1 1 0; min-width:0; container-type:size; overflow-y:auto; overflow-anchor:none; overscroll-behavior:contain; padding:var(--e-16) var(--e-12) var(--e-16) var(--e-4); scroll-padding:var(--e-8) 0; scrollbar-width:thin; scrollbar-color:var(--neutre) transparent; }
+/* La marge du dernier élément reste dans le contenu, dont la hauteur est suivie. */
+.zone > .defile > div { display:flow-root; }
+.zone:has(> .en-bas) > .defile { scroll-padding-bottom:calc(var(--h-controle) + var(--e-16)); }
+.zone > .en-bas { position:absolute; right:var(--e-20); bottom:var(--e-8); z-index:var(--z-colle); border-color:var(--neutre); box-shadow:var(--ombre); }
+.zone > .en-bas:hover { background:var(--survol); }
+.zone > .defile textarea.saisie.longue { min-height:80px; height:max(80px,min(240px,calc(100cqh - var(--e-32) - var(--e-4)))); max-height:max(80px,calc(100cqh - var(--e-32) - var(--e-4))); }
+@media (max-width:640px) { .discussion > .zone { --h-zone:144px; } }

@@ -1851,6 +1851,309 @@ test('REQ053_AC16_AC17_AC22_AC23_REQ055_AC10 C-024 fil et saisie collée : état
   expect((await large.boundingBox()).height).toBeGreaterThanOrEqual(422);
 });
 
+// C-024, la zone qui défile : 40 messages, une proposition à la demande, comme la vue les posera.
+const remplirLaZone = (page, hauteur) =>
+  page.evaluate((h) => {
+    const { C, zonerLeFil } = window.galerie;
+    zonerLeFil(h);
+    const message = (n) =>
+      C.echange({
+        auteur: n % 2 ? 'toi' : 'agent',
+        contenu: n % 2 ? `Message ${n}` : C.texteMisEnForme(`Message ${n}, [source](https://s.test/${n})`, { liens: true }),
+      });
+    const fil = C.fil(Array.from({ length: 40 }, (_, i) => message(i + 1)));
+    const { zone } = window.galerie;
+    zone.changer(() => zone.contenu.append(fil));
+    zone.placerEnBas();
+  }, hauteur);
+// Deux images : le dessin est fait, les observateurs sont passés.
+const dessin = (page) =>
+  page.evaluate(() => new Promise((fini) => requestAnimationFrame(() => requestAnimationFrame(fini))));
+// Fait arriver un contenu par `changer`.
+const arriver = async (page, genre) => {
+  await page.evaluate((g) => {
+    const { C, zone } = window.galerie;
+    const fil = zone.contenu.querySelector('.echanges');
+    const haut = (contenu) => C.echange({ auteur: 'agent', contenu });
+    zone.changer(() => {
+      if (g === 'message') fil.append(C.echange({ auteur: 'toi', contenu: 'Une idée\n'.repeat(8) }));
+      if (g === 'attente') fil.append(haut(C.attente('L’agent prépare sa réponse…')));
+      if (g === 'question') {
+        const { element } = C.question({ sujet: 'Lien', question: 'Qui ?', options: [{ libelle: 'Moi' }, { libelle: 'Eux' }] });
+        fil.append(haut(element));
+      }
+      if (g === 'réponse') fil.append(haut(C.texteMisEnForme('- point\n'.repeat(20))));
+      if (g === 'proposition') {
+        const demandes = Array.from({ length: 10 }, (_, i) => ({ titre: `Ticket ${i + 1}`, texte: 'But : lire' }));
+        zone.contenu.append(C.proposition({ demandes, texteMax: 4000, creer() {} }).element);
+      }
+      // Ce qui précède la lecture change de hauteur, et le premier message est refait.
+      if (g === 'au-dessus') {
+        fil.firstElementChild.replaceWith(haut(C.texteMisEnForme('- avant\n'.repeat(10))));
+      }
+    });
+  }, genre);
+  await dessin(page);
+};
+
+test('REQ070_AC3_AC4_AC5_AC7_AC9_AC11_AC15_REQ055_AC11_REQ056_AC13 C-024 zone de fil : suivre, rester, « Aller en bas », clavier', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await remplirLaZone(page, 500);
+  const conversation = zone(page, 'Conversation');
+  const aller = page.getByRole('button', { name: 'Aller en bas' });
+  const champ = page.getByRole('textbox', { name: 'Ton message' });
+  const reste = () => conversation.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop);
+  const enBas = async (quand) => {
+    await expect.poll(reste, quand).toBeLessThanOrEqual(1);
+    await expect(aller, quand).toHaveCount(0);
+  };
+  // Remonté par l'humain, à la molette : le 10e message au milieu de la zone.
+  const dixieme = page.getByRole('listitem').filter({ hasText: 'Message 10,' });
+  const hautDuDixieme = async () => (await dixieme.boundingBox()).y;
+  const remonter = async () => {
+    const [cadre, message] = [await conversation.boundingBox(), await dixieme.boundingBox()];
+    await conversation.hover();
+    await page.mouse.wheel(0, message.y - cadre.y - 40);
+    await expect(aller).toBeVisible();
+    await expect.poll(async () => Math.abs((await hautDuDixieme()) - cadre.y - 40)).toBeLessThanOrEqual(2);
+  };
+
+  // La situation de départ : le fil dépasse la zone, placé en bas, sans bouton.
+  expect(await conversation.evaluate((e) => e.scrollHeight > 3 * e.clientHeight)).toBe(true);
+  await expect(conversation).toHaveJSProperty('tagName', 'SECTION');
+  await expect(conversation).toHaveAttribute('tabindex', '0');
+  await expect(conversation).toHaveCSS('cursor', 'auto');
+  await enBas('au départ');
+
+  // En bas, ce qui arrive est suivi, sans toucher à la saisie ni à la page, qui pourrait défiler.
+  await page.evaluate(() => (document.body.style.minHeight = '2000px'));
+  await champ.fill('Ma suite');
+  await champ.evaluate((c) => c.setSelectionRange(1, 4));
+  const saisieIntacte = async () => {
+    await expect(champ).toBeFocused();
+    await expect(champ).toHaveValue('Ma suite');
+    expect(await champ.evaluate((c) => [c.selectionStart, c.selectionEnd])).toEqual([1, 4]);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  };
+  const genres = ['message', 'attente', 'question', 'réponse', 'proposition'];
+  for (const genre of genres) {
+    const avant = await conversation.evaluate((e) => e.scrollHeight);
+    await arriver(page, genre);
+    expect(await conversation.evaluate((e) => e.scrollHeight), genre).toBeGreaterThan(avant);
+    await enBas(genre);
+    await saisieIntacte();
+  }
+
+  // Remonté, ce qui arrive, même au-dessus, ne déplace pas ce qu'on lit ; la sélection de texte et
+  // le choix d'une question restent.
+  await remplirLaZone(page, 500);
+  await arriver(page, 'question');
+  await page.getByRole('radio', { name: 'Eux' }).check();
+  await remonter();
+  await champ.fill('Ma suite');
+  await champ.evaluate((c) => c.setSelectionRange(1, 4));
+  const place = await hautDuDixieme();
+  for (const genre of [...genres, 'au-dessus']) {
+    await arriver(page, genre);
+    expect(Math.abs((await hautDuDixieme()) - place), genre).toBeLessThanOrEqual(1);
+    await expect(aller, genre).toBeVisible();
+    await saisieIntacte();
+    await expect(page.getByRole('radio', { name: 'Eux' }).first(), genre).toBeChecked();
+  }
+  await dixieme.evaluate((e) => getSelection().selectAllChildren(e.querySelector('.texte-md')));
+  await arriver(page, 'réponse');
+  expect(await page.evaluate(() => getSelection().toString())).toContain('Message 10,');
+
+  // « Aller en bas », à la souris puis au clavier : en bas, bouton retiré, focus sur la zone, et le
+  // suivi reprend. Revenir en bas à la molette aussi.
+  for (const [quand, agir] of [
+    ['à la souris', () => aller.click()],
+    [
+      'au clavier',
+      async () => {
+        await aller.focus();
+        await page.keyboard.press('Enter');
+      },
+    ],
+  ]) {
+    await remonter();
+    await agir();
+    await enBas(quand);
+    await expect(conversation, quand).toBeFocused();
+    await arriver(page, 'message');
+    await enBas(`suivi repris ${quand}`);
+  }
+  await remonter();
+  await champ.focus();
+  await conversation.hover();
+  await page.mouse.wheel(0, 100_000);
+  await enBas('à la molette');
+  await expect(champ).toBeFocused();
+  await arriver(page, 'message');
+  await enBas('suivi repris à la molette');
+
+  // Le bouton a le focus et le fil arrive en bas autrement : le focus va à la zone.
+  for (const [quand, agir] of [
+    ['molette, focus sur le bouton', () => conversation.hover().then(() => page.mouse.wheel(0, 100_000))],
+    ['placerEnBas', () => page.evaluate(() => window.galerie.zone.placerEnBas())],
+  ]) {
+    await remonter();
+    await aller.focus();
+    await agir();
+    await enBas(quand);
+    await expect(conversation, quand).toBeFocused();
+  }
+  // `placerEnBas` relance le suivi sans toucher au focus.
+  await remonter();
+  await champ.focus();
+  await page.evaluate(() => window.galerie.zone.placerEnBas());
+  await enBas('placerEnBas');
+  await expect(champ).toBeFocused();
+
+  // La place du fil change : saisie plus haute, titre, avis, fenêtre. En bas, il y reste.
+  await remplirLaZone(page, 700);
+  const hauteurDeZone = () => conversation.evaluate((e) => e.clientHeight);
+  for (const [quand, agir] of [
+    ['saisie plus haute', () => champ.evaluate((c) => (c.style.height = '160px'))],
+    ['titre reçu', () => page.evaluate(() => (window.galerie.titreDeZone.textContent = 'Titre long '.repeat(30)))],
+    [
+      'avis',
+      () =>
+        page.evaluate(() =>
+          window.galerie.vue.prepend(window.galerie.C.avis({ debut: 'Avis.', texte: 'Lis-moi.' })),
+        ),
+    ],
+    ['fenêtre', () => page.evaluate(() => (window.galerie.vue.style.height = '900px'))],
+    ['largeur', () => page.setViewportSize({ width: 390, height: 720 })],
+  ]) {
+    const avant = await conversation.evaluate((e) => [e.clientWidth, e.clientHeight].join());
+    await agir();
+    await expect.poll(() => conversation.evaluate((e) => [e.clientWidth, e.clientHeight].join()), quand).not.toBe(avant);
+    await dessin(page);
+    await enBas(quand);
+  }
+
+  // Ouvrir un ticket n'est pas un contenu qui arrive : rien ne défile, le bouton apparaît.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await remplirLaZone(page, 500);
+  await arriver(page, 'proposition');
+  const region = zone(page, 'Proposition de tickets');
+  const position = () => conversation.evaluate((e) => e.scrollTop);
+  const avantOuverture = await position();
+  await region.locator('summary').last().evaluate((s) => (s.parentElement.open = true));
+  await expect(aller).toBeVisible();
+  expect(await position()).toBe(avantOuverture);
+  // Le suivi s'est arrêté : le message qui arrive ne déplace pas le ticket ouvert.
+  const hautDuTicket = async () => (await region.locator('summary').last().boundingBox()).y;
+  const placeDuTicket = await hautDuTicket();
+  await arriver(page, 'message');
+  expect(Math.abs((await hautDuTicket()) - placeDuTicket)).toBeLessThanOrEqual(1);
+  await expect(aller).toBeVisible();
+
+  // Au clavier : Tab prend la zone, les touches la font défiler, sans la page.
+  await remplirLaZone(page, 500);
+  await page.getByRole('heading', { name: 'Titre' }).click();
+  await page.keyboard.press('Tab');
+  await expect(conversation).toBeFocused();
+  for (const [touche, sens] of [
+    ['PageUp', -1],
+    ['ArrowUp', -1],
+    ['PageDown', 1],
+    ['Home', -1],
+    ['End', 1],
+  ]) {
+    const avant = await position();
+    await page.keyboard.press(touche);
+    await expect.poll(async () => Math.sign((await position()) - avant), touche).toBe(sens);
+    // Le défilement du clavier est animé : attendre qu'il se pose.
+    let dernier;
+    const posee = async () => {
+      const precedente = dernier;
+      dernier = await position();
+      return dernier === precedente;
+    };
+    await expect.poll(posee, touche).toBe(true);
+  }
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await enBas('après End');
+
+  // Tout ce que Tab atteint est visible en entier, au-dessus d'« Aller en bas » et de la saisie.
+  await conversation.evaluate((e) => (e.scrollTop = 0));
+  await expect(aller).toBeVisible();
+  const visible = async (lieu, quand) => {
+    const [cadre, boite] = [await conversation.boundingBox(), await lieu.boundingBox()];
+    const bouton = (await aller.count()) ? await aller.boundingBox() : null;
+    expect(boite.y, quand).toBeGreaterThanOrEqual(cadre.y);
+    expect(boite.y + boite.height, quand).toBeLessThanOrEqual(bouton?.y ?? cadre.y + cadre.height);
+  };
+  await conversation.focus();
+  const liens = conversation.getByRole('link');
+  for (let i = 0; i < 20; i++) {
+    await page.keyboard.press('Tab');
+    await expect(liens.nth(i)).toBeFocused();
+    await visible(liens.nth(i), `lien ${i}`);
+  }
+  for (let i = 18; i >= 12; i--) {
+    await page.keyboard.press('Shift+Tab');
+    await expect(liens.nth(i)).toBeFocused();
+    await visible(liens.nth(i), `lien ${i} en remontant`);
+  }
+
+  // Un élément plus haut que la zone se montre par son début ; un clic ne déplace rien.
+  await page.evaluate(() => {
+    const { C, zone } = window.galerie;
+    const code = C.texteMisEnForme(`\`\`\`\n${`${'x'.repeat(300)}\n`.repeat(60)}\`\`\``);
+    zone.changer(() => zone.contenu.replaceChildren(C.h('p', null, C.h('a', { href: '#avant' }, 'Avant')), ...Array.from({ length: 12 }, () => C.h('p', null, 'Texte.')), code, C.h('p', null, 'Après.')));
+    zone.contenu.querySelector('a').focus();
+    zone.element.querySelector('.defile').scrollTop = 0;
+  });
+  const bloc = conversation.locator('pre');
+  expect((await bloc.boundingBox()).height).toBeGreaterThan(await hauteurDeZone());
+  await page.keyboard.press('Tab');
+  await expect(bloc).toBeFocused();
+  const ecartAuDebut = async () => (await bloc.boundingBox()).y - (await conversation.boundingBox()).y;
+  expect(await ecartAuDebut()).toBeGreaterThanOrEqual(0);
+  expect(await ecartAuDebut()).toBeLessThanOrEqual(16);
+  await champ.focus();
+  await conversation.evaluate((e) => (e.scrollTop += 300));
+  const avantClic = await position();
+  expect(await ecartAuDebut()).toBeLessThan(0);
+  const cadre = await conversation.boundingBox();
+  await page.mouse.click(cadre.x + 40, cadre.y + 40);
+  await dessin(page);
+  expect(await position()).toBe(avantClic);
+
+  // Le champ « Texte » d'un ticket, atteint avec Tab : en entier au-dessus d'« Aller en bas ».
+  // La hauteur donnée est celle qui laisse au fil sa place réelle sur cet écran.
+  for (const [width, height, hauteur] of [
+    [390, 844, 300],
+    [1280, 720, 500],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await remplirLaZone(page, hauteur);
+    await arriver(page, 'proposition');
+    await region.locator('summary').first().evaluate((s) => {
+      s.parentElement.open = true;
+      s.focus();
+    });
+    const texte = region.getByRole('textbox', { name: 'Texte' });
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(texte).toBeFocused();
+    await expect(aller).toBeVisible();
+    await visible(texte, `Texte ${width}`);
+    // `100cqh` : la hauteur de la zone sans ses marges intérieures.
+    const cqh = await conversation.evaluate(
+      (e) => e.clientHeight - Number.parseFloat(getComputedStyle(e).paddingTop) - Number.parseFloat(getComputedStyle(e).paddingBottom),
+    );
+    const permise = Math.max(80, cqh - 36);
+    expect((await texte.boundingBox()).height).toBeCloseTo(Math.min(240, permise), 0);
+    expect(await texte.evaluate((e) => Number.parseFloat(getComputedStyle(e).maxHeight))).toBeCloseTo(permise, 0);
+  }
+});
+
 const demande = (titre, texte = `But : ${titre}`) => ({ titre, texte });
 const proposer = (page, demandes, texteMax) =>
   page.evaluate(([d, max]) => window.galerie.proposer(d, max), [demandes, texteMax]);
@@ -2305,7 +2608,7 @@ test('REQ065_AC1_AC9_AC15_AC19_AC20_AC21_AC27 C-026 historique : lignes, signale
   await expect(etat).toHaveText('');
 });
 
-test('REQ065_AC19_AC26 C-026 historique en 390px : bouton, clavier, repli par choix, bouton ou Échap', async ({
+test('REQ065_AC19_AC26_REQ070_AC13 C-026 historique en 390px : bouton, clavier, repli par choix, bouton, Échap, clic ou focus ailleurs', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -2353,6 +2656,30 @@ test('REQ065_AC19_AC26 C-026 historique en 390px : bouton, clavier, repli par ch
   await historique.getByRole('link', { name: 'Discussion numéro 2 14:02' }).click();
   await etatDuBouton(false);
   expect(await journal(page)).toEqual(['choisir d2 false']);
+
+  // Un clic ailleurs replie, sur un texte comme sur un bouton.
+  const ailleurs = page.getByRole('button', { name: 'Ailleurs' });
+  for (const cible of [page.getByText('Réponse 40.'), ailleurs]) {
+    await bouton.click();
+    await etatDuBouton(true);
+    await cible.click();
+    await etatDuBouton(false);
+  }
+
+  // Le focus qui reste dans la liste ou sur son bouton la garde ouverte ; sorti, il la replie.
+  await bouton.click();
+  await historique.getByRole('link').first().focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(bouton).toBeFocused();
+  await etatDuBouton(true);
+  // Une ligne déplacée par une mise à jour perd le focus un instant, sans nouvelle cible.
+  const deuxieme = historique.getByRole('link', { name: 'Discussion numéro 2 14:02' });
+  await deuxieme.focus();
+  await montrer(page, [...rangees(20).reverse(), rangee('long', titre)], 'long');
+  await expect(deuxieme).toBeFocused();
+  await etatDuBouton(true);
+  await ailleurs.evaluate((b) => b.focus());
+  await etatDuBouton(false);
 
   // Au-dessus de 800px : toujours visible, sans bouton.
   await page.setViewportSize({ width: 801, height: 844 });

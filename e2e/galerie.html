@@ -12,7 +12,7 @@
 <div class="toasts" role="status"></div>
 <script type="module">
 // Page réservée aux tests : des exemplaires de C-001 à C-009 (C-003 : variante `réglage`
-// comprise), C-012, C-014 (variante `choix`), C-017, C-021, C-022, C-023, C-025 et C-026, et le journal de leurs
+// comprise), C-012, C-014 (variante `choix`), C-017, C-021, C-022, C-023, C-025 et C-026, la zone de C-024, et le journal de leurs
 // actions.
 import * as C from '../page/composants.js';
 import { toast } from '../page/toasts.js';
@@ -197,9 +197,22 @@ const montrerHistorique = () => {
     choisir: (id) => journal.push(`choisir ${id} ${vue.element.querySelector('button').getAttribute('aria-expanded')}`),
   });
   const suite = Array.from({ length: 60 }, (_, i) => C.h('p', null, `Réponse ${i + 1}.`));
+  suite.unshift(C.bouton('Ailleurs'));
   document.querySelector('main').replaceChildren(
     C.h('div', { class: 'avec-historique' }, vue.element, C.h('section', { class: 'discussion' }, suite)));
   window.galerie.historique = vue;
+};
+
+// C-024, la zone qui défile, à la demande et seule dans la page : un titre au-dessus, la saisie
+// dessous, dans une colonne d'une hauteur donnée qui tient lieu de fenêtre.
+const zonerLeFil = (hauteur) => {
+  const zone = C.zoneDeFil();
+  const saisie = C.champ({ libelle: 'Ton message', libelleCache: true, variante: 'courte' });
+  const titre = C.h('h2', null, 'Titre');
+  const vue = C.h('section', { class: 'discussion' }, titre, zone.element, saisie.element);
+  vue.style.cssText = `display:flex;flex-direction:column;height:${hauteur}px`;
+  document.querySelector('main').replaceChildren(vue);
+  Object.assign(window.galerie, { zone, vue, titreDeZone: titre, saisieDeZone: saisie.saisie });
 };
 
 // C-025, à la demande, seul dans la page. `creer` note les demandes reçues.
@@ -304,7 +317,7 @@ document.querySelector('main').append(...[
 
 window.galerie = { journal, reglage: reglageRepos.reglage, titre, partage, usages, panneau, envoyer, refaireEntete, chargement: C.chargement,
   toast, montrer, envoyerDuPanneau, suivreQuestion, bouton: C.bouton, champ: C.champ,
-  lecture, lire, journaux, entrees, tableau, lignes, modele, saisies, C, discussion, noter, proposer, montrerHistorique };
+  lecture, lire, journaux, entrees, tableau, lignes, modele, saisies, C, discussion, noter, proposer, montrerHistorique, zonerLeFil };
 </script>
 </body>
 </html>

@@ -111,7 +111,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
   - guide (REQ-034) : bouton d'aide de l'en-tête (`surAide`), variante `guide` du panneau, variante `capture` des images — entete(), maquettes()
 - page/composants.js, discussion — messages du fil, question finie, saisie collée (C-024, C-012), liens d'une réponse (C-016), en nœuds DOM sans HTML interprété (REQ-053, REQ-055) — echange(), questionFinie(), fil(), saisieCollee()
 - page/composants.js, proposition — tickets proposés (C-025) : lire, retoucher, ordonner, retirer, erreurs avant création, puis liste des tickets créés (REQ-056, REQ-057, REQ-058) — proposition(), ticketsCrees()
-- page/composants.js, historique — liste des discussions (C-026) : signalements, mise à jour ligne par ligne sans perdre focus ni défilement, repli jusqu'à 800 px (REQ-065) ; la ligne d'état de la saisie collée accepte un lien — historique(), saisieCollee()
+- page/composants.js, zone du fil — zone qui défile et « Aller en bas » (C-024) : suivre le fil ou garder ce qu'on lit, élément atteint au clavier montré ; styles dans composants.css (champ « Texte » de C-025 compris), pas encore posée dans la vue (REQ-070, REQ-055, REQ-056) — zoneDeFil()
+- page/composants.js, historique — liste des discussions (C-026) : signalements, mise à jour ligne par ligne sans perdre focus ni défilement, repli jusqu'à 800 px, aussi au clic ou au focus ailleurs (REQ-065, REQ-070) ; la ligne d'état de la saisie collée accepte un lien — historique(), saisieCollee()
 
 ## Factory jointe
 - factory/plugin/ — copie du plugin simple-factory 0.38.0, hors du lint : agents et skills adaptés à Kabiri (adopt, build, ideate, improve, release, review, security), plus l'agent `direct` (ticket simple, REQ-062) ; scripts bash : mémoire dans `.kabiri/`, code à la racine ; suivi.sh et kanban.sh relaient vers `kabiri suivi` et `kabiri kanban` — scripts/lib.sh, scripts/suivi.sh
@@ -134,6 +135,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
   - page : bouton par son nom, boutons d'un panneau sans ses toasts, contrôles du logo avec les noms et du pied de page — bouton(), boutonsDe(), verifierLogo(), verifierPied()
 - e2e/galerie.html — page réservée aux tests : des exemplaires de C-001 à C-009 (réglage de C-003 compris, REQ-050), C-012, C-014 (à cocher, REQ-046, REQ-047), C-017, C-021, C-022 (journal, REQ-045), C-023 (REQ-048, REQ-049), variantes du guide comprises (REQ-034), et, à la demande, C-024 et C-012 collée (REQ-053), C-025 (REQ-056, REQ-057, REQ-058) ; essayée par composants.spec.js
   - à la demande aussi, C-026 à côté d'une longue discussion (REQ-065) — montrerHistorique()
+  - à la demande aussi, la zone du fil seule, à une hauteur donnée (REQ-070) — zonerLeFil()
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test, tests d'un même fichier répartis entre les workers)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
 - README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, choix entre discussion, atelier et nouveau ticket, historique des discussions (REQ-034), réglages de « Configuration », options de `kabiri`, projet qui a déjà du code (REQ-022), import, téléphone et WSL, limites connues
@@ -194,6 +196,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-062 agent `direct` : spec, tâche, code et tests d'un ticket simple → factory/plugin/agents/direct.md, factory/tests/scripts.rs ; son nom « Voie directe » et son explication → page/commandes.js, page/vues/guide.js, README.md, e2e/vues.spec.js, e2e/guide.spec.js, tests/installation.rs
 - REQ-063 relecture de la voie directe (ticket donné au relecteur, pas de relecture pour textes et images) → factory/plugin/skills/improve/SKILL.md, factory/plugin/agents/reviewer.md, factory/tests/
 - REQ-053 discuter d'une idée, REQ-054 en lecture seule, REQ-055 garder le fil → src/discussion.rs, src/claude.rs, src/relais.rs, src/questions.rs, src/serveur/api.rs, src/serveur/changements.rs, page/composants.js, page/vues/discussion.js, page/app.js, page/donnees.js, page/notifications.js, page/avis.js, tests/discussion.rs, tests/sessions.rs, e2e/composants.spec.js, e2e/discussion.spec.js
+- REQ-070 faire défiler le fil, pas la page → page/composants.js, page/styles/composants.css, e2e/composants.spec.js
 - REQ-065 retrouver et continuer une discussion → src/discussion.rs, src/memoire.rs, src/serveur/api.rs, src/serveur/changements.rs, tests/discussion.rs, page/composants.js, page/styles/composants.css, page/vues/discussion.js, page/vues/proposition.js, page/donnees.js, page/app.js, page/notifications.js, e2e/composants.spec.js, e2e/discussion.spec.js
 - REQ-064 donner un titre à chaque discussion → src/discussion.rs, src/claude.rs, src/serveur/mod.rs, page/vues/discussion.js, tests/discussion.rs, e2e/discussion.spec.js
 - REQ-058 créer les tickets de la proposition → src/proposition.rs, src/discussion.rs, src/tickets.rs, src/serveur/api.rs, factory/schemas/kanban.schema.json, tests/discussion.rs, page/composants.js, page/vues/proposition.js, page/donnees.js, e2e/composants.spec.js, e2e/discussion.spec.js
