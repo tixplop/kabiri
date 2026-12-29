@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -378,9 +379,28 @@ export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } =
   // `kabiri kanban …`, comme une session le lance.
   const kanban = (args, entree = '') =>
     execFileSync(options.env.KABIRI, ['kanban', ...args], { ...options, input: entree });
+  // La discussion dont le dernier message attend sa réponse ; sans elle, la première.
+  const discussionEnCours = () => {
+    const suivis = join(dossier, '.kabiri/factory/suivis');
+    const autres = join(suivis, 'discussions');
+    const fils = new Map([['premiere', join(suivis, 'discussion.json')]]);
+    for (const nom of existsSync(autres) ? readdirSync(autres) : []) {
+      if (nom.endsWith('.json')) fils.set(nom.slice(0, -'.json'.length), join(autres, nom));
+    }
+    const enCours = (fichier) => {
+      try {
+        return JSON.parse(readFileSync(fichier, 'utf8')).messages.at(-1)?.etat === 'en-cours';
+      } catch {
+        // Absent ou illisible : il n'attend rien.
+        return false;
+      }
+    };
+    return [...fils].find(([, fichier]) => enCours(fichier))?.[0] ?? 'premiere';
+  };
   // `kabiri mcp <sujet>`, qui appelle cet outil comme Claude Code le fait : rend son résultat.
   const appeler = (sujet, name, args) => {
-    const serveur = spawn(options.env.KABIRI, ['mcp', sujet], options);
+    const vise = sujet === 'discussion' ? [sujet, discussionEnCours()] : [sujet];
+    const serveur = spawn(options.env.KABIRI, ['mcp', ...vise], options);
     relais.push(serveur);
     const appel = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } };
     serveur.stdin.write(`${JSON.stringify(appel)}\n`);

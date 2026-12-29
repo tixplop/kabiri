@@ -34,6 +34,8 @@ const TICKET_7: Travail = Travail::Ticket {
 };
 const REUSSIE: &str = r#"{"is_error": false, "result": "fini"}"#;
 const DISCUSSION: &str = "5f1d2c7a-9b34-4e18-a0c6-83d4f5b21e97";
+/// La discussion visée par ses messages.
+const FIL_VISE: &str = "premiere";
 /// Ce qu'aucune session, discussion comprise, n'a le droit de toucher.
 const REFUS: [&str; 9] = [
     "Edit(.kabiri/factory/suivis/**)",
@@ -642,7 +644,7 @@ async fn REQ046_AC19_fichier_illisible_ou_copie_impossible_claude_n_est_pas_lanc
 
 fn discuter(claude: &Arc<Claude>, reprise: bool, texte: &'static str) -> JoinHandle<Replique> {
     let claude = claude.clone();
-    tokio::spawn(async move { claude.discuter(DISCUSSION, reprise, texte).await })
+    tokio::spawn(async move { claude.discuter(FIL_VISE, DISCUSSION, reprise, texte).await })
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -684,7 +686,7 @@ async fn REQ053_AC5_REQ054_AC1_AC2_AC3_AC4_REQ056_AC7_AC8_la_discussion_est_lanc
         let mcp: Value = serde_json::from_str(&appel.option("--mcp-config")).expect("JSON");
         assert_eq!(
             mcp,
-            json!({"mcpServers": {"kabiri": {"command": KABIRI, "args": ["mcp", "discussion"]}}})
+            json!({"mcpServers": {"kabiri": {"command": KABIRI, "args": ["mcp", "discussion", FIL_VISE]}}})
         );
         assert_eq!(
             appel.option("--permission-prompt-tool"),

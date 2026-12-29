@@ -1,7 +1,8 @@
-//! La commande interne `kabiri mcp <ticket | atelier | construction | prise-en-charge |
-//! discussion>` : le serveur MCP que Claude Code appelle (`--permission-prompt-tool`) pour les
-//! questions et les demandes d'autorisation d'une session. L'outil reçoit `{ tool_name, input }`
-//! et rend `{ behavior, … }`. La discussion a un second outil, `proposer`, pour ses tickets.
+//! La commande interne `kabiri mcp <ticket | atelier | construction | prise-en-charge>`, ou
+//! `kabiri mcp discussion <identifiant>` : le serveur MCP que Claude Code appelle
+//! (`--permission-prompt-tool`) pour les questions et les demandes d'autorisation d'une session.
+//! L'outil reçoit `{ tool_name, input }` et rend `{ behavior, … }`. La discussion a un second outil,
+//! `proposer`, pour ses tickets.
 
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
@@ -30,13 +31,19 @@ const DISCUSSION: Sujet = Sujet::Activite(Activite::Discussion);
 
 /// Sert la session du dossier courant, jusqu'à la fin de son entrée.
 pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
-    let usage =
-        "usage : kabiri mcp <ticket | atelier | construction | prise-en-charge | discussion>";
-    let sujet = match arguments {
-        [texte] => Sujet::lire(texte),
+    let usage = "usage : kabiri mcp <ticket | atelier | construction | prise-en-charge>, \
+                 ou kabiri mcp discussion <identifiant>";
+    // La discussion seule a un identifiant, vide pour les autres sujets.
+    let lus = match arguments {
+        [texte] => Sujet::lire(texte)
+            .filter(|&sujet| sujet != DISCUSSION)
+            .map(|sujet| (sujet, String::new())),
+        [texte, id] => Sujet::lire(texte)
+            .filter(|&sujet| sujet == DISCUSSION && discussion::admis(id))
+            .map(|sujet| (sujet, id.clone())),
         _ => None,
-    }
-    .ok_or_else(|| Erreur::refus(usage))?;
+    };
+    let (sujet, discussion) = lus.ok_or_else(|| Erreur::refus(usage))?;
     let memoire = Arc::new(Memoire::ouvrir(&std::env::current_dir()?)?);
     for ligne in io::stdin().lock().lines() {
         // Une ligne illisible ou une notification n'attend pas de réponse.
@@ -63,12 +70,13 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
             Some("tools/call") => {
                 let memoire = memoire.clone();
                 let parametres = parametres.clone();
+                let discussion = discussion.clone();
                 // La réponse de l'humain peut tarder : l'entrée reste lue pendant ce temps.
                 thread::spawn(move || {
                     let resultat = if parametres["name"] == PROPOSER {
-                        proposer(&memoire, sujet, &parametres["arguments"])
+                        proposer(&memoire, sujet, &discussion, &parametres["arguments"])
                     } else {
-                        let decision = decider(&memoire, sujet, &parametres);
+                        let decision = decider(&memoire, sujet, &discussion, &parametres);
                         json!({"content": [{"type": "text", "text": decision.to_string()}]})
                     };
                     envoyer(json!({"id": id, "result": resultat}));
@@ -137,9 +145,9 @@ fn description_de_proposer() -> Value {
 }
 
 /// Le résultat de `proposer` : la confirmation, ou le refus à corriger.
-fn proposer(memoire: &Memoire, sujet: Sujet, arguments: &Value) -> Value {
+fn proposer(memoire: &Memoire, sujet: Sujet, discussion: &str, arguments: &Value) -> Value {
     let recue = if sujet == DISCUSSION {
-        discussion::proposer(memoire, arguments)
+        discussion::proposer(memoire, discussion, arguments)
     } else {
         Err(Erreur::refus(
             "Seule la discussion peut proposer des tickets.",
@@ -168,7 +176,7 @@ fn envoyer(mut message: Value) {
 
 /// Ce que Claude Code doit faire, d'après la réponse de l'humain, ou la recommandation acceptée
 /// à sa place.
-fn decider(memoire: &Memoire, sujet: Sujet, parametres: &Value) -> Value {
+fn decider(memoire: &Memoire, sujet: Sujet, discussion: &str, parametres: &Value) -> Value {
     let arguments = &parametres["arguments"];
     let outil = arguments["tool_name"].as_str().unwrap_or_default();
     let mut entree = arguments["input"].clone();
@@ -187,7 +195,7 @@ fn decider(memoire: &Memoire, sujet: Sujet, parametres: &Value) -> Value {
             reponses,
             ..Reponse::default()
         }),
-        None => attendre(memoire, sujet, outil, &entree, jeton),
+        None => attendre(memoire, sujet, discussion, outil, &entree, jeton),
     };
     match recue {
         Ok(reponse) if outil == DEMANDER => {
@@ -212,13 +220,14 @@ fn decider(memoire: &Memoire, sujet: Sujet, parametres: &Value) -> Value {
 fn attendre(
     memoire: &Memoire,
     sujet: Sujet,
+    discussion: &str,
     outil: &str,
     entree: &Value,
     jeton: &Value,
 ) -> Result<Reponse, Erreur> {
     if sujet == DISCUSSION {
-        let id = discussion::poser(memoire, entree)?;
-        return patienter(jeton, || discussion::recevoir(memoire, &id));
+        let id = discussion::poser(memoire, discussion, entree)?;
+        return patienter(jeton, || discussion::recevoir(memoire, discussion, &id));
     }
     let montree = if outil == DEMANDER {
         json!({"questions": entree["questions"]})

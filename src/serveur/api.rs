@@ -6,6 +6,7 @@
 //! l'état du traitement, de l'atelier et du budget qu'elle lit, et le journal d'un ticket en cours ;
 //! la liste des MCP du projet et les choix faits pour chacun ; les modèles de tickets.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -26,7 +27,7 @@ use crate::discussion::{self, Discussion};
 use crate::import;
 use crate::journal;
 use crate::mcp::{self, Objet};
-use crate::memoire::Memoire;
+use crate::memoire::{self, Memoire};
 use crate::modeles;
 use crate::proposition::Demande;
 use crate::questions::{self, Reponse};
@@ -110,6 +111,8 @@ type Fil = (Arc<Memoire>, Arc<Discussion>);
 struct Echange {
     #[serde(default)]
     action: String,
+    /// La discussion visée ; absente, celle du repère.
+    discussion: Option<String>,
     #[serde(default)]
     texte: String,
     /// L'identifiant du message à renvoyer.
@@ -124,8 +127,27 @@ struct Echange {
     reponse: Reponse,
 }
 
-async fn lire_la_discussion(State((_, fil)): State<Fil>) -> Response {
-    repondre(hors_des_requetes(move || fil.vue()).await)
+async fn lire_la_discussion(
+    State((memoire, fil)): State<Fil>,
+    Query(mut demande): Query<HashMap<String, String>>,
+) -> Response {
+    let demandee = demande.remove("id");
+    let lue = hors_des_requetes(move || {
+        let visee = discussion::viser(&memoire, demandee.as_deref())?;
+        visee.map(|id| fil.vue(&id)).transpose()
+    });
+    trouvee(lue.await)
+}
+
+/// Comme `repondre` ; 404 sans discussion à cet identifiant.
+fn trouvee(fait: Result<Option<serde_json::Value>, Erreur>) -> Response {
+    match fait.transpose() {
+        Some(fait) => repondre(fait),
+        None => {
+            let erreur = json!({"erreur": discussion::INTROUVABLE});
+            (StatusCode::NOT_FOUND, Json(erreur)).into_response()
+        }
+    }
 }
 
 /// Fait l'action demandée et rend la même vue que la lecture.
@@ -137,26 +159,47 @@ async fn discuter(
         Ok(demande) => demande,
         Err(refus) => return refus,
     };
+    let visee = {
+        let memoire = memoire.clone();
+        let demandee = demande.discussion.clone();
+        let envoi = demande.action == "envoyer";
+        hors_des_requetes(move || match demandee.as_deref() {
+            Some(discussion::NOUVELLE) if envoi => memoire::alea()
+                .map(Some)
+                .map_err(|e| Erreur::Panne(e.to_string())),
+            demandee => discussion::viser(&memoire, demandee),
+        })
+    };
+    let id = match visee.await {
+        Ok(Some(id)) => id,
+        autre => return trouvee(autre.map(|_| None)),
+    };
     // L'arrêt attend la fin de la session ; le reste bloque.
     let arret = match demande.action.as_str() {
-        "arreter" => fil.arreter().await,
+        "arreter" => fil.arreter(&id).await,
         _ => Ok(()),
     };
     let fait = hors_des_requetes(move || {
         arret?;
+        let mut id = id;
         let mut deja = false;
         match demande.action.as_str() {
-            "envoyer" => fil.envoyer(&demande.texte)?,
-            "renvoyer" => fil.renvoyer(&demande.message)?,
-            "repondre" => discussion::repondre(&memoire, &demande.reponse)?,
-            "nouvelle" => fil.nouvelle()?,
+            "envoyer" => fil.envoyer(&id, &demande.texte)?,
+            "renvoyer" => fil.renvoyer(&id, &demande.message)?,
+            "repondre" => discussion::repondre(&memoire, &id, &demande.reponse)?,
+            "nouvelle" => {
+                fil.nouvelle()?;
+                // La vue rendue est celle du fil qu'elle vient d'ouvrir.
+                id = discussion::viser(&memoire, None)?.unwrap_or(id);
+            }
             "arreter" => {}
             "creer" => {
-                deja = discussion::creer(&memoire, &demande.proposition, demande.demandes)?;
+                let proposition = &demande.proposition;
+                deja = discussion::creer(&memoire, &id, proposition, demande.demandes)?;
             }
             _ => return Err(Erreur::refus("action inconnue")),
         }
-        let mut vue = fil.vue()?;
+        let mut vue = fil.vue(&id)?;
         if deja {
             vue["deja"] = json!(true);
         }

@@ -9,6 +9,7 @@ use std::fs;
 use std::iter;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use kabiri::discussion;
@@ -19,7 +20,7 @@ use serde_json::{Value, json};
 use commun::{
     Appel, Connexion, FICHIER_KANBAN, KABIRI, Kabiri, Projet, REUSSIE, Relais, TYPE_JSON, atelier,
     attendre_que, connecter, demande, donnees, ecrire, exiger_la_connexion, fichiers, git, kanban,
-    lancer, lancer_et, livrer, pas_de_session, poster, poster_gros, projet, refus,
+    lancer, lancer_et, livrer, pas_de_session, poster, poster_gros, projet, refus, refusee,
     refuser_sans_type, reussie, session, texte, ticket, vit,
 };
 
@@ -62,7 +63,12 @@ fn nouveaux_fils(projet: &Projet) -> Vec<String> {
 
 /// La vue d'un fil vide, ou illisible.
 fn vue_sans_fil(fichier: &str, illisible: bool) -> Value {
+    let id = match fichier.strip_prefix(NOUVEAUX) {
+        Some(nom) => nom.trim_start_matches('/').trim_end_matches(".json"),
+        None => PREMIERE,
+    };
     json!({
+        "id": id,
         "produit": true, "illisible": illisible, "fichier": fichier,
         "cout": 0.0, "messages": [], "proposition": null,
         "titre": if illisible { Value::Null } else { json!("Nouvelle discussion") },
@@ -89,7 +95,7 @@ fn REQ053_AC6_AC7_AC8_REQ054_AC5_REQ050_AC2_la_question_de_la_discussion_attend_
     let active = r#"{"accepterRecommandations": true}"#;
     ecrire(&projet, ".kabiri/reglages.json", active);
     ecrire(&projet, &format!(".kabiri/{FICHIER_KANBAN}"), "{abîmé");
-    let mut relais = Relais::lancer(&projet.dossier, KABIRI, &["mcp", "discussion"]);
+    let mut relais = Relais::lancer(&projet.dossier, KABIRI, &["mcp", "discussion", PREMIERE]);
 
     // Toute autre demande est refusée aussitôt, sans rien afficher.
     let refus = json!({"behavior": "deny", "message":
@@ -131,7 +137,7 @@ fn REQ053_AC6_AC7_AC8_REQ054_AC5_REQ050_AC2_la_question_de_la_discussion_attend_
         )]),
         ..Reponse::default()
     };
-    discussion::repondre(&memoire, &libre).expect("réponse");
+    discussion::repondre(&memoire, PREMIERE, &libre).expect("réponse");
     let mut attendue = entree.clone();
     attendue["answers"] = json!({"Quelle base ?": "Plutôt des fichiers TOML"});
     assert_eq!(
@@ -948,7 +954,9 @@ fn REQ056_AC2_seule_la_discussion_recoit_l_outil_qui_propose() {
     ];
     for sujet in autres.into_iter().chain(["discussion"]) {
         let discute = sujet == "discussion";
-        let mut relais = Relais::lancer(&projet.dossier, KABIRI, &["mcp", sujet]);
+        let mut arguments = vec!["mcp", sujet];
+        arguments.extend(discute.then_some(PREMIERE));
+        let mut relais = Relais::lancer(&projet.dossier, KABIRI, &arguments);
         relais.envoyer(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
         let outils = relais.recevoir()["result"]["tools"].clone();
         let noms: Vec<&str> = outils
@@ -1765,4 +1773,308 @@ fn REQ064_AC8_le_titre_va_dans_sa_discussion_sans_rien_effacer() {
     // La discussion ouverte entre-temps reste vide.
     assert_eq!(vue(&projet)["titre"], "Nouvelle discussion");
     assert_eq!(nouveaux_fils(&projet), Vec::<String>::new());
+}
+
+const INTROUVABLE: &str = "Discussion introuvable.";
+const AILLEURS: &str =
+    "Message non envoyé : l'agent répond dans « Une idée ». Attends la fin de sa réponse.";
+const PREMIERE: &str = "premiere";
+
+/// La lecture d'une discussion par son identifiant : son statut et son corps.
+fn lecture(projet: &Projet, id: &str) -> (u16, Value) {
+    let chemin = format!("/donnees/discussion.json?id={id}");
+    let reponse = projet.requete_retenue(&chemin, &[]);
+    let corps = serde_json::from_str(&reponse.corps).unwrap_or(Value::Null);
+    (reponse.statut, corps)
+}
+
+fn vue_de(projet: &Projet, id: &str) -> Value {
+    let (statut, corps) = lecture(projet, id);
+    assert_eq!(statut, 200, "{id} : {corps}");
+    corps
+}
+
+fn envoyer_dans(projet: &Projet, discussion: &str, texte: &str) -> Value {
+    faire(
+        projet,
+        json!({"action": "envoyer", "discussion": discussion, "texte": texte}),
+    )
+}
+
+/// Attend que le message de ce rang de cette discussion ait cet état.
+fn attendre_etat_de(projet: &Projet, id: &str, rang: usize, etat: &str) {
+    attendre_que(etat, || {
+        vue_de(projet, id)["messages"][rang]["etat"] == etat
+    });
+}
+
+fn chemin_de(id: &str) -> String {
+    match id {
+        PREMIERE => FIL.to_string(),
+        id => format!("{NOUVEAUX}/{id}.json"),
+    }
+}
+
+/// Deux discussions répondues, la première et une autre : l'identifiant de l'autre. Les sessions
+/// 1 et 2 sont prises ; le repère n'existe pas.
+fn deux_discussions(projet: &Projet) -> String {
+    envoyer(projet, "Une idée");
+    session(projet, 1).finir(REUSSIE);
+    attendre_etat(projet, 0, "repondu");
+    let premiere = contenu(projet, FIL);
+
+    // « nouvelle » crée la discussion, sans toucher à l'autre ni au repère.
+    let rendue = envoyer_dans(projet, "nouvelle", "Autre idée");
+    let id = rendue["id"].as_str().expect("id").to_string();
+    assert_eq!(id.len(), 64, "{id}");
+    assert_eq!(rendue["messages"][0]["texte"], "Autre idée");
+    assert_eq!(rendue["messages"].as_array().map(Vec::len), Some(1));
+    assert_eq!(nouveaux_fils(projet), [format!("{id}.json")]);
+    assert!(!projet.dossier.join(REPERE).exists());
+    session(projet, 2).finir(REUSSIE);
+    attendre_etat_de(projet, &id, 0, "repondu");
+    assert_eq!(contenu(projet, FIL), premiere);
+    id
+}
+
+#[test]
+fn REQ065_AC10_question_proposition_cout_et_reponse_vont_dans_la_discussion_du_message() {
+    let (projet, _kabiri) = livre();
+    let autre = deux_discussions(&projet);
+    ecrire(&projet, REPERE, &autre);
+    let intacte = contenu(&projet, &chemin_de(&autre));
+
+    let rendue = envoyer_dans(&projet, PREMIERE, "La suite");
+    assert_eq!(rendue["id"], PREMIERE);
+    assert_eq!(rendue["messages"][1]["texte"], "La suite");
+    let appel = session(&projet, 3);
+    assert_eq!(appel.option("--resume"), fil_de(&projet, FIL)["session"]);
+    let mut relais = Relais::de_la_session(&projet, &appel);
+    relais.appeler(
+        1,
+        "AskUserQuestion",
+        json!({"questions": [{"question": "Nom ?"}]}),
+    );
+    attendre_que("question", || {
+        fil_de(&projet, FIL)["messages"][1]["questions"][0].is_object()
+    });
+    let question = fil_de(&projet, FIL)["messages"][1]["questions"][0]["id"].clone();
+    let rendue = faire(
+        &projet,
+        json!({"action": "repondre", "discussion": PREMIERE, "question": question,
+               "reponses": {"Nom ?": "Kabiri"}}),
+    );
+    assert_eq!(rendue["id"], PREMIERE);
+    assert_eq!(relais.decision(1)["behavior"], "allow");
+    let (rendu, erreur) =
+        relais.proposer(json!({"besoin": "Exporter", "demandes": demandes(&["Exporter"])}));
+    assert!(!erreur, "{rendu}");
+    drop(relais);
+    appel.finir(r#"{"is_error": false, "result": "Voilà", "total_cost_usd": 0.5}"#);
+    attendre_etat_de(&projet, PREMIERE, 1, "repondu");
+
+    let premiere = fil_de(&projet, FIL);
+    let message = &premiere["messages"][1];
+    assert_eq!(message["reponse"]["texte"], "Voilà");
+    assert_eq!(
+        message["questions"][0]["reponses"],
+        json!({"Nom ?": "Kabiri"})
+    );
+    assert_eq!(premiere["proposition"]["demandes"], demandes(&["Exporter"]));
+    assert_eq!(premiere["cout_session"], 0.5);
+    assert_eq!(contenu(&projet, &chemin_de(&autre)), intacte);
+    // Sans identifiant, la page lit encore la discussion du repère.
+    let montree = vue(&projet);
+    assert_eq!(montree["id"], autre.as_str());
+    assert_eq!(montree, vue_de(&projet, &autre));
+    assert_eq!(montree["cout"], 0.0);
+    assert_eq!(montree["proposition"], Value::Null);
+    assert_eq!(contenu(&projet, REPERE), autre);
+}
+
+#[test]
+fn REQ053_AC2_AC3_AC24_une_reponse_refuse_les_autres_messages_et_ne_s_arrete_que_chez_elle() {
+    let (projet, _kabiri) = livre();
+    let autre = deux_discussions(&projet);
+    // L'autre discussion finit sur un message arrêté, qui peut être renvoyé.
+    envoyer_dans(&projet, &autre, "À reprendre");
+    session(&projet, 3);
+    let rendue = faire(&projet, json!({"action": "arreter", "discussion": autre}));
+    let arrete = rendue["messages"][1].clone();
+    assert_eq!(arrete["etat"], "arrete");
+
+    let rendue = envoyer_dans(&projet, PREMIERE, "La suite");
+    assert_eq!(rendue["messages"][1]["etat"], "en-cours");
+    let processus = session(&projet, 4).processus();
+    let autre_vue = vue_de(&projet, &autre);
+    assert_eq!(autre_vue["messages"][1]["etat"], "arrete");
+
+    let avant = (contenu(&projet, FIL), contenu(&projet, &chemin_de(&autre)));
+    let envoi = |discussion: &str| json!({"action": "envoyer", "discussion": discussion, "texte": "Encore"});
+    refus(demander(&projet, &envoi(PREMIERE)), DEJA);
+    refus(demander(&projet, &envoi(&autre)), AILLEURS);
+    refus(demander(&projet, &envoi("nouvelle")), AILLEURS);
+    let renvoi = json!({"action": "renvoyer", "discussion": autre, "message": arrete["id"]});
+    refus(demander(&projet, &renvoi), AILLEURS);
+    // L'arrêt demandé depuis une autre discussion ne coupe rien.
+    let arret = json!({"action": "arreter", "discussion": autre});
+    refus(demander(&projet, &arret), "aucune réponse à arrêter");
+    ecrire(&projet, REPERE, &autre);
+    let arret = json!({"action": "arreter"});
+    refus(demander(&projet, &arret), "aucune réponse à arrêter");
+    let apres = (contenu(&projet, FIL), contenu(&projet, &chemin_de(&autre)));
+    assert_eq!(apres, avant);
+    assert_eq!(nouveaux_fils(&projet).len(), 1);
+    pas_de_session(&projet, 5);
+    assert!(processus.iter().all(|p| vit(p)), "{processus:?}");
+
+    let rendue = faire(
+        &projet,
+        json!({"action": "arreter", "discussion": PREMIERE}),
+    );
+    assert_eq!(rendue["id"], PREMIERE);
+    assert_eq!(rendue["messages"][1]["etat"], "arrete");
+    assert_eq!(rendue["messages"][1]["texte"], "La suite");
+    assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
+    assert_eq!(contenu(&projet, &chemin_de(&autre)), avant.1);
+    let rendue = faire(
+        &projet,
+        json!({"action": "renvoyer", "discussion": PREMIERE,
+               "message": rendue["messages"][1]["id"]}),
+    );
+    assert_eq!(rendue["messages"][1]["etat"], "en-cours");
+    session(&projet, 5);
+    faire(
+        &projet,
+        json!({"action": "arreter", "discussion": PREMIERE}),
+    );
+
+    // Le refus nomme la discussion par son titre quand elle en a un.
+    let mut titree = fil_de(&projet, FIL);
+    titree["titre"] = json!("Le sujet");
+    ecrire(&projet, FIL, &titree.to_string());
+    envoyer_dans(&projet, PREMIERE, "Encore une");
+    session(&projet, 6);
+    let message =
+        "Message non envoyé : l'agent répond dans « Le sujet ». Attends la fin de sa réponse.";
+    refus(demander(&projet, &envoi(&autre)), message);
+}
+
+#[test]
+fn REQ055_AC3_un_message_coupe_hors_du_fil_du_repere_est_interrompu_et_se_renvoie() {
+    let (projet, mut kabiri) = livre();
+    let rendue = envoyer_dans(&projet, "nouvelle", "Une idée");
+    let id = rendue["id"].as_str().expect("id").to_string();
+    session(&projet, 1);
+    kabiri.arreter_par("KILL");
+    drop(kabiri);
+    // La première discussion, parcourue avant les autres, est illisible.
+    ecrire(&projet, FIL, "{abîmé");
+    let _kabiri = lancer(&projet, "0");
+
+    let apres = vue_de(&projet, &id);
+    assert_eq!(apres["messages"][0]["etat"], "interrompu");
+    assert_eq!(contenu(&projet, FIL), "{abîmé");
+    let rendue = faire(
+        &projet,
+        json!({"action": "renvoyer", "discussion": id,
+               "message": apres["messages"][0]["id"]}),
+    );
+    assert_eq!(rendue["messages"].as_array().map(Vec::len), Some(1));
+    assert_eq!(rendue["messages"][0]["id"], apres["messages"][0]["id"]);
+    assert_eq!(rendue["messages"][0]["etat"], "en-cours");
+    session(&projet, 2);
+}
+
+#[test]
+fn REQ058_AC5_la_creation_porte_sur_la_discussion_donnee_et_n_en_change_aucune_autre() {
+    let (projet, _kabiri) = propose();
+    let mut voisine = fil_de(&projet, FIL);
+    voisine["proposition"]["id"] = json!("fedcba9876543210");
+    voisine["proposition"]["note"] = json!("2026-01-02-fedcba9876543210.md");
+    let autre = "b".repeat(64);
+    ecrire(&projet, &autre_fil('b'), &voisine.to_string());
+    let intacte = contenu(&projet, &autre_fil('b'));
+    let premiere = contenu(&projet, FIL);
+    let dans = |discussion: &str| {
+        let mut action = une_demande();
+        action["discussion"] = json!(discussion);
+        action
+    };
+
+    // La proposition de la première n'est pas celle de l'autre : remplacée pour elle.
+    refus(demander(&projet, &dans(&autre)), REMPLACEE);
+    pas_de_ticket(&projet);
+    assert_eq!(contenu(&projet, FIL), premiere);
+    assert_eq!(contenu(&projet, &autre_fil('b')), intacte);
+
+    // Une autre page en commence une nouvelle : la création porte sur la discussion donnée.
+    faire(&projet, json!({"action": "nouvelle"}));
+    let rendue = faire(&projet, dans(PREMIERE));
+    assert_eq!(rendue["id"], PREMIERE);
+    let crees = json!([{"id": 1, "titre": "Exporter"}]);
+    assert_eq!(rendue["proposition"]["tickets"], crees);
+    assert_eq!(fil_de(&projet, FIL)["proposition"]["tickets"], crees);
+    assert_eq!(tickets_ecrits(&projet).len(), 1);
+    assert_eq!(contenu(&projet, &autre_fil('b')), intacte);
+}
+
+#[test]
+fn REQ065_AC6_REQ055_AC20_un_identifiant_qui_ne_mene_a_rien_ne_lit_ni_ne_cree_rien() {
+    let (projet, _kabiri) = livre();
+    // Un fil valable hors des discussions, qu'aucun identifiant ne doit atteindre.
+    let vise = ".kabiri/factory/vise.json";
+    ecrire(&projet, vise, &fil_en_cours().to_string());
+    let entier = projet.dossier.join(vise).with_extension("");
+    let inconnus = [
+        "a".repeat(64),
+        PREMIERE.to_string(),
+        String::new(),
+        "../../vise".to_string(),
+        "../../../vise".to_string(),
+        entier.to_str().expect("chemin").to_string(),
+    ];
+    let introuvable = (404, json!({"erreur": INTROUVABLE}));
+    let agir = |action: &str, id: &str| {
+        let envoi = json!({"action": action, "discussion": id, "texte": "Une idée"});
+        assert_eq!(demander(&projet, &envoi), introuvable, "{action} {id}");
+    };
+    for id in &inconnus {
+        assert_eq!(lecture(&projet, id), introuvable, "{id}");
+        agir("envoyer", id);
+    }
+    // Les autres actions passent par le même contrôle : un identifiant suffit.
+    for action in ["renvoyer", "repondre", "arreter", "creer", "nouvelle"] {
+        agir(action, &inconnus[0]);
+    }
+    // « nouvelle » ne vaut que pour envoyer.
+    assert_eq!(lecture(&projet, "nouvelle"), introuvable);
+    agir("renvoyer", "nouvelle");
+    // Refusé, un envoi à « nouvelle » ne crée rien.
+    let vide = json!({"action": "envoyer", "discussion": "nouvelle", "texte": " "});
+    refus(
+        demander(&projet, &vide),
+        "Écris ton message avant de l'envoyer.",
+    );
+
+    assert_eq!(nouveaux_fils(&projet), Vec::<String>::new());
+    assert!(!projet.dossier.join(FIL).exists());
+    assert!(!projet.dossier.join(REPERE).exists());
+    assert_eq!(contenu(&projet, vise), fil_en_cours().to_string());
+    pas_de_session(&projet, 1);
+
+    // Le relais exige l'identifiant d'une discussion.
+    let sans: &[&str] = &["mcp", "discussion"];
+    let mauvais: &[&str] = &["mcp", "discussion", "../../vise"];
+    let en_trop: &[&str] = &["mcp", "atelier", PREMIERE];
+    for arguments in [sans, mauvais, en_trop] {
+        let sortie = Command::new(KABIRI)
+            .args(arguments)
+            .current_dir(&projet.dossier)
+            .stdin(Stdio::null())
+            .output()
+            .expect("kabiri");
+        let erreur = refusee(sortie);
+        assert!(erreur.contains("usage : kabiri mcp"), "{erreur}");
+    }
 }

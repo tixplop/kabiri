@@ -242,7 +242,8 @@ impl Claude {
         if !desactives.is_empty() {
             reglages["deniedMcpServers"] = desactives.into();
         }
-        let mut commande = self.commande_de_session(sujet, session.id, session.reprise, &reglages);
+        let mut commande =
+            self.commande_de_session(sujet, None, session.id, session.reprise, &reglages);
         commande
             .args(["--permission-mode", self.mode])
             .arg("--plugin-dir")
@@ -267,13 +268,16 @@ impl Claude {
     fn commande_de_session(
         &self,
         sujet: Sujet,
+        discussion: Option<&str>,
         id: &str,
         reprise: bool,
         reglages: &Value,
     ) -> Command {
+        let mut arguments = vec!["mcp".to_string(), sujet.to_string()];
+        arguments.extend(discussion.map(str::to_string));
         let relais = json!({"mcpServers": {relais::SERVEUR: {
             "command": self.kabiri,
-            "args": ["mcp", sujet.to_string()],
+            "args": arguments,
         }}});
         let mut commande = self.commande();
         commande
@@ -291,11 +295,17 @@ impl Claude {
         commande
     }
 
-    /// Envoie un message à la discussion, dans la session `id`, et attend la réponse. La session
-    /// ne peut que lire, quel que soit le mode demandé à Kabiri.
-    pub async fn discuter(&self, id: &str, reprise: bool, texte: &str) -> Replique {
+    /// Envoie un message à la discussion `discussion`, dans la session `id`, et attend la réponse.
+    /// La session ne peut que lire, quel que soit le mode demandé à Kabiri.
+    pub async fn discuter(
+        &self,
+        discussion: &str,
+        id: &str,
+        reprise: bool,
+        texte: &str,
+    ) -> Replique {
         let sujet = Sujet::Activite(Activite::Discussion);
-        let mut commande = self.commande_de_session(sujet, id, reprise, &refus());
+        let mut commande = self.commande_de_session(sujet, Some(discussion), id, reprise, &refus());
         commande
             .args(["--permission-mode", "manual"])
             .args(["--tools", OUTILS_DE_DISCUSSION])

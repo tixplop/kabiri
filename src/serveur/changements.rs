@@ -70,7 +70,7 @@ impl Sources {
                 self.budget.vue(),
                 modeles::vue(memoire),
                 reglages::vue(memoire),
-                lue(self.discussion.vue()),
+                lue(self.discussion.vue_ouverte()),
             ]),
             suivis: page::SUIVIS
                 .iter()
