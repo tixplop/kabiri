@@ -708,6 +708,54 @@ fn REQ051_AC4_le_relecteur_juge_le_contrat_non_respecte_majeur() {
     );
 }
 
+/// La règle de l'architecte sur les tests isolés et simultanés.
+fn regle_des_tests_simultanes() -> String {
+    entre(
+        &texte_de("agents/architect.md"),
+        "\n- **Tests isolés et simultanés**",
+        "\n",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ066_AC1_les_tests_d_un_meme_fichier_tournent_aussi_en_meme_temps() {
+    contient(
+        &regle_des_tests_simultanes(),
+        &[
+            "font tourner un nombre fixe de tests à la fois : la moitié des cœurs de la machine",
+            "Ce nombre vaut aussi à l'intérieur d'un même fichier, si l'outil de test le permet",
+            "(par exemple `fullyParallel: true` pour Playwright,",
+            "`test ciblé` tourne en série",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ066_AC2_un_fichier_qui_depend_de_l_ordre_reste_seul_en_serie() {
+    contient(
+        &regle_des_tests_simultanes(),
+        &[
+            "Un fichier dont les tests dépendent de leur ordre reste seul en série, avec la raison en commentaire",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ066_AC3_les_tests_e2e_de_kabiri_se_repartissent_par_test() {
+    let racine = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let reglages = std::fs::read_to_string(racine.join("playwright.config.mjs"))
+        .expect("réglages de Playwright");
+    contient(
+        &reglages,
+        &["\n  fullyParallel: true,\n", "\n  timeout: 60_000,\n"],
+    );
+    // Le nombre de workers reste celui des commandes de test.
+    assert!(!reglages.contains("workers:"), "{reglages}");
+}
+
 /// La ligne par laquelle le développeur signale un écart au plan.
 const FORMAT_ECART: &str = "`ÉCART: <contrat ou code> — <ce qui change> — <raison>`";
 

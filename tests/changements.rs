@@ -128,6 +128,39 @@ fn REQ032_AC1_question_pause_suivi_rapport_budget_specs_et_fichiers_sont_annonce
     );
 }
 
+/// Une page peut lire l'état du milieu sans que la surveillance l'ait vu : elle doit relire.
+#[test]
+fn REQ032_AC1_un_choix_change_puis_remis_entre_deux_comparaisons_est_annonce() {
+    let projet = projet();
+    let fichiers = [
+        (
+            ".kabiri/reglages.json",
+            r#"{"accepterRecommandations": true}"#,
+            r#"{"accepterRecommandations": false}"#,
+        ),
+        (
+            ".kabiri/modeles.json",
+            r#"{"modeles": [{"nom": "Bug", "texte": "a"}]}"#,
+            r#"{"modeles": []}"#,
+        ),
+    ];
+    for (fichier, choix, _) in fichiers {
+        ecrire(&projet, fichier, choix);
+    }
+    // Assez long pour que les deux écritures tiennent entre deux comparaisons.
+    let _kabiri = lancer(&projet, &[("KABIRI_SURVEILLANCE", "300")]);
+    attendre_que("budget lu", || {
+        donnees(&projet, "budget")["etat"] != "lecture"
+    });
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    for (fichier, choix, autre) in fichiers {
+        page.calme(Duration::from_millis(400));
+        ecrire(&projet, fichier, autre);
+        ecrire(&projet, fichier, choix);
+        assert!(page.message(DELAI), "{fichier} : {}", page.recu());
+    }
+}
+
 #[test]
 fn REQ032_AC2_sans_changement_seul_le_signe_de_vie_est_envoye() {
     let projet = projet();

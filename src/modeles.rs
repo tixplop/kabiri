@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::memoire::Memoire;
 use crate::tickets::{Erreur, TEXTE_MAX, TITRE_MAX, en_une_ligne, longueur};
 
-const FICHIER: &str = "modeles.json";
+pub(crate) const FICHIER: &str = "modeles.json";
 /// Tenu de la lecture à l'écriture : deux pages peuvent enregistrer ou supprimer en même temps.
 const VERROU: &str = "modeles.lock";
 /// Le début de chaque refus.

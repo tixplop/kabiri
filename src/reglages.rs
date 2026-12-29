@@ -9,7 +9,7 @@ use crate::mcp::lire_objet;
 use crate::memoire::Memoire;
 use crate::tickets::Erreur;
 
-const FICHIER: &str = "reglages.json";
+pub(crate) const FICHIER: &str = "reglages.json";
 /// Tenu à l'écriture : deux écritures en même temps partageraient le même fichier provisoire.
 const VERROU: &str = "reglages.lock";
 

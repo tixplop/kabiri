@@ -35,11 +35,13 @@ const REGLAGE_PERIODE: &str = "KABIRI_SURVEILLANCE";
 /// Entre deux signes de vie d'un flux.
 const VIE: Duration = Duration::from_secs(2);
 
-/// Ce que la page lirait, et le réglage d'accès ; les suivis et les fils par date et taille.
+/// Ce que la page lirait, et le réglage d'accès ; les suivis, les choix et les fils par date et
+/// taille. Un choix changé puis remis entre deux comparaisons garde sa valeur, pas sa date : la
+/// page, qui a pu lire celle du milieu, doit relire.
 #[derive(PartialEq)]
 struct Apercu {
     donnees: Value,
-    suivis: Vec<Option<Signature>>,
+    fichiers: Vec<Option<Signature>>,
     fils: Vec<(String, Signature)>,
 }
 
@@ -72,9 +74,11 @@ impl Sources {
                 reglages::vue(memoire),
                 lue(self.discussion.liste()),
             ]),
-            suivis: page::SUIVIS
+            fichiers: page::SUIVIS
                 .iter()
-                .map(|(nom, _)| memoire.signature(&format!("{}/{nom}", tickets::DOSSIER)))
+                .map(|(nom, _)| format!("{}/{nom}", tickets::DOSSIER))
+                .chain([modeles::FICHIER, reglages::FICHIER].map(String::from))
+                .map(|nom| memoire.signature(&nom))
                 .collect(),
             fils: discussion::signatures(memoire),
         }
