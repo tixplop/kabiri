@@ -71,6 +71,7 @@ pub(super) fn routes(
 ) -> Router {
     let discussion = Router::new()
         .route("/donnees/discussion.json", get(lire_la_discussion))
+        .route("/donnees/discussions.json", get(lister_les_discussions))
         .route("/api/discussion", post(discuter))
         .layer(DefaultBodyLimit::max(CORPS_MAX_DE_LA_DISCUSSION))
         .with_state((memoire.clone(), fil));
@@ -125,6 +126,10 @@ struct Echange {
     demandes: Vec<Demande>,
     #[serde(flatten)]
     reponse: Reponse,
+}
+
+async fn lister_les_discussions(State((_, fil)): State<Fil>) -> Response {
+    repondre(hors_des_requetes(move || fil.liste()).await)
 }
 
 async fn lire_la_discussion(

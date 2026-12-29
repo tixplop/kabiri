@@ -4,6 +4,7 @@ use std::fs::{self, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub(crate) const DOSSIER: &str = ".kabiri";
 /// La note d'une prise en charge lancée par Kabiri, présente tant qu'elle n'est pas finie.
@@ -28,6 +29,9 @@ pub(crate) fn uuid() -> Result<String, getrandom::Error> {
         &a[20..32]
     ))
 }
+
+/// La date et la taille d'un fichier : elles changent quand il est réécrit.
+pub(crate) type Signature = (Option<SystemTime>, u64);
 
 pub struct Memoire {
     dossier: PathBuf,
@@ -66,6 +70,12 @@ impl Memoire {
 
     pub fn chemin(&self, nom: &str) -> PathBuf {
         self.dossier.join(nom)
+    }
+
+    /// La signature d'un fichier, sans le lire ; aucune s'il n'est pas là.
+    pub(crate) fn signature(&self, nom: &str) -> Option<Signature> {
+        let infos = fs::metadata(self.chemin(nom)).ok()?;
+        Some((infos.modified().ok(), infos.len()))
     }
 
     /// Le plan de la factory nomme le produit dès sa construction ; une prise en charge l'écrit

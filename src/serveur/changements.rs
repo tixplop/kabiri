@@ -2,10 +2,9 @@
 //! dit par un flux d'événements, sans aucune donnée du projet.
 
 use std::convert::Infallible;
-use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Extension, State};
@@ -22,8 +21,8 @@ use super::page;
 use crate::acces;
 use crate::activites::Activites;
 use crate::budget::{Budget, duree_reglee};
-use crate::discussion::Discussion;
-use crate::memoire::Memoire;
+use crate::discussion::{self, Discussion};
+use crate::memoire::{Memoire, Signature};
 use crate::modeles;
 use crate::reglages;
 use crate::tickets;
@@ -36,11 +35,12 @@ const REGLAGE_PERIODE: &str = "KABIRI_SURVEILLANCE";
 /// Entre deux signes de vie d'un flux.
 const VIE: Duration = Duration::from_secs(2);
 
-/// Ce que la page lirait, et le réglage d'accès ; les suivis par date et taille.
+/// Ce que la page lirait, et le réglage d'accès ; les suivis et les fils par date et taille.
 #[derive(PartialEq)]
 struct Apercu {
     donnees: Value,
-    suivis: Vec<Option<(Option<SystemTime>, u64)>>,
+    suivis: Vec<Option<Signature>>,
+    fils: Vec<(String, Signature)>,
 }
 
 /// Ce que la surveillance lit.
@@ -70,16 +70,15 @@ impl Sources {
                 self.budget.vue(),
                 modeles::vue(memoire),
                 reglages::vue(memoire),
-                lue(self.discussion.vue_ouverte()),
+                lue(self.discussion.liste()),
+                // Le repère : tant qu'une page sans identifiant le suit, l'ouvrir se voit.
+                lue(discussion::viser(memoire, None).map(|id| json!(id))),
             ]),
             suivis: page::SUIVIS
                 .iter()
-                .map(|(nom, _)| {
-                    let chemin = memoire.chemin(&format!("{}/{nom}", tickets::DOSSIER));
-                    let infos = fs::metadata(chemin).ok()?;
-                    Some((infos.modified().ok(), infos.len()))
-                })
+                .map(|(nom, _)| memoire.signature(&format!("{}/{nom}", tickets::DOSSIER)))
                 .collect(),
+            fils: discussion::signatures(memoire),
         }
     }
 }

@@ -200,6 +200,23 @@ fn renvoyer(projet: &Projet, message: &Value) -> Value {
     )
 }
 
+/// Les lignes de la liste des discussions.
+fn lignes(projet: &Projet) -> Vec<Value> {
+    let liste = donnees(projet, "discussions");
+    liste["discussions"]
+        .as_array()
+        .expect("discussions")
+        .clone()
+}
+
+/// Les identifiants de la liste, dans son ordre.
+fn ids(projet: &Projet) -> Vec<String> {
+    lignes(projet)
+        .iter()
+        .map(|ligne| ligne["id"].as_str().expect("id").to_string())
+        .collect()
+}
+
 /// Refusée avec ce message, sans rien changer au fichier du fil.
 fn sans_effet(projet: &Projet, action: Value, message: &str) {
     let chemin = projet.dossier.join(ouvert(projet));
@@ -481,11 +498,14 @@ fn REQ054_AC6_AC7_la_discussion_vit_a_cote_du_travail_sans_suivi_ni_cout() {
 }
 
 #[test]
-fn REQ053_AC11_AC12_REQ055_AC8_REQ058_AC10_sans_produit_fil_illisible_puis_mot_de_passe() {
+fn REQ053_AC11_AC12_REQ055_AC8_REQ058_AC10_REQ065_AC14_sans_produit_fil_illisible_puis_mot_de_passe()
+ {
     let projet = projet();
     git(&projet, &["init", "--quiet"]);
     let _kabiri = lancer(&projet, "0");
     assert_eq!(vue(&projet)["produit"], false);
+    let vide = json!({"produit": false, "discussions": []});
+    assert_eq!(donnees(&projet, "discussions"), vide);
     let action = json!({"action": "envoyer", "texte": "Une idée"});
     sans_effet(&projet, action.clone(), SANS_PRODUIT);
     assert!(!projet.dossier.join(FIL).exists());
@@ -555,6 +575,13 @@ fn REQ053_AC11_AC12_REQ055_AC8_REQ058_AC10_sans_produit_fil_illisible_puis_mot_d
             assert_eq!(fil(&projet)["messages"][0]["etat"], "en-cours");
             assert_eq!(fil(&projet)["messages"][0]["texte"], "secret de famille");
             pas_de_ticket(&projet);
+            let liste = projet.requete("localhost", "/donnees/discussions.json", &[]);
+            assert_eq!(liste.statut, 401);
+            assert!(
+                !liste.corps.contains("secret de famille"),
+                "{}",
+                liste.corps
+            );
         },
     );
     let cookie = format!("Cookie: {}", connecter(&projet, "courgette farcie"));
@@ -572,17 +599,21 @@ fn REQ053_AC11_AC12_REQ055_AC8_REQ058_AC10_sans_produit_fil_illisible_puis_mot_d
     let reponse = projet.requete("localhost", "/api/discussion", &args);
     assert_eq!(reponse.statut, 200, "{}", reponse.corps);
     assert_eq!(ticket(&projet, 1)["titre"], "Exporter");
+    let args = ["-H", cookie.as_str()];
+    let liste = projet.requete("localhost", "/donnees/discussions.json", &args);
+    assert_eq!(liste.statut, 200);
+    assert!(liste.corps.contains("secret de famille"), "{}", liste.corps);
     assert!(!session.processus().iter().any(|p| vit(p)));
     assert_eq!(fil(&projet)["messages"][0]["etat"], "arrete");
 }
 
-#[test]
-fn REQ055_AC7_un_changement_du_fil_est_annonce_aux_pages_ouvertes() {
+/// Un Kabiri au produit livré qui surveille toutes les 50 ms, budget déjà lu.
+fn surveillant() -> (Projet, Kabiri) {
     let projet = projet();
     git(&projet, &["init", "--quiet"]);
     livrer(&projet);
     let claude = projet.cache.join("claude");
-    let _kabiri = projet.lancer_avec(&[
+    let kabiri = projet.lancer_avec(&[
         ("CLAUDE_CONFIG_DIR", claude.to_str().expect("chemin")),
         ("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR")),
         ("KABIRI_SURVEILLANCE", "50"),
@@ -590,6 +621,12 @@ fn REQ055_AC7_un_changement_du_fil_est_annonce_aux_pages_ouvertes() {
     attendre_que("budget lu", || {
         donnees(&projet, "budget")["etat"] != "lecture"
     });
+    (projet, kabiri)
+}
+
+#[test]
+fn REQ055_AC7_un_changement_du_fil_est_annonce_aux_pages_ouvertes() {
+    let (projet, _kabiri) = surveillant();
     let mut page = Connexion::suivre(&projet, &projet.cookie());
     let delai = Duration::from_secs(2);
     let calme = Duration::from_millis(150);
@@ -1345,6 +1382,7 @@ fn REQ053_AC10_REQ055_AC14_AC16_AC19_nouvelle_discussion_garde_l_ancien_fil_enti
         assert_eq!(neuve, vue_sans_fil(&ouvert(&projet), false));
     }
     assert_eq!(nouveaux_fils(&projet), Vec::<String>::new());
+    assert_eq!(ids(&projet), [PREMIERE]);
     assert_eq!(contenu(&projet, FIL), garde);
     assert_eq!(tickets_ecrits(&projet), tickets_avant);
     assert_eq!(notes(&projet), notes_avant);
@@ -1358,6 +1396,7 @@ fn REQ053_AC10_REQ055_AC14_AC16_AC19_nouvelle_discussion_garde_l_ancien_fil_enti
     assert_eq!(id.len(), 64, "{id}");
     assert!(id.bytes().all(|o| o.is_ascii_hexdigit()), "{id}");
     assert_eq!(nouveaux_fils(&projet), [format!("{id}.json")]);
+    assert_eq!(ids(&projet), [id.as_str(), PREMIERE]);
     appel.finir(r#"{"is_error": false, "result": "ok", "total_cost_usd": 0.1}"#);
     attendre_etat(&projet, 0, "repondu");
     assert_eq!(vue(&projet)["cout"], 0.1);
@@ -1508,6 +1547,8 @@ fn REQ055_AC17_AC18_le_fil_d_avant_reste_ouvert_et_toutes_les_discussions_resten
     assert_eq!(montree["cout"], 0.75);
     assert_eq!(montree["messages"][0]["reponse"]["texte"], "Oui");
     assert_eq!(montree["proposition"]["id"], "0123456789abcdef");
+    assert_eq!(ids(&projet), [PREMIERE]);
+    assert_eq!(lignes(&projet)[0]["proposition"]["id"], "0123456789abcdef");
     envoyer(&projet, "La suite");
     let appel = session(&projet, 1);
     assert_eq!(appel.option("--resume"), ancienne);
@@ -1529,6 +1570,14 @@ fn REQ055_AC17_AC18_le_fil_d_avant_reste_ouvert_et_toutes_les_discussions_resten
         drop(kabiri);
         kabiri = lancer(&projet, "0");
         assert_eq!(vue(&projet), vue_sans_fil(&vide, false), "{signal}");
+        let id = deuxieme.trim_start_matches(NOUVEAUX);
+        let id = id.trim_start_matches('/').trim_end_matches(".json");
+        assert_eq!(ids(&projet), [id, PREMIERE], "{signal}");
+        for (discussion, texte) in [(id, "Deuxième"), (PREMIERE, "Une idée")] {
+            let ouverte = vue_de(&projet, discussion);
+            assert_eq!(ouverte["id"], discussion, "{signal}");
+            assert_eq!(ouverte["messages"][0]["texte"], texte, "{signal}");
+        }
         assert_eq!(
             [contenu(&projet, FIL), contenu(&projet, &deuxieme)],
             gardes,
@@ -2077,4 +2126,219 @@ fn REQ065_AC6_REQ055_AC20_un_identifiant_qui_ne_mene_a_rien_ne_lit_ni_ne_cree_ri
         let erreur = refusee(sortie);
         assert!(erreur.contains("usage : kabiri mcp"), "{erreur}");
     }
+}
+
+/// Un fil au seul message répondu à cette date.
+fn fil_date(texte: &str, date: &str) -> Value {
+    let mut fil = fil_repondu(texte);
+    fil["messages"][0]["date"] = json!(date);
+    fil
+}
+
+#[test]
+fn REQ065_AC1_AC3_REQ055_AC16_la_liste_suit_la_derniere_activite_et_un_message_remonte_sa_discussion()
+ {
+    let (projet, _kabiri) = livre();
+    let session_de_a = "11111111-2222-4333-8444-555555555555";
+    let mut a = fil_date(LONGUE, "2026-01-01T00:00:00Z");
+    a["session"] = json!(session_de_a);
+    ecrire(&projet, &autre_fil('a'), &a.to_string());
+    let mut b = fil_date("Deux", "2026-01-02T00:00:00Z");
+    b["titre"] = json!("Le sujet");
+    ecrire(&projet, &autre_fil('b'), &b.to_string());
+    let c = fil_date("Trois", "2026-01-03T00:00:00Z");
+    ecrire(&projet, &autre_fil('c'), &c.to_string());
+    // Sans message : pas une discussion enregistrée.
+    let vide = json!({"session": null, "cout_anterieur": 0.0, "cout_session": 0.0, "messages": []});
+    ecrire(&projet, &autre_fil('d'), &vide.to_string());
+
+    let [a, b, c] = ["a", "b", "c"].map(|chiffre| chiffre.repeat(64));
+    assert_eq!(ids(&projet), [c.as_str(), b.as_str(), a.as_str()]);
+    let montrees: Vec<(Value, Value)> = lignes(&projet)
+        .iter()
+        .map(|ligne| (ligne["titre"].clone(), ligne["activite"].clone()))
+        .collect();
+    let attendues = [
+        (json!("Trois"), json!("2026-01-03T00:00:00Z")),
+        (json!("Le sujet"), json!("2026-01-02T00:00:00Z")),
+        (json!(DEBUT), json!("2026-01-01T00:00:00Z")),
+    ];
+    assert_eq!(montrees, attendues);
+
+    envoyer_dans(&projet, &a, "La suite");
+    assert_eq!(session(&projet, 1).option("--resume"), session_de_a);
+    assert_eq!(ids(&projet), [a.as_str(), c.as_str(), b.as_str()]);
+}
+
+#[test]
+fn REQ065_AC13_la_liste_ne_donne_ni_reponse_de_l_agent_ni_fil_entier() {
+    let (projet, _kabiri) = livre();
+    let long = "é".repeat(250);
+    let question = |id: &str, attend: bool, texte: &str| {
+        json!({
+            "id": id, "date": "2026-01-02T00:00:00Z", "attend": attend, "reponses": null,
+            "questions": [{
+                "header": "Base", "question": texte, "multiSelect": false,
+                "options": [{"label": "OPTION-CACHEE", "description": "DESCRIPTION-CACHEE"}],
+            }],
+        })
+    };
+    let mut fil = fil_date("PREMIER-CACHE", "2026-01-02T00:00:00Z");
+    fil["messages"][0]["reponse"] =
+        json!({"date": "2026-01-02T00:00:00Z", "texte": "REPONSE-CACHEE"});
+    fil["messages"][0]["questions"] = json!([question("q1", false, "ANCIENNE-QUESTION")]);
+    let mut dernier = fil_en_cours()["messages"][0].clone();
+    dernier["id"] = json!("m2");
+    dernier["texte"] = json!(long);
+    dernier["questions"] = json!([question("q2", true, "Quelle base ?")]);
+    fil["messages"]
+        .as_array_mut()
+        .expect("messages")
+        .push(dernier);
+    fil["titre"] = json!("Le sujet");
+    fil["proposition"] = proposition_gardee();
+    fil["session"] = json!("SESSION-CACHEE");
+    ecrire(&projet, &autre_fil('a'), &fil.to_string());
+    let mut creee = fil_date("Une idée", "2026-01-01T00:00:00Z");
+    creee["proposition"] = proposition_gardee();
+    creee["proposition"]["tickets"] = json!([{"id": 1, "titre": "Exporter"}]);
+    ecrire(&projet, &autre_fil('b'), &creee.to_string());
+
+    let titres: Vec<Value> = proposition_gardee()["demandes"]
+        .as_array()
+        .expect("demandes")
+        .iter()
+        .map(|demande| demande["titre"].clone())
+        .collect();
+    let proposition = proposition_gardee()["id"].clone();
+    let attendue = json!({"produit": true, "discussions": [
+        {
+            "id": "a".repeat(64), "titre": "Le sujet", "activite": "2026-01-02T00:00:00Z",
+            "illisible": false,
+            "dernier": {"id": "m2", "etat": "en-cours", "texte": "é".repeat(200)},
+            "question": {"id": "q2", "questions": [{"header": "Base", "question": "Quelle base ?"}]},
+            "proposition": {"id": proposition, "titres": titres, "creee": false},
+        },
+        {
+            "id": "b".repeat(64), "titre": "Une idée", "activite": "2026-01-01T00:00:00Z",
+            "illisible": false,
+            "dernier": {"id": "m1", "etat": "repondu", "texte": "Une idée"},
+            "question": null,
+            "proposition": {"id": proposition, "titres": titres, "creee": true},
+        },
+    ]});
+    let recu = projet
+        .requete_retenue("/donnees/discussions.json", &[])
+        .corps;
+    let lue: Value = serde_json::from_str(&recu).expect("JSON");
+    assert_eq!(lue, attendue);
+    for cache in ["CACHE", "ANCIENNE-QUESTION", &"é".repeat(201)] {
+        assert!(!recu.contains(cache), "{cache} : {recu}");
+    }
+}
+
+#[test]
+fn REQ065_AC12_une_discussion_illisible_reste_dans_la_liste_sans_gener_les_autres() {
+    let (projet, dossier) = a_titrer();
+    let _kabiri = lancer_titrant(&projet, &dossier);
+    fs::write(dossier.join("titre"), "Un sujet").expect("titre");
+    ecrire(&projet, FIL, "{abîmé");
+    let mut autre = fil_date("Une idée", "2026-01-01T00:00:00Z");
+    autre["titre"] = json!("Le sujet");
+    ecrire(&projet, &autre_fil('a'), &autre.to_string());
+    let a = "a".repeat(64);
+    let illisible = json!({
+        "id": PREMIERE, "titre": null, "activite": null, "illisible": true,
+        "dernier": null, "question": null, "proposition": null,
+    });
+    // Illisible faute de droits : rendus, ils ne changent ni la date ni la taille du fichier.
+    let droits_de_a = |mode| {
+        let chemin = projet.dossier.join(autre_fil('a'));
+        fs::set_permissions(chemin, fs::Permissions::from_mode(mode)).expect("droits");
+    };
+    let ligne_de_a = || lignes(&projet).into_iter().find(|ligne| ligne["id"] == *a);
+    droits_de_a(0o000);
+    assert_eq!(ligne_de_a().expect("a")["illisible"], true);
+    droits_de_a(0o600);
+    let rendue = ligne_de_a().expect("a");
+    assert_eq!(rendue["illisible"], false);
+    assert_eq!(rendue["titre"], "Le sujet");
+    assert_eq!(ids(&projet), [a.as_str(), PREMIERE]);
+    assert_eq!(lignes(&projet)[1], illisible);
+
+    assert_eq!(vue_de(&projet, &a)["messages"][0]["texte"], "Une idée");
+    envoyer_dans(&projet, &a, "La suite");
+    session(&projet, 1).finir(REUSSIE);
+    attendre_etat_de(&projet, &a, 1, "repondu");
+
+    let neuve = envoyer_dans(&projet, "nouvelle", "Autre idée")["id"].clone();
+    let neuve = neuve.as_str().expect("id");
+    session(&projet, 2).finir(REUSSIE);
+    attendre_que("titre dans la liste", || {
+        lignes(&projet)
+            .iter()
+            .any(|ligne| ligne["id"] == neuve && ligne["titre"] == "Un sujet")
+    });
+    assert_eq!(lignes(&projet).len(), 3);
+    assert_eq!(lignes(&projet)[2], illisible);
+    assert_eq!(contenu(&projet, FIL), "{abîmé");
+}
+
+#[test]
+fn REQ065_AC15_un_changement_de_la_liste_ou_d_un_fil_est_annonce_a_toutes_les_pages() {
+    let (projet, _kabiri) = surveillant();
+    let mut pages = [(); 2].map(|()| Connexion::suivre(&projet, &projet.cookie()));
+    // Le silence est guetté sur la première page ; l'autre a reçu entre-temps tout ce qui venait.
+    let se_taire = |pages: &mut [Connexion; 2]| {
+        let [premiere, seconde] = pages;
+        premiere.calme(Duration::from_millis(100));
+        seconde.calme(Duration::from_millis(1));
+    };
+    let annonce = |pages: &mut [Connexion; 2], quoi: &str| {
+        for page in pages.iter_mut() {
+            assert!(
+                page.message(Duration::from_secs(2)),
+                "{quoi} : {}",
+                page.recu()
+            );
+        }
+        se_taire(pages);
+    };
+    se_taire(&mut pages);
+    // Une discussion qui n'est pas celle du repère.
+    let chemin = autre_fil('a');
+    let mut fil = fil_date("Une idée", "2026-01-01T00:00:00Z");
+    ecrire(&projet, &chemin, &fil.to_string());
+    annonce(&mut pages, "discussion ajoutée");
+    assert_eq!(ids(&projet), ["a".repeat(64)]);
+
+    let voisine = fil_date("Voisine", "2026-01-02T00:00:00Z");
+    ecrire(&projet, &autre_fil('b'), &voisine.to_string());
+    annonce(&mut pages, "deuxième discussion");
+    fil["activite"] = json!("2026-01-03T00:00:00Z");
+    ecrire(&projet, &chemin, &fil.to_string());
+    annonce(&mut pages, "ordre");
+    assert_eq!(ids(&projet), ["a".repeat(64), "b".repeat(64)]);
+    fil["titre"] = json!("Le sujet");
+    ecrire(&projet, &chemin, &fil.to_string());
+    annonce(&mut pages, "titre");
+    assert_eq!(lignes(&projet)[0]["titre"], "Le sujet");
+    fil["messages"][0]["questions"] = json!([{
+        "id": "q1", "date": "2026-01-03T00:00:00Z", "attend": true, "reponses": null,
+        "questions": [{"question": "Nom ?"}],
+    }]);
+    ecrire(&projet, &chemin, &fil.to_string());
+    annonce(&mut pages, "signalement");
+    assert_eq!(lignes(&projet)[0]["question"]["id"], "q1");
+
+    // Sans effet sur la liste : annoncé aussi.
+    let avant = lignes(&projet);
+    fil["messages"][0]["reponse"] = json!({"date": "2026-01-03T00:00:00Z", "texte": "Oui"});
+    ecrire(&projet, &chemin, &fil.to_string());
+    annonce(&mut pages, "fil seul");
+    assert_eq!(lignes(&projet), avant);
+
+    fs::remove_file(projet.dossier.join(&chemin)).expect("fil");
+    annonce(&mut pages, "discussion disparue");
+    assert_eq!(ids(&projet), ["b".repeat(64)]);
 }
