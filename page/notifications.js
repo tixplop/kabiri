@@ -90,9 +90,39 @@ function proposeEtRepondu([ancienne, { id, proposition, dernier }]) {
   return annonces;
 }
 
+const questionsConnues = (etat) =>
+  new Set([...(etat.kanban?.questions ?? []), ...questionsDesLignes(etat)].map((q) => q.id));
+
+// Les questions ouvertes de chaque fil lu, par discussion. Seuls les identifiants sont retenus : la
+// table des fils est modifiée sur place.
+const ouvertesDesFils = (fils = new Map()) =>
+  new Map(
+    [...fils]
+      .filter(([, lu]) => lu && !lu.illisible)
+      .map(([id, { messages }]) => [
+        id,
+        messages.flatMap((m) => m.questions).filter((q) => q.attend).map((q) => q.id),
+      ]),
+  );
+
+// Une question neuve dans la discussion sous les yeux : son formulaire est à l'écran, elle n'a que
+// le son. La liste n'en donne que la première demande, son fil les a toutes ; un fil pas encore lu
+// ne dit rien de neuf.
+function questionSousLesYeux(avant, apres, vue) {
+  if (avant.projet?.import || apres.projet?.import) return false;
+  const lues = avant.ouvertes?.get(vue);
+  const deLaListe = lignesSuivies(avant, apres, null)
+    .filter(([, ligne]) => ligne.id === vue && ligne.question)
+    .map(([, ligne]) => ligne.question.id);
+  const duFil = (lues && apres.ouvertes.get(vue)) || [];
+  const connues = questionsConnues(avant);
+  return [...deLaListe, ...duFil].some((id) => !connues.has(id) && !lues?.includes(id));
+}
+
 // Les annonces de `avant` à `apres` : `{ titre, texte, attend, question, discussion }`, les trois
 // dernières au plus, dans l'ordre tickets, discussion, pause, questions. `tu` : les tickets qu'une
-// action d'ici vise. `vue` : la discussion sous les yeux, rien d'elle n'est annoncé, ou `null`.
+// action d'ici vise. `vue` : la discussion sous les yeux, rien d'elle n'est dans les annonces, ou
+// `null`.
 // Ce qui n'a pas encore été lu n'annonce rien, un import non plus.
 export function aAnnoncer(avant, apres, tu = () => false, vue = null) {
   if (avant.projet?.import || apres.projet?.import) return [];
@@ -113,8 +143,7 @@ export function aAnnoncer(avant, apres, tu = () => false, vue = null) {
     const question = questionDeLigne(ligne);
     if (question) posees.push({ question, discussion: ligne.id });
   }
-  const dejaLa = [...(avant.kanban?.questions ?? []), ...questionsDesLignes(avant)];
-  const connues = new Set(dejaLa.map((q) => q.id));
+  const connues = questionsConnues(avant);
   for (const { question, ...ou } of posees) {
     if (connues.has(question.id)) continue;
     const texte = texteDe(question);
@@ -172,16 +201,20 @@ function notifierLeNavigateur({ titre, texte }, action) {
 const fermeturesDesQuestions = new Map();
 let vu = {};
 export function notifier(etat, affichee) {
-  const annonces = aAnnoncer(vu, etat, viseIci, document.hidden ? null : affichee);
+  const sousLesYeux = document.hidden ? null : affichee;
+  const annonces = aAnnoncer(vu, etat, viseIci, sousLesYeux);
   const { projet, kanban, traitement, historique, discussions } = etat;
-  vu = { projet, kanban, traitement, historique, discussions };
+  const lu = { projet, kanban, traitement, historique, discussions };
+  lu.ouvertes = ouvertesDesFils(etat.fils);
+  // Un seul son, quoi qu'il arrive avec.
+  const aSonner = annonces.length > 0 || questionSousLesYeux(vu, lu, sousLesYeux);
+  vu = lu;
   for (const [question, fermer] of fermeturesDesQuestions) {
     if (attendEncore(etat, question)) continue;
     fermer();
     fermeturesDesQuestions.delete(question);
   }
-  if (!annonces.length) return;
-  jouer();
+  if (aSonner) jouer();
   for (const a of annonces) {
     const action = () => suivreAnnonce(etat, a);
     const fermer = notifierLeNavigateur(a, action) ?? toast({ ...a, action });

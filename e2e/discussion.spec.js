@@ -11,7 +11,7 @@ const VIDE = "Écris ton message avant de l'envoyer.";
 const TROP_LONG = 'Message trop long : 4 000 caractères au plus.';
 const ATTENTE = "L'agent prépare sa réponse…";
 const SUITE = 'Tu pourras envoyer la suite après sa réponse.';
-const QUESTION = "L'agent te pose une question. Réponds-lui dans le fil, ou arrête la réponse.";
+const QUESTION = "Question de l'agent : réponds-lui au-dessus.";
 const SANS_REPONSE = 'Pas de réponse. Le détail est dans le fil.';
 const repondAilleurs = (titre) =>
   `L'agent répond dans « ${titre} ». Tu pourras envoyer ton message après sa réponse.`;
@@ -121,6 +121,8 @@ const echangeEcrit = (id, texte, reponse, date = '2026-12-01T10:00:00Z') => ({
   reponse: { date, texte: reponse },
 });
 const agents = (page) => filDe(page).locator('.echange.agent');
+// Les questions ouvertes, entre le fil et la saisie.
+const questionsDe = (page) => page.getByRole('region', { name: "Question de l'agent" });
 const pastilleDe = (element) => element.locator('.qui .pastille-s');
 const groupe = (page, sujet) => page.getByRole('group', { name: sujet });
 const question = (header, texte, ...labels) => ({
@@ -553,7 +555,7 @@ test('REQ053_AC11_AC20_AC21 REQ055_AC8_AC12_AC21 REQ064_AC12 REQ065_AC5_AC6_AC12
   expect(envois).toEqual([]);
 });
 
-test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et erreur (P-018)', async ({
+test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18_AC26_AC30_AC31_AC32 REQ010_AC1_AC27 REQ070_AC3_AC10 : question, arrêt, renvoi et erreur (P-018)', async ({
   page,
   context,
 }) => {
@@ -574,52 +576,125 @@ test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et
   await expect(champ).toBeVisible();
   const titre = await page.title();
   expect(titre).toBe('recettes');
-  // Ni notification, ni toast, ni son, ni avis, ni titre changé.
-  const rienNAnnonce = async () => {
+  // Ni notification, ni toast, ni avis, ni titre changé, et `sons` sons en tout.
+  const rienNAnnonce = async (sons) => {
     expect(await annonces(page)).toEqual([]);
-    expect(await page.evaluate(() => window.sons)).toEqual([]);
+    expect(await page.evaluate(() => window.sons.length)).toBe(sons);
     await expect(page.locator('.toast')).toHaveCount(0);
     await expect(page.locator('.avis')).toHaveCount(0);
     await expect(page).toHaveTitle(titre);
   };
 
-  // La question, dans le fil, sans option cochée.
-  await envoyerLeMessage(page, 'Combien de temps doit-il marcher ?');
+  // Sans question : pas de zone, et le champ a sa forme ordinaire.
+  const questions = questionsDe(page);
+  await expect(questions).toHaveCount(0);
+  const hauteurDuChamp = async () => (await champ.boundingBox()).height;
+  const ordinaire = await hauteurDuChamp();
+  expect(ordinaire).toBeGreaterThan(44);
+
+  // La question arrive pendant qu'un message s'écrit : au-dessus de la saisie, sans option cochée.
+  const lignes = Array.from({ length: 30 }, (_, i) => `Détail ${i}`);
+  await envoyerLeMessage(page, ['Combien de temps doit-il marcher ?', ...lignes].join('\n'));
   await kabiri.attendreSession(2);
   await expect(agents(page).getByText(ATTENTE)).toBeVisible();
+  const ecrit = 'Un message\nen cours';
+  await champ.fill(ecrit);
+  await champ.evaluate((e) => e.setSelectionRange(3, 3));
   const durée = question('Durée du lien', 'À qui comptes-tu envoyer ces liens ?', 'À des proches', 'À tous');
   const decision = demander(durée);
-  const carte = groupe(page, 'Durée du lien');
+  const carte = questions.getByRole('group', { name: 'Durée du lien' });
   await expect(carte.getByText(durée.question)).toBeVisible();
   for (const { label, description } of durée.options) {
     await expect(carte.getByRole('radio', { name: label })).not.toBeChecked();
     await expect(carte.getByText(description)).toBeVisible();
   }
   await expect(carte.getByRole('textbox', { name: 'Autre réponse ou précisions' })).toBeEditable();
-  await expect(pastilleDe(agents(page))).toHaveText('Question');
-  await expect(pastilleDe(agents(page))).toHaveClass('pastille-s majeure');
-  await expect(ligneEtat(page)).toHaveText(QUESTION);
+  const repondreIci = questions.getByRole('button', { name: 'Envoyer la réponse' });
+  await expect(repondreIci).toBeEnabled();
+  // Une section, entre la conversation et la saisie, hors de la zone qui défile ; rien dans le fil.
+  expect(
+    await questions.evaluate((e) => [
+      e.tagName,
+      e.previousElementSibling.querySelector('[aria-label="Conversation"]') !== null,
+      e.nextElementSibling.classList.contains('collee'),
+      e.closest('section[aria-label="Conversation"]'),
+    ]),
+  ).toEqual(['SECTION', true, true, null]);
+  await expect(agents(page)).toHaveCount(0);
+  await expect(filDe(page).getByRole('radio')).toHaveCount(0);
   await expect(page.getByText(ATTENTE)).toHaveCount(0);
+  await expect(champ).toBeFocused();
+  await expect(champ).toHaveValue(ecrit);
+  expect(await champ.evaluate((e) => [e.selectionStart, e.selectionEnd])).toEqual([3, 3]);
+  expect(await hauteurDuChamp()).toBe(44);
+  await enBas(page);
+  await expect(ligneEtat(page)).toHaveText(QUESTION);
   await expect(envoyer).toHaveAttribute('disabled', '');
   await expect(envoyer).toHaveAccessibleDescription(QUESTION);
   await expect(arreter).toBeEnabled();
-  await rienNAnnonce();
+  // Le son, une fois, et rien d'autre.
+  await expect.poll(() => page.evaluate(() => window.sons.length)).toBe(1);
+  await rienNAnnonce(1);
   await page.getByRole('link', { name: 'Kanban', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'En cours' })).toBeVisible();
-  await rienNAnnonce();
+  await rienNAnnonce(1);
   await page.getByRole('link', { name: 'Discussion', exact: true }).click();
+  await expect(carte).toBeVisible();
 
-  // Sans réponse : l'erreur sous la question, rien ne part.
+  // Au clavier : « Nouvelle discussion », la conversation, la question, puis le champ.
+  await bouton(page, 'Nouvelle discussion').focus();
+  await page.keyboard.press('Tab');
+  await expect(zoneDe(page)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(carte.getByRole('radio', { name: 'À des proches' })).toBeFocused();
+  await repondreIci.focus();
+  await page.keyboard.press('Tab');
+  await expect(champ).toBeFocused();
+  // Remonté, « Aller en bas » est entre la conversation et la question.
+  await remonter(page);
+  await allerEnBas(page).focus();
+  await page.keyboard.press('Tab');
+  await expect(carte.getByRole('radio', { name: 'À des proches' })).toBeFocused();
+  await defiler(page, 100000);
+  await enBas(page);
+
+  // Sans réponse : l'erreur sous la question, le focus sur la première option, rien ne part.
   envois.length = 0;
-  const repondreIci = bouton(page, 'Envoyer la réponse');
   await repondreIci.click();
   await expect(carte.getByRole('alert')).toHaveText(
     'Choisis une réponse, ou écris la tienne : « Durée du lien ».',
   );
+  await expect(carte.getByRole('radio', { name: 'À des proches' })).toBeFocused();
+  await expect(carte.getByRole('radio', { name: 'À des proches' })).toBeInViewport({ ratio: 1 });
   expect(envois).toEqual([]);
 
-  // Répondue : la réponse arrive à l'agent, qui continue ; la question et elle restent.
+  // Refusée : « Envoi… » et le formulaire inactif, puis l'erreur sous le bouton, les choix gardés.
   await carte.getByRole('radio', { name: 'À des proches' }).check();
+  let refuser;
+  await page.route('**/api/discussion', async (route) => {
+    await new Promise((resoudre) => {
+      refuser = resoudre;
+    });
+    await route.fulfill({ status: 409, json: { erreur: 'Réponse refusée.' } });
+  });
+  await repondreIci.click();
+  const envoiEnCours = questions.getByRole('button', { name: 'Envoi…' });
+  await expect(envoiEnCours).toBeDisabled();
+  // Un dessin de plus ne rend pas la main.
+  await page.setViewportSize({ width: 1281, height: 720 });
+  await dessin(page);
+  await expect(carte.getByRole('radio', { name: 'À tous' })).toBeDisabled();
+  await expect(carte.getByRole('textbox')).toBeDisabled();
+  refuser();
+  const refus = questions.locator('.actions').getByRole('alert');
+  await expect(refus).toHaveText('Réponse refusée.');
+  expect(await yDe(refus)).toBeGreaterThanOrEqual((await yDe(repondreIci)) + (await repondreIci.boundingBox()).height);
+  await expect(repondreIci).toBeFocused();
+  await expect(carte.getByRole('radio', { name: 'À des proches' })).toBeChecked();
+  await expect(carte.getByRole('radio', { name: 'À tous' })).toBeEnabled();
+  await page.unroute('**/api/discussion');
+
+  // Répondue : la réponse arrive à l'agent, qui continue ; la question rejoint le fil.
   await repondreIci.click();
   expect((await decision).updatedInput.answers).toEqual({ [durée.question]: 'À des proches' });
   const finie = agents(page).first();
@@ -628,11 +703,15 @@ test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et
     durée.question,
     'Ta réponse : À des proches',
   ]);
+  await expect(questions).toHaveCount(0);
   await expect(page.getByRole('radio')).toHaveCount(0);
-  await expect(repondreIci).toHaveCount(0);
+  await expect(pastilleDe(finie)).toHaveText('Question');
   await expect(pastilleDe(finie)).toHaveClass('pastille-s');
   await expect(agents(page).last().getByText(ATTENTE)).toBeVisible();
-  await expect(champ).toBeFocused();
+  await expect(zoneDe(page)).toBeFocused();
+  await enBas(page);
+  expect(await hauteurDuChamp()).toBe(ordinaire);
+  await expect(champ).toHaveValue(ecrit);
   await expect(ligneEtat(page)).toHaveText(SUITE);
   await repondre(2, 'Trente jours.', 0.1);
   await expect(agents(page).last().locator('.texte-md')).toHaveText('Trente jours.');
@@ -643,7 +722,7 @@ test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et
   await envoyerLeMessage(page, 'Regarde les autres carnets.');
   await kabiri.attendreSession(3);
   demander(question('Carnets', 'Lesquels ?', 'Les libres'), question('Pays', 'Où ?', 'En France'));
-  await expect(bouton(page, 'Envoyer les réponses')).toBeEnabled();
+  await expect(questions.getByRole('button', { name: 'Envoyer les réponses' })).toBeEnabled();
   const numero = (rang, nom) => Number(readFileSync(kabiri.session(rang, nom), 'utf8'));
   const vivant = (pid) => existsSync(`/proc/${pid}`);
   const arretes = [numero(3, 'pid'), numero(3, 'enfant')];
@@ -655,8 +734,11 @@ test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et
     });
     await route.continue();
   });
-  await arreter.click();
+  // Le focus dans le formulaire quand l'arrêt le retire : il va à la conversation. Le clic est
+  // donné par programme, pour ne pas prendre ce focus.
+  await arreter.dispatchEvent('click');
   await expect(bouton(page, 'Arrêt en cours…')).toBeDisabled();
+  await questions.getByRole('radio', { name: 'Les libres' }).focus();
   lacher();
   const moi = deMoi(page).last();
   await expect(pastilleDe(moi)).toHaveText('Arrêté');
@@ -673,7 +755,8 @@ test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et
     'Où ?',
     'Sans réponse',
   ]);
-  await expect(bouton(page, 'Envoyer les réponses')).toHaveCount(0);
+  await expect(questions).toHaveCount(0);
+  await expect(zoneDe(page)).toBeFocused();
   await expect(arreter).toHaveCount(0);
   await expect(ligneEtat(page)).toHaveText(SANS_REPONSE);
   for (const pid of arretes) await expect.poll(() => vivant(pid), { message: `processus ${pid}` }).toBe(false);
@@ -708,17 +791,18 @@ test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et
   await expect(renvoyer).toHaveCount(0);
   await repondre(5, 'Rien de plus.', 0.2);
   await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
-  await rienNAnnonce();
+  // Deux questions posées, deux sons ; les réponses d'ici n'en ont pas donné.
+  await rienNAnnonce(2);
 
   // Témoin : la question d'un ticket, elle, est annoncée.
   kabiri.demander('1', 'AskUserQuestion', { questions: [{ question: 'Quelle base ?' }] });
   await expect
     .poll(() => annonces(page))
     .toEqual([['#1 te pose une question', 'Quelle base ?']]);
-  expect(await page.evaluate(() => window.sons.length)).toBe(1);
+  expect(await page.evaluate(() => window.sons.length)).toBe(3);
 });
 
-test('REQ070_AC4_REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7_AC17_AC24 : deux pages, Kabiri coupé puis relancé', async ({ page, context }) => {
+test('REQ070_AC4_REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7_AC17_AC24 REQ053_AC25_AC28_AC31 : deux pages, Kabiri coupé puis relancé', async ({ page, context }) => {
   livrer();
   const autre = await context.newPage();
   await autre.setViewportSize({ width: 900, height: 500 });
@@ -765,26 +849,28 @@ test('REQ070_AC4_REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7_AC17_AC24 : deux pages
   await second.getByRole('radio', { name: 'Non' }).check();
   await second.getByRole('textbox').fill('Ma précision');
   await saisie.focus();
-  // Remonté : ce qu'on lit, la seconde question, reste à sa place à l'écran.
-  const place = () => yDe(second);
-  await second.evaluate((e) => {
-    const conversation = e.closest('section[aria-label="Conversation"]');
-    conversation.scrollTop += e.getBoundingClientRect().top - conversation.getBoundingClientRect().top - 8;
-  });
-  await expect(allerEnBas(autre)).toBeVisible();
-  const lue = await place();
+  // Répondue sur l'autre page : le focus, ailleurs, ne bouge pas ; les choix d'ici restent.
   await page.bringToFront();
   await groupe(page, 'Premier').getByRole('radio', { name: 'Oui' }).check();
-  await agents(page)
+  await questionsDe(page)
+    .locator('form')
     .filter({ has: groupe(page, 'Premier') })
     .getByRole('button', { name: 'Envoyer la réponse' })
     .click();
   await premiere;
   await expect(agents(autre).first()).toContainText('Ta réponse : Oui', vite);
+  await expect(groupe(autre, 'Premier')).toHaveCount(0);
   await expect(second.getByRole('radio', { name: 'Non' })).toBeChecked();
   await expect(second.getByRole('textbox')).toHaveValue('Ma précision');
-  expect(Math.abs((await place()) - lue)).toBeLessThanOrEqual(1);
+  // Le fil était en bas : il le reste.
+  await enBas(autre);
   await intacte();
+  // Répondue sur l'autre page, le focus dans son formulaire : il va à la conversation.
+  await second.getByRole('radio', { name: 'Non' }).focus();
+  await groupe(page, 'Second').getByRole('radio', { name: 'Non' }).check();
+  await questionsDe(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await expect(questionsDe(autre)).toHaveCount(0, vite);
+  await expect(zoneDe(autre)).toBeFocused();
 
   // La réponse reçue : ni le défilement, ni la saisie, ni la sélection ne bougent.
   await deMoi(autre).locator('.texte').evaluate((e) => getSelection().selectAllChildren(e));
@@ -835,8 +921,17 @@ test('REQ070_AC4_REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7_AC17_AC24 : deux pages
   await kabiri.attendreSession(3);
   await expect(deMoi(page)).toHaveCount(2);
   expect(JSON.parse(fichier(page)).messages.map((m) => m.texte)).toEqual(['Un', 'Deux']);
+  // Remonté dans le fil quand la question arrive : ce qu'on lit ne bouge pas, et le fil défile.
+  await remonter(page);
+  await defiler(page, 40);
+  const repere = deMoi(page).first();
+  const avantLaQuestion = await yDe(repere);
   demander(question('Troisième', 'Encore un ?', 'Peut-être'));
   const carte = groupe(page, 'Troisième');
+  await expect(carte).toBeVisible();
+  expect(Math.abs((await yDe(repere)) - avantLaQuestion)).toBeLessThanOrEqual(1);
+  await defiler(page, 100);
+  expect(await positionDe(page)).toBe(100);
   await carte.getByRole('radio', { name: 'Peut-être' }).check();
   const repondreIci = bouton(page, 'Envoyer la réponse');
   await kabiri.couper();
@@ -846,6 +941,13 @@ test('REQ070_AC4_REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7_AC17_AC24 : deux pages
   await expect(carte.getByRole('radio', { name: 'Peut-être' })).toBeChecked();
   await expect(carte.getByRole('textbox')).toBeDisabled();
   await expect(champ).toBeEditable();
+  // Ses commandes inactives, la zone des questions s'atteint avec Tab.
+  await expect(carte).toBeVisible();
+  await zoneDe(page).focus();
+  await page.keyboard.press('Tab');
+  await expect(allerEnBas(page)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(questionsDe(page)).toBeFocused();
   await kabiri.relancer();
   await expect(pastilleDe(moi)).toHaveText('Interrompu');
   await expect(agents(page).last()).toContainText('Sans réponse');
@@ -1443,7 +1545,7 @@ test('REQ058_AC4_AC5_AC7_AC8_AC13_AC15_REQ057_AC3 : créer depuis deux pages ouv
   await expect(carte.locator('.aide')).toHaveCount(0);
 });
 
-test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_AC24 : retrouver et continuer une ancienne discussion (P-022)', async ({
+test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_AC24_AC27 : retrouver et continuer une ancienne discussion (P-022)', async ({
   page,
   context,
 }) => {
@@ -1597,6 +1699,7 @@ test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_A
   await carte.getByRole('textbox').fill('Ma précision');
   await ouvrir('Beta');
   await expect(carte).toHaveCount(0);
+  await expect(questionsDe(page)).toHaveCount(0);
   await ouvrir('Alpha');
   await expect(carte.getByRole('radio', { name: 'Un mois' })).toBeChecked();
   await expect(carte.getByRole('textbox')).toHaveValue('Ma précision');
@@ -1810,7 +1913,7 @@ test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_A
   await renvoiInactif(repondAilleurs('Alpha'));
 });
 
-test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ056_AC14 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {
+test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ056_AC14 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 REQ053_AC29 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {
   livrer();
   const colonnes = Array.from({ length: 12 }, (_, i) => `Colonne ${i}`);
   const tableau = [colonnes, colonnes.map(() => '---'), colonnes.map((c) => `Valeur ${c}`)]
@@ -2124,6 +2227,49 @@ test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ
     await expect(ouverts(page)).toHaveCount(1);
     expect(await deborde('html'), `${width}`).toBe(0);
   }
+
+  // Quatre longues questions, le titre sur deux lignes : leur zone défile, la page non.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await envoyerLeMessage(page, 'Encore des questions.');
+  await kabiri.attendreSession(2);
+  const longue = 'Une description longue, qui passe à la ligne. '.repeat(4);
+  demander(
+    ...['Un', 'Deux', 'Trois', 'Quatre'].map((header) => ({
+      header,
+      question: `Question ${header} ?`,
+      options: ['Oui', 'Non'].map((label) => ({ label, description: longue })),
+    })),
+  );
+  const questions = questionsDe(page);
+  const envoi = questions.getByRole('button', { name: 'Envoyer les réponses' });
+  await expect(envoi).toBeEnabled();
+  expect((await titreDe(page).boundingBox()).height).toBeGreaterThan(40);
+  for (const [width, height] of [
+    [390, 844],
+    [768, 1024],
+    [1280, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await dessin(page);
+    const quand = `${width} px`;
+    await questions.evaluate((e) => {
+      e.scrollTop = 0;
+    });
+    expect((await questions.boundingBox()).height, quand).toBeGreaterThanOrEqual(width <= 640 ? 128 : 240);
+    expect((await zone.locator('..').boundingBox()).height, quand).toBeGreaterThanOrEqual(96);
+    expect(await questions.evaluate((e) => e.scrollHeight - e.clientHeight), quand).toBeGreaterThan(0);
+    await pageImmobile(`${quand}, quatre questions`, true);
+    if (width <= 640) await envoi.scrollIntoViewIfNeeded();
+    await expect(envoi, quand).toBeInViewport({ ratio: 1 });
+    await pageImmobile(`${quand}, au bouton`, true);
+  }
+  // Sans réponse, à 390 px : la première option a le focus, visible en entier.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await envoi.click();
+  const premiere = questions.getByRole('group', { name: 'Un' }).getByRole('radio').first();
+  await expect(premiere).toBeFocused();
+  await expect(premiere).toBeInViewport({ ratio: 1 });
+  expect(await yDe(premiere)).toBeGreaterThanOrEqual(await yDe(questions));
 });
 
 test('REQ070_AC14_REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée hors de son onglet (P-021)', async ({
@@ -2178,7 +2324,8 @@ test('REQ070_AC14_REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est
   await demandee.click();
   await expect(panneau).toHaveCount(0);
   await expect(page).toHaveURL(adresseDeLaDiscussion);
-  await expect(groupe(page, 'Durée').getByText(durée.question)).toBeVisible();
+  // Son formulaire est à l'écran, sans défiler dans le fil.
+  await expect(questionsDe(page).getByText(durée.question)).toBeInViewport({ ratio: 1 });
   await expect(toasts).toHaveCount(0);
 
   // Elle n'attend plus : son toast se ferme.

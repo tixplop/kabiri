@@ -1,5 +1,5 @@
 // V-016 — Discussion : le fil, gardé d'un dessin à l'autre, et la proposition dans la zone qui
-// défile, la saisie collée dessous.
+// défile, puis les questions ouvertes et la saisie collée.
 // Chaque discussion a son adresse et son état de page, gardé tant que la page est ouverte ; la
 // liste des discussions est à côté.
 import {
@@ -16,6 +16,7 @@ import {
   saisieCollee,
   texteMisEnForme,
   zoneDeFil,
+  zoneDeQuestions,
   zoneErreur,
 } from '../composants.js';
 import { agirSurLaDiscussion, discussionDeLAdresse, NOUVELLE, relire } from '../donnees.js';
@@ -73,6 +74,8 @@ function suiviDe(id) {
       vue: null,
       // Les messages du fil, par clé : `{ signature, element }`.
       poses: new Map(),
+      // Le formulaire de chaque demande ouverte, par identifiant : ses choix restent.
+      formulaires: new Map(),
       // L'état de chaque message à la lecture précédente, et le dernier message dont la réponse,
       // ou son absence, est arrivée pendant que la page est ouverte.
       connus: null,
@@ -205,6 +208,7 @@ function construire(suivi) {
   );
   const zone = zoneDeFil();
   zone.contenu.append(accueil);
+  const questions = zoneDeQuestions();
   const element = h('section', { class: 'discussion' }, outils, zone.element, collee.element);
   return {
     element,
@@ -219,6 +223,7 @@ function construire(suivi) {
     accueil,
     echanges,
     zone,
+    questions,
     enChargement,
     horsLigne,
     avisIllisible: null,
@@ -227,43 +232,89 @@ function construire(suivi) {
 
 const attendUneReponse = ({ questions }) => questions.some((q) => q.attend);
 
-// Une question encore ouverte, avec ses choix et « Envoyer la réponse ».
-function carteQuestion(suivi, { id, questions }) {
+// Le formulaire d'une demande ouverte : ses questions, puis « Envoyer la réponse » et l'erreur.
+function formulaireDe(suivi, { id, questions }) {
   const demande = { id, outil: DEMANDER, entree: { questions } };
-  const carte = h('div', { class: 'carte' });
+  const formulaire = h('form', null);
   const erreur = zoneErreur();
+  const inactiver = (oui) => {
+    for (const choix of formulaire.querySelectorAll('fieldset')) choix.disabled = oui;
+  };
+  const envoyer = envoyeur(formulaire, erreur);
+  // Après un échec, le focus revient au bouton, sauf si l'humain est parti ailleurs.
+  const envoyerEtReprendre = (action) => async (evenement) => {
+    const clique = evenement.currentTarget;
+    await envoyer(action)(evenement);
+    if (erreur.textContent && [clique, document.body].includes(document.activeElement)) clique.focus();
+  };
   const { contenu, actions } = contenuDe(
     etat,
     demande,
-    envoyeur(carte, erreur),
+    envoyerEtReprendre,
     libelleDEnvoi(demande),
-    (corps) => agirSurLaDiscussion({ ...corps, discussion: suivi.id }),
+    async (corps) => {
+      inactiver(true);
+      try {
+        return await agirSurLaDiscussion({ ...corps, discussion: suivi.id });
+      } finally {
+        inactiver(etat.arrete);
+      }
+    },
   );
-  carte.append(...contenu, erreur, h('div', { class: 'actions' }, actions));
-  return carte;
+  formulaire.append(...contenu, h('div', { class: 'actions' }, actions, erreur));
+  return formulaire;
 }
 
-// Une question de l'agent dans le fil : ouverte, puis finie, construite une fois pour chacun.
-function elementDeQuestion(suivi, cle, question) {
-  const { date, questions, reponses, attend } = question;
+// Les demandes ouvertes, entre le fil et la saisie. Un formulaire qui part avec le focus le laisse
+// à la conversation : au champ, il ouvrirait le clavier d'un téléphone.
+function poserLesQuestions(suivi, messages) {
+  const { vue, formulaires } = suivi;
+  const ouvertes = messages.flatMap((m) => m.questions).filter((q) => q.attend);
+  const actif = document.activeElement;
+  let aReprendre = false;
+  for (const [id, formulaire] of formulaires) {
+    if (ouvertes.some((q) => q.id === id)) continue;
+    // Pendant un envoi, le bouton désactivé a déjà rendu le focus à la page.
+    aReprendre ||=
+      formulaire.contains(actif) ||
+      (actif === document.body && Boolean(formulaire.querySelector('[aria-busy]')));
+    formulaires.delete(id);
+  }
+  for (const demande of ouvertes) {
+    if (!formulaires.has(demande.id)) formulaires.set(demande.id, formulaireDe(suivi, demande));
+  }
+  vue.questions.montrer(
+    ouvertes.map((q) => formulaires.get(q.id)),
+    etat.arrete,
+  );
+  const { element } = vue.questions;
+  if (!ouvertes.length) element.remove();
+  else if (!element.parentNode) {
+    vue.collee.element.before(element);
+    // Elle s'ouvre sur son début.
+    element.scrollTop = 0;
+  }
+  if (aReprendre) vue.zone.prendreLeFocus();
+}
+
+// Une question finie, dans le fil, construite une fois.
+function elementDeQuestion(cle, { id, date, questions, reponses }) {
   return {
-    cle: `${cle}/${question.id}`,
+    cle: `${cle}/${id}`,
     // Les réponses dans l'ordre des questions : celui de l'objet reçu change d'une lecture à l'autre.
-    signature: [attend, questions.map((q) => reponses?.[q.question])],
+    signature: questions.map((q) => reponses?.[q.question]),
     creer: () =>
       echange({
         auteur: 'agent',
         date,
-        contenu: attend
-          ? carteQuestion(suivi, question)
-          : questions.flatMap((q) =>
-              questionFinie({
-                sujet: q.header || 'Question',
-                question: q.question,
-                reponse: reponses?.[q.question],
-              }),
-            ),
-        etat: { pastille: 'Question', variante: attend ? 'alerte' : 'neutre' },
+        contenu: questions.flatMap((q) =>
+          questionFinie({
+            sujet: q.header || 'Question',
+            question: q.question,
+            reponse: reponses?.[q.question],
+          }),
+        ),
+        etat: { pastille: 'Question', variante: 'neutre' },
       }),
   };
 }
@@ -279,7 +330,8 @@ function elementsDuFil(suivi, messages) {
       signature: Object.hasOwn(SANS_REPONSE, sort) ? [date, texte, sort, cause, dernier] : [date, texte],
       creer: () => echange({ auteur: 'toi', date, contenu: texte, etat: etatDe(suivi, message, dernier) }),
     };
-    const agent = message.questions.map((q) => elementDeQuestion(suivi, id, q));
+    // Ouverte, une question n'est pas dans le fil.
+    const agent = message.questions.filter((q) => !q.attend).map((q) => elementDeQuestion(id, q));
     if (reponse) {
       agent.push({
         cle: `${id}/reponse`,
@@ -359,7 +411,7 @@ function ligneEtat({ arrivee }, { illisible, messages, proposition }) {
       : null;
   if (dernier?.etat === 'en-cours') {
     if (attendUneReponse(dernier)) {
-      return "L'agent te pose une question. Réponds-lui dans le fil, ou arrête la réponse.";
+      return "Question de l'agent\u00a0: réponds-lui au-dessus.";
     }
     const suite = 'Tu pourras envoyer la suite après sa réponse.';
     return proposes ? `L'agent propose ${proposes}, sous le fil. ${suite}` : suite;
@@ -409,10 +461,7 @@ function remplir(suivi, discussion, ligne) {
   if (!messages.length) vue.echanges.remove();
   else if (!vue.echanges.parentNode) vue.accueil.after(vue.echanges);
   mettreAJourLeFil(suivi, elementsDuFil(suivi, messages));
-  // Kabiri arrêté : les choix d'une question restent, inactifs.
-  for (const b of vue.echanges.querySelectorAll('[data-envoi]:not([aria-busy]), fieldset')) {
-    b.disabled = etat.arrete;
-  }
+  poserLesQuestions(suivi, messages);
   if (discussion) {
     poserProposition(suivi.proposition, etat, discussion, vue.zone.contenu, redessiner);
   }

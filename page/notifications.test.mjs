@@ -1,7 +1,7 @@
 // REQ-010 : ce qui est annoncé entre deux lectures.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aAnnoncer } from './notifications.js';
+import { aAnnoncer, notifier } from './notifications.js';
 
 const lu = (tickets = [], questions = [], pause = null, historique = []) => ({
   projet: { import: null },
@@ -292,6 +292,93 @@ test('REQ010_AC27 : la discussion affichée tait ses annonces, et elles seules',
     { ...REPONDU, discussion: 'd2' },
   ]);
   assert.deepEqual(aAnnoncer(enAttente, repondues, undefined, 'd2'), [REPONDU]);
+});
+
+test('REQ010_AC26_AC27 : une question de la discussion sous les yeux ne donne que le son', (t) => {
+  // Du navigateur, ce que `notifier` en touche : la visibilité, les notifications et les sons.
+  const notifiees = [];
+  let sons = 0;
+  Object.assign(globalThis, {
+    document: { hidden: false },
+    Notification: class {
+      static permission = 'granted';
+      constructor(titre) {
+        notifiees.push(titre);
+      }
+      close() {}
+    },
+    AudioContext: class {
+      state = 'suspended';
+      constructor() {
+        sons += 1;
+      }
+      async resume() {}
+      close() {}
+    },
+  });
+  t.after(() => {
+    for (const nom of ['document', 'Notification', 'AudioContext']) delete globalThis[nom];
+  });
+  // Ce que donne la lecture de `etat`, la discussion `affichee` à l'écran.
+  const lire = (etat, affichee = 'd1') => {
+    notifiees.length = 0;
+    sons = 0;
+    notifier(etat, affichee);
+    return { sons, notifiees: [...notifiees] };
+  };
+  const autre = (id) => fil([message('en-cours', { questions: [{ ...posee(), id }] })]);
+
+  lire(enCours);
+  assert.deepEqual(lire(demandee), { sons: 1, notifiees: [] });
+  // Une seule fois.
+  assert.deepEqual(lire(demandee), { sons: 0, notifiees: [] });
+  // Avec d'autres annonces : un seul son, et les trois places restent aux autres.
+  const autorisation = { id: 'a', ticket: 9, outil: 'Bash', entree: {} };
+  lire({ ...enCours, kanban: { tickets: [ticket('en-cours')], questions: [] } });
+  const ensemble = lire({
+    ...autre('q2'),
+    kanban: { tickets: [ticket('fait')], questions: [autorisation] },
+    traitement: { pause: PAUSE, attente: null },
+  });
+  assert.deepEqual(ensemble, {
+    sons: 1,
+    notifiees: ['#8 est fait', 'En pause', '#9 demande une autorisation'],
+  });
+  // Page masquée, puis une autre discussion affichée : l'annonce entière.
+  globalThis.document.hidden = true;
+  assert.deepEqual(lire(autre('q3')), { sons: 1, notifiees: [DEMANDE.titre] });
+  globalThis.document.hidden = false;
+  assert.deepEqual(lire(autre('q4'), 'd2'), { sons: 1, notifiees: [DEMANDE.titre] });
+  // Déjà là à l'ouverture de la page : rien.
+  lire({});
+  assert.deepEqual(lire(demandee), { sons: 0, notifiees: [] });
+
+  // La liste ne donne que la première demande d'une discussion : le fil affiché les a toutes. Sa
+  // table est modifiée sur place, comme dans la page.
+  const fils = new Map();
+  const demande = (id, attend = true) => ({ ...posee(attend), id });
+  const liste1 = (...questions) => fil([message('en-cours', { questions })]);
+  const leFil = (...questions) => {
+    fils.set('d1', { illisible: false, messages: [message('en-cours', { questions })] });
+  };
+  const sonsDe = (deLaListe, duFil) => {
+    leFil(...duFil);
+    return lire({ ...liste1(...deLaListe), fils }).sons;
+  };
+  // Un fil lu pour la première fois ne sonne pas.
+  lire({ ...liste1(demande('a')), fils: new Map() });
+  assert.equal(sonsDe([demande('a')], [demande('a'), demande('b')]), 0);
+  // Une seconde demande pendant la première sonne à son arrivée, pas quand la première est
+  // répondue.
+  const deux = [demande('a'), demande('c')];
+  assert.equal(sonsDe(deux, [demande('a'), demande('b'), demande('c')]), 1);
+  const reste = [demande('a', false), demande('b', false), demande('c')];
+  assert.equal(sonsDe(reste, reste), 0);
+  // La liste et le fil, lus à part, peuvent être en avance l'un sur l'autre : un seul son.
+  assert.equal(sonsDe([demande('d')], reste), 1);
+  assert.equal(sonsDe([demande('d')], [demande('d')]), 0);
+  assert.equal(sonsDe([demande('d')], [demande('d'), demande('e')]), 1);
+  assert.equal(sonsDe([demande('e')], [demande('d', false), demande('e')]), 0);
 });
 
 test('REQ010_AC11 : tickets, proposition, réponse, pause puis questions, discussion comprise', () => {

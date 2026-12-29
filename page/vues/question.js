@@ -1,5 +1,5 @@
 // V-005 — question ou autorisation d'une session, dans un panneau ; celles de l'atelier sont dans
-// son onglet (V-003), celles de la discussion dans son fil (V-016).
+// son onglet (V-003), celles de la discussion au-dessus de sa saisie (V-016).
 import { bouton, champ, h, question as blocQuestion } from '../composants.js';
 import { agir } from '../donnees.js';
 import { envoyer, montrer, nomTicket, ticketsDe } from './ticket.js';

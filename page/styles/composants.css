@@ -436,7 +436,7 @@ textarea.saisie.longue { min-height:240px; }
 .a-repondre { --h-question:240px; min-height:var(--h-question); max-height:max-content; margin-top:var(--e-12); overflow-y:auto; overscroll-behavior:contain; scroll-padding:var(--e-8) 0; background:var(--carte); border:1px solid var(--alerte); border-radius:var(--r-l); box-shadow:var(--ombre); scrollbar-width:thin; scrollbar-color:var(--neutre) transparent; }
 .a-repondre form { padding:var(--e-12) var(--e-16) 0; } .a-repondre form + form { border-top:1px solid var(--trait); }
 .a-repondre fieldset.q { margin:0; } .a-repondre fieldset.q + fieldset.q { margin-top:var(--e-16); }
-.a-repondre .erreur { margin:0; }
+.a-repondre .erreur { margin:0; } .a-repondre .actions .erreur { flex-basis:100%; }
 .a-repondre .actions { align-items:center; margin:0; padding:var(--e-12) 0; background:var(--carte); }
 @media (min-width:641px) { .a-repondre { scroll-padding-bottom:calc(var(--h-controle) + var(--e-32) + var(--e-2)); } .a-repondre .actions { position:sticky; bottom:0; border-top:1px solid var(--trait); margin-top:var(--e-12); } }
 /* Le fil et la saisie se serrent tant qu'une question est ouverte. */

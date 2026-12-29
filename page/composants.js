@@ -1004,8 +1004,9 @@ export function zoneDeQuestions() {
           element.insertBefore(formulaire, element.children[i] ?? null);
         }
       });
-      // Un bouton en cours d'envoi garde son état.
+      // Un bouton en cours d'envoi et les choix de son formulaire gardent leur état.
       for (const e of element.querySelectorAll('fieldset, [data-envoi]:not([aria-busy])')) {
+        if (e.matches('fieldset') && e.form.querySelector('[aria-busy]')) continue;
         e.disabled = inactive;
       }
       // Ses commandes désactivées, la zone doit s'atteindre avec Tab pour défiler au clavier.
