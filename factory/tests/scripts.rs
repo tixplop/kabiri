@@ -619,7 +619,7 @@ fn REQ044_AC4_aucune_tache_ne_realise_le_design_system_releve() {
     contient(
         &texte_de("agents/architect.md"),
         &[
-            "\n- Exception, `Origine: code existant` : le design system (ou le système visuel) relevé dans le code y est déjà, donc aucune tâche ne le réalise ; seuls les composants et tokens ajoutés ou modifiés par l'évolution ont une tâche.\n",
+            "\n- Exception, `Origine: code existant` : le design system (ou le système visuel) relevé dans le code y est déjà, donc aucune tâche ne le réalise ; seuls les composants et tokens ajoutés ou modifiés par l'évolution sont à réaliser (« Composants d'une évolution »).\n",
         ],
     );
 }
@@ -1684,5 +1684,50 @@ fn REQ068_AC10_la_suite_n_est_jamais_decoupee_sauf_en_lots() {
     contient(
         &interdits,
         &["découper la suite (seule exception : les lots de test de `plan.md`)"],
+    );
+}
+
+/// La règle « Composants d'une évolution » du découpage des tâches.
+fn regle_des_composants() -> String {
+    entre(
+        &texte_de("agents/architect.md"),
+        "\n- **Composants d'une évolution** : ",
+        "\n",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ074_AC1_un_petit_composant_se_realise_avec_la_premiere_vue() {
+    contient(
+        &regle_des_composants(),
+        &[
+            "une variante ou un petit composant, ajouté ou modifié, se réalise dans la tâche de la première vue qui l'utilise, avec ses tests de composant.",
+        ],
+    );
+    // L'ancienne règle, contraire, a disparu.
+    assert!(!texte_de("agents/architect.md").contains("une tâche qui précède les vues"));
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ074_AC2_il_garde_sa_propre_tache_dans_trois_cas() {
+    contient(
+        &regle_des_composants(),
+        &[
+            "Il garde sa propre tâche, avant les vues, dans un de ces cas : la tâche commune dépasserait ~450 lignes, tests compris ; un token change ; plusieurs vues de cette évolution l'utilisent.",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ074_AC3_AC4_les_autres_taches_et_la_construction_initiale_ne_changent_pas() {
+    contient(
+        &texte_de("agents/architect.md"),
+        &[
+            "\n- Une tâche = un appel au développeur : ni micro-tâche, ni plus de ~300 lignes (seule exception : une vue réalisée avec son composant, « Composants d'une évolution »).",
+            "\n- Avec un `design-system.md` : T-002 (et les suivantes si plus de ~300 lignes) le réalise dans le module qu'il indique, avant toute vue : ",
+        ],
     );
 }
