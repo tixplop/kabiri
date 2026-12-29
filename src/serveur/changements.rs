@@ -43,6 +43,8 @@ struct Apercu {
     donnees: Value,
     fichiers: Vec<Option<Signature>>,
     fils: Vec<(String, Signature)>,
+    /// Le texte que l'agent écrit, qui n'est dans aucun fichier.
+    ecriture: Option<String>,
 }
 
 /// Ce que la surveillance lit.
@@ -81,6 +83,7 @@ impl Sources {
                 .map(|nom| memoire.signature(&nom))
                 .collect(),
             fils: discussion::signatures(memoire),
+            ecriture: self.discussion.ecriture(),
         }
     }
 }

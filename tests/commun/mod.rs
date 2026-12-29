@@ -875,6 +875,16 @@ impl Appel {
             .find_map(|l| l.strip_prefix(&format!("{nom}=")).map(String::from))
     }
 
+    /// Ajoute ce texte à la sortie de la session, avant sa fin.
+    pub fn ecrire_au_flux(&self, texte: &str) {
+        let flux = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.0.join("flux"));
+        flux.and_then(|mut flux| flux.write_all(texte.as_bytes()))
+            .expect("flux");
+    }
+
     /// Laisse la session finir avec cette sortie.
     pub fn finir(&self, sortie: &str) {
         fs::write(self.0.join("fin.tmp"), sortie).expect("fin");

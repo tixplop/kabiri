@@ -644,7 +644,12 @@ async fn REQ046_AC19_fichier_illisible_ou_copie_impossible_claude_n_est_pas_lanc
 
 fn discuter(claude: &Arc<Claude>, reprise: bool, texte: &'static str) -> JoinHandle<Replique> {
     let claude = claude.clone();
-    tokio::spawn(async move { claude.discuter(FIL_VISE, DISCUSSION, reprise, texte).await })
+    tokio::spawn(async move {
+        let provisoire = Default::default();
+        claude
+            .discuter(FIL_VISE, DISCUSSION, reprise, texte, &provisoire)
+            .await
+    })
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -671,7 +676,10 @@ async fn REQ053_AC5_REQ054_AC1_AC2_AC3_AC4_AC8_AC9_REQ056_AC7_AC8_la_discussion_
         assert_eq!(arguments[0], "-p");
         let option = if reprise { "--resume" } else { "--session-id" };
         assert_eq!(appel.option(option), DISCUSSION);
-        assert_eq!(appel.option("--output-format"), "json");
+        assert_eq!(appel.option("--output-format"), "stream-json");
+        for option in ["--verbose", "--include-partial-messages"] {
+            assert!(arguments.contains(&option.into()), "{arguments:?}");
+        }
         assert_eq!(appel.option("--permission-mode"), "manual");
         assert_eq!(
             appel.option("--tools"),

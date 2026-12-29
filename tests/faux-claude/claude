@@ -9,7 +9,8 @@
 # le fichier `liste` de ce dossier (le tableau `mcp_servers`), une erreur si `erreur` y est, et
 # l'appel reste en cours si `attendre` y est.
 # .kabiri/faux/ dans le dossier courant : une session, en cours jusqu'à ce que le test y pose
-# `fin`, sa sortie JSON.
+# `fin`, sa sortie JSON. En `stream-json`, ce que le test ajoute au fichier `flux` de ce dossier
+# sort tel quel avant, et `fin` reçoit le `type` d'un résultat s'il n'en a pas.
 # .kabiri/sessions/ : de même, chaque session notée dans son dossier 1, 2, 3…
 if [[ "$*" == "auth status" ]]; then
   if [[ -n "${FAUX_CLAUDE_DECONNECTE:-}" ]]; then
@@ -31,6 +32,11 @@ noter() {
   echo appel >>"$dossier/appels"
 }
 
+# Sort ce qui a été ajouté au fichier ouvert en 3, s'il y en a un : la position y est gardée.
+relayer() {
+  [[ -s "$1/flux" && -e /dev/fd/3 ]] && cat <&3
+}
+
 # Reste en cours, avec un processus enfant, jusqu'au fichier `fin` du dossier $1.
 patienter() {
   sleep 30 >/dev/null 2>&1 &
@@ -38,7 +44,11 @@ patienter() {
   echo "$$" >"$1/pid.tmp"
   mv "$1/pid.tmp" "$1/pid"
   # Le dossier disparu, le test est fini : ne pas rester orphelin.
-  until [[ -e "$1/fin" || ! -d "$1" ]]; do sleep 0.02; done
+  until [[ -e "$1/fin" || ! -d "$1" ]]; do
+    relayer "$1"
+    sleep 0.02
+  done
+  relayer "$1"
   kill "$!"
 }
 
@@ -87,8 +97,16 @@ if [[ -d .kabiri/sessions ]]; then
 fi
 if [[ "$1" == -p && -d "$dossier" ]]; then
   noter "$dossier" "$@"
+  if [[ " $* " == *" stream-json "* ]]; then
+    : >>"$dossier/flux"
+    exec 3<"$dossier/flux"
+  fi
   patienter "$dossier"
-  cat "$dossier/fin"
+  if [[ " $* " == *" stream-json "* ]] && ! grep -q '"type"' "$dossier/fin"; then
+    sed 's/^{/{"type": "result", /' "$dossier/fin"
+  else
+    cat "$dossier/fin"
+  fi
   grep -q '"is_error": *true' "$dossier/fin" && exit 1
   exit 0
 fi

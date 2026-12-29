@@ -74,7 +74,7 @@ fn vue_sans_fil(fichier: &str, illisible: bool) -> Value {
     json!({
         "id": id,
         "produit": true, "illisible": illisible, "fichier": fichier,
-        "cout": 0.0, "messages": [], "proposition": null,
+        "cout": 0.0, "messages": [], "proposition": null, "provisoire": null,
         "titre": if illisible { Value::Null } else { json!("Nouvelle discussion") },
     })
 }
@@ -2360,4 +2360,134 @@ fn REQ065_AC15_un_changement_de_la_liste_ou_d_un_fil_est_annonce_a_toutes_les_pa
     fs::remove_file(projet.dossier.join(&chemin)).expect("fil");
     annonce(&mut pages, "discussion disparue");
     assert_eq!(ids(&projet), ["b".repeat(64)]);
+}
+
+/// La ligne `stream-json` d'un morceau de texte de l'agent.
+fn morceau(texte: &str) -> String {
+    let delta = json!({"type": "text_delta", "text": texte});
+    let evenement = json!({"type": "content_block_delta", "index": 0, "delta": delta});
+    json!({"type": "stream_event", "event": evenement, "parent_tool_use_id": null}).to_string()
+        + "\n"
+}
+
+/// Attend que la première discussion montre ce texte provisoire.
+fn attendre_provisoire(projet: &Projet, attendu: &str) {
+    attendre_que(attendu, || vue(projet)["provisoire"] == attendu);
+}
+
+#[test]
+fn REQ071_AC1_AC5_AC6_AC9_AC13_le_texte_en_cours_d_ecriture_est_donne_a_sa_discussion() {
+    let (projet, _kabiri) = surveillant();
+    let autre = autre_fil('a');
+    let voisine = fil_date("Voisine", "2026-01-01T00:00:00Z");
+    ecrire(&projet, &autre, &voisine.to_string());
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    let calme = Duration::from_millis(150);
+    let delai = Duration::from_secs(2);
+    envoyer(&projet, "Une idée");
+    let appel = session(&projet, 1);
+    page.calme(calme);
+    let ecrit = contenu(&projet, FIL);
+    let autre_vue = vue_de(&projet, &"a".repeat(64));
+
+    // Sans texte, ou des blancs seuls : rien.
+    assert_eq!(vue(&projet).get("provisoire"), Some(&Value::Null));
+    appel.ecrire_au_flux(&morceau(" \n "));
+    assert!(!page.message(Duration::from_millis(300)), "{}", page.recu());
+    assert_eq!(vue(&projet)["provisoire"], Value::Null);
+
+    // Le début d'une réponse de 60 lignes est donné avant la fin de l'écriture, et annoncé.
+    let lignes_ecrites: Vec<String> = (1..=60).map(|n| format!("Ligne {n}")).collect();
+    let debut = format!(" \n {}", lignes_ecrites[0]);
+    appel.ecrire_au_flux(&morceau(&lignes_ecrites[0]));
+    assert!(page.message(delai), "début : {}", page.recu());
+    assert_eq!(vue(&projet)["provisoire"], debut.as_str());
+    page.calme(calme);
+
+    // Une page ouverte en cours de réponse lit le texte déjà écrit, puis la suite comme les autres.
+    let mut tardive = Connexion::suivre(&projet, &projet.cookie());
+    assert_eq!(vue(&projet)["provisoire"], debut.as_str());
+    tardive.calme(calme);
+
+    // 100 morceaux d'un coup : quelques annonces, et le fil n'est pas réécrit.
+    let mut attendu = debut.clone();
+    let mut rafale = String::new();
+    for ligne in &lignes_ecrites[1..] {
+        attendu += &format!("\n{ligne}");
+        rafale += &morceau(&format!("\n{ligne}"));
+    }
+    for _ in 0..41 {
+        attendu += ".";
+        rafale += &morceau(".");
+    }
+    appel.ecrire_au_flux(&rafale);
+    assert!(page.message(delai), "suite : {}", page.recu());
+    assert!(tardive.message(delai), "suite : {}", tardive.recu());
+    attendre_provisoire(&projet, &attendu);
+    let annonces = iter::from_fn(|| page.message(calme).then_some(())).count();
+    assert!(annonces < 5, "{annonces} annonces de plus");
+    assert_eq!(contenu(&projet, FIL), ecrit);
+
+    // Une autre discussion, la liste et le flux n'en portent rien.
+    assert_eq!(vue_de(&projet, &"a".repeat(64)), autre_vue);
+    assert_eq!(autre_vue["provisoire"], Value::Null);
+    let liste = donnees(&projet, "discussions").to_string();
+    assert!(!liste.contains("Ligne"), "{liste}");
+    assert!(!page.recu().contains("Ligne"), "{}", page.recu());
+
+    // Un appareil non connecté n'en reçoit rien.
+    drop((page, tardive));
+    exiger_la_connexion(
+        &projet,
+        &format!("/donnees/discussion.json?id={PREMIERE}"),
+        "/api/discussion",
+        &json!({"action": "arreter", "discussion": PREMIERE}).to_string(),
+        "Ligne 60",
+        || {},
+    );
+}
+
+#[test]
+fn REQ071_AC3_AC7_le_texte_provisoire_disparait_avec_la_reponse() {
+    let (projet, _kabiri) = livre();
+    let message = envoyer(&projet, "Une idée")["messages"][0].clone();
+    let appel = session(&projet, 1);
+    appel.ecrire_au_flux(&morceau("Premier essai"));
+    attendre_provisoire(&projet, "Premier essai");
+
+    // Arrêtée, puis renvoyée : l'ancien texte ne revient pas.
+    let rendue = faire(&projet, json!({"action": "arreter"}));
+    assert_eq!(rendue["messages"][0]["etat"], "arrete");
+    assert_eq!(rendue["provisoire"], Value::Null);
+    assert_eq!(renvoyer(&projet, &message)["provisoire"], Value::Null);
+    let appel = session(&projet, 2);
+    appel.ecrire_au_flux(&morceau("Deuxième essai"));
+    attendre_provisoire(&projet, "Deuxième essai");
+
+    // En erreur, de même.
+    appel.finir(r#"{"is_error": true, "result": "quota"}"#);
+    attendre_etat(&projet, 0, "erreur");
+    assert_eq!(vue(&projet)["provisoire"], Value::Null);
+    assert_eq!(renvoyer(&projet, &message)["provisoire"], Value::Null);
+    let appel = session(&projet, 3);
+    appel.ecrire_au_flux(&morceau("Session perdue"));
+    attendre_provisoire(&projet, "Session perdue");
+
+    // La seconde tentative d'une session perdue repart de rien.
+    appel.finir(INCONNUE);
+    let neuve = session(&projet, 4);
+    assert_eq!(vue(&projet)["provisoire"], Value::Null);
+    neuve.ecrire_au_flux(&morceau("Je cherche."));
+    attendre_provisoire(&projet, "Je cherche.");
+
+    // La réponse finale remplace tout, et elle seule est gardée.
+    neuve.finir(r#"{"is_error": false, "result": "Voilà"}"#);
+    let repondu = attendre_etat(&projet, 0, "repondu");
+    assert_eq!(repondu["reponse"]["texte"], "Voilà");
+    assert_eq!(vue(&projet)["provisoire"], Value::Null);
+    let garde = contenu(&projet, FIL);
+    assert!(
+        !garde.contains("essai") && !garde.contains("cherche"),
+        "{garde}"
+    );
 }

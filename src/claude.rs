@@ -4,13 +4,14 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::MissedTickBehavior;
 
@@ -213,7 +214,13 @@ impl Claude {
         let sujet = session.travail.sujet();
         let lancee = match self.preparer(&session) {
             Ok(commande) => self
-                .lancer(commande, session.texte, None, Some((sujet, session.id)))
+                .lancer(
+                    commande,
+                    session.texte,
+                    None,
+                    Some((sujet, session.id)),
+                    None,
+                )
                 .await
                 .map_err(cause_de_lancement),
             Err(cause) => Err(cause),
@@ -248,6 +255,7 @@ impl Claude {
         let mut commande =
             self.commande_de_session(sujet, None, session.id, session.reprise, &reglages);
         commande
+            .args(["--output-format", "json"])
             .args(["--permission-mode", self.mode])
             .arg("--plugin-dir")
             .arg(&factory)
@@ -267,7 +275,7 @@ impl Claude {
     }
 
     /// Ce que les sessions de travail et la discussion ont en commun : la session ouverte ou
-    /// reprise dans le projet, ses questions transmises par le relais, ses refus et sa sortie.
+    /// reprise dans le projet, ses questions transmises par le relais et ses refus.
     fn commande_de_session(
         &self,
         sujet: Sujet,
@@ -291,7 +299,6 @@ impl Claude {
             .args(["--settings", &reglages.to_string()])
             .arg("--permission-prompt-tool")
             .arg(format!("mcp__{}__{}", relais::SERVEUR, relais::OUTIL))
-            .args(["--output-format", "json"])
             // Une question attend aussi longtemps qu'il le faut.
             .env("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", "0")
             .env("MCP_TOOL_TIMEOUT", (7 * 86_400_000_u64).to_string());
@@ -299,17 +306,21 @@ impl Claude {
     }
 
     /// Envoie un message à la discussion `discussion`, dans la session `id`, et attend la réponse.
-    /// La session ne peut que lire, quel que soit le mode demandé à Kabiri.
+    /// La session ne peut que lire, quel que soit le mode demandé à Kabiri. Le texte de l'agent
+    /// s'écrit dans `provisoire`, vidé d'abord, pendant qu'il l'écrit.
     pub async fn discuter(
         &self,
         discussion: &str,
         id: &str,
         reprise: bool,
         texte: &str,
+        provisoire: &Mutex<String>,
     ) -> Replique {
         let sujet = Sujet::Activite(Activite::Discussion);
         let mut commande = self.commande_de_session(sujet, Some(discussion), id, reprise, &refus());
         commande
+            .args(["--output-format", "stream-json", "--verbose"])
+            .arg("--include-partial-messages")
             .args(["--permission-mode", "manual"])
             .args(["--tools", OUTILS_DE_DISCUSSION])
             .arg("--allowedTools")
@@ -323,7 +334,9 @@ impl Claude {
             .args(["--append-system-prompt", POUR_DISCUSSION]);
         let entree = format!("{PREMIERE_LIGNE}\n{texte}");
         let session = Some((sujet, id));
-        match self.lancer(commande, &entree, None, session).await {
+        texte_de(provisoire).clear();
+        let lancee = self.lancer(commande, &entree, None, session, Some(provisoire));
+        match lancee.await {
             Ok(sortie) => replique(&sortie),
             Err(e) => Replique::Erreur {
                 cause: cause_de_lancement(e),
@@ -374,7 +387,7 @@ impl Claude {
             .args(["--system-prompt", consigne]);
         let entree = format!("<demande>\n{demande}\n</demande>");
         let sortie = self
-            .lancer(commande, &entree, Some(DELAI_TITRE), None)
+            .lancer(commande, &entree, Some(DELAI_TITRE), None, None)
             .await;
         let sortie = sortie.ok().filter(|s| s.status.success())?;
         tickets::titre_trouve(&String::from_utf8_lossy(&sortie.stdout))
@@ -389,7 +402,7 @@ impl Claude {
             .args(["-p", "/usage", "--output-format", "json"])
             .args(["--no-session-persistence", "--strict-mcp-config"])
             .args(["--setting-sources", ""]);
-        let sortie = self.lancer(commande, "", Some(limite), None).await;
+        let sortie = self.lancer(commande, "", Some(limite), None, None).await;
         let sortie = sortie.ok().filter(|s| s.status.success())?;
         let resultat: Value = serde_json::from_slice(&sortie.stdout).ok()?;
         if resultat["is_error"] == json!(true) {
@@ -411,7 +424,7 @@ impl Claude {
             .current_dir(self.memoire.projet())
             .args(["-p", "/usage", "--output-format", "stream-json"])
             .args(["--verbose", "--no-session-persistence"]);
-        let sortie = self.lancer(commande, "", Some(limite), None).await;
+        let sortie = self.lancer(commande, "", Some(limite), None, None).await;
         let sortie = sortie.map_err(|e| match e.kind() {
             io::ErrorKind::TimedOut => "Claude Code n'a pas répondu à temps",
             _ => ERREUR,
@@ -448,13 +461,15 @@ impl Claude {
 
     /// Lance la commande dans son propre groupe de processus, pour l'arrêter avec ses enfants.
     /// Une session, de travail ou de discussion (`session` : son sujet et son identifiant), est
-    /// notée tant qu'elle tourne.
+    /// notée tant qu'elle tourne. Avec `provisoire`, la sortie est celle d'un flux, lue pendant
+    /// qu'elle s'écrit : seul son résultat est rendu.
     async fn lancer(
         &self,
         mut commande: Command,
         entree: &str,
         limite: Option<Duration>,
         session: Option<(Sujet, &str)>,
+        provisoire: Option<&Mutex<String>>,
     ) -> io::Result<Output> {
         commande
             .process_group(0)
@@ -482,12 +497,35 @@ impl Claude {
             }
         }
         let tube = processus.stdin.take();
-        let echange = async {
+        let ecriture = async {
             if let Some(mut tube) = tube {
                 // Une commande qui finit sans lire son entrée le dit par son code de sortie.
                 let _ = tube.write_all(entree.as_bytes()).await;
             }
-            processus.wait_with_output().await
+        };
+        let echange = async {
+            let Some(provisoire) = provisoire else {
+                ecriture.await;
+                return processus.wait_with_output().await;
+            };
+            let (Some(sortie), Some(mut erreurs)) =
+                (processus.stdout.take(), processus.stderr.take())
+            else {
+                return Err(io::Error::other("sans sortie"));
+            };
+            // Ensemble : aucun des trois tubes ne se remplit en attendant un autre.
+            let mut stderr = Vec::new();
+            let (_, stdout, lues) = tokio::join!(
+                ecriture,
+                lire_le_flux(BufReader::new(sortie), provisoire),
+                erreurs.read_to_end(&mut stderr)
+            );
+            lues?;
+            Ok(Output {
+                status: processus.wait().await?,
+                stdout: stdout?,
+                stderr,
+            })
         };
         let sortie = match limite {
             None => echange.await,
@@ -635,6 +673,49 @@ fn fin(sortie: &Output) -> Fin {
     }
 }
 
+/// Le texte provisoire d'une réponse.
+pub(crate) fn texte_de(provisoire: &Mutex<String>) -> MutexGuard<'_, String> {
+    provisoire.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Lit la sortie `stream-json` de la discussion ligne par ligne : ajoute à `provisoire` le texte
+/// de l'agent, chaque nouveau bloc dans un paragraphe à part, et rend la dernière ligne
+/// `result`, ou rien. Toute autre ligne, même coupée ou illisible, est ignorée.
+async fn lire_le_flux(
+    mut sortie: impl AsyncBufRead + Unpin,
+    provisoire: &Mutex<String>,
+) -> io::Result<Vec<u8>> {
+    let mut resultat = Vec::new();
+    let mut ligne = Vec::new();
+    let mut nouveau_bloc = false;
+    while sortie.read_until(b'\n', &mut ligne).await? > 0 {
+        let lue: Value = serde_json::from_slice(&ligne).unwrap_or_default();
+        if lue["type"] == "result" {
+            resultat = mem::take(&mut ligne);
+            continue;
+        }
+        ligne.clear();
+        // Ce qu'écrit un sous-agent n'est pas la réponse.
+        if lue["type"] != "stream_event" || !lue["parent_tool_use_id"].is_null() {
+            continue;
+        }
+        let evenement = &lue["event"];
+        if evenement["type"] == "content_block_start" {
+            nouveau_bloc |= evenement["content_block"]["type"] == "text";
+        } else if evenement["type"] == "content_block_delta"
+            && evenement["delta"]["type"] == "text_delta"
+            && let Some(morceau) = evenement["delta"]["text"].as_str()
+        {
+            let mut texte = texte_de(provisoire);
+            if mem::take(&mut nouveau_bloc) && !texte.is_empty() {
+                texte.push_str("\n\n");
+            }
+            texte.push_str(morceau);
+        }
+    }
+    Ok(resultat)
+}
+
 /// Ce que dit la sortie JSON d'un message de la discussion.
 fn replique(sortie: &Output) -> Replique {
     let resultat: Value = serde_json::from_slice(&sortie.stdout).unwrap_or_default();
@@ -729,6 +810,104 @@ fn consigne(travail: Travail, factory: &std::path::Path) -> String {
 mod tests {
     use super::*;
     use std::os::unix::process::CommandExt;
+
+    /// La ligne d'un événement de la réponse, d'un sous-agent si `parent` en désigne un.
+    fn evenement(evenement: Value, parent: Value) -> String {
+        json!({"type": "stream_event", "event": evenement, "parent_tool_use_id": parent})
+            .to_string()
+            + "\n"
+    }
+
+    fn bloc(genre: &str) -> String {
+        let bloc = json!({"type": "content_block_start", "content_block": {"type": genre}});
+        evenement(bloc, Value::Null)
+    }
+
+    fn delta(delta: Value, parent: Value) -> String {
+        evenement(
+            json!({"type": "content_block_delta", "delta": delta}),
+            parent,
+        )
+    }
+
+    fn morceau(texte: &str) -> String {
+        delta(json!({"type": "text_delta", "text": texte}), Value::Null)
+    }
+
+    /// Le texte provisoire et la réplique tirés de cette sortie.
+    async fn lue(sortie: &[u8]) -> (String, Replique) {
+        let provisoire = Mutex::default();
+        let stdout = lire_le_flux(sortie, &provisoire).await.expect("flux");
+        let sortie = Output {
+            status: std::process::ExitStatus::default(),
+            stdout,
+            stderr: Vec::new(),
+        };
+        let texte = provisoire.lock().expect("texte").clone();
+        (texte, replique(&sortie))
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn REQ071_AC3_le_texte_entre_deux_recherches_suit_dans_un_paragraphe_a_part() {
+        let autre = json!({"type": "text_delta", "text": "d'un sous-agent"});
+        let sortie = [
+            bloc("thinking"),
+            delta(
+                json!({"type": "thinking_delta", "thinking": "hum"}),
+                Value::Null,
+            ),
+            bloc("text"),
+            morceau("Je "),
+            morceau("cherche."),
+            bloc("tool_use"),
+            delta(
+                json!({"type": "input_json_delta", "partial_json": "{}"}),
+                Value::Null,
+            ),
+            delta(autre, json!("toolu_1")),
+            bloc("text"),
+            morceau("J'ai "),
+            morceau("trouvé."),
+        ]
+        .concat();
+        let (provisoire, _) = lue(sortie.as_bytes()).await;
+        assert_eq!(provisoire, "Je cherche.\n\nJ'ai trouvé.");
+
+        // La réponse finale est celle du résultat, et elle seule.
+        let fin = r#"{"type": "result", "is_error": false, "result": "Voilà"}"#;
+        let (_, replique) = lue(format!("{sortie}{fin}\n").as_bytes()).await;
+        let texte = "Voilà".to_string();
+        assert_eq!(replique, Replique::Reponse { texte, cout: None });
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn REQ071_AC8_la_fin_est_lue_dans_le_dernier_resultat_malgre_les_autres_lignes() {
+        let bruit: &[u8] =
+            b"pas du JSON\n{\"type\": \"inconnu\"}\n{\"type\": \"result\", \"res\n\xc3\n";
+        let entoure = |resultat: &str| [bruit, resultat.as_bytes(), b"\n", bruit].concat();
+        let premier = r#"{"type": "result", "is_error": false, "result": "avant"}"#;
+        let dernier =
+            r#"{"type": "result", "is_error": false, "result": "fin", "total_cost_usd": 0.5}"#;
+        let (_, replique) = lue(&entoure(&format!("{premier}\n{dernier}"))).await;
+        let attendue = Replique::Reponse {
+            texte: "fin".to_string(),
+            cout: Some(0.5),
+        };
+        assert_eq!(replique, attendue);
+
+        let erreur =
+            r#"{"type": "result", "is_error": true, "result": "quota", "total_cost_usd": 1}"#;
+        let attendue = Replique::Erreur {
+            cause: "quota".to_string(),
+            cout: Some(1.0),
+        };
+        assert_eq!(lue(&entoure(erreur)).await.1, attendue);
+
+        let perdue = r#"{"type": "result", "is_error": true, "startup_failure_reason": "resume_target_not_found"}"#;
+        assert_eq!(lue(&entoure(perdue)).await.1, Replique::SessionInconnue);
+    }
 
     #[tokio::test]
     #[allow(non_snake_case)]

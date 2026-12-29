@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 
 use crate::activites;
-use crate::claude::{Claude, Replique};
+use crate::claude::{Claude, Replique, texte_de};
 use crate::mcp::lire_objet;
 use crate::memoire::{self, Memoire, Signature};
 use crate::proposition::{self, Demande, Proposition};
@@ -426,12 +426,15 @@ struct EnCours {
     discussion: String,
     arret: Arc<Notify>,
     finie: watch::Receiver<()>,
+    /// Le texte que l'agent est en train d'écrire, gardé en mémoire seulement.
+    provisoire: Arc<Mutex<String>>,
 }
 
 /// La réponse réservée, jusqu'à l'abandon de cette valeur.
 struct Prise {
     discussion: Arc<Discussion>,
     arret: Arc<Notify>,
+    provisoire: Arc<Mutex<String>>,
     /// Son abandon réveille qui attend la fin.
     _finie: watch::Sender<()>,
 }
@@ -478,16 +481,34 @@ impl Discussion {
         }
         let arret = Arc::new(Notify::new());
         let (finie, fin) = watch::channel(());
+        let provisoire = Arc::<Mutex<String>>::default();
         *en_cours = Some(EnCours {
             discussion: discussion.to_string(),
             arret: arret.clone(),
             finie: fin,
+            provisoire: provisoire.clone(),
         });
         Ok(Prise {
             discussion: self.clone(),
             arret,
+            provisoire,
             _finie: finie,
         })
+    }
+
+    /// Le texte déjà écrit de la réponse attendue par cette discussion, s'il n'est pas que
+    /// blancs.
+    pub(crate) fn provisoire(&self, discussion: &str) -> Option<String> {
+        let en_cours = self.en_cours();
+        let reponse = en_cours.as_ref().filter(|r| r.discussion == discussion)?;
+        let texte = texte_de(&reponse.provisoire);
+        (!texte.trim().is_empty()).then(|| texte.clone())
+    }
+
+    /// Celui de la réponse en cours, quelle que soit sa discussion.
+    pub(crate) fn ecriture(&self) -> Option<String> {
+        let discussion = self.en_cours().as_ref().map(|r| r.discussion.clone())?;
+        self.provisoire(&discussion)
     }
 
     /// Le refus d'un message pour `visee` pendant que `repondante` attend sa réponse.
@@ -532,10 +553,14 @@ impl Discussion {
     /// Ce que la page lit de cette discussion : sans la session.
     pub(crate) fn vue(&self, id: &str) -> Result<Value, Erreur> {
         let chemin = chemin(id)?;
+        // Avant le fil : dans l'autre ordre, une réponse qui finit entre les deux montrerait un
+        // instant l'attente.
+        let provisoire = self.provisoire(id);
         let fil = lire_le_fil(&self.memoire, &chemin).ok();
         let illisible = fil.is_none();
         let titre = fil.as_ref().map(titre_affiche);
         let fil = fil.unwrap_or_default();
+        let attend = fil.messages.iter().any(|m| m.etat == Etat::EnCours);
         // Sans le contenu de sa note.
         let proposee = fil.proposition.map(|p| {
             // Fil pas à jour, après un arrêt brutal : le kanban, s'il est lisible, les a.
@@ -560,6 +585,7 @@ impl Discussion {
             "titre": titre,
             "messages": fil.messages,
             "proposition": proposee,
+            "provisoire": provisoire.filter(|_| attend),
         }))
     }
 
@@ -653,7 +679,7 @@ impl Discussion {
         let id = id.to_string();
         tokio::spawn(async move {
             let claude = &discussion.claude;
-            let replique = claude.discuter(&id, &session, reprise, &texte);
+            let replique = claude.discuter(&id, &session, reprise, &texte, &prise.provisoire);
             let (mut replique, mut arretee) =
                 activites::mener(claude, SUJET, &prise.arret, replique).await;
             // Session perdue : une seule autre tentative, dans une session neuve.
@@ -663,7 +689,8 @@ impl Discussion {
                 match hors_des_requetes(move || repartir(&memoire, &visee)).await {
                     // Un arrêt demandé entre les deux tentatives vaut pour la seconde.
                     Ok((session, entree)) => {
-                        let neuve = claude.discuter(&id, &session, false, &entree);
+                        let neuve =
+                            claude.discuter(&id, &session, false, &entree, &prise.provisoire);
                         (replique, arretee) =
                             activites::mener(claude, SUJET, &prise.arret, neuve).await;
                     }
