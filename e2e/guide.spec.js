@@ -72,10 +72,15 @@ const JOURNAL =
   "Le journal d'un ticket. Dans « Kanban », ouvre le ticket en cours, puis clique sur « Lire le journal ». Tu y vois ce que font la session et ses agents, sans les déranger. Il se lit seulement pendant que la session tourne.";
 const DUREE =
   'Durée des tests. Les tests qui ont ralenti et les plus lents. Coche ceux à améliorer, puis clique sur « Créer le ticket ».';
+// La voie directe (AC-034-36), entre « Kabiri traite « Prêt » » et « Un ticket fini ».
+const VOIE = [
+  "Voie directe. Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul agent fait tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.",
+  "Pour demander le cycle complet, écris cycle complet dans le ticket. Tu peux alors approuver les changements d'écran avant qu'ils soient faits.",
+];
 // Les débuts en gras de chaque partie, dans l'ordre.
 const GRAS = [
   ['Les MCP.', 'Un projet qui a déjà du code.'],
-  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Modèles de tickets.'],
+  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Voie directe.', 'Modèles de tickets.'],
   ['Être prévenu.', 'Une question.', 'Une autorisation.', 'Suivre les recommandations.'],
   ['Arrêter un ticket en cours.'],
   [
@@ -143,7 +148,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33 : le guide depuis les neuf onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36 : le guide depuis les neuf onglets (P-007)', async ({
   page,
   context,
   request,
@@ -257,6 +262,10 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   expect(lignes[1].slice(0, demander.length)).toEqual(demander);
   expect(lignes[1][demander.length]).toMatch(/^Dans « Kanban », clique sur « Nouveau ticket »/);
   expect(lignes[1].slice(-MODELES.length)).toEqual(MODELES);
+  const traite = lignes[1].findIndex((l) => l.startsWith('Kabiri traite « Prêt » de haut en bas'));
+  expect(lignes[1][traite]).toMatch(/il attend\.$/);
+  expect(lignes[1].slice(traite + 1, traite + 1 + VOIE.length)).toEqual(VOIE);
+  expect(lignes[1][traite + 1 + VOIE.length]).toMatch(/^Un ticket fini passe dans « Fait »\./);
   expect(lignes[2][1]).toBe(PREVENU);
   expect(lignes[2][2]).toMatch(/^Une question\./);
   expect(lignes[2].slice(-RECOMMANDATIONS.length)).toEqual(RECOMMANDATIONS);
@@ -277,7 +286,19 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   });
   expect(titres).toEqual(GRAS);
   // biome-ignore lint/suspicious/noTemplateCurlyInString: texte affiché tel quel (AC-034-33).
-  await expect(panneau.locator('.texte-md code')).toHaveText(['${nom}', 'Traduis les recettes en ${langue}']);
+  await expect(panneau.locator('.texte-md code')).toHaveText([
+    'cycle complet',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: texte affiché tel quel (AC-034-33).
+    '${nom}',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: texte affiché tel quel (AC-034-33).
+    'Traduis les recettes en ${langue}',
+  ]);
+  // Le « cycle complet » à écrire, pas celui qu'on demande.
+  const avant = await panneau
+    .locator('.texte-md code')
+    .first()
+    .evaluate((c) => c.previousSibling.textContent);
+  expect(avant).toMatch(/, écris $/);
   await expect(panneau).not.toContainText('Commande en cours.');
   await chargees(panneau);
   await expect(panneau.locator('img')).toHaveCount(CAPTURES.length);

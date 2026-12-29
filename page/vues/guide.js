@@ -86,6 +86,15 @@ const texte = () =>
       'Kabiri traite « Prêt » de haut en bas, un ticket à la fois. Un ticket mis dans « Prêt » démarre seul. Pendant un atelier ou une construction, il attend.',
     ),
     p(
+      gras('Voie directe.'),
+      " Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul agent fait tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.",
+    ),
+    p(
+      'Pour demander le cycle complet, écris ',
+      code('cycle complet'),
+      " dans le ticket. Tu peux alors approuver les changements d'écran avant qu'ils soient faits.",
+    ),
+    p(
       'Un ticket fini passe dans « Fait ». Pour livrer une version, glisse le modèle « Livraison » dans « Prêt ».',
     ),
     p(

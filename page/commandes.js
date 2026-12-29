@@ -68,6 +68,7 @@ export const ROLES = {
   architect: 'Architecte',
   'ux-designer': 'Designer UX/UI',
   developer: 'Développeur',
+  direct: 'Voie directe',
   reviewer: 'Relecteur',
   'release-reviewer': 'Revue de projet',
   'security-reviewer': 'Sécurité du code',

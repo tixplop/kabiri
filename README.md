@@ -117,6 +117,12 @@ ticket complet.
 La discussion marche aussi pendant qu'un ticket est en cours. Elle consomme alors le budget Claude
 en même temps que lui.
 
+**Voie directe.** Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul agent fait
+tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.
+
+Pour demander le cycle complet, écris `cycle complet` dans le ticket. Tu peux alors approuver les
+changements d'écran avant qu'ils soient faits.
+
 ### Un dossier que Kabiri ne connaît pas
 
 Si le dossier contient déjà un `.kabiri/` que Kabiri ne connaît pas sur ce poste, il demande ton

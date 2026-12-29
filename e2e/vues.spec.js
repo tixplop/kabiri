@@ -709,3 +709,39 @@ test('REQ036_AC8 : la prise en charge et ses étapes ont leur nom à l’écran'
   const cout = page.locator('h2:text-is("Où passe le coût") + .carte .rep > span:not([class])');
   await expect(cout).toHaveText(noms);
 });
+
+test('REQ062_AC8_AC9 : l’agent « direct » s’appelle « Voie directe » dans le ticket, la demande et la tâche', async ({
+  page,
+}) => {
+  const agents = [agent('orchestrateur', 1), agent('reviewer', 2), agent('direct', 3)];
+  const simple = commande('22', 'improve', {
+    arguments: 'Trier par durée',
+    agents,
+    taches: [{ ...tache('T-005', 'Tri', 0, 3), agents }],
+  });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  kabiri.ecrire('factory/suivis/historique.js', historique([simple]));
+  kabiri.ecrire('factory/suivis/kanban.json', {
+    ...contenuKanban(),
+    suivant: 2,
+    tickets: [
+      ticket(1, 'Trier par durée', 'fait', { commande: simple.debut, fini: simple.fin }),
+    ],
+  });
+  const ordre = ['Voie directe', 'Relecteur', 'Orchestrateur'];
+
+  await page.goto(`${kabiri.adresse}/#/`);
+  await page.locator('.ticket', { hasText: 'Trier par durée' }).click();
+  const panneau = page.getByRole('dialog');
+  await expect(
+    panneau.locator('h2:text-is("Où passe le coût") + .rep > span:not([class])'),
+  ).toHaveText(ordre);
+
+  // La colonne « Agent » : la première, sans la ligne du total.
+  const colonne = page.locator('h2:text-is("Agents et modèles") + .carte tbody tr:not(.total) td:first-child');
+  await page.goto(`${kabiri.adresse}/#/d/${simple.debut}`);
+  await expect(colonne).toHaveText(ordre);
+  await page.goto(`${kabiri.adresse}/#/d/${simple.debut}/T-005`);
+  await expect(page.getByRole('heading', { level: 1, name: 'T-005 — Tri' })).toBeVisible();
+  await expect(colonne).toHaveText(ordre);
+});

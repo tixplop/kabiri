@@ -332,7 +332,7 @@ fn REQ022_AC6_le_readme_presente_le_guide_et_son_bouton() {
 }
 
 #[test]
-fn REQ034_AC22_le_readme_dit_quand_choisir_discussion_atelier_ou_nouveau_ticket() {
+fn REQ034_AC22_AC35_AC37_le_readme_dit_quand_choisir_un_des_trois_puis_la_voie_directe() {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
     let blocs: Vec<String> = section(&readme, "Premier lancement")
         .split("\n\n")
@@ -352,6 +352,12 @@ fn REQ034_AC22_le_readme_dit_quand_choisir_discussion_atelier_ou_nouveau_ticket(
         "**Nouveau ticket.** Pour une demande simple, que tu peux décrire en quelques phrases.",
         "La discussion marche aussi pendant qu'un ticket est en cours. Elle consomme alors le \
          budget Claude en même temps que lui.",
+        "**Voie directe.** Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul \
+         agent fait tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.",
+        "Pour demander le cycle complet, écris `cycle complet` dans le ticket. Tu peux alors \
+         approuver les changements d'écran avant qu'ils soient faits.",
+        // Les deux paragraphes finissent la section.
+        "### Un dossier que Kabiri ne connaît pas",
     ];
     assert_eq!(
         blocs.get(guide + 1..guide + 1 + attendus.len()),
