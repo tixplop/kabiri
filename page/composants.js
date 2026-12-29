@@ -954,6 +954,8 @@ export function zoneDeFil() {
   }
 
   function changer(modifier) {
+    // Un défilement dont le `scroll` n'est pas encore passé compte déjà.
+    auDefilement();
     const avant = suit ? [] : reperes();
     enChangement = true;
     try {
@@ -1004,9 +1006,10 @@ export function saisieCollee({ champ: saisie, actions }) {
       degagerLaSaisie(element, pile);
     }
   };
-  // Ce qui prend le focus ne passe pas dessous : le style réserve sa hauteur, qui suit le champ.
+  // `--h-saisie`, sa hauteur, qui suit le champ, et 0 sans saisie : la liste de C-026 s'arrête
+  // au-dessus d'elle.
   const suivi = new ResizeObserver(() => {
-    if (element.isConnected) {
+    if (element.isConnected || !document.querySelector('.carte.collee')) {
       document.documentElement.style.setProperty('--h-saisie', `${element.offsetHeight}px`);
     }
     // La carte bouge aussi quand ce qui la contient grandit, sans changer de taille elle-même.

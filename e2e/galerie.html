@@ -190,16 +190,21 @@ const discussion = (echanges) => {
   window.galerie.collee = collee;
 };
 
-// C-026, à la demande, seul dans la page, à côté d'une discussion plus haute que la fenêtre.
+// C-026, à la demande, seul dans la page, à côté d'une discussion de 500 px ; la page, plus haute
+// que la fenêtre, peut défiler.
 // `choisir` note aussi si la liste était repliée à ce moment.
 const montrerHistorique = () => {
   const vue = C.historique({
     choisir: (id) => journal.push(`choisir ${id} ${vue.element.querySelector('button').getAttribute('aria-expanded')}`),
   });
   const suite = Array.from({ length: 60 }, (_, i) => C.h('p', null, `Réponse ${i + 1}.`));
-  suite.unshift(C.bouton('Ailleurs'));
+  const discussion = C.h('section', { class: 'discussion' }, C.h('div', null, suite));
+  discussion.style.cssText = 'height:500px;overflow:auto';
+  // Sous la discussion, hors d'atteinte de la liste dépliée par-dessus.
+  const plus = C.h('div', null, C.bouton('Ailleurs'), C.h('p', null, 'Texte ailleurs.'));
+  plus.style.height = '100vh';
   document.querySelector('main').replaceChildren(
-    C.h('div', { class: 'avec-historique' }, vue.element, C.h('section', { class: 'discussion' }, suite)));
+    C.h('div', { class: 'avec-historique' }, vue.element, discussion), plus);
   window.galerie.historique = vue;
 };
 
@@ -212,7 +217,7 @@ const zonerLeFil = (hauteur) => {
   const vue = C.h('section', { class: 'discussion' }, titre, zone.element, saisie.element);
   vue.style.cssText = `display:flex;flex-direction:column;height:${hauteur}px`;
   document.querySelector('main').replaceChildren(vue);
-  Object.assign(window.galerie, { zone, vue, titreDeZone: titre, saisieDeZone: saisie.saisie });
+  Object.assign(window.galerie, { zone, vue, titreDeZone: titre });
 };
 
 // C-025, à la demande, seul dans la page. `creer` note les demandes reçues.

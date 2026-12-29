@@ -353,7 +353,6 @@ ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var
 .discussion .outils > :nth-child(2) { text-align:right; }
 .echanges { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--e-24); }
 .echange { min-width:0; overflow-wrap:anywhere; }
-.echange:last-child { min-height:50dvh; }
 .echange .qui { display:flex; flex-wrap:wrap; align-items:center; gap:var(--e-4) var(--e-8); margin:0 0 var(--e-4); font-size:var(--t-s); color:var(--doux); }
 .echange .qui b { color:var(--texte); font-weight:600; } .echange .qui .pastille-s { align-self:center; }
 .echange.toi .carte { width:fit-content; max-width:85%; margin-left:auto; }
@@ -367,19 +366,17 @@ ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var
 .echange .attente { margin:0; }
 .echange fieldset.q { margin:0; } .echange .repondu { margin:var(--e-4) 0 0; }
 @media (max-width:640px) { .echange.toi .carte { max-width:100%; } .discussion .outils > :nth-child(2) { text-align:left; } }
-/* REQ-053 (C-012, variante collée) : la saisie reste en bas de la fenêtre. */
-.carte.collee { position:sticky; bottom:var(--e-8); z-index:var(--z-colle); margin-top:var(--e-24); border-color:var(--neutre); }
+/* REQ-053, REQ-070 (C-012, variante collée) : la saisie, sous la zone qui défile. */
+.carte.collee { margin-top:var(--e-12); border-color:var(--neutre); }
 .collee textarea.saisie { display:block; max-height:40dvh; }
-.collee .actions { align-items:center; margin-top:var(--e-12); } .collee .actions .aide { flex:1 1 220px; margin:0; } .collee .erreur { margin:var(--e-8) 0 0; }
+.collee .actions { align-items:center; margin-top:var(--e-12); } .collee .actions .aide { flex:1 1 160px; margin:0; } .collee .erreur { margin:var(--e-8) 0 0; }
 /* En plus de la maquette : les titres « ### » d'une réponse, comme ses « ## ». */
 .echange .texte-md h4 { font-size:var(--t-base); margin:var(--e-20) 0 var(--e-4); } .echange .texte-md h4 + p { margin-top:0; }
-/* En plus de la maquette : un élément qui prend le focus ne passe pas sous la saisie, dont
-   `saisieCollee` mesure la hauteur. Pas tant qu'on y écrit : la page défilerait à chaque frappe. */
-html:has(.carte.collee:not(:focus-within)) { scroll-padding-bottom:calc(var(--h-saisie, 0px) + var(--e-16)); }
 /* REQ-065 (C-026) : historique des discussions, à gauche du fil. */
-.avec-historique { display:grid; grid-template-columns:260px minmax(0,800px); gap:var(--e-24); justify-content:center; align-items:start; }
+.avec-historique { flex:1 0 auto; position:relative; display:grid; grid-template-columns:260px minmax(0,800px); grid-template-rows:minmax(0,1fr); gap:var(--e-24); justify-content:center; align-items:stretch; }
 .avec-historique > .discussion { width:100%; } .avec-historique .discussion > .outils:first-child { margin-top:0; }
-.historique { position:sticky; top:var(--e-16); min-width:0; display:flex; flex-direction:column; max-height:calc(100dvh - 4 * var(--e-48)); }
+/* REQ-070 (C-026) : la liste a la hauteur de la discussion, qu'elle n'agrandit jamais. */
+.historique { contain:size; overflow-anchor:none; min-width:0; display:flex; flex-direction:column; }
 .historique h2 { flex:none; margin:0 0 var(--e-8); padding:0 var(--e-16); }
 .historique .ouvrir { display:none; } .historique > .aide { margin:0; padding:0 var(--e-16); }
 .historique ul { list-style:none; margin:0; padding:var(--e-4); min-height:0; display:flex; flex-direction:column; gap:var(--e-4); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--neutre) transparent; }
@@ -390,20 +387,27 @@ html:has(.carte.collee:not(:focus-within)) { scroll-padding-bottom:calc(var(--h-
 .historique .detail { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--e-4) var(--e-8); font-size:var(--t-s); font-weight:400; color:var(--doux); }
 .historique .pastille-s { align-self:center; } .historique a[aria-current] .pastille-s.mineure { background:var(--carte); }
 .collee .aide a { text-decoration:underline; }
-/* Au-dessus de 800 px, la liste est à côté de la saisie, pas dessous : y prendre le focus ne fait pas défiler la page. */
-@media (min-width:801px) { html:has(.carte.collee):has(.historique :focus) { scroll-padding-bottom:0; } }
 @media (max-width:800px) {
-  .avec-historique { grid-template-columns:minmax(0,1fr); gap:var(--e-16); }
-  .historique { position:static; max-height:none; } .historique h2 { display:none; }
+  .avec-historique { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); gap:var(--e-8); }
+  .historique { contain:none; } .historique h2 { display:none; }
   .historique .ouvrir { display:inline-flex; align-items:center; gap:var(--e-8); align-self:flex-start; }
   .historique:not(.ouvert) > :not(.ouvrir) { display:none; }
-  .historique ul { margin-top:var(--e-8); max-height:50dvh; background:var(--carte); border:1px solid var(--trait); border-radius:var(--r-s); }
-  .historique > .aide { margin-top:var(--e-8); padding:0; }
+  /* Dépliée, la liste est posée par-dessus la discussion, au-dessus de la saisie. */
+  .historique ul, .historique > .aide { position:absolute; z-index:var(--z-bulle); top:var(--h-controle); left:0; right:0; margin-top:var(--e-8); background:var(--carte); border:1px solid var(--neutre); border-radius:var(--r-s); box-shadow:var(--ombre); }
+  .historique ul { max-height:max(160px,calc(100% - var(--h-controle) - var(--h-saisie,0px) - var(--e-24))); }
+  .historique > .aide { padding:var(--e-12) var(--e-16); }
 }
+/* REQ-070 (C-024) : la discussion tient dans la fenêtre, le fil défile dans sa zone. */
+main:has(.avec-historique) { display:flex; flex-direction:column; padding-bottom:var(--e-12); }
+.contenu:has(> .avec-historique) { flex:1 0 auto; min-width:0; display:flex; flex-direction:column; }
+.avec-historique > .discussion { min-width:0; display:flex; flex-direction:column; } .discussion > * { flex:none; }
+.avec-historique .discussion > .outils { margin-bottom:var(--e-12); }
+/* « Nouvelle discussion » sur la ligne du bouton « Historique ». */
+@media (min-width:360px) and (max-width:800px) { .avec-historique > .discussion > .outils > :nth-child(2) { position:absolute; top:0; right:0; } }
+@media (max-width:640px) { .avec-historique .discussion > .outils { margin-bottom:var(--e-8); } .carte.collee { margin-top:var(--e-8); } }
 /* REQ-056 (C-025) : proposition de tickets. */
 .proposition { margin-top:var(--e-24); overflow-wrap:anywhere; }
 .proposition h2 { margin:0; }
-.echanges:has(+ .proposition) .echange:last-child { min-height:0; }
 .proposition ol { list-style:none; margin:var(--e-16) 0 0; padding:0; }
 .proposition li.propose { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:var(--e-8) var(--e-16); padding:var(--e-8) 0; border-top:1px solid var(--trait); }
 .proposition li.propose:has(details[open]) { grid-template-columns:minmax(0,1fr); padding-bottom:var(--e-16); }

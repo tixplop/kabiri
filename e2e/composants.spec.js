@@ -1771,69 +1771,23 @@ test('REQ053_AC16_AC17_AC22_AC23_REQ055_AC10 C-024 fil et saisie collée : état
   const envoyer = page.getByRole('button', { name: 'Envoyer', exact: true });
   await expect(envoyer).toHaveAccessibleDescription("L'agent a répondu.");
 
-  // La saisie reste en bas de la fenêtre pendant le défilement, et un lien du fil atteint avec Tab
-  // n'est pas dessous, même après l'agrandissement du champ.
+  // La saisie est dans le flux, sous le fil : elle ne couvre rien. `--h-saisie` suit sa hauteur.
   const saisie = page.locator('.carte.collee');
-  const liens = echanges.nth(1).getByRole('link');
-  const haut = async (lieu) => (await lieu.boundingBox()).y;
-  const bas = async (lieu) => (await haut(lieu)) + (await lieu.boundingBox()).height;
-  // La réserve en bas de la fenêtre : la hauteur de la saisie, arrondie, et 16px.
-  const reserveSuit = async () => {
-    const attendue = (await saisie.boundingBox()).height + 16;
-    const ecart = () =>
-      page.evaluate(
-        (h) => Math.abs(Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) - h),
-        attendue,
-      );
-    await expect.poll(ecart).toBeLessThanOrEqual(1);
-  };
-  const tabSousLaSaisie = async (rang) => {
-    await liens.nth(rang - 1).evaluate((a) => a.focus({ preventScroll: true }));
-    // Le lien suivant est placé au milieu de la saisie, avant Tab.
-    await liens.nth(rang).evaluate((a) => {
-      const carte = document.querySelector('.carte.collee').getBoundingClientRect();
-      window.scrollBy(0, a.getBoundingClientRect().top - (carte.top + carte.height / 2));
-    });
-    expect(await haut(liens.nth(rang))).toBeGreaterThan(await haut(saisie));
-    await page.keyboard.press('Tab');
-    await expect(liens.nth(rang)).toBeFocused();
-    expect(await bas(liens.nth(rang))).toBeLessThanOrEqual(await haut(saisie));
-  };
-  for (const [width, height, rang] of [
-    [1280, 720, 25],
-    [390, 844, 32],
-  ]) {
-    await page.setViewportSize({ width, height });
-    for (const y of [0, 600]) {
-      await page.evaluate((v) => window.scrollTo(0, v), y);
-      await expect(champ).toBeInViewport({ ratio: 1 });
-      await expect(envoyer).toBeInViewport({ ratio: 1 });
-      expect(height - (await bas(saisie))).toBeCloseTo(8, 0);
-    }
-    await reserveSuit();
-    await tabSousLaSaisie(rang);
-    await champ.evaluate((c) => (c.style.height = '240px'));
-    await reserveSuit();
-    await tabSousLaSaisie(rang + 2);
-    await champ.evaluate((c) => (c.style.height = ''));
-  }
-  // Shift+Tab depuis la saisie : la réserve revient à temps pour le dernier lien du fil.
-  const dernier = echanges.last().getByRole('link');
-  await champ.evaluate((c) => c.focus({ preventScroll: true }));
-  await dernier.evaluate((a) => {
-    const carte = document.querySelector('.carte.collee').getBoundingClientRect();
-    window.scrollBy(0, a.getBoundingClientRect().top - (carte.top + carte.height / 2));
-  });
-  expect(await haut(dernier)).toBeGreaterThan(await haut(saisie));
-  await page.keyboard.press('Shift+Tab');
-  await expect(dernier).toBeFocused();
-  expect(await bas(dernier)).toBeLessThanOrEqual(await haut(saisie));
-
-  // Écrire dans la saisie ne fait pas défiler la page.
-  await page.evaluate(() => window.scrollTo(0, 600));
-  await champ.focus();
-  await page.keyboard.type(' et après');
-  expect(await page.evaluate(() => window.scrollY)).toBe(600);
+  await expect(saisie).toHaveCSS('position', 'static');
+  const hauteurSuit = () =>
+    expect
+      .poll(async () => {
+        const ecrite = await page.evaluate(() =>
+          Number.parseFloat(document.documentElement.style.getPropertyValue('--h-saisie')),
+        );
+        return Math.abs(ecrite - (await saisie.boundingBox()).height);
+      })
+      .toBeLessThanOrEqual(1);
+  await hauteurSuit();
+  await champ.evaluate((c) => (c.style.height = '240px'));
+  await hauteurSuit();
+  await champ.evaluate((c) => (c.style.height = ''));
+  await expect(page.locator('html')).toHaveCSS('scroll-padding-bottom', 'auto');
 
   // Longue adresse, tableau et code : la page ne défile pas de côté, les blocs larges défilent.
   const large = echanges.last();
@@ -1847,8 +1801,8 @@ test('REQ053_AC16_AC17_AC22_AC23_REQ055_AC10 C-024 fil et saisie collée : état
       expect(await bloc.evaluate((e) => e.scrollWidth - e.clientWidth), `${width}`).toBeGreaterThan(0);
     }
   }
-  // La réponse a de la place sous les yeux : le dernier élément réserve la moitié de la fenêtre.
-  expect((await large.boundingBox()).height).toBeGreaterThanOrEqual(422);
+  // Le dernier élément ne réserve pas de vide.
+  await expect(large).toHaveCSS('min-height', 'auto');
 });
 
 // C-024, la zone qui défile : 40 messages, une proposition à la demande, comme la vue les posera.
@@ -1945,6 +1899,17 @@ test('REQ070_AC3_AC4_AC5_AC7_AC9_AC11_AC15_REQ055_AC11_REQ056_AC13 C-024 zone de
     await enBas(genre);
     await saisieIntacte();
   }
+
+  // Remonté, mais l'événement `scroll` pas encore passé : un dessin ne ramène pas en bas.
+  const remonte = await page.evaluate(() => {
+    const { zone } = window.galerie;
+    const defile = zone.element.querySelector('.defile');
+    defile.scrollTop = 0;
+    zone.changer(() => {});
+    return defile.scrollTop;
+  });
+  expect(remonte).toBe(0);
+  await expect(aller).toBeVisible();
 
   // Remonté, ce qui arrive, même au-dessus, ne déplace pas ce qu'on lit ; la sélection de texte et
   // le choix d'une question restent.
@@ -2524,13 +2489,14 @@ test('REQ065_AC1_AC9_AC15_AC19_AC20_AC21_AC27 C-026 historique : lignes, signale
   await expect(liens.nth(3).locator('.pastille-s')).toHaveText(['Illisible']);
   await expect(liens.nth(3).locator('time')).toHaveCount(0);
 
-  // Une longue liste défile seule, dans la hauteur de la fenêtre.
+  // Une longue liste défile seule, sans agrandir la vue : elle a la hauteur de la discussion.
   const longue = rangees(30);
   await montrer(page, longue, 'd1');
   const ul = historique.getByRole('list');
   const defilement = () => ul.evaluate((e) => [e.scrollTop, scrollY]);
   expect(await ul.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
-  expect((await historique.boundingBox()).height).toBeLessThanOrEqual(720 - 4 * 48);
+  const discussion = await page.locator('.avec-historique > .discussion').boundingBox();
+  expect((await historique.boundingBox()).height).toBeLessThanOrEqual(discussion.height);
   await expect(ul).toHaveCSS('overscroll-behavior-y', 'contain');
   await ul.hover();
   await page.mouse.wheel(0, 300);
@@ -2638,7 +2604,8 @@ test('REQ065_AC19_AC26_REQ070_AC13 C-026 historique en 390px : bouton, clavier, 
   await expect(bouton.locator('[aria-hidden="true"]')).toHaveText('▴');
   const [haut, dessous] = [await bouton.boundingBox(), await ul.boundingBox()];
   expect(dessous.y).toBeGreaterThanOrEqual(haut.y + haut.height);
-  expect(dessous.height).toBeLessThanOrEqual(844 / 2);
+  const cadre = await page.locator('.avec-historique').boundingBox();
+  expect(dessous.y + dessous.height).toBeLessThanOrEqual(cadre.y + cadre.height);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.keyboard.press('Tab');
   await expect(historique.getByRole('link').first()).toBeFocused();
@@ -2659,7 +2626,7 @@ test('REQ065_AC19_AC26_REQ070_AC13 C-026 historique en 390px : bouton, clavier, 
 
   // Un clic ailleurs replie, sur un texte comme sur un bouton.
   const ailleurs = page.getByRole('button', { name: 'Ailleurs' });
-  for (const cible of [page.getByText('Réponse 40.'), ailleurs]) {
+  for (const cible of [page.getByText('Texte ailleurs.'), ailleurs]) {
     await bouton.click();
     await etatDuBouton(true);
     await cible.click();

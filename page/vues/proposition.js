@@ -1,4 +1,4 @@
-// V-016 — La proposition de tickets, entre le fil et la saisie : construite une fois par
+// V-016 — La proposition de tickets, à la suite du fil : construite une fois par
 // identifiant, ses retouches et ses tickets ouverts restent d'un dessin à l'autre. Créée, la liste
 // de ses tickets la remplace. Chaque discussion a son suivi.
 import { avis, proposition, ticketsCrees } from '../composants.js';
@@ -75,7 +75,7 @@ async function creer(suivi, demandes) {
   if (!echec) suivi.posee?.element.querySelector('h2').focus();
 }
 
-function remplacer(suivi, recue, saisie) {
+function remplacer(suivi, recue, contenu) {
   const ancienne = suivi.posee;
   const composant = proposition({
     demandes: recue.demandes,
@@ -99,7 +99,7 @@ function remplacer(suivi, recue, saisie) {
     creee: Boolean(recue.tickets),
   };
   composant.avertir(...avisDe(suivi));
-  saisie.before(composant.element);
+  contenu.append(composant.element);
   if (yEtait) composant.element.querySelector('h2').focus({ preventScroll: true });
 }
 
@@ -133,8 +133,8 @@ function montrerLesTickets(posee, crees) {
   (retour ?? liste.querySelector('h2')).focus({ preventScroll: true });
 }
 
-// Met la proposition du fil avant `saisie`, ou retire celle qui n'est plus là.
-export function poserProposition(suivi, recu, fil, saisie, dessiner) {
+// Met la proposition du fil à la fin de `contenu`, ou retire celle qui n'est plus là.
+export function poserProposition(suivi, recu, fil, contenu, dessiner) {
   etat = recu;
   redessiner = dessiner;
   suivi.discussion = fil.id;
@@ -143,25 +143,14 @@ export function poserProposition(suivi, recu, fil, saisie, dessiner) {
   if (!recue) {
     retirer(suivi);
     const { refus } = suivi;
-    if (refus && refus.avis.parentNode !== saisie.parentNode) saisie.before(refus.avis);
+    if (refus && refus.avis.parentNode !== contenu) contenu.append(refus.avis);
     return;
   }
-  if (recue.id !== suivi.posee?.id) remplacer(suivi, recue, saisie);
+  if (recue.id !== suivi.posee?.id) remplacer(suivi, recue, contenu);
   suivreProposition(suivi, recue);
   const { posee } = suivi;
   if (posee.creee) {
     oublierLeRefus(suivi);
     montrerLesTickets(posee, recue.tickets);
   } else posee.composant.arreter(etat.arrete);
-}
-
-// À appeler avant de changer le fil : rend de quoi remettre à sa place à l'écran ce qui a le focus
-// dans la proposition.
-export function retenirLaPlace({ posee }) {
-  const actif = document.activeElement;
-  if (!posee?.element.contains(actif)) return () => {};
-  const haut = actif.getBoundingClientRect().top;
-  return () => {
-    if (actif.isConnected) scrollBy(0, actif.getBoundingClientRect().top - haut);
-  };
 }

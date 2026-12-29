@@ -83,18 +83,32 @@ const argument = (rang, nom) => {
   return appel[appel.indexOf(nom) + 1];
 };
 
-// Le dernier message de l'humain est en haut de la fenêtre, ou aussi haut que la page le permet.
-const enHaut = (page) =>
-  expect
-    .poll(
-      async () => {
-        const { y } = await deMoi(page).last().boundingBox();
-        const auBout = await page.evaluate(() => scrollY + innerHeight >= document.body.scrollHeight - 1);
-        return y >= -2 && (y <= 2 || (auBout && y < 120));
-      },
-      { message: 'défilement' },
-    )
-    .toBe(true);
+// La zone qui défile (REQ-070) : ce qui lui reste à défiler, en bas, et remontée tout en haut.
+const zoneDe = (page) => page.getByRole('region', { name: 'Conversation' });
+const allerEnBas = (page) => page.getByRole('button', { name: 'Aller en bas' });
+const resteDe = (page) => zoneDe(page).evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop);
+const enBas = async (page) => {
+  await expect.poll(() => resteDe(page), { message: 'défilement' }).toBeLessThanOrEqual(4);
+  await expect(allerEnBas(page)).toHaveCount(0);
+};
+const positionDe = (page) => zoneDe(page).evaluate((e) => e.scrollTop);
+const defiler = (page, haut) =>
+  zoneDe(page).evaluate((e, h) => {
+    e.scrollTop = h;
+  }, haut);
+const remonter = async (page) => {
+  await defiler(page, 0);
+  await expect(allerEnBas(page)).toBeVisible();
+};
+const yDe = async (lieu) => (await lieu.boundingBox()).y;
+const seCouvrent = (a, b) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+const couvre = async (dessus, dessous) =>
+  seCouvrent(await dessus.boundingBox(), await dessous.boundingBox());
+
+// Deux images : le dessin est fait, les observateurs sont passés.
+const dessin = (page) =>
+  page.evaluate(() => new Promise((fini) => requestAnimationFrame(() => requestAnimationFrame(fini))));
 
 // Un message répondu, comme Kabiri l'écrit dans un fil.
 const echangeEcrit = (id, texte, reponse, date = '2026-12-01T10:00:00Z') => ({
@@ -143,7 +157,7 @@ async function cliquerSansConfirmation(page, element) {
   expect(vues).toEqual([]);
 }
 
-test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ065_AC11_AC16 REQ055_AC9 REQ056_AC15 REQ064_AC7_AC12 : écrire, lire la réponse, relancer, recommencer (P-018)', async ({
+test('REQ070_AC2_AC3_AC5_AC11_REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ065_AC11_AC16 REQ055_AC9 REQ056_AC15 REQ064_AC7_AC12 : écrire, lire la réponse, relancer, recommencer (P-018)', async ({
   page,
   context,
 }) => {
@@ -248,21 +262,43 @@ test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ065_AC11_AC16 REQ055_AC9 R
   // Le message n'est pas refait : une sélection de son texte reste.
   expect(await deMoi(page).evaluate((actuel, avant) => actuel === avant, noeud)).toBe(true);
 
-  // Relance : la même session, et le message envoyé vient en haut de la fenêtre.
+  // Relance : la même session, et le fil est placé en bas.
   await champ.fill('Combien de temps doit-il marcher ?');
+  // Même remonté : après un envoi, le fil est en bas.
+  await remonter(page);
   await envoyer.click();
   await expect(deMoi(page)).toHaveCount(2);
   await expect(ligneEtat(page)).toHaveText('Tu pourras envoyer la suite après sa réponse.');
-  await enHaut(page);
+  await enBas(page);
   await champ.fill('La suite');
-  // La saisie est gardée en changeant d'onglet ; au retour, le dernier message est en haut.
+  // La saisie est gardée en changeant d'onglet ; au retour, le fil est en bas.
   await page.getByRole('link', { name: 'Kanban', exact: true }).click();
   await expect(champ).toHaveCount(0);
   await page.getByRole('link', { name: 'Discussion', exact: true }).click();
   await expect(champ).toHaveValue('La suite');
-  await enHaut(page);
-  await repondre(2, 'Trente jours.', 0.5);
-  await expect(reponse.last()).toHaveText('Trente jours.');
+  await enBas(page);
+  // En bas, le fil suit ce qui arrive.
+  await repondre(2, Array.from({ length: 30 }, (_, i) => `- Jour ${i}`).join('\n'), 0.5);
+  await expect(reponse.last().getByRole('listitem')).toHaveCount(30);
+  await enBas(page);
+  // « Aller en bas », à la souris puis au clavier : le focus va à la zone, le fil suit de nouveau.
+  for (const activer of [
+    () => allerEnBas(page).click(),
+    async () => {
+      await allerEnBas(page).focus();
+      await page.keyboard.press('Enter');
+    },
+  ]) {
+    await remonter(page);
+    await activer();
+    await enBas(page);
+    await expect(zoneDe(page)).toBeFocused();
+  }
+  // Revenir en bas en défilant fait de même.
+  await remonter(page);
+  await defiler(page, 100000);
+  await enBas(page);
+  await champ.focus();
   expect(argument(2, '--resume')).toBe(argument(1, '--session-id'));
   await expect(champ).toHaveValue('La suite');
   await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
@@ -271,7 +307,7 @@ test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ065_AC11_AC16 REQ055_AC9 R
   // directement montre le dernier message.
   await page.reload();
   await expect(deMoi(page)).toHaveCount(2);
-  await enHaut(page);
+  await enBas(page);
   await expect(ligneEtat(page)).toHaveText('');
 
   await champ.fill('Gardé');
@@ -334,7 +370,7 @@ test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ065_AC11_AC16 REQ055_AC9 R
   expect(argument(3, '--session-id')).not.toBe(argument(1, '--session-id'));
 });
 
-test('REQ064_AC4_AC5_AC9_AC13_AC14 : le début du message, puis le titre reçu', async ({ page, context }) => {
+test('REQ070_AC9_REQ064_AC4_AC5_AC9_AC13_AC14 : le début du message, puis le titre reçu', async ({ page, context }) => {
   livrer();
   writeFileSync(join(kabiri.titre, 'attendre'), '');
   await page.setViewportSize({ width: 1280, height: 400 });
@@ -363,6 +399,9 @@ test('REQ064_AC4_AC5_AC9_AC13_AC14 : le début du message, puis le titre reçu',
   expect(avant).toBeGreaterThan(0);
   const onglet = await page.title();
   const noeud = await titreDe(page).elementHandle();
+  // Le fil, plus haut que sa zone, est en bas.
+  expect(await positionDe(page)).toBeGreaterThan(0);
+  await enBas(page);
 
   await expect.poll(() => existsSync(join(kabiri.titre, 'pid')), { message: 'titre demandé' }).toBe(true);
   writeFileSync(join(kabiri.titre, 'titre'), 'Partager une recette sans créer de compte\n');
@@ -380,6 +419,19 @@ test('REQ064_AC4_AC5_AC9_AC13_AC14 : le début du message, puis le titre reçu',
   await expect(champ).toBeFocused();
   expect(await champ.evaluate((e) => e.selectionStart)).toBe(2);
   expect(await page.evaluate(() => scrollY)).toBe(avant);
+  await enBas(page);
+  // La saisie plus haute, puis la fenêtre redimensionnée : toujours en bas.
+  await champ.evaluate((e) => {
+    e.style.height = '150px';
+  });
+  await enBas(page);
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await enBas(page);
+  }
 });
 
 test('REQ053_AC11_AC20_AC21 REQ055_AC8_AC12_AC21 REQ064_AC12 REQ065_AC5_AC6_AC12_AC23 : sans produit livré, puis repartir d’une adresse perdue et d’un fil illisible (P-019)', async ({
@@ -423,6 +475,12 @@ test('REQ053_AC11_AC20_AC21 REQ055_AC8_AC12_AC21 REQ064_AC12 REQ065_AC5_AC6_AC12
     await expect(envoyer).toHaveAccessibleDescription('Le fil est illisible : aucun message ne peut partir.');
     await expect(cout(page)).toBeHidden();
     await expect(filDe(page)).toHaveCount(0);
+    // La zone reste, vide : la saisie est toujours en bas.
+    await expect(zoneDe(page)).toBeVisible();
+    await expect(zoneDe(page)).toHaveText('', { useInnerText: true });
+    expect(await yDe(page.locator('.collee'))).toBeGreaterThanOrEqual(
+      (await yDe(zoneDe(page))) + (await zoneDe(page).boundingBox()).height,
+    );
     expect((await poster(context, { action: 'envoyer', discussion: id, texte: 'Une idée' })).status()).toBe(400);
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 720 });
@@ -481,6 +539,8 @@ test('REQ053_AC11_AC20_AC21 REQ055_AC8_AC12_AC21 REQ064_AC12 REQ065_AC5_AC6_AC12
     await expect(page.getByRole('textbox')).toHaveCount(0);
     await expect(envoyer).toHaveCount(0);
     await expect(filDe(page)).toHaveCount(0);
+    // Sans saisie, la liste n'a rien à laisser sous elle.
+    await expect(page.locator('html')).toHaveCSS('--h-saisie', '0px');
     await expect(historiqueDe(page).locator('[aria-current]')).toHaveCount(0);
     await ligneDe(page, 'Trier par saison').click();
     await expect(deMoi(page)).toHaveCount(2);
@@ -619,15 +679,16 @@ test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et
   for (const pid of arretes) await expect.poll(() => vivant(pid), { message: `processus ${pid}` }).toBe(false);
   expect(autres.map(vivant)).toEqual([true, true]);
 
-  // Renvoyé : le même message, qui revient en haut ; la saisie en cours reste.
+  // Renvoyé : le même message, le fil replacé en bas ; la saisie en cours reste.
   await champ.fill('En cours de saisie');
-  await page.evaluate(() => scrollTo(0, 0));
-  await renvoyer.click();
+  await remonter(page);
+  // Hors de la zone remontée, le bouton est atteint par programme : un clic la ferait défiler.
+  await renvoyer.dispatchEvent('click');
   await expect(agents(page).last().getByText(ATTENTE)).toBeVisible();
   await expect(renvoyer).toHaveCount(0);
   await expect(pastilleDe(moi)).toHaveCount(0);
   await expect(deMoi(page)).toHaveCount(2);
-  await enHaut(page);
+  await enBas(page);
   await expect(champ).toHaveValue('En cours de saisie');
 
   // La limite de Claude Code : la cause est écrite, « Renvoyer » reste possible.
@@ -657,7 +718,7 @@ test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et
   expect(await page.evaluate(() => window.sons.length)).toBe(1);
 });
 
-test('REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7_AC17_AC24 : deux pages, Kabiri coupé puis relancé', async ({ page, context }) => {
+test('REQ070_AC4_REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7_AC17_AC24 : deux pages, Kabiri coupé puis relancé', async ({ page, context }) => {
   livrer();
   const autre = await context.newPage();
   await autre.setViewportSize({ width: 900, height: 500 });
@@ -704,9 +765,14 @@ test('REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7_AC17_AC24 : deux pages, Kabiri co
   await second.getByRole('radio', { name: 'Non' }).check();
   await second.getByRole('textbox').fill('Ma précision');
   await saisie.focus();
-  const place = () => autre.evaluate(() => scrollY);
-  await autre.evaluate(() => scrollTo(0, 60));
-  expect(await place()).toBe(60);
+  // Remonté : ce qu'on lit, la seconde question, reste à sa place à l'écran.
+  const place = () => yDe(second);
+  await second.evaluate((e) => {
+    const conversation = e.closest('section[aria-label="Conversation"]');
+    conversation.scrollTop += e.getBoundingClientRect().top - conversation.getBoundingClientRect().top - 8;
+  });
+  await expect(allerEnBas(autre)).toBeVisible();
+  const lue = await place();
   await page.bringToFront();
   await groupe(page, 'Premier').getByRole('radio', { name: 'Oui' }).check();
   await agents(page)
@@ -717,15 +783,17 @@ test('REQ055_AC3_AC7_AC10_AC11_AC13 REQ065_AC7_AC17_AC24 : deux pages, Kabiri co
   await expect(agents(autre).first()).toContainText('Ta réponse : Oui', vite);
   await expect(second.getByRole('radio', { name: 'Non' })).toBeChecked();
   await expect(second.getByRole('textbox')).toHaveValue('Ma précision');
-  expect(await place()).toBe(60);
+  expect(Math.abs((await place()) - lue)).toBeLessThanOrEqual(1);
   await intacte();
 
   // La réponse reçue : ni le défilement, ni la saisie, ni la sélection ne bougent.
   await deMoi(autre).locator('.texte').evaluate((e) => getSelection().selectAllChildren(e));
-  await autre.evaluate(() => scrollTo(0, 60));
+  await defiler(autre, 60);
+  await expect(allerEnBas(autre)).toBeVisible();
+  const avantLaReponse = await positionDe(autre);
   await repondre(1, Array.from({ length: 30 }, (_, i) => `- Point ${i}`).join('\n'), 0.1);
   await expect(agents(autre).last().getByRole('listitem')).toHaveCount(30, vite);
-  expect(await place()).toBe(60);
+  expect(await positionDe(autre)).toBe(avantLaReponse);
   expect(await autre.evaluate(() => getSelection().toString())).toBe('Un');
   await expect(saisie).toHaveValue('Saisie de la seconde page');
   expect(await autre.evaluate(() => window.sansRechargement)).toBe(true);
@@ -834,7 +902,7 @@ const proposer = async (...liste) => {
 };
 const REMPLACEE = 'Nouvelle proposition. Elle remplace la précédente. Tes retouches sont perdues.';
 
-test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10_AC11 : proposition et retouches (P-020)', async ({
+test('REQ056_AC1_AC11_AC12_AC13_REQ070_AC3_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10_AC11 : proposition et retouches (P-020)', async ({
   page,
   context,
 }) => {
@@ -880,11 +948,15 @@ test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10_AC11 : 
   expect(
     await carte.evaluate((e) => [
       e.previousElementSibling?.getAttribute('aria-label'),
-      e.nextElementSibling?.matches('.collee'),
+      e.nextElementSibling,
+      e.closest('section[aria-label="Conversation"]') !== null,
     ]),
-  ).toEqual(['Fil de la discussion', true]);
+  ).toEqual(['Fil de la discussion', null, true]);
+  expect(await yDe(carte)).toBeLessThan(await yDe(page.locator('.collee')));
+  // Le fil était en bas : il le reste.
+  await enBas(page);
   const dernier = filDe(page).locator('.echange').last();
-  await expect(dernier).toHaveCSS('min-height', '0px');
+  await expect(dernier).toHaveCSS('min-height', 'auto');
   const fin = await filDe(page).boundingBox();
   const haut = await carte.boundingBox();
   expect(Math.abs(haut.y - (fin.y + fin.height) - 24)).toBeLessThanOrEqual(1);
@@ -926,22 +998,23 @@ test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10_AC11 : 
   await gardees();
 
   // Une réponse sans proposition : les retouches, le focus, le curseur et la place du champ
-  // restent. En haut d'une page haute, le navigateur ne retient rien de lui-même.
-  await page.setViewportSize({ width: 1280, height: 1600 });
+  // restent, pour qui est remonté jusqu'à lui.
   await envoyerLeMessage(page, 'Et les images ?');
   await kabiri.attendreSession(2);
   await expect(filDe(page).getByText(ATTENTE)).toBeVisible();
-  await page.evaluate(() => scrollTo(0, 0));
   await texteDe.evaluate((e) => {
+    const conversation = e.closest('section[aria-label="Conversation"]');
+    conversation.scrollTop += e.getBoundingClientRect().top - conversation.getBoundingClientRect().top - 8;
     e.focus({ preventScroll: true });
     e.setSelectionRange(2, 5);
   });
-  expect(await place()).toBe(0);
-  const avant = (await texteDe.boundingBox()).y;
+  await expect(allerEnBas(page)).toBeVisible();
+  const avant = await yDe(texteDe);
+  const haut2 = await positionDe(page);
   await repondre(2, Array.from({ length: 30 }, (_, i) => `- Point ${i}`).join('\n'), 0.2);
   await expect(filDe(page).locator('.texte-md li')).toHaveCount(30);
-  expect(await place()).toBeGreaterThan(0);
-  expect(Math.abs((await texteDe.boundingBox()).y - avant)).toBeLessThanOrEqual(1);
+  expect(await positionDe(page)).toBeGreaterThan(haut2);
+  expect(Math.abs((await yDe(texteDe)) - avant)).toBeLessThanOrEqual(1);
   await expect(texteDe).toBeFocused();
   expect(await texteDe.evaluate((e) => [e.selectionStart, e.selectionEnd])).toEqual([2, 5]);
   await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
@@ -1101,7 +1174,7 @@ const titreCree = (page, texte) => propositionDe(page).getByRole('heading', { le
 const AILLEURS = 'Créés depuis une autre page, sans les retouches faites ici.';
 const SUPPRIME = 'Ce ticket a été supprimé.';
 
-test('REQ058_AC1_AC2_AC8_AC11_AC12_AC14_AC16 : créer les tickets depuis l’onglet (P-020)', async ({
+test('REQ070_AC6_REQ058_AC1_AC2_AC8_AC11_AC12_AC14_AC16 : créer les tickets depuis l’onglet (P-020)', async ({
   page,
   context,
 }) => {
@@ -1159,6 +1232,15 @@ test('REQ058_AC1_AC2_AC8_AC11_AC12_AC14_AC16 : créer les tickets depuis l’ong
 
   const titre = titreCree(page, '3 tickets créés');
   await expect(titre).toBeFocused();
+  // La liste des tickets créés est dans la zone qui défile, à la suite du fil.
+  const aLaSuiteDuFil = async () => {
+    const region = zoneDe(page).getByRole('region', { name: 'Proposition de tickets' });
+    await expect(region.getByRole('heading', { level: 2, name: '3 tickets créés' })).toBeVisible();
+    expect(await region.evaluate((e) => e.previousElementSibling?.getAttribute('aria-label'))).toBe(
+      'Fil de la discussion',
+    );
+  };
+  await aLaSuiteDuFil();
   const noms = ['#2 Créer un lien', '#3 Retirer un lien', '#4 Ouvrir mon lien'];
   await expect(lignesDe(page)).toHaveText(noms);
   await expect(carte.getByText(AILLEURS)).toHaveCount(0);
@@ -1195,6 +1277,7 @@ test('REQ058_AC1_AC2_AC8_AC11_AC12_AC14_AC16 : créer les tickets depuis l’ong
   await page.route('**/donnees/kanban.json', (route) => route.fulfill({ status: 500 }));
   await page.reload();
   await expect(titreCree(page, '3 tickets créés')).toBeVisible();
+  await aLaSuiteDuFil();
   await expect(lignesDe(page)).toHaveText(noms);
   await expect(premier).toBeDisabled();
   await expect(carte.getByText(SUPPRIME)).toHaveCount(0);
@@ -1580,11 +1663,17 @@ test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_A
   await expect(liste).toHaveCount(15);
   await expect(liste.filter({ hasText: "L'agent répond" })).toHaveCount(0);
   const derniere = ligneDe(page, 'Ancienne 9');
-  await expect(derniere).not.toBeInViewport();
+  // Dans la liste : à 500 px de haut, la page défile, et le bas de la liste est sous la fenêtre.
+  const dansLaListe = () =>
+    derniere.evaluate((a) => {
+      const [ligne, liste] = [a, a.closest('ul')].map((e) => e.getBoundingClientRect());
+      return ligne.top >= liste.top - 1 && ligne.bottom <= liste.bottom + 1;
+    });
+  expect(await dansLaListe()).toBe(false);
   await derniere.dispatchEvent('click');
   await expect(titreDe(page)).toHaveText('Ancienne 9');
   await expect(titreDe(page)).toBeFocused();
-  await expect(derniere).toBeInViewport({ ratio: 0.9 });
+  await expect.poll(dansLaListe).toBe(true);
 
   // Rouverte après un fil vide, la liste revenue en haut : elle se place de nouveau.
   await nouvelle.click();
@@ -1594,10 +1683,10 @@ test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_A
     .evaluate((e) => {
       e.scrollTop = 0;
     });
-  await expect(derniere).not.toBeInViewport();
+  expect(await dansLaListe()).toBe(false);
   await page.goBack();
   await expect(titreDe(page)).toHaveText('Ancienne 9');
-  await expect(derniere).toBeInViewport({ ratio: 0.9 });
+  await expect.poll(dansLaListe).toBe(true);
 
   // Une discussion arrêtée, à renvoyer, pendant qu'une réponse part dans une autre.
   const d = 'd'.repeat(64);
@@ -1721,7 +1810,7 @@ test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_A
   await renvoiInactif(repondAilleurs('Alpha'));
 });
 
-test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {
+test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ056_AC14 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {
   livrer();
   const colonnes = Array.from({ length: 12 }, (_, i) => `Colonne ${i}`);
   const tableau = [colonnes, colonnes.map(() => '---'), colonnes.map((c) => `Valeur ${c}`)]
@@ -1739,12 +1828,15 @@ test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 : un fil long, à 3
   ].join('\n\n');
   // 80 caractères sans espace, avec une balise.
   const titre = `<b>${'Partagerunerecette'.repeat(5)}`.slice(0, 80);
+  // 40 messages, les deux derniers longs.
+  const courts = Array.from({ length: 18 }, (_, i) => echangeEcrit(`m${i}`, `Message ${i}`, 'Vu.'));
   kabiri.ecrire(FICHIER, {
     titre,
     session: '00000000-0000-4000-8000-000000000000',
     cout_anterieur: 0,
     cout_session: 0,
     messages: [
+      ...courts,
       echangeEcrit('a', 'Un', points('Début')),
       echangeEcrit('b', 'Le dernier envoyé', large),
     ],
@@ -1766,17 +1858,41 @@ test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 : un fil long, à 3
   const liens = historiqueDe(page).getByRole('link');
   const deplier = historiqueDe(page).getByRole('button', { name: 'Historique' });
   const lien = (nom) => page.getByRole('link', { name: nom });
-  // Le lien qui a le focus est entier, au-dessus de la saisie.
+  const zone = zoneDe(page);
+  const saisie = page.locator('.collee');
+  const bas = async (lieu) => {
+    const { y, height } = await lieu.boundingBox();
+    return y + height;
+  };
+  // Le lien qui a le focus est entier, dans la zone.
   const degage = async (nom) => {
     await expect(lien(nom)).toBeFocused();
     await expect(lien(nom)).toBeInViewport({ ratio: 1 });
-    const saisie = await page.locator('.collee').boundingBox();
-    const { y, height } = await lien(nom).boundingBox();
-    expect(y + height).toBeLessThanOrEqual(saisie.y);
+    expect(await yDe(lien(nom))).toBeGreaterThanOrEqual(await yDe(zone));
+    expect(await bas(lien(nom))).toBeLessThanOrEqual(await bas(zone));
   };
-  // Le lien juste derrière la saisie, avant d'y aller au clavier.
+  // Le lien juste sous la zone, avant d'y aller au clavier.
   const cacher = (nom) =>
-    lien(nom).evaluate((a) => scrollBy(0, a.getBoundingClientRect().bottom - innerHeight + 4));
+    lien(nom).evaluate((a) => {
+      const conversation = a.closest('section[aria-label="Conversation"]');
+      conversation.scrollTop +=
+        a.getBoundingClientRect().bottom - conversation.getBoundingClientRect().bottom - a.offsetHeight;
+    });
+  // `tient` faux : à 390 px, ce titre et cette ligne d'état extrêmes font défiler la page
+  // (AC-070-8) ; sa place est alors vérifiée plus bas, avec un titre sur deux lignes.
+  const pageImmobile = async (quand, tient = page.viewportSize().width > 390) => {
+    const [haut, deTrop] = await page.evaluate(() => [
+      scrollY,
+      document.documentElement.scrollHeight - innerHeight,
+    ]);
+    expect(haut, quand).toBe(0);
+    if (tient) expect(deTrop, quand).toBe(0);
+  };
+  // Le titre, le coût, la zone et la saisie, à leur place.
+  const places = async () => {
+    const boites = [titreDe(page), cout(page), zone, saisie];
+    return Promise.all(boites.map((lieu) => lieu.boundingBox()));
+  };
   const deborde = (selecteur) =>
     page.locator(selecteur).evaluate((e) => e.scrollWidth - e.clientWidth);
   for (const [width, height] of [
@@ -1787,12 +1903,36 @@ test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 : un fil long, à 3
     await page.setViewportSize({ width, height });
     await page.goto('about:blank');
     await page.goto(`${kabiri.adresse}/#/discussion`);
-    await expect(deMoi(page).last()).toBeInViewport({ ratio: 0.99 });
-    for (const part of [0, 0.5, 1]) {
-      await page.evaluate((p) => scrollTo(0, p * (document.body.scrollHeight - innerHeight)), part);
+    // À l'ouverture, le fil est en bas : la fin du dernier message se voit.
+    await enBas(page);
+    await expect(filDe(page).locator('.echange')).toHaveCount(40);
+    await expect(lien('Dernier lien')).toBeInViewport({ ratio: 1 });
+    await pageImmobile(`${width} à l'ouverture`);
+    // La zone, filet compris.
+    expect((await zone.locator('..').boundingBox()).height).toBeGreaterThanOrEqual(width <= 640 ? 144 : 240);
+    await expect(zone).toHaveJSProperty('tagName', 'SECTION');
+    await expect(zone).toHaveAttribute('tabindex', '0');
+    // Seul le fil défile : le titre, le coût et la saisie ne bougent pas, la page non plus.
+    const initiales = await places();
+    const debutDeListe = await historiqueDe(page).locator('ul').evaluate((e) => e.scrollTop);
+    for (const haut of [0, 500, 100000]) {
+      await defiler(page, haut);
+      expect(await places()).toEqual(initiales);
       await expect(champ).toBeInViewport({ ratio: 1 });
       await expect(envoyer).toBeInViewport({ ratio: 1 });
     }
+    await defiler(page, 500);
+    const cadreZone = await zone.boundingBox();
+    await page.mouse.move(cadreZone.x + cadreZone.width / 2, cadreZone.y + cadreZone.height / 2);
+    await page.mouse.wheel(0, -5000);
+    await expect.poll(() => positionDe(page)).toBe(0);
+    // La molette arrivée au bout n'entraîne ni la page ni la liste.
+    await page.mouse.wheel(0, -5000);
+    await dessin(page);
+    await pageImmobile(`${width} à la molette`);
+    expect(await historiqueDe(page).locator('ul').evaluate((e) => e.scrollTop)).toBe(debutDeListe);
+    await defiler(page, 100000);
+    await enBas(page);
     expect(await deborde('html'), `${width}`).toBe(0);
     // Le titre est entier, comme du texte ; à 390 px, sur plusieurs lignes.
     await expect(titreDe(page)).toHaveText(titre);
@@ -1810,45 +1950,60 @@ test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 : un fil long, à 3
     expect(await deborde('.echange .texte-md pre')).toBeGreaterThan(0);
     if (width === 390) expect(await deborde('.echange .defile')).toBeGreaterThan(0);
 
-    await lien('Premier lien').evaluate((a) => {
-      scrollTo(0, 0);
-      a.focus({ preventScroll: true });
-    });
+    await lien('Premier lien').evaluate((a) => a.focus({ preventScroll: true }));
     await cacher('Dernier lien');
     await page.keyboard.press('Tab');
     await degage('Dernier lien');
+    // L'ordre de Tab : « Nouvelle discussion », la zone, son contenu, « Aller en bas », le champ.
+    await remonter(page);
+    await bouton(page, 'Nouvelle discussion').focus();
+    await page.keyboard.press('Tab');
+    await expect(zone).toBeFocused();
+    await page.keyboard.press('Tab');
+    expect(await zone.evaluate((e) => e !== document.activeElement && e.contains(document.activeElement))).toBe(true);
+    await remonter(page);
     await champ.evaluate((e) => e.focus({ preventScroll: true }));
-    await cacher('Dernier lien');
     await page.keyboard.press('Shift+Tab');
-    await degage('Dernier lien');
+    await expect(allerEnBas(page)).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    expect(await zone.evaluate((e) => e !== document.activeElement && e.contains(document.activeElement))).toBe(true);
+    await defiler(page, 100000);
+    await enBas(page);
 
-    // L'onglet, sur la discussion déjà affichée : le dernier message envoyé reste visible.
-    await page.evaluate(() => scrollTo(0, 0));
-    await expect(deMoi(page).last()).not.toBeInViewport();
+    // L'onglet, sur la discussion déjà affichée : le fil est de nouveau placé en bas.
+    await remonter(page);
+    await expect(lien('Dernier lien')).not.toBeInViewport();
     await page.getByRole('link', { name: 'Discussion', exact: true }).click();
     await expect(page).toHaveURL(ADRESSE);
-    await expect(deMoi(page).last()).toBeInViewport({ ratio: 0.99 });
+    await enBas(page);
+    await expect(lien('Dernier lien')).toBeInViewport({ ratio: 1 });
 
     // La liste, au clavier seul : repliée sur un écran étroit, elle défile seule.
-    await page.evaluate(() => scrollTo(0, 0));
     await expect(ligneEtat(page)).toContainText('Trierlesrecettes'.repeat(5));
     const etroit = width <= 800;
     if (etroit) {
       await expect(liens.first()).toBeHidden();
       await expect(deplier).toHaveAttribute('aria-expanded', 'false');
+      const repliee = await places();
       await deplier.focus();
       await page.keyboard.press('Enter');
       await expect(deplier).toHaveAttribute('aria-expanded', 'true');
+      // Ouverte, elle est posée par-dessus : rien ne bouge, et elle s'arrête au-dessus de la saisie.
+      expect(await places()).toEqual(repliee);
+      expect(await bas(historiqueDe(page).getByRole('list'))).toBeLessThanOrEqual(await yDe(saisie));
     } else {
       await expect(deplier).toBeHidden();
     }
     // La molette fait défiler la liste jusqu'au bout, pas la page.
     const liste = historiqueDe(page).getByRole('list');
+    const filAvant = await positionDe(page);
     const cadre = await liste.boundingBox();
     await page.mouse.move(cadre.x + cadre.width / 2, cadre.y + 20);
     await page.mouse.wheel(0, 5000);
-    await expect.poll(() => liste.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThan(1);
-    expect(await page.evaluate(() => scrollY), `${width}`).toBe(0);
+    // À l'arrondi près : la hauteur de la liste n'est pas entière.
+    await expect.poll(() => liste.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(1);
+    await pageImmobile(`${width} dans la liste`);
+    expect(await positionDe(page)).toBe(filAvant);
     await liste.evaluate((e) => {
       e.scrollTop = 0;
     });
@@ -1859,9 +2014,9 @@ test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 : un fil long, à 3
     await expect(liens.last()).toBeFocused();
     await expect(liens.last()).toBeInViewport({ ratio: 0.9 });
     expect(await liste.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
-    // Étroit, la liste est au-dessus de la saisie : la page avance pour ne pas cacher le focus.
-    if (etroit) await degage(/^Ancienne 15/);
-    else expect(await page.evaluate(() => scrollY), `${width}`).toBe(0);
+    // Étroit, la liste s'arrête au-dessus de la saisie : la page n'a pas à avancer.
+    if (etroit) expect(await bas(liens.last())).toBeLessThanOrEqual(await yDe(saisie));
+    await pageImmobile(`${width} au clavier`);
     expect(await deborde('html'), `${width}`).toBe(0);
     await expect(champ).toBeInViewport({ ratio: 1 });
     await expect(envoyer).toBeInViewport({ ratio: 1 });
@@ -1870,9 +2025,108 @@ test('REQ053_AC22_AC23 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 : un fil long, à 3
     await expect(titreDe(page)).toBeFocused();
     if (etroit) await expect(liens.first()).toBeHidden();
   }
+
+  // Fenêtre trop basse : la zone garde sa hauteur, la page défile, la saisie suit sans la couvrir.
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await page.goto(`${kabiri.adresse}/#/discussion/premiere`);
+  await enBas(page);
+  expect((await zone.locator('..').boundingBox()).height).toBeGreaterThanOrEqual(240);
+  expect(await yDe(saisie)).toBeGreaterThanOrEqual(await bas(zone));
+  await expect(bouton(page, 'Nouvelle discussion')).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeGreaterThan(0);
+  await envoyer.scrollIntoViewIfNeeded();
+  await expect(champ).toBeInViewport({ ratio: 1 });
+  await expect(envoyer).toBeInViewport({ ratio: 1 });
+
+  // Plus personne ne répond ailleurs. Remonté, ce qui arrive ne déplace pas le 10e message.
+  const autreDiscussion = filDeId('0'.repeat(64));
+  const fini = JSON.parse(readFileSync(enMemoire(autreDiscussion), 'utf8'));
+  fini.messages[0] = echangeEcrit('m', 'Avant', 'Vu.', fini.messages[0].date);
+  kabiri.ecrire(autreDiscussion, fini);
+  kabiri.relire();
+  // Un titre sur deux lignes, réponse en cours plus bas : la page ne défile pas.
+  const relu = JSON.parse(readFileSync(enMemoire(FICHIER), 'utf8'));
+  kabiri.ecrire(FICHIER, { ...relu, titre: 'Partager une recette sans créer de compte' });
+  kabiri.relire();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(titreDe(page)).toHaveText('Partager une recette sans créer de compte');
+  expect((await titreDe(page).boundingBox()).height).toBeGreaterThan(40);
+  await expect(ligneEtat(page)).toHaveText('');
+  await envoyerLeMessage(page, 'Prépare les tickets.');
+  await kabiri.attendreSession(1);
+  await enBas(page);
+  await expect(bouton(page, 'Arrêter la réponse')).toBeEnabled();
+  await expect(filDe(page).getByText(ATTENTE)).toBeVisible();
+  await pageImmobile('réponse en cours à 390 px', true);
+  const enPlace = await places();
+  await defiler(page, 0);
+  expect(await places()).toEqual(enPlace);
+  await expect(champ).toBeInViewport({ ratio: 1 });
+  await expect(envoyer).toBeInViewport({ ratio: 1 });
+  await pageImmobile('remonté à 390 px', true);
+  await defiler(page, 100000);
+  const dixieme = filDe(page).locator('.echange').nth(9);
+  await dixieme.evaluate((e) => e.scrollIntoView({ block: 'start' }));
+  await expect(allerEnBas(page)).toBeVisible();
+  const lu = await yDe(dixieme);
+  const dix = Array.from({ length: 10 }, (_, i) => `${i}`.padStart(80, 'T'));
+  await proposer(...demandes(...dix));
+  await expect(titresDe(page)).toHaveCount(10);
+  await repondre(1, points('Ticket'), 0.1);
+  await expect(filDe(page).locator('.echange')).toHaveCount(42);
+  await expect(ligneEtat(page)).toHaveText("L'agent a répondu. Il propose 10 tickets, sous le fil.");
+  expect(Math.abs((await yDe(dixieme)) - lu)).toBeLessThanOrEqual(1);
+
+  // La proposition est dans la zone, à la suite du fil ; un ticket ouvert, tout s'atteint.
+  const carte = propositionDe(page);
+  await expect(zone.locator('.proposition')).toHaveCount(1);
+  await titresDe(page).nth(4).click();
+  const commandes = carte.locator('summary, input, textarea, button:enabled').filter({ visible: true });
+  const total = await commandes.count();
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    // Les mesures qui suivent ne sont pas reprises : la taille est d'abord prise en compte.
+    await dessin(page);
+    await commandes.first().focus();
+    for (let i = 0; i < total; i += 1) {
+      if (i) await page.keyboard.press('Tab');
+      // En une lecture : la commande a le focus, et sa place, celles de la zone et d'« Aller en bas ».
+      const vu = await commandes.nth(i).evaluate((e) => {
+        const conversation = e.closest('section[aria-label="Conversation"]');
+        const boite = (n) => n.getBoundingClientRect().toJSON();
+        const aller = conversation.parentElement.querySelector('.en-bas');
+        return {
+          focus: e === document.activeElement,
+          commande: boite(e),
+          zone: boite(conversation),
+          aller: aller && boite(aller),
+          fenetre: { top: 0, left: 0, bottom: innerHeight, right: innerWidth },
+        };
+      });
+      const quand = `${width} px, commande ${i}`;
+      expect(vu.focus, quand).toBe(true);
+      // Entière, dans la zone et dans la fenêtre.
+      expect(vu.commande.height, quand).toBeGreaterThan(0);
+      for (const cadre of [vu.zone, vu.fenetre]) {
+        expect(vu.commande.top, quand).toBeGreaterThanOrEqual(cadre.top);
+        expect(vu.commande.left, quand).toBeGreaterThanOrEqual(cadre.left);
+        expect(vu.commande.bottom, quand).toBeLessThanOrEqual(cadre.bottom);
+        expect(vu.commande.right, quand).toBeLessThanOrEqual(cadre.right);
+      }
+      if (vu.aller) expect(seCouvrent(vu.commande, vu.aller), quand).toBe(false);
+    }
+  }
+  for (const width of [390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(ouverts(page)).toHaveCount(1);
+    expect(await deborde('html'), `${width}`).toBe(0);
+  }
 });
 
-test('REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée hors de son onglet (P-021)', async ({
+test('REQ070_AC14_REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée hors de son onglet (P-021)', async ({
   page,
   context,
 }) => {
@@ -1987,11 +2241,11 @@ test('REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée h
     window.cachee = false;
   });
   // L'onglet déjà affiché : le clic ne le fait pas défiler.
-  await page.evaluate(() => scrollTo(0, 100));
-  expect(await page.evaluate(() => scrollY)).toBe(100);
+  await defiler(page, 100);
+  expect(await positionDe(page)).toBe(100);
   await toast(REPONSE).click();
   await expect(toasts).toHaveCount(0);
-  expect(await page.evaluate(() => scrollY)).toBe(100);
+  expect(await positionDe(page)).toBe(100);
 
   // Même onglet, mais une autre discussion affichée : annoncé.
   avant = await sons();
@@ -2036,33 +2290,21 @@ test('REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée h
     kabiri.demander('1', 'AskUserQuestion', { questions: [{ question: texte }] });
     await expect(toast(texte)).toBeVisible();
   };
-  const recouvre = async () => {
-    const pile = await page.locator('.toasts').boundingBox();
-    const carte = await page.locator('.collee').boundingBox();
-    return (
-      pile.x < carte.x + carte.width &&
-      carte.x < pile.x + pile.width &&
-      pile.y < carte.y + carte.height &&
-      carte.y < pile.y + pile.height
-    );
-  };
+  const recouvre = () => couvre(page.locator('.toasts'), page.locator('.collee'));
   const degagee = () => expect.poll(recouvre, { message: 'saisie couverte' }).toBe(false);
   expect(page.viewportSize()).toEqual({ width: 1280, height: 720 });
   await interroger('Quelle base ?');
   await degagee();
   // Fil long, défilé jusqu'au bout.
-  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await defiler(page, 100000);
   await degagee();
-  // Fil vide : un toast tient sous la carte, à sa place habituelle. Puis un message en cours.
+  // Fil vide : la saisie est toujours en bas, la pile passe au-dessus. Puis un message en cours.
   await cliquerSansConfirmation(page, bouton(page, 'Nouvelle discussion'));
   await expect(filDe(page)).toHaveCount(0);
   await degagee();
   await expect
-    .poll(async () => {
-      const { y, height } = await page.locator('.toasts').boundingBox();
-      return y + height;
-    })
-    .toBe(720 - 16);
+    .poll(async () => (await page.locator('.toasts').boundingBox()).y)
+    .toBeLessThan(await yDe(page.locator('.collee')));
   await envoyerLeMessage(page, 'Et maintenant ?');
   await expect(agents(page).getByText(ATTENTE)).toBeVisible();
   const neuve = await idRecu(page);
@@ -2077,4 +2319,22 @@ test('REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée h
   await expect(filDe(page)).toHaveCount(0);
   await expect(toasts).toHaveCount(3);
   await degagee();
+  // Remonté dans un fil long, à toutes les largeurs : ni « Aller en bas » ni la saisie couverts.
+  await page.evaluate((hash) => {
+    location.hash = hash;
+  }, `#/discussion/${id}`);
+  await expect(deMoi(page).last()).toContainText('Encore ?');
+  // Placé en bas après son dessin : remonter avant serait annulé.
+  await enBas(page);
+  for (const width of [390, 768, 1280]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 720 });
+    // La taille prise en compte d'abord : un fil qui suivait est remis en bas.
+    await dessin(page);
+    await remonter(page);
+    await expect(toasts).toHaveCount(3);
+    await degagee();
+    await expect
+      .poll(() => couvre(page.locator('.toasts'), allerEnBas(page)), { message: `${width}` })
+      .toBe(false);
+  }
 });

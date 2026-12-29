@@ -1,4 +1,5 @@
-// V-016 — Discussion : le fil, gardé d'un dessin à l'autre, la proposition et la saisie collée en bas.
+// V-016 — Discussion : le fil, gardé d'un dessin à l'autre, et la proposition dans la zone qui
+// défile, la saisie collée dessous.
 // Chaque discussion a son adresse et son état de page, gardé tant que la page est ouverte ; la
 // liste des discussions est à côté.
 import {
@@ -14,16 +15,12 @@ import {
   questionFinie,
   saisieCollee,
   texteMisEnForme,
+  zoneDeFil,
   zoneErreur,
 } from '../composants.js';
 import { agirSurLaDiscussion, discussionDeLAdresse, NOUVELLE, relire } from '../donnees.js';
 import { montant, pluriel, sansPoint } from '../format.js';
-import {
-  poserProposition,
-  retenirLaPlace,
-  suiviDeProposition,
-  suivreProposition,
-} from './proposition.js';
+import { poserProposition, suiviDeProposition, suivreProposition } from './proposition.js';
 import { contenuDe, DEMANDER, libelleDEnvoi, quandEnvoyable } from './question.js';
 import { envoyeur } from './ticket.js';
 
@@ -80,7 +77,7 @@ function suiviDe(id) {
       // ou son absence, est arrivée pendant que la page est ouverte.
       connus: null,
       arrivee: null,
-      // Le dernier message envoyé est à montrer, à l'ouverture de l'onglet et après un envoi.
+      // Le fil est à placer en bas : à l'ouverture et après un envoi.
       aDefiler: false,
       proposition: suiviDeProposition(),
     };
@@ -129,12 +126,12 @@ async function agirAvec(suivi, element, texte, corps, surEchec) {
   return fait;
 }
 
-// Après un envoi ou un renvoi : le champ reprend le focus, le message vient en haut.
+// Après un envoi ou un renvoi : le champ reprend le focus, le fil est placé en bas.
 function apresEnvoi(suivi) {
   if (!suivi.vue.element.isConnected) return;
   suivi.vue.saisie.saisie.focus({ preventScroll: true });
   suivi.aDefiler = true;
-  defiler(suivi);
+  placerEnBas(suivi);
 }
 
 async function envoyer(suivi) {
@@ -206,7 +203,9 @@ function construire(suivi) {
     { id: 'discussion-hors-ligne', role: 'status' },
     "Cette discussion ne peut pas être lue pour l'instant. Elle s'affichera au retour de Kabiri.",
   );
-  const element = h('section', { class: 'discussion' }, outils, accueil, collee.element);
+  const zone = zoneDeFil();
+  zone.contenu.append(accueil);
+  const element = h('section', { class: 'discussion' }, outils, zone.element, collee.element);
   return {
     element,
     saisie,
@@ -219,7 +218,7 @@ function construire(suivi) {
     zoneNouvelle,
     accueil,
     echanges,
-    outils,
+    zone,
     enChargement,
     horsLigne,
     avisIllisible: null,
@@ -390,7 +389,6 @@ function remplir(suivi, discussion, ligne) {
   const { vue } = suivi;
   const charge = !discussion;
   const { illisible = false, titre, cout, messages = [], proposition } = discussion ?? ligne ?? {};
-  const reprendreLaPlace = retenirLaPlace(suivi.proposition);
   const enCours = messages.at(-1)?.etat === 'en-cours';
   const vide = !charge && !illisible && !messages.length;
   // `null` : le fil est illisible.
@@ -405,7 +403,7 @@ function remplir(suivi, discussion, ligne) {
   const aSaPlace = etat.arrete ? vue.horsLigne : vue.enChargement;
   for (const phrase of [vue.enChargement, vue.horsLigne]) {
     if (!charge || phrase !== aSaPlace) phrase.remove();
-    else if (!phrase.parentNode) vue.outils.after(phrase);
+    else if (!phrase.parentNode) vue.zone.contenu.prepend(phrase);
   }
   // Le style de la liste et des boutons l'emporte sur `hidden` : absents, ils sont retirés.
   if (!messages.length) vue.echanges.remove();
@@ -416,7 +414,7 @@ function remplir(suivi, discussion, ligne) {
     b.disabled = etat.arrete;
   }
   if (discussion) {
-    poserProposition(suivi.proposition, etat, discussion, vue.collee.element, redessiner);
+    poserProposition(suivi.proposition, etat, discussion, vue.zone.contenu, redessiner);
   }
   poserLAvisIllisible(vue, discussion);
 
@@ -457,20 +455,15 @@ function remplir(suivi, discussion, ligne) {
     else if (!boutonArreter.parentNode) boutonEnvoyer.after(boutonArreter);
     boutonArreter.disabled = etat.arrete;
   }
-  reprendreLaPlace();
 }
 
-// Le dernier message de l'humain en haut de la fenêtre, sauf si la fin du fil est déjà visible.
-// Après le dessin : un changement d'adresse remonte d'abord la page.
-function defiler(suivi) {
+// Après le dessin : avant, la vue n'est pas encore dans la page.
+function placerEnBas(suivi) {
   requestAnimationFrame(() => {
     const { vue } = suivi;
     if (!suivi.aDefiler || !vue.element.isConnected) return;
     suivi.aDefiler = false;
-    const dernier = [...vue.echanges.querySelectorAll(':scope > .toi')].at(-1);
-    if (!dernier) return;
-    const limite = Math.min(innerHeight, vue.collee.element.getBoundingClientRect().top);
-    if (vue.echanges.getBoundingClientRect().bottom > limite) dernier.scrollIntoView();
+    vue.zone.placerEnBas();
   });
 }
 
@@ -594,8 +587,8 @@ export function vueDiscussion(recu, dessiner) {
   if (suivi) {
     // Par `#/discussion`, l'onglet est rouvert, même sur la discussion déjà affichée.
     if (ouverture || !demandee) suivi.aDefiler = true;
-    remplir(suivi, discussion, ouverte);
-    if (suivi.aDefiler && discussion) defiler(suivi);
+    suivi.vue.zone.changer(() => remplir(suivi, discussion, ouverte));
+    if (suivi.aDefiler && discussion) placerEnBas(suivi);
   }
 
   if (aOuvrir === id && section.isConnected) {
