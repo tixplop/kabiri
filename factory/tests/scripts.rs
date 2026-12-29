@@ -1577,3 +1577,112 @@ fn REQ063_AC5_le_plugin_et_tout_autre_fichier_sont_toujours_relus() {
         ],
     );
 }
+
+/// La règle de l'architecte sur les lots de test.
+fn regle_des_lots() -> String {
+    entre(
+        &texte_de("agents/architect.md"),
+        "\n- **Lots de test**",
+        "\n",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ068_AC6_le_format_des_lots_et_ce_qu_ils_remplacent() {
+    let format = entre(
+        &texte_de("agents/architect.md"),
+        "\n## .kabiri/factory/plan.md\n```\n",
+        "\n```\n",
+    );
+    contient(
+        &format,
+        &[
+            "\n- préparer: TMPDIR=$PWD/.test-data timeout -k 10 540 …\n",
+            "\n- test lot <nom>: TMPDIR=$PWD/.test-data timeout -k 10 540 …\n",
+        ],
+    );
+    contient(
+        &regle_des_lots(),
+        &[
+            "les lignes `test lot <nom>`, deux au moins, remplacent `test` et font ensemble toute la suite",
+            "`préparer` (facultative)",
+            "`test rapide` reste obligatoire",
+            "sans vider ni créer ce dossier",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ068_AC7_les_lots_sont_reserves_aux_outils_independants() {
+    let regle = regle_des_lots();
+    contient(
+        &regle,
+        &[
+            "seulement pour une suite qui enchaîne au moins deux outils de test indépendants : ni port, ni base, ni fichier, ni compilation partagés",
+        ],
+    );
+    // La règle ne dépend d'aucune technologie.
+    for outil in [
+        "cargo",
+        "nextest",
+        "npm",
+        "npx",
+        "Playwright",
+        "Vitest",
+        "pytest",
+        "go test",
+    ] {
+        assert!(!regle.contains(outil), "{outil} : {regle}");
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ068_AC8_un_produit_existant_recoit_les_lots_sans_tache() {
+    let evolution = entre(
+        &texte_de("agents/architect.md"),
+        "\n## Mode évolution\n",
+        "\n## Mode déblocage\n",
+    );
+    contient(
+        &evolution,
+        &[
+            "suite découpée en plusieurs commandes (les lots de test ne sont pas visés)",
+            "Produit existant qui remplit la condition des lots de test sans en avoir : remplace `test` par les lots dans `plan.md` à cette évolution, sans ajouter de tâche",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ068_AC9_un_projet_pris_en_charge_n_a_pas_de_lots() {
+    contient(
+        &regle_des_lots(),
+        &[
+            "Un projet pris en charge (« Origine: code existant ») n'a pas de lots : `adopt.sh` s'appuie sur la ligne `test`",
+        ],
+    );
+    contient(
+        &mode_prise_en_charge(),
+        &["Jamais de lots de test : `adopt.sh` s'appuie sur la ligne `test`"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ068_AC10_la_suite_n_est_jamais_decoupee_sauf_en_lots() {
+    contient(
+        &texte_de("agents/architect.md"),
+        &[
+            "La suite reste une seule commande, jamais découpée : les lots de test sont la seule exception.",
+        ],
+    );
+    let build = texte_de("skills/build/SKILL.md");
+    let interdits = entre(&build, "\nInterdits : ", "\n");
+    contient(
+        &interdits,
+        &["découper la suite (seule exception : les lots de test de `plan.md`)"],
+    );
+}

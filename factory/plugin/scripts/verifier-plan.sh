@@ -15,15 +15,26 @@ nom=$(produit)
 echo "$nom" | grep -qE '^[a-z0-9]+(-[a-z0-9]+)*$' || defaut "Produit: « $nom » n'est pas un slug (minuscules ASCII, chiffres, tirets)"
 
 # Commandes
-for c in install test lint; do [ -n "$(commande "$c")" ] || defaut "commande $c absente"; done
-[ -n "$(commande "test rapide")" ] || avert "pas de commande test rapide : le test de tâche lancera toute la suite"
+for c in install lint; do [ -n "$(commande "$c")" ] || defaut "commande $c absente"; done
+# Toute la suite : la commande test, ou à sa place au moins deux « test lot » et test rapide.
+lots=$(lignes_commandes | grep -c '^test lot ')
+if [ "$lots" = 0 ]; then
+  [ -n "$(commande test)" ] || defaut "ni commande test ni lots de test"
+  [ -n "$(commande "test rapide")" ] || avert "pas de commande test rapide : le test de tâche lancera toute la suite"
+else
+  [ "$lots" -ge 2 ] || defaut "un seul lot de test : il en faut au moins deux, sinon la commande test"
+  [ -n "$(commande "test rapide")" ] || defaut "lots de test sans commande test rapide"
+  [ -z "$(commande test)" ] || defaut "la commande test et les lots de test sont là ensemble : les lots remplacent test"
+fi
 while IFS="$(printf '\t')" read -r nom c; do
   case "$nom" in
-    test* | lint | install)
+    test* | lint | install | préparer)
       case "$c" in *timeout\ -k*) ;; *) defaut "$nom : pas de limite de temps (timeout -k 10 <s>)" ;; esac
       case "$c" in *--watch* | *" watch"*) defaut "$nom : mode watch interdit" ;; esac ;;
   esac
   case "$nom" in test*) case "$c" in *.test-data*) ;; *) defaut "$nom : n'écrit pas dans .test-data (rm -rf .test-data && mkdir .test-data && TMPDIR=\$PWD/.test-data …)" ;; esac ;; esac
+  # Un lot qui vide .test-data/ (et non un sous-dossier à lui) efface les données de l'autre.
+  case "$nom" in "test lot "*) ! printf '%s\n' "$c" | grep -qE '(^|[^[:alnum:]_-])rm( +[^&;|]*)?[ /"'"'"']\.test-data(/\*?)?($|[ "'"'"';&|)])' || defaut "$nom : efface .test-data/" ;; esac
   case "$nom" in "test zone "*) [ -n "$(echo "$nom" | awk '{print $4}')" ] || defaut "$nom : aucun chemin pour déclencher la zone" ;; esac
 done < <(lignes_commandes)
 grep -q '^- Limite données de test: *[0-9]* Go' "$PLAN" || defaut "ligne « - Limite données de test: <n> Go » absente des commandes"

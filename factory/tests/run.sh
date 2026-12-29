@@ -582,6 +582,41 @@ if t verifier-plan; then projet vp
   lancer "$X/verifier-plan.sh"
   verifier "REQ051_AC5 tâche faite : rien" '[ $code = 0 ] && ! echo "$sortie" | grep -q "Détail:"'
   verifier "REQ051_AC7 plan et archive d'avant la règle, Détail: libre : valides tels quels" '[ $code = 0 ] && [ "$(echo "$sortie" | tail -1)" = "VERDICT: OK" ]'
+  # lots <ligne>… : le plan sain, avec ces lignes à la place de la commande test.
+  lots() {
+    printf '%s\n' "$@" >"$TMP/lots"
+    awk -v f="$TMP/lots" '/^- test: / {while ((getline l < f) > 0) print l; next} {print}' "$TMP/sain" >.kabiri/factory/plan.md
+    lancer "$X/verifier-plan.sh"
+  }
+  L='TMPDIR=$PWD/.test-data timeout -k 10 60 sh t.sh'
+  A="- test lot coeur: $L a"; B="- test lot page: $L b"
+  VIDE='rm -rf .test-data && mkdir .test-data &&'
+  accepte() { [ $code = 0 ] && [ "$(echo "$sortie" | tail -1)" = "VERDICT: OK" ]; }
+  defauts() { echo "$sortie" | grep '^DÉFAUT: '; }
+  cp "$TMP/sain" .kabiri/factory/plan.md; lancer "$X/verifier-plan.sh"
+  verifier "REQ068_AC1 plan avec test, sans lot : accepté" 'grep -q "^- test: " .kabiri/factory/plan.md && accepte'
+  lots "$A" "$B"
+  verifier "REQ068_AC1 sans test, deux lots et test rapide, sans préparer : accepté" '! grep -qE "^- (test|préparer): " .kabiri/factory/plan.md && accepte'
+  lots "- préparer: timeout -k 10 60 sh t.sh p" "$A" "$B"
+  verifier "REQ068_AC1 REQ068_AC5 préparer avec sa limite de temps : accepté" 'accepte'
+  lots
+  verifier "REQ068_AC2 ni test ni lot" '[ $code = 1 ] && [ "$(defauts)" = "DÉFAUT: ni commande test ni lots de test" ]'
+  lots "$A"
+  verifier "REQ068_AC2 un seul lot" '[ $code = 1 ] && [ "$(defauts)" = "DÉFAUT: un seul lot de test : il en faut au moins deux, sinon la commande test" ]'
+  lots "$A" "$B"; sed -i '/^- test rapide: /d' .kabiri/factory/plan.md; lancer "$X/verifier-plan.sh"
+  verifier "REQ068_AC2 lots sans test rapide" '[ $code = 1 ] && [ "$(defauts)" = "DÉFAUT: lots de test sans commande test rapide" ] && ! echo "$sortie" | grep -q "AVERTISSEMENT: pas de commande test rapide"'
+  lots "- test: $VIDE $L tout" "$A" "$B"
+  verifier "REQ068_AC3 test et lots ensemble" '[ $code = 1 ] && [ "$(defauts)" = "DÉFAUT: la commande test et les lots de test sont là ensemble : les lots remplacent test" ]'
+  for efface in "$VIDE" 'rm -rf .test-data/*;' 'rm -rf "$PWD/.test-data/" &&' 'rm -fr build .test-data;'; do
+    lots "$A" "- test lot page: $efface $L b"
+    verifier "REQ068_AC4 lot qui efface .test-data/ ($efface)" '[ $code = 1 ] && [ "$(defauts)" = "DÉFAUT: test lot page : efface .test-data/" ]'
+  done
+  lots "$A" "- test lot page: rm -rf .test-data/page && mkdir -p .test-data/page && $L b"
+  verifier "REQ068_AC4 lot qui efface son sous-dossier : accepté" 'accepte'
+  lots "$A" "- test lot page: timeout -k 10 60 docker run --rm -e TMPDIR=/app/.test-data img sh t.sh b"
+  verifier "REQ068_AC4 option --rm de Docker, qui n'efface rien : accepté" 'accepte'
+  lots "- préparer: sh t.sh p" "$A" "$B"
+  verifier "REQ068_AC5 préparer sans limite de temps" '[ $code = 1 ] && [ "$(defauts)" = "DÉFAUT: préparer : pas de limite de temps (timeout -k 10 <s>)" ]'
 fi
 
 if t archiver; then projet ar
