@@ -3016,3 +3016,211 @@ test('REQ065_AC19_AC26_REQ070_AC13 C-026 historique en 390px : bouton, clavier, 
   await expect(bouton).toBeVisible();
   await expect(ul).toBeHidden();
 });
+
+test('REQ071_AC10_AC12_AC14_AC15_AC16 C-024 réponse qui s’écrit : par étapes, puis finie', async ({ page }) => {
+  const erreurs = [];
+  page.on('pageerror', (e) => erreurs.push(e.message));
+  const images = [];
+  page.on('request', (r) => r.resourceType() === 'image' && !r.url().startsWith(ORIGINE) && images.push(r.url()));
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // Dix messages, une question répondue, puis la réponse qui commence à s'écrire.
+  const lien = 'Voir [le guide](https://guide.test/a) avant de choisir';
+  await page.evaluate((texte) => {
+    const { C, zonerLeFil } = window.galerie;
+    zonerLeFil(500);
+    const { zone } = window.galerie;
+    const agent = (contenu) => C.echange({ auteur: 'agent', contenu });
+    const autres = Array.from({ length: 10 }, (_, i) => agent(C.texteMisEnForme(`Message ${i + 1} ancien`, { liens: true })));
+    const question = agent(C.questionFinie({ sujet: 'Durée', question: 'Combien de temps ?', reponse: '30 jours' }));
+    const li = agent(C.texteMisEnForme(texte, { liens: true }));
+    zone.changer(() => zone.contenu.append(C.fil([...autres, question, li])));
+    zone.placerEnBas();
+    Object.assign(window.galerie, {
+      li,
+      // Comme la vue le fera ; rend ce que rend `majReponse`.
+      ecrire(suite, date) {
+        let rendu;
+        zone.changer(() => (rendu = C.majReponse(li, { date, texte: suite })), li);
+        return rendu;
+      },
+    });
+  }, lien);
+  const ecrire = async (texte, date) => {
+    const rendu = await page.evaluate(([t, d]) => window.galerie.ecrire(t, d), [texte, date]);
+    await dessin(page);
+    return rendu;
+  };
+  const reponse = page.getByRole('list', { name: 'Fil de la discussion' }).locator(':scope > li').last();
+  const blocs = reponse.locator('.texte-md > *');
+  const qui = reponse.locator('.qui');
+  const conversation = zone(page, 'Conversation');
+  // Ni ligne d'état ni annonce autour du texte, ni dedans.
+  const muet = async () =>
+    expect(
+      await page.evaluate(() => {
+        const { li } = window.galerie;
+        const annonce = '[role="status"], [role="alert"], [aria-live]';
+        return [li.closest(annonce), li.querySelector(annonce)];
+      }),
+    ).toEqual([null, null]);
+
+  // La saisie en cours, puis une sélection dans un autre message, ne changeront pas. Les deux ne
+  // tiennent pas ensemble dans la page : elles se vérifient sur des mises à jour différentes.
+  const champ = page.getByRole('textbox', { name: 'Ton message' });
+  const saisir = async () => {
+    await champ.fill('Ma suite');
+    await champ.evaluate((c) => c.setSelectionRange(1, 4));
+  };
+  const saisieIntacte = async (quand) => {
+    await expect(champ, quand).toBeFocused();
+    await expect(champ, quand).toHaveValue('Ma suite');
+    expect(await champ.evaluate((c) => [c.selectionStart, c.selectionEnd]), quand).toEqual([1, 4]);
+  };
+  const selectionner = () =>
+    page.getByText('Message 9 ancien').evaluate((e) => getSelection().selectAllChildren(e));
+  const selectionIntacte = async (quand) =>
+    expect(await page.evaluate(() => getSelection().toString()), quand).toBe('Message 9 ancien');
+  await saisir();
+
+  await expect(qui).toHaveText('Agent');
+  await expect(reponse.locator('time')).toHaveCount(0);
+  await muet();
+
+  // Le texte provisoire suit les règles d'une réponse finie.
+  const hostile = `${lien} <img src="https://img.test/a.png"> ![photo](https://img.test/p.png) [x](javascript:alert(1)) https://nu.test/b.`;
+  expect(await ecrire(hostile)).toBe(true);
+  await expect(blocs).toHaveCount(1);
+  await expect(blocs).toContainText('<img src="https://img.test/a.png">');
+  await expect(blocs).toContainText('[x](javascript:alert(1))');
+  await expect(reponse.locator('img')).toHaveCount(0);
+  await expect(reponse.getByRole('link')).toHaveText(['le guide', 'https://img.test/a.png', 'photo', 'https://nu.test/b']);
+  for (const [nom, href] of [
+    ['le guide', 'https://guide.test/a'],
+    ['photo', 'https://img.test/p.png'],
+    ['https://nu.test/b', 'https://nu.test/b'],
+  ]) {
+    const a = reponse.getByRole('link', { name: nom });
+    await expect(a).toHaveAttribute('href', href);
+    await expect(a).toHaveAttribute('target', '_blank');
+    await expect(a).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+  await expect(blocs).toContainText('le guide (guide.test)');
+  await saisieIntacte('liens');
+
+  // Bloc de code, puis tableau, pas encore fermés, à 390 px : la page ne défile pas de côté.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const large = 'x'.repeat(300);
+  const sansDefilerDeCote = async (quand) =>
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), quand).toBe(390);
+  const debut = `Je cherche d'abord.\n\n${hostile}\n\n\`\`\`\n${large}`;
+  await ecrire(debut);
+  await expect(reponse.locator('pre')).toHaveText(large);
+  await sansDefilerDeCote('code ouvert');
+  await saisieIntacte('code ouvert');
+  await selectionner();
+  await ecrire(`${debut}\n\`\`\`\n\n| Une | Deux |\n| --- | --- |\n| ${large} | **30 jo`);
+  await expect(reponse.getByRole('cell')).toHaveText([large, '**30 jo']);
+  await sansDefilerDeCote('tableau ouvert');
+  await selectionIntacte('tableau ouvert');
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // La suite arrive : le lien garde le focus, le code fini son défilement, les blocs leur nœud.
+  const tableau = `\`\`\`\n${large}\n\`\`\`\n\n| Une | Deux |\n| --- | --- |\n| ${large} | **30 jours** |`;
+  const paragraphes = (nom, n) => Array.from({ length: n }, (_, i) => `${nom} ${i + 1}.`).join('\n\n');
+  const corps = `${tableau}\n\n${paragraphes('Point', 30)}`;
+  const provisoire = `Je cherche d'abord.\n\n${corps}\n\n${lien} le`;
+  await ecrire(provisoire);
+  await reponse.locator('pre').evaluate((e) => (e.scrollLeft = 120));
+  await reponse.getByRole('link', { name: 'le guide' }).focus();
+  // Les blocs finis sont retenus, et tout retrait du texte est noté.
+  await page.evaluate(() => {
+    const texte = window.galerie.li.querySelector('.texte-md');
+    const retenus = [...texte.children].slice(1);
+    const lien = [...texte.querySelectorAll('a')].at(-1);
+    const retires = [];
+    new MutationObserver((m) => retires.push(...m.flatMap((x) => [...x.removedNodes]))).observe(texte, { childList: true, subtree: true });
+    Object.assign(window.galerie, { retenus: [...retenus, lien], retires });
+  });
+  const gardes = () =>
+    page.evaluate(() => {
+      const { retenus, retires } = window.galerie;
+      return retenus.every((n) => n.isConnected && !retires.includes(n));
+    });
+  const suite = `${provisoire} bon format et [le guide](https://guide.test/a), **en gras`;
+  expect(await ecrire(suite)).toBe(true);
+  await expect(blocs.last()).toContainText('bon format');
+  const premierGuide = blocs.last().getByRole('link', { name: 'le guide' }).first();
+  await expect(premierGuide).toBeFocused();
+  expect(await gardes()).toBe(true);
+  expect(await reponse.locator('pre').evaluate((e) => e.scrollLeft)).toBe(120);
+  await expect(reponse.locator('time')).toHaveCount(0);
+  await muet();
+  await selectionner();
+
+  // Remonté dans le texte provisoire : la question répondue, la phrase qui va disparaître et le
+  // tableau sont visibles. À la fin, le tableau et le code gardent leur place.
+  const placer = async (cible, marge) => {
+    const [cadre, boite] = [await conversation.boundingBox(), await cible.boundingBox()];
+    await conversation.evaluate((e, d) => (e.scrollTop += d), boite.y - cadre.y - marge);
+    await dessin(page);
+    await expect(page.getByRole('button', { name: 'Aller en bas' })).toBeVisible();
+  };
+  const hautDe = async (cible) => (await cible.boundingBox()).y;
+  const phrase = reponse.getByText("Je cherche d'abord.");
+  await placer(phrase, 100);
+  await expect(page.getByText('Ta réponse : 30 jours')).toBeInViewport();
+  await expect(reponse.locator('pre')).toBeInViewport();
+  const place = await hautDe(reponse.locator('pre'));
+  const finale = `${corps}\n\n${lien} le bon format et [le guide](https://guide.test/a), **en gras** pour finir.`;
+  expect(await ecrire(finale, new Date(2026, 11, 29, 14, 5).toISOString())).toBe(true);
+  await expect(phrase).toHaveCount(0);
+  expect(Math.abs((await hautDe(reponse.locator('pre'))) - place)).toBeLessThanOrEqual(1);
+  await expect(reponse.locator('time')).toHaveText('14:05');
+  await expect(qui).toHaveText(/^Agent\s*14:05$/);
+  await expect(blocs.last().locator('b')).toHaveText('en gras');
+  await expect(premierGuide).toBeFocused();
+  expect(await gardes()).toBe(true);
+  expect(await reponse.locator('pre').evaluate((e) => e.scrollLeft)).toBe(120);
+  await muet();
+  await selectionIntacte('à la fin');
+
+  // Aucun bloc visible n'est dans le nouveau texte : le fil ne défile pas.
+  await ecrire(`${paragraphes('Vieux', 30)}\n\n${paragraphes('Reste', 40)}`, new Date().toISOString());
+  await placer(reponse.getByText('Vieux 8.'), 0);
+  const position = await conversation.evaluate((e) => e.scrollTop);
+  await saisir();
+  await ecrire(paragraphes('Reste', 40), new Date().toISOString());
+  await saisieIntacte('à la fin');
+  await expect(reponse.getByText('Vieux 8.')).toHaveCount(0);
+  expect(await conversation.evaluate((e) => e.scrollTop)).toBe(position);
+
+  // Aucun bloc de la réponse visible : le message lu reste en place.
+  const ancien = page.getByText('Message 5 ancien');
+  await placer(ancien, 40);
+  const lu = await hautDe(ancien);
+  await ecrire(paragraphes('Autre', 40), new Date().toISOString());
+  expect(Math.abs((await hautDe(ancien)) - lu)).toBeLessThanOrEqual(1);
+
+  // Un lien refait à la même adresse reprend le focus, sans défiler ; parti, `false`.
+  await ecrire(`**Voir https://nu.test/c`);
+  await placer(ancien, 40);
+  const nu = page.getByRole('link', { name: 'https://nu.test/c' });
+  await nu.evaluate((a) => {
+    a.focus({ preventScroll: true });
+    window.galerie.avant = a;
+  });
+  const fixe = await hautDe(ancien);
+  expect(await ecrire('**Voir https://nu.test/c**')).toBe(true);
+  expect(await page.evaluate(() => window.galerie.avant.isConnected)).toBe(false);
+  await expect(nu).toBeFocused();
+  expect(Math.abs((await hautDe(ancien)) - fixe)).toBeLessThanOrEqual(1);
+  expect(await ecrire('Plus de lien.')).toBe(false);
+  // Le focus ailleurs : `true`, et il ne bouge pas.
+  await champ.focus();
+  expect(await ecrire('Toujours aucun.')).toBe(true);
+  await expect(champ).toBeFocused();
+
+  expect(images).toEqual([]);
+  expect(erreurs).toEqual([]);
+});

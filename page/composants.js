@@ -814,6 +814,8 @@ export function texteMisEnForme(texte, { liens = false } = {}) {
   return h('div', { class: 'texte-md' }, blocs);
 }
 
+const heure = (date) => h('time', { datetime: date }, heureMessage(date));
+
 // C-024. Un message du fil. `contenu` : texte brut pour `toi`, nœuds pour `agent`. `etat`
 // facultatif : `{ pastille, variante, phrase, action }`, `action` étant un bouton ou null.
 export function echange({ auteur, date, contenu, etat }) {
@@ -822,7 +824,7 @@ export function echange({ auteur, date, contenu, etat }) {
     'p',
     { class: 'qui' },
     h('b', null, toi ? 'Toi' : 'Agent'),
-    date ? h('time', { datetime: date }, heureMessage(date)) : null,
+    date ? heure(date) : null,
     etat?.pastille ? pastille(etat.pastille, { variante: etat.variante }) : null,
   );
   let suite = null;
@@ -837,6 +839,92 @@ export function echange({ auteur, date, contenu, etat }) {
     toi ? h('div', { class: 'carte' }, qui, h('p', { class: 'texte' }, contenu)) : [qui, contenu],
     suite,
   );
+}
+
+// Le texte d'un bloc sans les signes qu'un gras ou un code fermé font disparaître.
+const brut = (bloc) => bloc.textContent.replace(/[*`\s]/g, '');
+// `apres` continue `avant`, inachevé ; un lien nommé encore ouvert n'est pas comparé.
+const prolonge = (avant, apres) =>
+  avant.nodeName === apres.nodeName &&
+  brut(apres).startsWith(brut(avant).replace(/!?\[[^\]]*(\]\([^)]*)?$/, ''));
+
+// Met `ancien` au contenu de `nouveau` sans le remplacer : focus et défilement restent.
+function majNoeud(ancien, nouveau) {
+  if (ancien.nodeType === Node.TEXT_NODE) {
+    ancien.data = nouveau.data;
+    return;
+  }
+  for (const { name } of [...ancien.attributes]) {
+    if (!nouveau.hasAttribute(name)) ancien.removeAttribute(name);
+  }
+  for (const { name, value } of nouveau.attributes) ancien.setAttribute(name, value);
+  const enfants = [...nouveau.childNodes];
+  enfants.forEach((apres, i) => {
+    const avant = ancien.childNodes[i];
+    if (!avant) ancien.append(apres);
+    else if (avant.isEqualNode(apres)) return;
+    // Un lien ne prend pas l'adresse d'un autre : une adresse qui s'écrit ne fait que s'allonger.
+    else if (
+      avant.nodeName === apres.nodeName &&
+      (avant.nodeName !== 'A' || apres.getAttribute('href').startsWith(avant.getAttribute('href')))
+    ) {
+      majNoeud(avant, apres);
+    } else avant.replaceWith(apres);
+  });
+  while (ancien.childNodes.length > enfants.length) ancien.lastChild.remove();
+}
+
+// Les blocs gardés (plus longue suite commune, dans l'ordre) restent en place.
+function majBlocs(ancien, nouveau) {
+  const avant = [...ancien.children];
+  const apres = [...nouveau.children];
+  const pareil = (i, j) =>
+    avant[i].isEqualNode(apres[j]) || (i === avant.length - 1 && prolonge(avant[i], apres[j]));
+  // `communs[i][j]` : le nombre de blocs gardés à partir de `avant[i]` et `apres[j]`.
+  const communs = Array.from({ length: avant.length + 1 }, () =>
+    new Array(apres.length + 1).fill(0),
+  );
+  for (let i = avant.length - 1; i >= 0; i--) {
+    for (let j = apres.length - 1; j >= 0; j--) {
+      const pris = pareil(i, j) ? communs[i + 1][j + 1] + 1 : 0;
+      communs[i][j] = Math.max(communs[i + 1][j], communs[i][j + 1], pris);
+    }
+  }
+  const gardes = new Map();
+  for (let i = 0, j = 0; communs[i]?.[j]; ) {
+    if (communs[i + 1][j] === communs[i][j]) i++;
+    else if (pareil(i, j) && communs[i][j] === communs[i + 1][j + 1] + 1) gardes.set(j++, avant[i++]);
+    else j++;
+  }
+  const restants = new Set(gardes.values());
+  for (const bloc of avant) {
+    if (!restants.has(bloc)) bloc.remove();
+  }
+  let suivant = ancien.firstElementChild;
+  apres.forEach((bloc, j) => {
+    const garde = gardes.get(j);
+    if (!garde) {
+      ancien.insertBefore(bloc, suivant);
+      return;
+    }
+    if (!garde.isEqualNode(bloc)) majNoeud(garde, bloc);
+    suivant = garde.nextElementSibling;
+  });
+}
+
+// C-024. La réponse qui s'écrit, puis finie (avec `date`), mise à jour sur place dans le `li` rendu
+// par `echange()`. Rend `false` si le focus y était et n'y a plus de lien où aller.
+export function majReponse(element, { date, texte }) {
+  const actif = document.activeElement;
+  const dedans = element.contains(actif);
+  const adresse = actif?.getAttribute('href');
+  const qui = element.querySelector(':scope > .qui');
+  if (date && !qui.querySelector('time')) qui.append(heure(date));
+  majBlocs(element.querySelector(':scope > .texte-md'), texteMisEnForme(texte, { liens: true }));
+  if (!dedans || document.activeElement === actif) return true;
+  const lien = [...element.querySelectorAll('a')].find((a) => a.getAttribute('href') === adresse);
+  lien?.focus({ preventScroll: true });
+  return Boolean(lien);
 }
 
 // Une question finie, dans le contenu d'un échange : sans ses options.
@@ -882,8 +970,9 @@ function montrerLAtteint(lieu, { occupe, avant } = {}) {
 }
 
 // C-024. La zone qui défile et « Aller en bas ». La vue pose le fil, puis la proposition, dans
-// `contenu`, et le met à jour par `changer(modifier)`. « Il suit » est retenu : un fil qui suit est
-// remis en bas après `changer` ou quand la zone change de taille ; sinon ce qu'on lit reste en place.
+// `contenu`, et le met à jour par `changer(modifier, lecture)`, `lecture` étant la réponse qui
+// s'écrit. « Il suit » est retenu : un fil qui suit est remis en bas après `changer` ou quand la zone
+// change de taille ; sinon ce qu'on lit reste en place.
 export function zoneDeFil() {
   const contenu = h('div');
   const defile = h(
@@ -951,22 +1040,29 @@ export function zoneDeFil() {
     avant: auDefilement,
   });
 
-  // Ce qu'on lit : l'élément qui a le focus, puis les éléments visibles, avec leur place. Le
-  // premier encore là après le changement sert de repère.
-  function reperes() {
+  // Les éléments visibles dans la zone, avec leur place.
+  function visibles(elements) {
     const cadre = defile.getBoundingClientRect();
-    const actif = document.activeElement;
-    const candidats = [...contenu.querySelectorAll('*')].filter((e) => !e.firstElementChild);
-    if (contenu.contains(actif)) candidats.unshift(actif);
-    return candidats
+    return elements
       .map((e) => ({ element: e, rect: e.getBoundingClientRect() }))
       .filter(({ rect }) => rect.height && rect.bottom > cadre.top && rect.top < cadre.bottom);
   }
 
-  function changer(modifier) {
+  // Ce qu'on lit ; le premier encore là après le changement sert de repère. Les blocs visibles de la
+  // réponse qui s'écrit, sinon l'élément qui a le focus, puis les éléments visibles.
+  function reperes(lecture) {
+    const blocs = visibles([...(lecture?.querySelectorAll(':scope > .texte-md > *') ?? [])]);
+    if (blocs.length) return blocs;
+    const actif = document.activeElement;
+    const candidats = [...contenu.querySelectorAll('*')].filter((e) => !e.firstElementChild);
+    if (contenu.contains(actif)) candidats.unshift(actif);
+    return visibles(candidats);
+  }
+
+  function changer(modifier, lecture) {
     // Un défilement dont le `scroll` n'est pas encore passé compte déjà.
     auDefilement();
-    const avant = suit ? [] : reperes();
+    const avant = suit ? [] : reperes(lecture);
     enChangement = true;
     try {
       modifier();
@@ -1178,7 +1274,7 @@ export function historique({ choisir }) {
   function ecrire(ligne, discussion, ouverte) {
     const { lien } = ligne;
     const { titre, activite } = discussion;
-    const date = activite ? h('time', { datetime: activite }, heureMessage(activite)) : null;
+    const date = activite ? heure(activite) : null;
     const marque = signalement(discussion);
     const cle = JSON.stringify([titre, activite, date?.textContent, marque?.textContent]);
     if (cle !== ligne.cle) {
