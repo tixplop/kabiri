@@ -1731,3 +1731,98 @@ fn REQ074_AC3_AC4_les_autres_taches_et_la_construction_initiale_ne_changent_pas(
         ],
     );
 }
+
+/// La règle « Évolution réduite » du mode évolution du designer.
+fn evolution_reduite() -> String {
+    entre(
+        &entre(
+            &texte_de("agents/ux-designer.md"),
+            "\n## Mode évolution\n",
+            "\n## Rapport",
+        ),
+        "\n**Évolution réduite**",
+        "\n\n",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ075_AC1_l_evolution_reduite_ne_touche_que_des_vues_existantes() {
+    contient(
+        &evolution_reduite(),
+        &[
+            "entre l'évolution légère et l'évolution normale",
+            "ne touche que des vues existantes, avec des composants existants, une simple variante ou un petit composant, et aucun token ne change",
+            "Dans le doute, évolution normale.",
+        ],
+    );
+    // Un doute sur l'évolution légère ne saute plus le niveau réduit.
+    contient(
+        &texte_de("agents/ux-designer.md"),
+        &["elle n'est pas légère : elle est réduite ou normale."],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ075_AC2_AC3_AC4_une_image_par_vue_et_les_autres_etats_decrits() {
+    contient(
+        &evolution_reduite(),
+        &[
+            "une seule image « Après » par vue modifiée, dans son état principal.",
+            "Une image de téléphone en plus seulement si la mise en page y change.",
+            "\n- **Autres états** (vide, erreur…) : décrits avec leurs textes exacts dans `design.md` et dans la proposition, sans image, sauf un état dont la mise en page est nouvelle.",
+            "pas de page à part (`design-system-REQ-nnn`) ; le composant ou la variante se voit dans l'image de la vue",
+        ],
+    );
+    // Les règles générales, qui demandent plus d'images, cèdent à celle-ci.
+    contient(
+        &texte_de("agents/ux-designer.md"),
+        &[
+            "(une « Évolution réduite », en mode évolution, en rend moins : sa règle passe avant celles-ci)",
+            "(évolution réduite : seulement si l'évolution change la mise en page sur téléphone)",
+            "(évolution réduite : celui de l'image de la vue qui le montre)",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ075_AC5_la_proposition_dit_l_evolution_reduite_et_les_etats_sans_image() {
+    contient(
+        &evolution_reduite(),
+        &["`Évolution réduite: oui` sous la ligne `REQ:`, puis `États sans image:`"],
+    );
+    let modele = entre(
+        &texte_de("agents/ux-designer.md"),
+        "\n# Proposition de design — <date>\n",
+        "\n## Parcours d'exemple\n",
+    );
+    contient(
+        &modele,
+        &[
+            "\nÉvolution réduite: oui ",
+            "\nÉtats sans image: ",
+            "\n- V-00n, <état> : <ce qui s'affiche, avec les textes exacts>",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ075_AC6_improve_dit_les_etats_sans_image_avant_l_approbation() {
+    contient(
+        &evolution_reduite(),
+        &["L'approbation de l'humain reste obligatoire."],
+    );
+    contient(
+        &entre(
+            &texte_de("skills/improve/SKILL.md"),
+            "\nAvant ces questions, ",
+            "\n",
+        ),
+        &[
+            "Proposition avec `Évolution réduite: oui` : avec la liste des fichiers, dis quels états n'ont pas d'image et donne leurs textes (`États sans image:`), puis pose les mêmes questions : l'approbation reste obligatoire.",
+        ],
+    );
+}

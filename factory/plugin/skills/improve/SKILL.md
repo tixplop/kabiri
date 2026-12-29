@@ -82,7 +82,7 @@ Le designer a signalé `DESIGN À VALIDER` : aucune interface, maquette ou modif
 - s'il y a des changements au design system : une question, même forme, `preview` = la section `## Design system` ;
 - s'il y a des écarts aux maquettes approuvées dans l'atelier, ils figurent dans le texte de la question concernée.
 
-Avant ces questions, donne à l'humain la liste des fichiers rendus (HTML et PNG) à ouvrir : il approuve ce qu'il a vu, et un `preview` ne montre pas d'image. Proposition avec `Évolution légère: oui` : aucune page n'a été rendue ; dis-le, cite les maquettes existantes données dans les `Après:`, et pose les mêmes questions.
+Avant ces questions, donne à l'humain la liste des fichiers rendus (HTML et PNG) à ouvrir : il approuve ce qu'il a vu, et un `preview` ne montre pas d'image. Proposition avec `Évolution légère: oui` : aucune page n'a été rendue ; dis-le, cite les maquettes existantes données dans les `Après:`, et pose les mêmes questions. Proposition avec `Évolution réduite: oui` : avec la liste des fichiers, dis quels états n'ont pas d'image et donne leurs textes (`États sans image:`), puis pose les mêmes questions : l'approbation reste obligatoire.
 
 Tout approuvé : `Validation humaine: approuvée (<date>)` dans la proposition. Un ajustement : reprends le même designer avec `SendMessage` (si la reprise échoue : agent neuf, `Mode: évolution`, `Cibles:` = les REQ, `Note: Retours design: …`), `Retours design:` puis les mots de l'humain, une ligne par retour ; puis soumets de nouveau la proposition, jusqu'à l'approbation. **Ne valide jamais à sa place.**
 
