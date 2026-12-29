@@ -1,7 +1,7 @@
 // V-016 — Discussion : écrire, lire, questions, arrêt, reprise et recommencer ; sans produit et fil
 // illisible (P-018, P-019) ; retrouver et continuer (P-022) ; fil long sur trois largeurs.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { annonces, bouton, ecouterSons, espionner, lancerKabiri, lancerTraitement } from './aides.js';
@@ -177,7 +177,7 @@ test('REQ070_AC2_AC3_AC5_AC11_REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ06
   await expect(titreDe(page)).toHaveText('Nouvelle discussion');
   await expect(page.getByRole('heading', { name: 'De quoi veux-tu discuter ?' })).toBeVisible();
   await expect(page.getByText(/^Écris une idée/)).toHaveText(
-    "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien. Tu peux aussi lui demander des tickets\u00a0: tu les relis avant de les créer.",
+    "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien, sauf avec un MCP que tu as coché dans « Configuration ». Tu peux aussi lui demander des tickets\u00a0: tu les relis avant de les créer.",
     { useInnerText: true },
   );
   await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 $');
@@ -2152,7 +2152,7 @@ test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_A
   await renvoiInactif(repondAilleurs('Alpha'));
 });
 
-test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ056_AC14 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 REQ053_AC29 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {
+test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ056_AC14 REQ064_AC9_AC10_AC13 REQ065_AC18_AC19 REQ053_AC29 REQ073_AC15 : un fil long, à 390, 768 et 1280 px', async ({ page }) => {
   livrer();
   const colonnes = Array.from({ length: 12 }, (_, i) => `Colonne ${i}`);
   const tableau = [colonnes, colonnes.map(() => '---'), colonnes.map((c) => `Valeur ${c}`)]
@@ -2229,6 +2229,13 @@ test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ
     ]);
     expect(haut, quand).toBe(0);
     if (tient) expect(deTrop, quand).toBe(0);
+  };
+  const listeMcp = page.getByText('MCP : aucun');
+  const choisirLesMcp = page.getByRole('link', { name: 'Choisir les MCP' });
+  const mcpVisibles = async (oui, quand) => {
+    for (const element of [listeMcp, choisirLesMcp]) {
+      await expect(element, quand).toBeVisible({ visible: oui });
+    }
   };
   // Le titre, le coût, la zone et la saisie, à leur place.
   const places = async () => {
@@ -2399,6 +2406,12 @@ test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ
   await enBas(page);
   await expect(bouton(page, 'Arrêter la réponse')).toBeEnabled();
   await expect(filDe(page).getByText(ATTENTE)).toBeVisible();
+  // REQ073_AC15 : jusqu'à 640 px, la liste et son lien sont cachés pendant la réponse.
+  await mcpVisibles(false, 'réponse en cours à 390 px');
+  await page.setViewportSize({ width: 768, height: 844 });
+  await mcpVisibles(true, 'réponse en cours à 768 px');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mcpVisibles(false, 'réponse en cours, de retour à 390 px');
   await pageImmobile('réponse en cours à 390 px', true);
   const enPlace = await places();
   await defiler(page, 0);
@@ -2417,6 +2430,7 @@ test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ
   await repondre(1, points('Ticket'), 0.1);
   await expect(filDe(page).locator('.echange')).toHaveCount(42);
   await expect(ligneEtat(page)).toHaveText("L'agent a répondu. Il propose 10 tickets, sous le fil.");
+  await mcpVisibles(true, 'après la réponse, à 390 px');
   expect(Math.abs((await yDe(dixieme)) - lu)).toBeLessThanOrEqual(1);
 
   // La proposition est dans la zone, à la suite du fil ; un ticket ouvert, tout s'atteint.
@@ -2425,8 +2439,9 @@ test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ
   await titresDe(page).nth(4).click();
   const commandes = carte.locator('summary, input, textarea, button:enabled').filter({ visible: true });
   const total = await commandes.count();
+  // 864 px sur téléphone : à 844, un titre extrême passe sous « Aller en bas », accepté (AC-073-15, choix de l'humain du 2026-12-29).
   for (const [width, height] of [
-    [390, 844],
+    [390, 864],
     [1280, 720],
   ]) {
     await page.setViewportSize({ width, height });
@@ -2483,6 +2498,7 @@ test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ
   const envoi = questions.getByRole('button', { name: 'Envoyer les réponses' });
   await expect(envoi).toBeEnabled();
   expect((await titreDe(page).boundingBox()).height).toBeGreaterThan(40);
+  // REQ073_AC15 : question ouverte, la liste et son lien restent cachés sur un écran étroit.
   for (const [width, height] of [
     [390, 844],
     [768, 1024],
@@ -2491,6 +2507,7 @@ test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ
     await page.setViewportSize({ width, height });
     await dessin(page);
     const quand = `${width} px`;
+    await mcpVisibles(width > 640, quand);
     await questions.evaluate((e) => {
       e.scrollTop = 0;
     });
@@ -2509,6 +2526,9 @@ test('REQ070_AC1_AC2_AC4_AC6_AC8_AC10_AC12_AC13_REQ053_AC22_AC23_REQ055_AC11_REQ
   await expect(premiere).toBeFocused();
   await expect(premiere).toBeInViewport({ ratio: 1 });
   expect(await yDe(premiere)).toBeGreaterThanOrEqual(await yDe(questions));
+  await bouton(page, 'Arrêter la réponse').click();
+  await expect(questions).toHaveCount(0);
+  await mcpVisibles(true, 'après l’arrêt, à 390 px');
 });
 
 test('REQ070_AC14_REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée hors de son onglet (P-021)', async ({
@@ -2743,27 +2763,140 @@ test('REQ072_AC1_AC5_AC8 la part du contexte utilisée est écrite à côté du 
   ecrire(autre, {});
   const mesures = page.locator('.discussion .outils p');
   const seul = 'Coût estimé de la discussion : au moins 0,42 $';
+  const mcp = ' · MCP : aucun · Choisir les MCP';
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${kabiri.adresse}/#/discussion/premiere`);
-  await expect(mesures).toHaveText(`${seul} · Contexte utilisé : 34 %`);
+  await expect(mesures).toHaveText(`${seul} · Contexte utilisé : 34 %${mcp}`);
   await expect(mesures).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-  // Du texte seul : ni focus possible, ni annonce.
-  await expect(mesures.locator('a, button, [tabindex]')).toHaveCount(0);
+  // Du texte, avec le seul lien des MCP : rien n'est annoncé.
+  await expect(mesures.locator('a, button, [tabindex]')).toHaveText(['Choisir les MCP']);
   const annonce = page.locator('[role="status"], [role="alert"], [aria-live]');
   await expect(annonce.filter({ hasText: 'Contexte utilisé' })).toHaveCount(0);
 
   // Une nouvelle mesure, plus basse : le focus reste dans la saisie.
   await champDe(page).fill('La suite');
   ecrire('premiere', { contexte: 0.3 });
-  await expect(mesures).toHaveText(`${seul} · Contexte utilisé : moins de 1 %`);
+  await expect(mesures).toHaveText(`${seul} · Contexte utilisé : moins de 1 %${mcp}`);
   await expect(champDe(page)).toBeFocused();
   await expect(champDe(page)).toHaveValue('La suite');
 
   // Sans mesure, dans un fil d'avant ou un fil vide : rien.
   await aller(page, autre);
   await expect(titreDe(page)).toHaveText('Ancienne');
-  await expect(mesures).toHaveText(seul);
+  await expect(mesures).toHaveText(`${seul}${mcp}`);
   await aller(page, 'nouvelle');
-  await expect(mesures).toHaveText('Coût estimé de la discussion : 0,00 $');
+  await expect(mesures).toHaveText(`Coût estimé de la discussion : 0,00 $${mcp}`);
+});
+
+test('REQ073_AC5_AC7_AC11_AC12_AC14_REQ054_AC10 : les MCP de la discussion, du choix à leur état après une réponse', async ({
+  page,
+}) => {
+  livrer();
+  const liste = (...noms) =>
+    kabiri.ecrire('faux-mcp/liste', noms.map((name) => ({ name, status: 'connected' })));
+  const noms = ['playwright', 'notion', 'figma', 'claude.ai Notion'];
+  liste(...noms);
+  const mesures = page.locator('.discussion .outils p');
+  const lien = page.getByRole('link', { name: 'Choisir les MCP' });
+  const avecMcp = (cout, mcp) => `Coût estimé de la discussion : ${cout} · MCP : ${mcp} · Choisir les MCP`;
+  const SANS_COUT = '0,00 $';
+  const UN = 'au moins 0,10 $';
+  const tous = 'claude.ai Notion, figma, notion, playwright';
+  // Les MCP, hors celui de Kabiri, que la session de ce rang peut appeler.
+  const autorises = (rang) =>
+    argument(rang, '--allowedTools')
+      .split(',')
+      .filter((outil) => outil.startsWith('mcp__') && !outil.startsWith('mcp__kabiri__'));
+  // La session finit, après avoir dit au début l'état de ses MCP.
+  const finirAvec = async (rang, etats) => {
+    await kabiri.attendreSession(rang);
+    const serveurs = Object.entries(etats).map(([name, status]) => ({ name, status }));
+    appendFileSync(
+      kabiri.session(rang, 'flux'),
+      `${JSON.stringify({ type: 'system', subtype: 'init', mcp_servers: serveurs })}\n`,
+    );
+    // Le coût annoncé est celui de la session entière, reprise comprise.
+    await repondre(rang, `Réponse ${rang}.`, rang / 10);
+    await expect(agents(page).last()).toContainText(`Réponse ${rang}.`);
+  };
+
+  // Fil vide : aucun MCP, et l'aide dit ce qu'un MCP coché change.
+  await page.goto(`${kabiri.adresse}/#/discussion`);
+  await expect(mesures).toHaveText(avecMcp(SANS_COUT, 'aucun'));
+  await expect(page.locator('.discussion')).toContainText(
+    'Il ne modifie rien, sauf avec un MCP que tu as coché dans « Configuration ».',
+  );
+  await expect(lien).toHaveAttribute('href', '#/configuration');
+
+  // Choisir dans « Configuration », puis revenir : la liste est à jour, sans recharger.
+  await page.evaluate(() => {
+    window.sansRecharger = true;
+  });
+  await lien.click();
+  await expect(page).toHaveURL(/#\/configuration$/);
+  const enregistres = () =>
+    existsSync(enMemoire('mcp.json'))
+      ? JSON.parse(readFileSync(enMemoire('mcp.json'), 'utf8')).discussion.length
+      : 0;
+  for (const [i, nom] of noms.entries()) {
+    await page.getByRole('checkbox', { name: `Rendre ${nom} utilisable en discussion` }).check();
+    await expect.poll(enregistres).toBe(i + 1);
+  }
+  await page.getByRole('link', { name: 'Discussion', exact: true }).click();
+  await expect(mesures).toHaveText(avecMcp(SANS_COUT, tous));
+  expect(await page.evaluate(() => window.sansRecharger)).toBe(true);
+
+  // Dans une discussion nouvelle, le choix vaut dès le premier message ; « figma » n'est plus dans
+  // Claude Code.
+  liste('playwright', 'notion', 'claude.ai Notion');
+  await envoyerLeMessage(page, 'Regarde Notion.');
+  await kabiri.attendreSession(1);
+  const premiers = ['mcp__claude_ai_Notion__*', 'mcp__figma__*', 'mcp__notion__*', 'mcp__playwright__*'];
+  expect(autorises(1)).toEqual(premiers);
+  // Décoché pendant la réponse : elle garde ses MCP.
+  const choix = JSON.parse(readFileSync(enMemoire('mcp.json'), 'utf8'));
+  kabiri.ecrire('mcp.json', { ...choix, discussion: ['claude.ai Notion', 'figma', 'notion'] });
+  await expect(mesures).toContainText('MCP : claude.ai Notion, figma, notion · ');
+  expect(autorises(1)).toEqual(premiers);
+  kabiri.ecrire('mcp.json', choix);
+  await finirAvec(1, { notion: 'failed', 'claude.ai Notion': 'needs-auth', playwright: 'connected' });
+  const etats = 'claude.ai Notion (à connecter), figma (introuvable), notion (en échec), playwright';
+  await expect(mesures).toHaveText(avecMcp(UN, etats));
+  await page.reload();
+  await expect(mesures).toHaveText(avecMcp(UN, etats));
+
+  // La liste n'est dans aucune zone annoncée ; son lien précède « Nouvelle discussion ».
+  const annonce = page.locator('[role="status"], [role="alert"], [aria-live]');
+  await expect(annonce.filter({ hasText: 'MCP :' })).toHaveCount(0);
+  await lien.focus();
+  await page.keyboard.press('Tab');
+  await expect(bouton(page, 'Nouvelle discussion')).toBeFocused();
+
+  // Dans la discussion commencée, le choix vaut au message suivant ; l'état reste jusqu'à sa
+  // réponse.
+  kabiri.ecrire('mcp.json', { ...choix, discussion: ['notion', 'playwright'] });
+  await expect(mesures).toHaveText(avecMcp(UN, 'notion (en échec), playwright'));
+  await envoyerLeMessage(page, 'Encore.');
+  await kabiri.attendreSession(2);
+  expect(autorises(2)).toEqual(['mcp__notion__*', 'mcp__playwright__*']);
+  await finirAvec(2, { notion: 'connected', playwright: 'connected' });
+  await expect(mesures).toHaveText(avecMcp('au moins 0,20 $', 'notion, playwright'));
+
+  // Fichier illisible : la page le dit, la discussion répond sans aucun MCP coché.
+  const bon = readFileSync(enMemoire('mcp.json'), 'utf8');
+  await page.evaluate(() => {
+    window.sansRecharger = true;
+  });
+  kabiri.ecrire('mcp.json', 'abîmé');
+  const illisible = 'aucun, le fichier .kabiri/mcp.json est illisible';
+  await expect(mesures).toHaveText(avecMcp('au moins 0,20 $', illisible));
+  await envoyerLeMessage(page, 'Et maintenant ?');
+  await kabiri.attendreSession(3);
+  expect(autorises(3)).toEqual([]);
+  await finirAvec(3, {});
+  // Réparé : la mention part sans recharger.
+  kabiri.ecrire('mcp.json', bon);
+  await expect(mesures).toHaveText(avecMcp('au moins 0,30 $', 'notion, playwright'));
+  expect(await page.evaluate(() => window.sansRecharger)).toBe(true);
 });

@@ -246,7 +246,7 @@ async function poster(chemin, corps, delai = DELAI_ENVOI) {
   return recu;
 }
 
-// Le choix d'un MCP : `{ nom, sessions, agents }`, ses deux cases ensemble.
+// Le choix d'un MCP : `{ nom, sessions, agents, discussion }`, ses trois cases ensemble.
 export const choisirMcp = (ligne) => poster('/api/mcp', ligne);
 
 // Un changement d'une valeur lue : celle que rend Kabiri remplace aussitôt l'ancienne.

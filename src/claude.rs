@@ -60,7 +60,8 @@ const REFUSES: [&str; 9] = [
     "Read(.kabiri/jeton)",
     "Read(.kabiri/cle.pem)",
 ];
-/// La discussion lit le projet et le net, et pose des questions : rien d'autre.
+/// Les outils intégrés de la discussion : lire le projet et le net, poser des questions. Ceux de
+/// Kabiri et des MCP cochés s'y ajoutent.
 const OUTILS_DE_DISCUSSION: &str = "Read,Grep,Glob,WebSearch,WebFetch,AskUserQuestion";
 /// Devant chaque message de la discussion : sans elle, un « / » en tête est pris pour une
 /// commande.

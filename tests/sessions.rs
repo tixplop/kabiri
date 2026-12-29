@@ -657,7 +657,8 @@ fn discuter(claude: &Arc<Claude>, reprise: bool, texte: &'static str) -> JoinHan
 async fn REQ053_AC5_REQ054_AC1_AC2_AC3_AC4_AC8_AC9_AC11_REQ056_AC7_AC8_la_discussion_est_lancee_en_lecture_seule()
  {
     let projet = commun::projet();
-    // Ni le mode demandé ni les choix de MCP, ici illisibles, ne valent pour elle.
+    // Le mode demandé ne vaut pas pour elle ; les choix de MCP, ici illisibles, ne lui en donnent
+    // aucun.
     let claude = lanceur(&projet, &["--mode", "acceptEdits"]);
     ecrire(&projet, CHOIX_MCP, "{abîmé");
     let liste_des_mcp = projet.memoire("faux-mcp");

@@ -182,7 +182,7 @@ fn decider(memoire: &Memoire, sujet: Sujet, discussion: &str, parametres: &Value
     let mut entree = arguments["input"].clone();
     let jeton = &parametres["_meta"]["progressToken"];
     if sujet == DISCUSSION && outil != DEMANDER {
-        let message = "La discussion est en lecture seule : continue sans cet outil.";
+        let message = "Cet outil n'est pas autorisé dans la discussion : continue sans lui.";
         return json!({"behavior": "deny", "message": message});
     }
     // Réglage relu à chaque question ; une demande d'autorisation est toujours posée, et la

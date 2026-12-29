@@ -13,6 +13,7 @@ import {
   h,
   historique,
   majReponse,
+  mcpDeDiscussion,
   questionFinie,
   saisieCollee,
   texteMisEnForme,
@@ -186,7 +187,8 @@ function construire(suivi) {
   const collee = saisieCollee({ champ: saisie, actions: [boutonEnvoyer] });
   const cout = h('span', null);
   const contexte = h('span', null);
-  const mesures = h('p', { class: 'doux petit' }, cout, contexte);
+  const mcp = mcpDeDiscussion();
+  const mesures = h('p', { class: 'doux petit mesures' }, cout, contexte, mcp.element);
   const boutonNouvelle = bouton('Nouvelle discussion', { action: commencer });
   const zoneNouvelle = h('div', null);
   const accueil = h(
@@ -196,7 +198,7 @@ function construire(suivi) {
     h(
       'p',
       null,
-      "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien. Tu peux aussi lui demander des tickets\u00a0: tu les relis avant de les créer.",
+      "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien, sauf avec un MCP que tu as coché dans « Configuration ». Tu peux aussi lui demander des tickets\u00a0: tu les relis avant de les créer.",
     ),
   );
   const echanges = fil([]);
@@ -223,6 +225,7 @@ function construire(suivi) {
     titre,
     cout,
     contexte,
+    mcp,
     mesures,
     boutonNouvelle,
     zoneNouvelle,
@@ -487,6 +490,10 @@ function remplir(suivi, discussion, ligne) {
   if (vue.cout.textContent !== texteCout) vue.cout.textContent = texteCout;
   const texteContexte = direLeContexte(contexte);
   if (vue.contexte.textContent !== texteContexte) vue.contexte.textContent = texteContexte;
+  // Les noms sont le choix du projet ; les états, ceux de la discussion ouverte.
+  vue.mcp.maj(etat.discussions.mcp, discussion?.mcp);
+  // Sur un écran étroit, les MCP laissent la place à la réponse en cours.
+  vue.mesures.toggleAttribute('data-en-cours', enCours);
   vue.accueil.hidden = !vide;
   // Tant que le fil n'est pas lu, une phrase tient sa place.
   const aSaPlace = etat.arrete ? vue.horsLigne : vue.enChargement;

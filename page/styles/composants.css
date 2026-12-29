@@ -374,7 +374,7 @@ ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var
 .discussion .mesures { overflow-wrap:anywhere; }
 .mesures a { white-space:nowrap; text-decoration:underline; }
 .mesures .etat-mcp { color:var(--alerte-texte); }
-@media (max-width:640px) { .discussion:has(> .a-repondre) .mcp { display:none; } }
+@media (max-width:640px) { .discussion:has(> .a-repondre) .mcp, .mesures[data-en-cours] .mcp { display:none; } }
 /* REQ-053, REQ-070 (C-012, variante collée) : la saisie, sous la zone qui défile. */
 .carte.collee { margin-top:var(--e-12); border-color:var(--neutre); }
 .collee textarea.saisie { display:block; max-height:40dvh; }

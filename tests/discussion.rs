@@ -104,7 +104,7 @@ fn REQ053_AC6_AC7_AC8_REQ054_AC5_REQ050_AC2_la_question_de_la_discussion_attend_
 
     // Toute autre demande est refusée aussitôt, sans rien afficher.
     let refus = json!({"behavior": "deny", "message":
-        "La discussion est en lecture seule : continue sans cet outil."});
+        "Cet outil n'est pas autorisé dans la discussion : continue sans lui."});
     for (id, outil) in [(1, "Read"), (2, "Bash")] {
         relais.appeler(id, outil, json!({"file_path": "/etc/hostname"}));
         assert_eq!(relais.decision(id), refus, "{outil}");

@@ -35,10 +35,10 @@ const texte = () =>
     ),
     p(
       gras('Les MCP.'),
-      " Ce sont des outils ajoutés à Claude Code. « Configuration » en donne la liste. Au départ, tous sont actifs : décoche « Actif dans les sessions » pour ceux dont ton projet n'a pas besoin. Coche « Utilisable par les agents » pour ceux que les agents de Kabiri peuvent utiliser aussi.",
+      " Ce sont des outils ajoutés à Claude Code. « Configuration » en donne la liste. Au départ, tous sont actifs dans les sessions : décoche « Actif dans les sessions » pour ceux dont ton projet n'a pas besoin. Coche « Utilisable par les agents » pour ceux que les agents de Kabiri peuvent utiliser aussi. Coche « Utilisable en discussion » pour ceux que l'agent de la discussion peut utiliser : il s'en sert sans te demander, même pour modifier ou envoyer des données.",
     ),
     p(
-      "Ton choix vaut à partir de la prochaine session, c'est-à-dire du prochain travail que Kabiri lance. Une session en cours garde ses MCP.",
+      "Ton choix vaut à partir de la prochaine session, c'est-à-dire du prochain travail que Kabiri lance. Une session en cours garde ses MCP. Pour la discussion, ton choix vaut dès le message suivant.",
     ),
     p(
       gras('Un projet qui a déjà du code.'),
@@ -66,7 +66,7 @@ const texte = () =>
     ),
     p(
       gras('Se servir de la discussion.'),
-      " Ouvre « Discussion », écris ton message, puis clique sur « Envoyer ». La réponse s'affiche au-dessus. L'agent lit le projet et cherche sur le net, mais il ne modifie rien dans le projet.",
+      " Ouvre « Discussion », écris ton message, puis clique sur « Envoyer ». La réponse s'affiche au-dessus. L'agent lit le projet et cherche sur le net, mais il ne modifie rien, sauf avec un MCP que tu as coché « Utilisable en discussion ».",
     ),
     p(
       "Quand l'idée est mûre, demande-lui des tickets. Ouvre chaque ticket pour le relire. Tu peux changer son titre et son texte, le déplacer avec « Monter » et « Descendre », ou l'enlever avec « Retirer ». Puis crée-les avec le bouton du bas, par exemple « Créer les 3 tickets ». Ils vont dans « Prêt », donc ils démarrent seuls, l'un après l'autre.",

@@ -44,13 +44,13 @@ const FACONS = [
   'Nouveau ticket. Pour une demande simple, que tu peux décrire en quelques phrases.',
   "La discussion marche aussi pendant qu'un ticket est en cours. Elle consomme alors le budget Claude en même temps que lui.",
 ];
-// Les ajouts, textes de `maquettes/V-011-v5.html`.
+// Les ajouts, textes de `maquettes/V-011-v6.html`.
 const MCP = [
-  "Les MCP. Ce sont des outils ajoutés à Claude Code. « Configuration » en donne la liste. Au départ, tous sont actifs : décoche « Actif dans les sessions » pour ceux dont ton projet n'a pas besoin. Coche « Utilisable par les agents » pour ceux que les agents de Kabiri peuvent utiliser aussi.",
-  "Ton choix vaut à partir de la prochaine session, c'est-à-dire du prochain travail que Kabiri lance. Une session en cours garde ses MCP.",
+  "Les MCP. Ce sont des outils ajoutés à Claude Code. « Configuration » en donne la liste. Au départ, tous sont actifs dans les sessions : décoche « Actif dans les sessions » pour ceux dont ton projet n'a pas besoin. Coche « Utilisable par les agents » pour ceux que les agents de Kabiri peuvent utiliser aussi. Coche « Utilisable en discussion » pour ceux que l'agent de la discussion peut utiliser : il s'en sert sans te demander, même pour modifier ou envoyer des données.",
+  "Ton choix vaut à partir de la prochaine session, c'est-à-dire du prochain travail que Kabiri lance. Une session en cours garde ses MCP. Pour la discussion, ton choix vaut dès le message suivant.",
 ];
 const DISCUSSION = [
-  "Se servir de la discussion. Ouvre « Discussion », écris ton message, puis clique sur « Envoyer ». La réponse s'affiche au-dessus. L'agent lit le projet et cherche sur le net, mais il ne modifie rien dans le projet.",
+  "Se servir de la discussion. Ouvre « Discussion », écris ton message, puis clique sur « Envoyer ». La réponse s'affiche au-dessus. L'agent lit le projet et cherche sur le net, mais il ne modifie rien, sauf avec un MCP que tu as coché « Utilisable en discussion ».",
   "Quand l'idée est mûre, demande-lui des tickets. Ouvre chaque ticket pour le relire. Tu peux changer son titre et son texte, le déplacer avec « Monter » et « Descendre », ou l'enlever avec « Retirer ». Puis crée-les avec le bouton du bas, par exemple « Créer les 3 tickets ». Ils vont dans « Prêt », donc ils démarrent seuls, l'un après l'autre.",
   // Retrouver une discussion (AC-034-38, AC-034-40).
   "Retrouver une discussion. Dans « Discussion », la liste « Historique » garde toutes tes discussions, la plus récente en haut. Sur un petit écran, elle s'ouvre avec le bouton « Historique ». Clique sur une discussion pour la relire. Pour la continuer, écris un message : l'agent se souvient de ce que vous avez dit.",

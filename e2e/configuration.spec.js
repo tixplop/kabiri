@@ -278,7 +278,7 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22_REQ073_AC9 : aucun MCP, choix refusé, fic
   await enregistre(page, 'context7');
   await expect(erreur).toHaveText('');
 
-  // Un envoi à la fois : les suivants attendent, avec les deux cases de leur ligne.
+  // Un envoi à la fois : les suivants attendent, avec les trois cases de leur ligne.
   const { retenus, envoye } = await retenirEnvois(page, '**/api/mcp');
   await sessions(page, 'notion').click();
   await agents(page, 'context7').click();
