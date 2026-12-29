@@ -429,12 +429,15 @@ S
   verifier "REQ067_AC5 journal sans fin de ligne : le titre suivant reste à part" 'journal | grep -qx fini && journal | grep -qx -- "--- lot page web"'
   cp "$TMP/plan.md" .kabiri/factory/plan.md
 
+  # Machine lente : la dernière suite verte a duré 1 s, ce qui porterait à 3 s la limite de 1 s des deux cas
+  # suivants (AC7) : --limite 1 l'en empêche.
+  mkdir -p .kabiri/factory/durees; printf 'd\tc\t1\t3\t0\t1\n' >>.kabiri/factory/durees/suites.tsv
   sed -i 's/timeout -k 10 60 sh t.sh lot b/timeout -k 10 1 sh t.sh lot b/' .kabiri/factory/plan.md; echo b >LENT; echo "a 3" >ECHEC
-  suite
+  : >.trace; lancer "$X/suite.sh" --forcer --limite 1
   verifier "REQ067_AC6 lot coupé par sa limite : 124, avant le code d un lot rouge" '[ $code = 124 ] && echo "$sortie" | grep -q "^SUITE: rouge (limite de temps atteinte)" && [ "$(tail -1 .trace)" = "fin c" ]'
   rm ECHEC
   sed -i 's/ timeout -k 10 60 sh t.sh préparer/ timeout -k 10 1 sh t.sh préparer/' .kabiri/factory/plan.md; echo préparer >LENT
-  suite
+  : >.trace; lancer "$X/suite.sh" --forcer --limite 1
   verifier "REQ067_AC6 préparer coupé par sa limite : 124, aucun lot" '[ $code = 124 ] && echo "$sortie" | grep -q "^SUITE: rouge (limite de temps atteinte)" && [ "$(trace)" = préparer ]'
   # Limites : un faux timeout note celle reçue par chaque commande, sans rien attendre (la coupure réelle : AC6).
   rm LENT; printf '#!/bin/sh\nl=$3; shift 3; echo "$l $*" >>.limites; exec "$@"\n' >"$TMP/bin/timeout"; chmod +x "$TMP/bin/timeout"
