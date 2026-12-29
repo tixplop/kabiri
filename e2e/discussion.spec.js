@@ -97,15 +97,23 @@ const attribut = async (...elements) => {
   for (const element of elements) await expect(element).toHaveAttribute('disabled', '');
 };
 
-// La question posée par `confirm()`, et la réponse qu'on lui donne.
-async function confirmer(page, element, accepter) {
-  const demande = page.waitForEvent('dialog');
-  const clic = element.click();
-  const dialogue = await demande;
-  const message = dialogue.message();
-  await (accepter ? dialogue.accept() : dialogue.dismiss());
-  await clic;
-  return message;
+// Le clic ouvre un `confirm()` : accepté.
+async function confirmer(page, element) {
+  page.once('dialog', (dialogue) => dialogue.accept());
+  await element.click();
+}
+
+// Un clic qui ne doit ouvrir aucune fenêtre : une confirmation serait refusée, puis signalée.
+async function cliquerSansConfirmation(page, element) {
+  const vues = [];
+  const noter = (dialogue) => {
+    vues.push(dialogue.message());
+    return dialogue.dismiss();
+  };
+  page.on('dialog', noter);
+  await element.click();
+  page.off('dialog', noter);
+  expect(vues).toEqual([]);
 }
 
 test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 REQ056_AC15 : écrire, lire la réponse, relancer, recommencer (P-018)', async ({
@@ -230,24 +238,18 @@ test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 REQ056_AC15 : écr
   await enHaut(page);
   await expect(ligneEtat(page)).toHaveText('');
 
-  // Sans confirmation, rien ne change.
   await champ.fill('Gardé');
-  const demande = 'Commencer une nouvelle discussion\u00a0? Le fil actuel sera effacé pour de bon.';
-  expect(await confirmer(page, nouvelle, false)).toBe(demande);
-  await expect(deMoi(page)).toHaveCount(2);
-  await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,50 $');
-
   // Un échec : le message de Kabiri tel quel, en alerte, le fil reste.
   const echec = "La discussion n'a pas changé. L'agent répond encore. Réessaie.";
   await page.route('**/api/discussion', (route) => route.fulfill({ status: 400, json: { erreur: echec } }));
-  await confirmer(page, nouvelle, true);
+  await cliquerSansConfirmation(page, nouvelle);
   await expect(page.getByRole('alert')).toHaveText(echec);
   await expect(page.getByRole('alert').locator('b')).toHaveText("La discussion n'a pas changé.");
   await expect(deMoi(page)).toHaveCount(2);
   await page.unroute('**/api/discussion');
 
-  // Acceptée : fil vide, coût à zéro, le focus dans le champ, le texte gardé.
-  await confirmer(page, nouvelle, true);
+  // Un clic suffit : fil vide, coût à zéro, le focus dans le champ, le texte gardé.
+  await cliquerSansConfirmation(page, nouvelle);
   await expect(page.getByRole('heading', { name: 'De quoi veux-tu discuter ?' })).toBeVisible();
   await expect(filDe(page)).toHaveCount(0);
   await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 $');
@@ -261,7 +263,7 @@ test('REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ055_AC9 REQ056_AC15 : écr
   expect(argument(3, '--session-id')).not.toBe(argument(1, '--session-id'));
 });
 
-test('REQ053_AC11_AC21 REQ055_AC8_AC12 : sans produit livré, puis repartir d’un fil illisible (P-019)', async ({
+test('REQ053_AC11_AC20_AC21 REQ055_AC8_AC12_AC21 : sans produit livré, puis repartir d’un fil illisible (P-019)', async ({
   page,
   context,
 }) => {
@@ -283,34 +285,42 @@ test('REQ053_AC11_AC21 REQ055_AC8_AC12 : sans produit livré, puis repartir d’
   await expect(page).toHaveURL(/#\/atelier$/);
 
   livrer();
-  kabiri.ecrire(FICHIER, '{ abîmé');
-  await page.goto(`${kabiri.adresse}/#/discussion`);
+  // Le fil d'avant, puis celui d'une autre discussion, au nom le plus long.
+  const id = 'a'.repeat(64);
+  const fils = [FICHIER, `factory/suivis/discussions/${id}.json`];
   const avis = page.getByRole('alert').filter({ hasText: 'illisible' });
   const nouvelle = avis.getByRole('button', { name: 'Nouvelle discussion' });
-  await expect(avis.locator('span')).toHaveText(
-    'Le fil de la discussion est illisible. Kabiri ne touche pas au fichier .kabiri/factory/suivis/discussion.json. Répare-le, ou commence une nouvelle discussion : elle le remplacera.',
-  );
-  await expect(bouton(page, 'Nouvelle discussion')).toHaveCount(1);
   const envoyer = bouton(page, 'Envoyer');
-  await expect(envoyer).toHaveAttribute('disabled', '');
-  await expect(envoyer).toHaveAccessibleDescription('Le fil est illisible : aucun message ne peut partir.');
-  await expect(cout(page)).toBeHidden();
-  await expect(filDe(page)).toHaveCount(0);
-  expect((await poster(context, { action: 'envoyer', texte: 'Une idée' })).status()).toBe(400);
+  for (const fil of fils) {
+    kabiri.ecrire(fil, '{ abîmé');
+    if (fil !== FICHIER) kabiri.ecrire(REPERE, id);
+    await page.goto(`${kabiri.adresse}/#/discussion`);
+    await page.reload();
+    await expect(avis.locator('span')).toHaveText(
+      `Le fil de la discussion est illisible. Kabiri ne touche pas au fichier .kabiri/${fil}. Répare-le pour retrouver ce fil, ou commence une nouvelle discussion : le fichier restera en place.`,
+    );
+    await expect(avis.locator('b')).toHaveText('Le fil de la discussion est illisible.');
+    await expect(bouton(page, 'Nouvelle discussion')).toHaveCount(1);
+    await expect(envoyer).toHaveAttribute('disabled', '');
+    await expect(envoyer).toHaveAccessibleDescription('Le fil est illisible : aucun message ne peut partir.');
+    await expect(cout(page)).toBeHidden();
+    await expect(filDe(page)).toHaveCount(0);
+    expect((await poster(context, { action: 'envoyer', texte: 'Une idée' })).status()).toBe(400);
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await expect(nouvelle).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width} px`).toBe(width);
+    }
 
-  const demande = 'Commencer une nouvelle discussion\u00a0? Le fichier illisible sera remplacé pour de bon.';
-  expect(await confirmer(page, nouvelle, false)).toBe(demande);
-  await expect(avis).toBeVisible();
-  expect(fichier()).toBe('{ abîmé');
-
-  await confirmer(page, nouvelle, true);
-  await expect(page.getByRole('heading', { name: 'De quoi veux-tu discuter ?' })).toBeVisible();
-  await expect(avis).toHaveCount(0);
-  await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 $');
-  await expect(envoyer).toBeEnabled();
-  await expect(champDe(page)).toBeFocused();
-  // Le fichier illisible reste tel quel.
-  expect(readFileSync(enMemoire(FICHIER), 'utf8')).toBe('{ abîmé');
+    await cliquerSansConfirmation(page, nouvelle);
+    await expect(page.getByRole('heading', { name: 'De quoi veux-tu discuter ?' })).toBeVisible();
+    await expect(avis).toHaveCount(0);
+    await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 $');
+    await expect(envoyer).toBeEnabled();
+    await expect(champDe(page)).toBeFocused();
+    // Le fichier illisible reste tel quel.
+    expect(readFileSync(enMemoire(fil), 'utf8')).toBe('{ abîmé');
+  }
 });
 
 test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18 REQ010_AC1 : question, arrêt, renvoi et erreur (P-018)', async ({
@@ -603,7 +613,6 @@ const proposer = async (...liste) => {
   expect(resultat.isError ?? false, resultat.content[0].text).toBe(false);
 };
 const REMPLACEE = 'Nouvelle proposition. Elle remplace la précédente. Tes retouches sont perdues.';
-const CONFIRMER = 'Commencer une nouvelle discussion\u00a0?';
 
 test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10 : proposition et retouches (P-020)', async ({
   page,
@@ -681,7 +690,7 @@ test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10 : propo
   await expect(texteDe).toHaveValue(texte);
   await expect(carte.locator('b')).toHaveCount(0);
   await texteDe.fill('Mon texte');
-  await confirmer(page, bouton(page, 'Retirer : Image'), true);
+  await confirmer(page, bouton(page, 'Retirer : Image'));
   await bouton(page, 'Monter : Retirer un lien secret').click();
   const retouches = ['1. Créer un lien secret', '2. Retirer un lien secret', '3. Ouvrir le lien'];
   await expect(titres).toHaveText(retouches);
@@ -753,7 +762,7 @@ test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10 : propo
   await repondre(4, 'Un seul.', 0.4);
   await expect(ligneEtat(page)).toHaveText("L'agent a répondu. Il propose 1 ticket, sous le fil.");
 
-  // Nouvelle discussion : la confirmation cite la proposition ; elle et son avis disparaissent.
+  // Nouvelle discussion, proposition pas encore créée : un clic, elle et son avis disparaissent.
   const retoucher = async () => {
     await titres.first().click();
     await carte.getByRole('textbox', { name: 'Titre' }).fill('À moi');
@@ -766,9 +775,7 @@ test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10 : propo
   await repondre(5, 'Refait.', 0.5);
   await expect(nouvelle).toBeEnabled();
   await champ.fill('Gardé');
-  expect(await confirmer(page, nouvelle, true)).toBe(
-    `${CONFIRMER} Le fil et la proposition de tickets seront effacés pour de bon.`,
-  );
+  await cliquerSansConfirmation(page, nouvelle);
   await expect(carte).toHaveCount(0);
   await expect(avis).toHaveCount(0);
   await expect(champ).toBeFocused();
@@ -787,7 +794,6 @@ test('REQ056_AC1_AC11_AC12_AC13_REQ053_AC18_AC20_REQ057_AC2_AC3_AC9_AC10 : propo
   await expect(ligneEtat(page)).toHaveText(SUITE);
   await repondre(6, 'Fait.', 0.6);
   await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
-  expect(await confirmer(page, nouvelle, false)).toBe(`${CONFIRMER} Le fil actuel sera effacé pour de bon.`);
   await envoyerLeMessage(page, 'La suite.');
   await kabiri.attendreSession(7);
   await proposer(...demandes('Après'));
@@ -1334,7 +1340,7 @@ test('REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée h
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await degagee();
   // Fil vide : un toast tient sous la carte, à sa place habituelle. Puis un message en cours.
-  await confirmer(page, bouton(page, 'Nouvelle discussion'), true);
+  await cliquerSansConfirmation(page, bouton(page, 'Nouvelle discussion'));
   await expect(filDe(page)).toHaveCount(0);
   await degagee();
   await expect
@@ -1352,7 +1358,7 @@ test('REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est annoncée h
   await expect(toasts).toHaveCount(3);
   await degagee();
   expect((await poster(context, { action: 'arreter' })).ok()).toBe(true);
-  await confirmer(page, bouton(page, 'Nouvelle discussion'), true);
+  await cliquerSansConfirmation(page, bouton(page, 'Nouvelle discussion'));
   await expect(filDe(page)).toHaveCount(0);
   await expect(toasts).toHaveCount(3);
   await degagee();

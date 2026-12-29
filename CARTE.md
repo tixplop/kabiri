@@ -86,7 +86,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/atelier.js — V-003 : spécifications trouvées, « Construire », idée, phases et coût, questions et écrans, atelier arrêté, spec validée et sa lecture, évolution validée et son ticket ; à leur place, la carte de la prise en charge — vueAtelier()
 - page/vues/prise-en-charge.js — V-003 : carte d'un projet existant, proposée, en cours ou interrompue, bouton inactif avec ses fichiers, refus (REQ-039, REQ-040, REQ-041, REQ-042) — laPriseEnCharge()
 - page/vues/discussion.js — V-016 : coût, fil gardé et mis à jour élément par élément, saisie collée, envoyer, renvoyer, arrêter, nouvelle discussion, défilement, questions de l’agent et leur forme finie, ligne d’état, fil illisible, sans produit livré (REQ-053, REQ-055) — vueDiscussion(), suivreDiscussion()
-- page/vues/discussion.js, proposition — ligne d’état qui l’annonce, confirmation qui la cite, pose entre le fil et la saisie (REQ-053, REQ-056)
+- page/vues/discussion.js, proposition — ligne d’état qui l’annonce, pose entre le fil et la saisie (REQ-053, REQ-056)
 - page/vues/proposition.js — V-016 : la proposition de tickets entre le fil et la saisie, une par identifiant, avis des retouches perdues, place du focus gardée (REQ-056, REQ-057) ; création, refus, liste des tickets créés et leur ouverture (REQ-058) — poserProposition(), suivreProposition(), retenirLaPlace(), oublierLeRefus()
 - page/vues/en-cours.js — V-006 : étapes, informations, tâches, messages, coûts — vueEnCours()
 - page/vues/tests.js — V-012 : durée des tests (REQ-035), dernière suite verte, tests en hausse et les plus lents, cases à cocher et « Créer le ticket » pour les alléger ; tableau stylé sous `#direct` — vueTests(), section()

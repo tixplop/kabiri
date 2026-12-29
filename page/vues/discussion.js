@@ -25,7 +25,6 @@ const TROP_LONG = 'Message trop long\u00a0: 4 000 caractères au plus.';
 // En caractères, comme Kabiri.
 const LONGUEUR_MAX = 4000;
 const ATTENDS = 'Attends la fin de la réponse, ou arrête-la.';
-const CONFIRMER = 'Commencer une nouvelle discussion\u00a0?';
 // Pour chaque message sans réponse : sa pastille, sa variante et sa phrase.
 const SANS_REPONSE = {
   arrete: ['Arrêté', 'neutre', () => 'Tu as arrêté la réponse.'],
@@ -114,13 +113,6 @@ function arreter() {
 
 async function recommencer() {
   if (remplacement) return;
-  const { illisible, proposition } = etat.discussion;
-  let sort = 'Le fil actuel sera effacé pour de bon.';
-  if (illisible) sort = 'Le fichier illisible sera remplacé pour de bon.';
-  else if (proposition && !proposition.tickets) {
-    sort = 'Le fil et la proposition de tickets seront effacés pour de bon.';
-  }
-  if (!confirm(`${CONFIRMER} ${sort}`)) return;
   remplacement = true;
   echecNouvelle = '';
   try {
@@ -425,12 +417,11 @@ function avisNouvelle(message) {
   return avis({ ...texte, echec: true });
 }
 
-function avisIllisible() {
+function avisIllisible(fichier) {
   const action = bouton('Nouvelle discussion', { principal: true, action: recommencer });
   return avis({
     debut: 'Le fil de la discussion est illisible.',
-    texte:
-      'Kabiri ne touche pas au fichier .kabiri/factory/suivis/discussion.json. Répare-le, ou commence une nouvelle discussion\u00a0: elle le remplacera.',
+    texte: `Kabiri ne touche pas au fichier ${fichier}. Répare-le pour retrouver ce fil, ou commence une nouvelle discussion\u00a0: le fichier restera en place.`,
     action: quandEnvoyable(etat, action),
     echec: true,
   });
@@ -447,7 +438,7 @@ export function vueDiscussion(recu, dessiner) {
   remplir(discussion);
   if (aDefiler) defiler();
   return [
-    discussion.illisible ? avisIllisible() : null,
+    discussion.illisible ? avisIllisible(discussion.fichier) : null,
     echecNouvelle ? avisNouvelle(echecNouvelle) : null,
     vue.element,
   ].filter(Boolean);
