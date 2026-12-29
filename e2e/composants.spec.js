@@ -1823,6 +1823,12 @@ const remplirLaZone = (page, hauteur) =>
 // Deux images : le dessin est fait, les observateurs sont passés.
 const dessin = (page) =>
   page.evaluate(() => new Promise((fini) => requestAnimationFrame(() => requestAnimationFrame(fini))));
+// Le fil est en bas, sans « Aller en bas ».
+const filEnBas = (conversation, aller) => async (quand) => {
+  const reste = () => conversation.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop);
+  await expect.poll(reste, quand).toBeLessThanOrEqual(1);
+  await expect(aller, quand).toHaveCount(0);
+};
 // Fait arriver un contenu par `changer`.
 const arriver = async (page, genre) => {
   await page.evaluate((g) => {
@@ -1858,11 +1864,7 @@ test('REQ070_AC3_AC4_AC5_AC7_AC9_AC11_AC15_REQ055_AC11_REQ056_AC13 C-024 zone de
   const conversation = zone(page, 'Conversation');
   const aller = page.getByRole('button', { name: 'Aller en bas' });
   const champ = page.getByRole('textbox', { name: 'Ton message' });
-  const reste = () => conversation.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop);
-  const enBas = async (quand) => {
-    await expect.poll(reste, quand).toBeLessThanOrEqual(1);
-    await expect(aller, quand).toHaveCount(0);
-  };
+  const enBas = filEnBas(conversation, aller);
   // Remonté par l'humain, à la molette : le 10e message au milieu de la zone.
   const dixieme = page.getByRole('listitem').filter({ hasText: 'Message 10,' });
   const hautDuDixieme = async () => (await dixieme.boundingBox()).y;
@@ -2116,6 +2118,363 @@ test('REQ070_AC3_AC4_AC5_AC7_AC9_AC11_AC15_REQ055_AC11_REQ056_AC13 C-024 zone de
     const permise = Math.max(80, cqh - 36);
     expect((await texte.boundingBox()).height).toBeCloseTo(Math.min(240, permise), 0);
     expect(await texte.evaluate((e) => Number.parseFloat(getComputedStyle(e).maxHeight))).toBeCloseTo(permise, 0);
+  }
+});
+
+test('REQ053_AC28_AC30_AC32_REQ070_AC7_AC9_AC12_AC14_AC15 C-024 question ouverte : zone, saisie serrée, clavier, toasts', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => {
+    window.galerie.monterLaDiscussion();
+    const { C, zone } = window.galerie;
+    const messages = Array.from({ length: 40 }, (_, i) =>
+      C.echange({
+        auteur: 'agent',
+        contenu: C.texteMisEnForme(`Message ${i + 1}, [source](https://s.test/${i})`, { liens: true }),
+      }),
+    );
+    zone.changer(() => zone.contenu.append(C.fil(messages)));
+    zone.placerEnBas();
+  });
+  const conversation = zone(page, 'Conversation');
+  const filet = conversation.locator('..');
+  const questions = zone(page, "Question de l'agent");
+  const aller = page.getByRole('button', { name: 'Aller en bas' });
+  const champ = page.getByRole('textbox', { name: 'Ton message' });
+  const collee = page.locator('.carte.collee');
+  const enBas = filEnBas(conversation, aller);
+  const boite = (lieu) => lieu.boundingBox();
+  const hauteur = async (lieu) => (await boite(lieu)).height;
+  const bas = async (lieu) => {
+    const { y, height } = await boite(lieu);
+    return y + height;
+  };
+  // Une demande, puis une seconde ; `inactive` : Kabiri arrêté.
+  const poser = (nombre, inactive = false) =>
+    page.evaluate(
+      ([n, inactif]) => {
+        const g = window.galerie;
+        g.formes ??= [g.formulaire('Durée du lien', 'Portée'), g.formulaire('Format')];
+        g.questions.montrer(g.formes.slice(0, n), inactif);
+        if (!g.questions.element.isConnected) g.collee.element.before(g.questions.element);
+      },
+      [nombre, inactive],
+    );
+  const retirer = () => page.evaluate(() => window.galerie.questions.element.remove());
+
+  // Sans question : pas de zone, et la saisie a sa forme ordinaire.
+  await expect(questions).toHaveCount(0);
+  await enBas('au départ');
+  // Une hauteur choisie avec la poignée.
+  await champ.evaluate((c) => (c.style.height = '160px'));
+  const texte = Array.from({ length: 20 }, (_, i) => `Ligne ${i + 1}`).join('\n');
+  await champ.fill(texte);
+  const curseur = texte.indexOf('Ligne 11') - 1; // à la fin de la 10e ligne
+  await champ.evaluate((c, i) => {
+    c.setSelectionRange(i, i);
+    c.scrollTop = 0;
+    c.blur();
+  }, curseur);
+  await page.getByRole('button', { name: 'Nouvelle discussion' }).focus();
+  expect(await hauteur(champ)).toBe(160);
+  await enBas('saisie haute');
+
+  // La question s'ouvre : entre le fil et la saisie, et le fil reste en bas.
+  await poser(1);
+  await expect(questions).toHaveJSProperty('tagName', 'SECTION');
+  await expect(questions.locator('form')).toHaveCount(1);
+  expect(
+    await questions.evaluate((q) => [
+      q.previousElementSibling.classList.contains('zone'),
+      q.nextElementSibling.classList.contains('collee'),
+    ]),
+  ).toEqual([true, true]);
+  await enBas('question ouverte');
+
+  // Le champ : une ligne, la ligne du curseur visible, ni le texte, ni le curseur, ni le focus
+  // changés.
+  expect(await hauteur(champ)).toBe(44);
+  // La place de la 10e ligne dans le champ, d'après son défilement.
+  const ligneDuCurseur = () =>
+    champ.evaluate((c) => {
+      const s = getComputedStyle(c);
+      const [haut, ligne] = [Number.parseFloat(s.paddingTop), Number.parseFloat(s.lineHeight)];
+      const debut = haut + 9 * ligne - c.scrollTop;
+      return { debut, fin: debut + ligne, cadre: c.clientHeight };
+    });
+  await expect.poll(async () => (await ligneDuCurseur()).debut).toBeGreaterThanOrEqual(0);
+  const ligne = await ligneDuCurseur();
+  expect(ligne.fin).toBeLessThanOrEqual(ligne.cadre);
+  await expect(champ).toHaveValue(texte);
+  expect(await champ.evaluate((c) => [c.selectionStart, c.selectionEnd])).toEqual([curseur, curseur]);
+  await expect(page.getByRole('button', { name: 'Nouvelle discussion' })).toBeFocused();
+  // Une autre discussion ou un autre onglet, puis retour : la vue gardée quitte la page, où le
+  // champ perd son défilement, et le curseur est de nouveau montré.
+  await page.evaluate(() => (window.galerie.gardee = document.querySelector('.discussion')));
+  await page.evaluate(() => window.galerie.gardee.remove());
+  await dessin(page);
+  await page.evaluate(() => document.querySelector('.avec-historique').append(window.galerie.gardee));
+  await expect.poll(async () => (await ligneDuCurseur()).debut).toBeGreaterThanOrEqual(0);
+  await expect.poll(() => champ.evaluate((c) => c.scrollTop)).toBeGreaterThan(0);
+  const revenue = await ligneDuCurseur();
+  expect(revenue.fin).toBeLessThanOrEqual(revenue.cadre);
+  // Il défile dans sa hauteur.
+  await expect(champ).toHaveCSS('overflow-y', 'auto');
+  await champ.hover();
+  const avantMolette = await champ.evaluate((c) => c.scrollTop);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(() => champ.evaluate((c) => c.scrollTop)).toBeGreaterThan(avantMolette);
+  expect(await hauteur(champ)).toBe(44);
+
+  // La question finie, il reprend sa hauteur ; rouverte avec une longue ligne repliée, le curseur
+  // au milieu se voit encore.
+  await retirer();
+  await expect(questions).toHaveCount(0);
+  expect(await hauteur(champ)).toBe(160);
+  await expect(champ).toHaveValue(texte);
+  await enBas('question finie');
+  const repliee = `${'mot '.repeat(200)}ICI ${'mot '.repeat(200)}`;
+  await champ.fill(repliee);
+  await champ.evaluate((c, i) => {
+    c.setSelectionRange(i, i);
+    c.scrollTop = 0;
+  }, repliee.indexOf('ICI'));
+  await champ.blur();
+  await poser(1);
+  await expect.poll(() => champ.evaluate((c) => c.scrollTop)).toBeGreaterThan(0);
+  expect(
+    await champ.evaluate((c) => c.scrollTop + c.clientHeight < c.scrollHeight - 100),
+    'au milieu, pas à la fin',
+  ).toBe(true);
+  // Le curseur est à l'écran : écrire là où il est ne fait pas défiler le champ.
+  const defilement = await champ.evaluate((c) => c.scrollTop);
+  await champ.evaluate((c) => c.focus({ preventScroll: true }));
+  await page.keyboard.type('x');
+  expect(await champ.evaluate((c) => c.scrollTop)).toBe(defilement);
+  await champ.fill('Et si je change d’avis ?');
+
+  // `montrer` garde les formulaires déjà là, avec leurs choix, et retire les autres.
+  const proches = questions.getByRole('radio', { name: /proches/ }).first();
+  await proches.check();
+  await proches.focus();
+  await page.evaluate(() => (window.galerie.premier = document.querySelector('.a-repondre form')));
+  await poser(2);
+  await expect(questions.locator('form')).toHaveCount(2);
+  await expect(questions.locator('legend')).toHaveText(['Durée du lien', 'Portée', 'Format']);
+  await expect(proches).toBeFocused();
+  await expect(proches).toBeChecked();
+  expect(
+    await page.evaluate(() => window.galerie.premier === document.querySelector('.a-repondre form')),
+  ).toBe(true);
+  await poser(1);
+  await expect(questions.locator('form')).toHaveCount(1);
+
+  // Kabiri arrêté : tout reste visible, avec les choix, mais inactif ; la zone prend le focus avec
+  // Tab et défile au clavier. Un bouton en cours d'envoi garde son état.
+  await expect(questions).not.toHaveAttribute('tabindex');
+  await poser(1, true);
+  await expect(questions.locator('form')).toBeVisible();
+  await expect(proches).toBeVisible();
+  await expect(proches).toBeChecked();
+  for (const controle of await questions.locator('input, textarea, button').all()) {
+    await expect(controle).toBeDisabled();
+  }
+  await expect(questions).toHaveAttribute('tabindex', '0');
+  await conversation.evaluate((e) => e.querySelector('li:last-child a').focus());
+  await page.keyboard.press('Tab');
+  await expect(questions).toBeFocused();
+  const defilee = () => questions.evaluate((e) => e.scrollTop);
+  await questions.evaluate((e) => (e.scrollTop = 0));
+  await page.keyboard.press('PageDown');
+  await expect.poll(defilee).toBeGreaterThan(0);
+  await poser(1, false);
+  await expect(questions).not.toHaveAttribute('tabindex');
+  const envoi = questions.getByRole('button', { name: 'Envoyer la réponse' });
+  await expect(envoi).toBeEnabled();
+  await expect(proches).toBeEnabled();
+  await envoi.evaluate((b) => {
+    b.disabled = true;
+    b.setAttribute('aria-busy', 'true');
+  });
+  await poser(1, false);
+  await expect(envoi).toBeDisabled();
+  await envoi.evaluate((b) => {
+    b.disabled = false;
+    b.removeAttribute('aria-busy');
+  });
+
+  // Le focus donné à « Conversation » ne fait rien défiler.
+  await conversation.evaluate((e) => (e.scrollTop = 100));
+  await champ.focus();
+  await page.evaluate(() => window.galerie.zone.prendreLeFocus());
+  await expect(conversation).toBeFocused();
+  expect(await conversation.evaluate((e) => e.scrollTop)).toBe(100);
+
+  // Tout ce que Tab atteint se voit, sans que la saisie, « Aller en bas » ni le bouton collé le
+  // cachent : en entier, ou par son début s'il est plus grand que la place.
+  const visible = async (lieu, cadre, limite, quand) => {
+    const [c, b] = [await boite(cadre), await boite(lieu)];
+    const fond = Math.min(c.y + c.height, limite ? (await boite(limite)).y : Infinity);
+    expect(b.y, quand).toBeGreaterThanOrEqual(c.y);
+    if (b.height <= fond - c.y) expect(b.y + b.height, quand).toBeLessThanOrEqual(fond);
+    else expect(b.y - c.y, quand).toBeLessThanOrEqual(16);
+  };
+  for (const [width, height] of [
+    [390, 844],
+    [768, 1024],
+    [1280, 720],
+  ]) {
+    const quand = `${width}`;
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => window.galerie.zone.placerEnBas());
+    await enBas(quand);
+    // Les hauteurs : fil, questions, saisie ; rien ne se couvre et la page ne défile pas.
+    expect(await hauteur(filet), quand).toBeGreaterThanOrEqual(96);
+    expect(await hauteur(questions), quand).toBeGreaterThanOrEqual(width <= 640 ? 128 : 240);
+    expect(await bas(filet), quand).toBeLessThanOrEqual((await boite(questions)).y);
+    expect(await bas(questions), quand).toBeLessThanOrEqual((await boite(collee)).y);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollHeight - innerHeight),
+      quand,
+    ).toBe(0);
+    // La saisie serrée : une ligne avec « Envoyer » ; jusqu'à 640px, sans carte.
+    const envoyer = page.getByRole('button', { name: 'Envoyer', exact: true });
+    const arreter = page.getByRole('button', { name: 'Arrêter la réponse' });
+    expect(await hauteur(champ), quand).toBe(44);
+    await expect(champ).toHaveCSS('resize', 'none');
+    expect((await boite(envoyer)).y, quand).toBe((await boite(champ)).y);
+    expect((await boite(arreter)).y === (await boite(champ)).y, quand).toBe(width > 640);
+    await expect(collee).toHaveCSS('border-top-width', width > 640 ? '1px' : '0px');
+    expect((await boite(collee.getByRole('status'))).y, quand).toBeGreaterThan((await boite(envoyer)).y);
+    // L'erreur du champ : sur toute la largeur, en dernière ligne ; le champ garde sa ligne.
+    await page.evaluate(() => window.galerie.saisie.montrer('Écris ton message avant de l’envoyer.'));
+    const erreur = collee.getByRole('alert');
+    await expect(erreur).toBeInViewport({ ratio: 1 });
+    const [e, c, etat] = [await boite(erreur), await boite(collee), await boite(collee.getByRole('status'))];
+    expect(e.y, quand).toBeGreaterThanOrEqual(etat.y + etat.height);
+    expect(e.width, quand).toBeGreaterThanOrEqual(c.width - 34);
+    expect(await hauteur(champ), quand).toBe(44);
+    await page.evaluate(() => window.galerie.saisie.montrer(''));
+    await expect(erreur).toBeHidden();
+
+    // Au clavier, dans le fil puis dans la question.
+    await conversation.evaluate((x) => (x.scrollTop = 0));
+    await expect(aller).toBeVisible();
+    expect(await hauteur(aller), quand).toBe(32);
+    await conversation.focus();
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('Tab');
+      await expect(conversation.getByRole('link').nth(i)).toBeFocused();
+      await visible(conversation.getByRole('link').nth(i), conversation, aller, `lien ${i} à ${width}`);
+    }
+    await questions.evaluate((x) => (x.scrollTop = 0));
+    await conversation.evaluate((x) => {
+      x.querySelector('li:last-child a').focus();
+      x.scrollTop = 0;
+    });
+    await expect(aller).toBeVisible();
+    await page.keyboard.press('Tab'); // « Aller en bas »
+    await expect(aller).toBeFocused();
+    const libres = questions.getByRole('textbox');
+    for (let i = 0; i < 2; i++) {
+      await page.keyboard.press('Tab'); // la première option, puis la réponse libre
+      await page.keyboard.press('Tab');
+      await expect(libres.nth(i)).toBeFocused();
+      // Au-dessus de 640px, le bouton reste collé en bas de la zone.
+      await visible(libres.nth(i), questions, width > 640 ? envoi : null, `réponse libre ${i} à ${width}`);
+    }
+    await page.keyboard.press('Tab');
+    await expect(envoi).toBeFocused();
+    await visible(envoi, questions, null, `bouton à ${width}`);
+  }
+
+  // L'option atteinte au clavier se voit sur toute sa ligne, au-dessus du bouton collé de sa
+  // demande.
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await poser(2);
+  await questions.getByRole('textbox').nth(1).focus();
+  await page.keyboard.press('Tab'); // le bouton de la première demande
+  const format = questions.locator('form').nth(1);
+  // Le bouton radio suivant juste au-dessus de la place du bouton collé : le navigateur ne fait
+  // rien défiler, et le bas de sa ligne est dessous.
+  await format.getByRole('radio').first().evaluate((radio) => {
+    const zone = radio.closest('.a-repondre');
+    const marge = Number.parseFloat(getComputedStyle(zone).scrollPaddingBottom);
+    zone.scrollTop +=
+      radio.getBoundingClientRect().bottom - zone.getBoundingClientRect().bottom + marge + 1;
+  });
+  await page.keyboard.press('Tab');
+  await expect(format.getByRole('radio').first()).toBeFocused();
+  await visible(format.locator('.option').first(), questions, format.locator('.actions'), 'option');
+  await poser(1);
+
+  // Fenêtre trop basse : la page défile, la saisie reste sous le fil, sans le couvrir.
+  await page.setViewportSize({ width: 1280, height: 500 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollHeight - innerHeight),
+  ).toBeGreaterThan(0);
+  expect(await hauteur(filet)).toBeGreaterThanOrEqual(96);
+  expect(await bas(filet)).toBeLessThanOrEqual((await boite(questions)).y);
+  expect(await bas(questions)).toBeLessThanOrEqual((await boite(collee)).y);
+
+  // Un ticket ouvert, avec une question : son champ « Texte » se voit par son début, ses boutons
+  // en entier.
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => {
+      const { C, zone } = window.galerie;
+      zone.contenu.querySelector('.proposition')?.remove();
+      const vue = C.proposition({ demandes: [{ titre: 'Lien', texte: 'But : lire' }], texteMax: 4000, creer() {} });
+      zone.changer(() => zone.contenu.append(vue.element));
+      zone.placerEnBas();
+      const resume = vue.element.querySelector('summary');
+      resume.parentElement.open = true;
+      resume.focus();
+    });
+    const region = zone(page, 'Proposition de tickets');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    const champTexte = region.getByRole('textbox', { name: 'Texte' });
+    await expect(champTexte).toBeFocused();
+    const [c, t] = [await boite(conversation), await boite(champTexte)];
+    expect(t.y, `${width}`).toBeGreaterThanOrEqual(c.y);
+    expect(t.y, `${width}`).toBeLessThan(c.y + c.height - 32);
+    await page.keyboard.press('Tab');
+    const suivant = page.locator(':focus');
+    await expect(suivant).toHaveRole('button');
+    await visible(suivant, conversation, (await aller.count()) ? aller : null, `bouton du ticket ${width}`);
+  }
+
+  // Trois toasts : ni « Aller en bas », ni la question, ni la saisie ne sont couverts. En haut sous
+  // 1280px, à gauche de la discussion au-delà.
+  await figer(page);
+  for (const titre of ['#7 te pose une question.', '#8 est prêt', 'En pause']) await toast(page, titre);
+  await expect(toasts(page)).toHaveCount(3);
+  for (const [width, height] of [
+    [390, 844],
+    [768, 1024],
+    [1280, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await conversation.evaluate((x) => (x.scrollTop = 0));
+    await expect(aller).toBeVisible();
+    if (width < 1280) {
+      await expect.poll(async () => (await boite(pile(page))).y, `${width}`).toBe(16);
+      expect((await boite(pile(page))).width, `${width}`).toBeLessThanOrEqual(width <= 640 ? 358 : 360);
+    } else {
+      await expect.poll(async () => (await boite(pile(page))).y, `${width}`).toBeGreaterThan(height / 3);
+    }
+    const p = await boite(pile(page));
+    for (const lieu of [aller, questions, collee]) {
+      const b = await boite(lieu);
+      const libre =
+        p.y + p.height <= b.y || b.y + b.height <= p.y || p.x + p.width <= b.x || b.x + b.width <= p.x;
+      expect(libre, `${width}`).toBe(true);
+    }
   }
 });
 

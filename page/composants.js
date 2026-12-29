@@ -853,6 +853,34 @@ export const questionFinie = ({ sujet, question: texte, reponse }) => [
 export const fil = (echanges) =>
   h('ol', { class: 'echanges', 'aria-label': 'Fil de la discussion' }, echanges);
 
+// Dans `lieu`, qui défile, ce qui est atteint au clavier se montre en entier, ou par son début s'il
+// est plus grand que la place. Le navigateur ne le fait pas : d'un champ, il ne montre que le
+// curseur. `occupe` : un focus à ne pas suivre ; `avant` : à faire avant de mesurer.
+function montrerLAtteint(lieu, { occupe, avant } = {}) {
+  // Un clic ne déplace rien, même sur un champ, que le navigateur dit pourtant `:focus-visible`.
+  let auPointeur = false;
+  lieu.addEventListener('pointerdown', () => {
+    auPointeur = true;
+    // Après le `click`, qui peut encore donner le focus (un libellé).
+    const relacher = () => setTimeout(() => (auPointeur = false));
+    addEventListener('pointerup', relacher, { once: true, capture: true });
+    addEventListener('pointercancel', relacher, { once: true, capture: true });
+  });
+
+  lieu.addEventListener('focusin', ({ target }) => {
+    if (auPointeur || occupe?.() || target === lieu || !target.matches(':focus-visible')) return;
+    avant?.();
+    const cadre = lieu.getBoundingClientRect();
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(lieu);
+    // D'une option, le focus entoure toute la ligne, pas sa seule case.
+    const { top, bottom } = (target.closest('.option') ?? target).getBoundingClientRect();
+    const avantLeHaut = top - cadre.top - Number.parseFloat(scrollPaddingTop);
+    const apresLeBas = bottom - cadre.bottom + Number.parseFloat(scrollPaddingBottom);
+    if (avantLeHaut < 0) lieu.scrollTop += avantLeHaut;
+    else if (apresLeBas > 0) lieu.scrollTop += Math.min(apresLeBas, avantLeHaut);
+  });
+}
+
 // C-024. La zone qui défile et « Aller en bas ». La vue pose le fil, puis la proposition, dans
 // `contenu`, et le met à jour par `changer(modifier)`. « Il suit » est retenu : un fil qui suit est
 // remis en bas après `changer` ou quand la zone change de taille ; sinon ce qu'on lit reste en place.
@@ -864,10 +892,11 @@ export function zoneDeFil() {
     contenu,
   );
   const element = h('div', { class: 'zone' }, defile);
+  const prendreLeFocus = () => defile.focus({ preventScroll: true });
   const aller = bouton('Aller en bas', {
     action: () => {
       placerEnBas();
-      defile.focus({ preventScroll: true });
+      prendreLeFocus();
     },
   });
   aller.classList.add('en-bas');
@@ -886,7 +915,7 @@ export function zoneDeFil() {
       if (aller.parentNode !== element) element.append(aller);
       return;
     }
-    if (document.activeElement === aller) defile.focus({ preventScroll: true });
+    if (document.activeElement === aller) prendreLeFocus();
     aller.remove();
   }
 
@@ -916,29 +945,10 @@ export function zoneDeFil() {
   tailles.observe(defile);
   tailles.observe(contenu);
 
-  // Un clic ne déplace rien, même sur un champ, que le navigateur dit pourtant `:focus-visible`.
-  let auPointeur = false;
-  defile.addEventListener('pointerdown', () => {
-    auPointeur = true;
-    // Après le `click`, qui peut encore donner le focus (un libellé).
-    const relacher = () => setTimeout(() => (auPointeur = false));
-    addEventListener('pointerup', relacher, { once: true, capture: true });
-    addEventListener('pointercancel', relacher, { once: true, capture: true });
-  });
-
-  // Ce qui est atteint au clavier se montre en entier, ou par son début s'il est plus grand que la
-  // place. Le navigateur ne le fait pas : d'un champ, il ne montre que le curseur.
-  defile.addEventListener('focusin', ({ target }) => {
-    if (auPointeur || enChangement || target === defile || !target.matches(':focus-visible')) return;
+  montrerLAtteint(defile, {
+    occupe: () => enChangement,
     // Le focus a pu faire défiler avant le `scroll` : la place réservée au bouton en dépend.
-    auDefilement();
-    const cadre = defile.getBoundingClientRect();
-    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(defile);
-    const { top, bottom } = target.getBoundingClientRect();
-    const avantLeHaut = top - cadre.top - Number.parseFloat(scrollPaddingTop);
-    const apresLeBas = bottom - cadre.bottom + Number.parseFloat(scrollPaddingBottom);
-    if (avantLeHaut < 0) defile.scrollTop += avantLeHaut;
-    else if (apresLeBas > 0) defile.scrollTop += Math.min(apresLeBas, avantLeHaut);
+    avant: auDefilement,
   });
 
   // Ce qu'on lit : l'élément qui a le focus, puis les éléments visibles, avec leur place. Le
@@ -974,7 +984,61 @@ export function zoneDeFil() {
     accorder();
   }
 
-  return { element, contenu, placerEnBas, changer };
+  return { element, contenu, placerEnBas, changer, prendreLeFocus };
+}
+
+// C-024. Les questions ouvertes, entre la zone du fil et la saisie ; sans question, la vue retire
+// `element`. `formulaires` : un `<form>` par demande. `inactive` : Kabiri arrêté.
+export function zoneDeQuestions() {
+  const element = h('section', { class: 'a-repondre', 'aria-label': "Question de l'agent" });
+  montrerLAtteint(element);
+  return {
+    element,
+    montrer(formulaires, inactive) {
+      for (const present of [...element.children]) {
+        if (!formulaires.includes(present)) present.remove();
+      }
+      // Déplacé, un élément perdrait le focus.
+      formulaires.forEach((formulaire, i) => {
+        if (element.children[i] !== formulaire) {
+          element.insertBefore(formulaire, element.children[i] ?? null);
+        }
+      });
+      // Un bouton en cours d'envoi garde son état.
+      for (const e of element.querySelectorAll('fieldset, [data-envoi]:not([aria-busy])')) {
+        e.disabled = inactive;
+      }
+      // Ses commandes désactivées, la zone doit s'atteindre avec Tab pour défiler au clavier.
+      if (inactive) element.setAttribute('tabindex', '0');
+      else element.removeAttribute('tabindex');
+    },
+  };
+}
+
+// Règle `scrollTop` sur la ligne du curseur, sans toucher au focus ni à la sélection : le
+// navigateur ne la remontre pas quand le champ rétrécit. Sa place se lit sur une copie du texte,
+// de même police et de même largeur.
+function montrerLeCurseur(saisie) {
+  const { font, letterSpacing, padding } = getComputedStyle(saisie);
+  const curseur = h('span', null, saisie.value.slice(saisie.selectionEnd) || '.');
+  const copie = h('div', null, saisie.value.slice(0, saisie.selectionEnd), curseur);
+  Object.assign(copie.style, {
+    position: 'absolute',
+    visibility: 'hidden',
+    top: '0',
+    width: `${saisie.clientWidth}px`,
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'break-word',
+    font,
+    letterSpacing,
+    padding,
+  });
+  document.body.append(copie);
+  // Le premier morceau de la suite : la ligne du curseur.
+  const [ligne] = curseur.getClientRects();
+  const haut = ligne.top - copie.getBoundingClientRect().top;
+  copie.remove();
+  saisie.scrollTop = haut - (saisie.clientHeight - ligne.height) / 2;
 }
 
 // C-021, « Place » : la pile des toasts garde sa place si elle tient sous la carte collée, sinon
@@ -1006,9 +1070,16 @@ export function saisieCollee({ champ: saisie, actions }) {
       degagerLaSaisie(element, pile);
     }
   };
+  // Serrée (C-012) juste après les questions ouvertes : en le devenant, le champ montre le curseur.
+  let serree = false;
   // `--h-saisie`, sa hauteur, qui suit le champ, et 0 sans saisie : la liste de C-026 s'arrête
   // au-dessus d'elle.
   const suivi = new ResizeObserver(() => {
+    // Hors de la page, le champ perd son défilement : à son retour, il le montre de nouveau.
+    const serre =
+      element.isConnected && Boolean(element.previousElementSibling?.matches('.a-repondre'));
+    if (serre && !serree) montrerLeCurseur(saisie.saisie);
+    serree = serre;
     if (element.isConnected || !document.querySelector('.carte.collee')) {
       document.documentElement.style.setProperty('--h-saisie', `${element.offsetHeight}px`);
     }

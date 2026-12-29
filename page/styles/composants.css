@@ -274,6 +274,8 @@ tr.peu td { color:var(--doux); } tr.peu .trace { opacity:.4; } td.part-cout { wi
 @media (max-width:640px) { .toasts { top:var(--e-16); right:var(--e-16); bottom:auto; width:auto; } }
 /* V-016 : la pile ne couvre pas la saisie collée. */
 @media (min-width:641px) { main:has(.collee) ~ .toasts { bottom:calc(var(--sous-pile, 0px) + var(--e-16)); } }
+/* Question ouverte : en haut tant que la pile ne tient pas à gauche de la discussion. */
+@media (max-width:1279px) { main:has(.a-repondre) ~ .toasts { top:var(--e-16); bottom:auto; } }
 
 /* REQ-034 — bouton d'aide (C-001, variante aide). La règle de téléphone suit celle de
    `.haut:has(.reglages) h1`, pour l'emporter. */
@@ -430,3 +432,30 @@ textarea.saisie.longue { min-height:240px; }
 .zone > .en-bas:hover { background:var(--survol); }
 .zone > .defile textarea.saisie.longue { min-height:80px; height:max(80px,min(240px,calc(100cqh - var(--e-32) - var(--e-4)))); max-height:max(80px,calc(100cqh - var(--e-32) - var(--e-4))); }
 @media (max-width:640px) { .discussion > .zone { --h-zone:144px; } }
+/* REQ-053 (C-024) : questions ouvertes, entre le fil et la saisie. */
+.a-repondre { --h-question:240px; min-height:var(--h-question); max-height:max-content; margin-top:var(--e-12); overflow-y:auto; overscroll-behavior:contain; scroll-padding:var(--e-8) 0; background:var(--carte); border:1px solid var(--alerte); border-radius:var(--r-l); box-shadow:var(--ombre); scrollbar-width:thin; scrollbar-color:var(--neutre) transparent; }
+.a-repondre form { padding:var(--e-12) var(--e-16) 0; } .a-repondre form + form { border-top:1px solid var(--trait); }
+.a-repondre fieldset.q { margin:0; } .a-repondre fieldset.q + fieldset.q { margin-top:var(--e-16); }
+.a-repondre .erreur { margin:0; }
+.a-repondre .actions { align-items:center; margin:0; padding:var(--e-12) 0; background:var(--carte); }
+@media (min-width:641px) { .a-repondre { scroll-padding-bottom:calc(var(--h-controle) + var(--e-32) + var(--e-2)); } .a-repondre .actions { position:sticky; bottom:0; border-top:1px solid var(--trait); margin-top:var(--e-12); } }
+/* Le fil et la saisie se serrent tant qu'une question est ouverte. */
+.discussion > .a-repondre { flex:3 0 var(--h-question); }
+.discussion:has(> .a-repondre) > .zone { --h-zone:96px; }
+.discussion:has(> .a-repondre) .en-bas { min-height:32px; padding:0 var(--e-16); bottom:var(--e-4); }
+.discussion:has(> .a-repondre) > .zone:has(> .en-bas) > .defile { scroll-padding-bottom:40px; }
+/* C-012, serrée. Le `div` du champ et de son erreur, et celui des boutons, laissent la grille les
+   placer. */
+.a-repondre + .collee { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:var(--e-8) var(--e-12); padding:var(--e-12) var(--e-16); }
+.a-repondre + .collee > div { display:contents; }
+.a-repondre + .collee textarea.saisie { height:var(--h-controle) !important; min-height:0; padding:var(--e-8) var(--e-12); resize:none; }
+.a-repondre + .collee .aide { grid-column:1 / -1; }
+.a-repondre + .collee .erreur { grid-row:3; grid-column:1 / -1; margin:0; }
+@media (min-width:641px) { .a-repondre + .collee { grid-template-columns:minmax(0,1fr) auto auto; } }
+@media (max-width:640px) {
+  .a-repondre { --h-question:128px; margin-top:var(--e-8); } .a-repondre form { padding:var(--e-8) var(--e-12) 0; } .a-repondre .actions { padding:var(--e-8) 0; }
+  .a-repondre + .collee { grid-template-columns:auto minmax(0,1fr) auto; gap:var(--e-8); padding:0; border:0; background:none; box-shadow:none; }
+  .a-repondre + .collee textarea.saisie { grid-column:1 / 3; }
+  .a-repondre + .collee .bouton:not(.fort) { grid-row:2; grid-column:1; }
+  .a-repondre + .collee .aide { grid-row:2; grid-column:2 / 4; align-self:center; }
+}
