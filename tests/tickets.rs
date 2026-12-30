@@ -231,7 +231,7 @@ fn REQ012_AC1_les_quatre_types_champs_controles_et_messages() {
 }
 
 #[test]
-fn REQ012_AC1_les_commandes_des_sessions() {
+fn REQ012_AC1_AC6_les_commandes_des_sessions() {
     let projet = projet();
 
     let prochain = reussie(projet.kanban(&["prochain"], ""));
@@ -363,7 +363,7 @@ fn REQ012_AC1_les_commandes_des_sessions() {
     let liste = reussie(projet.kanban(&["liste"], ""));
     assert_eq!(
         liste,
-        "EN COURS: #3 Mon titre\nPRÊT: #4 Livraison minor local\n\
+        "DÉVELOPPEMENT: #3 Mon titre\nPRÊT: #4 Livraison minor local\n\
          PRÊT: #5 Revue : ce qui n'est pas livré\n\
          À TRIER: #1 L'export \"csv\" ; $HOME `id`\nÀ TRIER: #2 Tri\nFAITS: 0\n"
     );

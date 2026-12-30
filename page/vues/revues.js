@@ -119,7 +119,7 @@ function repli(cle, titreRepli, sous, contenu) {
 const ticketDuConstat = (etat, r, c) =>
   ticketsDe(etat).find((t) => t.constat?.rapport === r.fichier && t.constat.id === c.id);
 
-const STATUTS = { 'à-trier': 'À trier', prêt: 'Prêt', 'en-cours': 'En cours', fait: 'Fait' };
+const STATUTS = { 'à-trier': 'À trier', prêt: 'Prêt', 'en-cours': 'Développement', fait: 'Fait' };
 const EFFORTS = { S: 'petit', M: 'moyen', L: 'grand' };
 
 // Le ticket d'un constat, ou le bouton qui le crée.

@@ -69,11 +69,11 @@ const HISTORIQUE = [
   .map((c) => `demande(${JSON.stringify(c)});\n`)
   .join('');
 
-test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie", async ({ page }) => {
+test("REQ009_AC3_AC4_AC9_AC22 : la vie d'un ticket, mise à jour pendant une saisie", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 500 });
   kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
   await page.goto(kabiri.adresse);
-  await expect(colonne(page, 'En cours')).toContainText('Rien en cours.');
+  await expect(colonne(page, 'Développement')).toContainText('Rien en cours.');
   await expect(colonne(page, 'Livré')).toContainText('Rien de livré.');
   await page.evaluate(() => {
     window.sansRechargement = true;
@@ -193,6 +193,9 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
   // carte « Lancé sans ticket » du même nom.
   const enCours = page.locator('.ticket[data-id="7"]');
   await expect(enCours).toContainText('Attend ta réponse');
+  // Le nom de la colonne n'est ni la valeur enregistrée, ni le nom de l'onglet.
+  await expect(colonne(page, 'Développement').locator('.ticket[data-id="7"]')).toBeVisible();
+  expect(lireKanban().find((t) => t.id === 7).statut).toBe('en-cours');
   await expect(enCours).toContainText('20 % · Validation de la stack');
   await expect(page.getByText('#7 te pose une question.')).toBeVisible();
   expect(await etat()).toEqual(avant);
@@ -205,6 +208,8 @@ test("REQ009_AC3_AC4_AC9 : la vie d'un ticket, mise à jour pendant une saisie",
   await expect(enCours).toContainText('45 % · Validation de la stack');
   await expect(carte(page, 'Exporter en PDF A4')).toBeFocused();
   expect(await page.evaluate(() => window.scrollY)).toBe(defilement);
+
+  await expect(page.getByRole('link', { name: 'En cours', exact: true })).toBeVisible();
 
   // Un ticket en cours se lit sans se modifier.
   await enCours.click();

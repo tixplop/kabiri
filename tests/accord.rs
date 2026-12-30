@@ -22,7 +22,7 @@ Ne l'ouvre que si tu fais confiance à tout le projet.\r
 Si tu l'ouvres :\r
 - son mot de passe et son certificat sont retirés ;\r
 - sans nouveau mot de passe, la page ne s'ouvre que sur ce poste ;\r
-- ses tickets « Prêt » et « En cours » reviennent dans « À trier ».\r
+- ses tickets « Prêt » et « Développement » reviennent dans « À trier ».\r
 Kabiri ne te le demandera plus pour ce projet.\r
 \r
 Ouvrir ce projet ? (oui/non) : ";
@@ -207,7 +207,7 @@ fn REQ028_AC3_AC4_AC5_AC6_l_accord_nettoie_une_fois_puis_le_projet_est_connu() {
     // Le serveur répond avec le nouveau certificat.
     assert!(projet.page(projet.base).contains("<title>Kabiri</title>"));
 
-    // « Prêt » et « En cours » dans « À trier », à leur place ; les autres intacts.
+    // « Prêt » et « Développement » dans « À trier », à leur place ; les autres intacts.
     let mut attendus = tickets.clone();
     for position in [1, 2, 4] {
         attendus[position]["statut"] = json!("à-trier");

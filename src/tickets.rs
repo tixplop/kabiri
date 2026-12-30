@@ -257,7 +257,7 @@ pub fn lire(memoire: &Memoire) -> Result<Kanban, Erreur> {
     }
 }
 
-/// Ramène « Prêt » et « En cours » dans « À trier », sans changer l'ordre : aucun ne démarre seul.
+/// Ramène « Prêt » et « Développement » dans « À trier », sans changer l'ordre : aucun ne démarre seul.
 /// En cas d'échec, dit quel fichier est en faute.
 pub(crate) fn tout_remettre_a_trier(memoire: &Memoire) -> Result<(), String> {
     let en_file = |t: &Ticket| matches!(t.statut, Statut::Pret | Statut::EnCours);
@@ -1007,7 +1007,7 @@ pub(crate) fn suivi(memoire: &Memoire) -> Value {
     serde_json::from_str(&texte).unwrap_or_default()
 }
 
-/// Passe un ticket « En cours » et démarre le suivi de sa commande, au compte de `session`.
+/// Passe un ticket dans « Développement » et démarre le suivi de sa commande, au compte de `session`.
 /// Rend le kanban à jour et ce que le suivi a écrit.
 pub fn prendre(
     memoire: &Memoire,

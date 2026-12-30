@@ -875,7 +875,7 @@ test('REQ053_AC3_AC6_AC8_AC16_AC17_AC18_AC26_AC30_AC31_AC32 REQ010_AC1_AC27 REQ0
   await expect.poll(() => page.evaluate(() => window.sons.length)).toBe(1);
   await rienNAnnonce(1);
   await page.getByRole('link', { name: 'Kanban', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'En cours' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Développement' })).toBeVisible();
   await rienNAnnonce(1);
   await page.getByRole('link', { name: 'Discussion', exact: true }).click();
   await expect(carte).toBeVisible();
@@ -1993,7 +1993,7 @@ test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_A
   recue = page.waitForResponse('**/api/discussion');
   envoi.lacher();
   await recue;
-  await expect(page.getByRole('heading', { name: 'En cours' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Développement' })).toBeVisible();
   await expect(page).toHaveURL(/#\/$/);
   await repondre(4, 'Vu.', 0.1);
 

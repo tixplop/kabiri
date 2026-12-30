@@ -52,7 +52,7 @@ enum Accord {
 enum Arret {
     /// Le ticket est revenu dans « À trier ».
     Echec,
-    /// La session s'est coupée : le ticket reste « En cours ».
+    /// La session s'est coupée : le ticket reste dans « Développement ».
     Coupure,
     /// L'humain a refusé la livraison, qui reste dans « Prêt ».
     Refus,
@@ -495,7 +495,7 @@ impl Traitement {
         }
         // Avant de publier l'issue : la page ne propose plus de lire le journal.
         self.etat.interne().session = None;
-        // Arrêté pendant le ticket : il reste « En cours » et sera repris au lancement suivant.
+        // Arrêté pendant le ticket : il reste dans « Développement » et sera repris au lancement suivant.
         if self.claude.arrete() {
             return;
         }
@@ -558,7 +558,7 @@ impl Traitement {
         }
     }
 
-    /// Passe le ticket « En cours » : l'identifiant de sa session, son genre et sa demande.
+    /// Passe le ticket dans « Développement » : l'identifiant de sa session, son genre et sa demande.
     async fn prendre(&self, id: u64) -> Result<(String, Genre, String), Erreur> {
         let session = memoire::uuid().map_err(|e| Erreur::Panne(e.to_string()))?;
         let memoire = self.memoire.clone();

@@ -50,12 +50,12 @@ test('REQ014_AC5 : en pause, l’avis cite le ticket et sa cause, puis « Contin
   await expect(pause).toHaveCount(0);
   await kabiri.attendreSession(2);
 
-  // Session coupée : le ticket reste « En cours », et l'avis le dit.
+  // Session coupée : le ticket reste dans « Développement », et l'avis le dit.
   kabiri.finir(2, '{"is_error": true, "result": "limite d’usage atteinte"}');
   await expect(texte(pause)).toHaveText(
     "En pause. La session de #2 s'est coupée : limite d’usage atteinte. Il sera repris en premier quand tu continueras.",
   );
-  await expect(colonne(page, 'En cours')).toContainText('Trier les notes');
+  await expect(colonne(page, 'Développement')).toContainText('Trier les notes');
 
   // Un refus de « Continuer » s'affiche, et la pause reste.
   await page.route('**/api/kanban', (route) =>
@@ -113,7 +113,7 @@ test('REQ015_AC4 : les avis d’attente des tickets et leurs débuts', async ({ 
   plan('fait');
   suivi('ideate', 'en-cours');
   await expect(evolution).toHaveCount(0);
-  await expect(colonne(page, 'En cours')).toContainText('Lancé sans ticket');
+  await expect(colonne(page, 'Développement')).toContainText('Lancé sans ticket');
   await expect(avis(page, 'Atelier en cours.')).toHaveCount(0);
   kabiri.kanban(['soumettre', 'prêt'], 'Copier la liste');
   await expect(texte(avis(page, 'Atelier en cours.'))).toHaveText(
@@ -191,14 +191,14 @@ test('REQ015_AC4 : les avis d’attente des tickets et leurs débuts', async ({ 
 
   // Un ticket tout juste pris, sans sa commande, ne laisse pas paraître une seconde carte.
   suivi('improve', 'en-cours');
-  await expect(colonne(page, 'En cours')).toContainText('Lancé sans ticket');
+  await expect(colonne(page, 'Développement')).toContainText('Lancé sans ticket');
   const kanban = JSON.parse(
     readFileSync(join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json'), 'utf8'),
   );
   kanban.tickets[0].statut = 'en-cours';
   kabiri.ecrire('factory/suivis/kanban.json', kanban);
-  await expect(colonne(page, 'En cours')).toContainText('Copier la liste');
-  await expect(colonne(page, 'En cours').locator('.ticket')).toHaveCount(1);
+  await expect(colonne(page, 'Développement')).toContainText('Copier la liste');
+  await expect(colonne(page, 'Développement').locator('.ticket')).toHaveCount(1);
 });
 
 const TITRE = 'Importer une recette depuis un lien';
@@ -218,7 +218,7 @@ test('REQ014_AC11_AC12_AC13_AC14_AC15_AC18 : arrêter un ticket en cours depuis 
   await expect(avis(page, '#1 te pose une question.')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
 
-  const carte = colonne(page, 'En cours').locator('.ticket[data-id="1"]');
+  const carte = colonne(page, 'Développement').locator('.ticket[data-id="1"]');
   await carte.click();
   const panneau = page.getByRole('dialog');
   const arreter = bouton(panneau, ARRETER);
@@ -289,7 +289,7 @@ test('REQ014_AC11_AC12_AC13_AC14_AC15_AC18 : arrêter un ticket en cours depuis 
   }
   kabiri.ecrire('factory/suivis/kanban.json', { ...kanban, suivant: 5 });
   for (const { id } of autres) {
-    await colonne(page, 'En cours').locator(`.ticket[data-id="${id}"]`).click();
+    await colonne(page, 'Développement').locator(`.ticket[data-id="${id}"]`).click();
     await expect(boutonsDe(panneau).last()).toHaveText(ARRETER);
     await bouton(panneau, 'Fermer').click();
   }
@@ -303,7 +303,7 @@ test('REQ014_AC16_AC17 : arrêt refusé si le ticket a fini ; bouton inactif qua
   await page.goto(kabiri.adresse);
   const panneau = page.getByRole('dialog');
   const arreter = bouton(panneau, ARRETER);
-  await colonne(page, 'En cours').locator('.ticket[data-id="1"]').click();
+  await colonne(page, 'Développement').locator('.ticket[data-id="1"]').click();
 
   page.once('dialog', async (dialogue) => {
     kabiri.kanban(['fait', '1']);
@@ -322,7 +322,7 @@ test('REQ014_AC16_AC17 : arrêt refusé si le ticket a fini ; bouton inactif qua
   await kabiri.attendreSession(2);
   kabiri.finir(2, '{"is_error": true, "result": "limite d’usage atteinte"}');
   await expect(avis(page, 'En pause.')).toContainText("s'est coupée");
-  await colonne(page, 'En cours').locator('.ticket[data-id="2"]').click();
+  await colonne(page, 'Développement').locator('.ticket[data-id="2"]').click();
   await expect(panneau).toContainText('limite d’usage atteinte');
   await expect(arreter).toBeEnabled();
 

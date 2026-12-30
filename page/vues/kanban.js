@@ -198,7 +198,7 @@ function carteEnCours(etat, t, redessiner) {
   );
 }
 
-// Une commande qui avance sans ticket a sa carte dans « En cours ».
+// Une commande qui avance sans ticket a sa carte dans « Développement ».
 function carteLibre(etat) {
   const suivi = enCommande(etat);
   // Un ticket tout juste pris n'a pas encore sa commande, alors que le suivi est déjà ouvert.
@@ -363,7 +363,7 @@ function colonneEnCours(etat, redessiner) {
   return colonne(
     {
       cle: 'en-cours',
-      titre: 'En cours',
+      titre: 'Développement',
       nombre: nombreCartes,
       sous: nombreCartes ? 'Avancement en direct.' : 'Rien en cours.',
     },

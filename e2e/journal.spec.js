@@ -28,7 +28,7 @@ const messages = (debut, n) => Array.from({ length: n }, (_, i) => message(`${de
 const long = (debut) => message(`${debut}\n${'ligne\n'.repeat(40)}`);
 
 const carte = (page, id = 1) =>
-  page.getByRole('region', { name: 'En cours', exact: true }).locator(`.ticket[data-id="${id}"]`);
+  page.getByRole('region', { name: 'Développement', exact: true }).locator(`.ticket[data-id="${id}"]`);
 
 async function lieux(page) {
   const panneau = page.getByRole('dialog');

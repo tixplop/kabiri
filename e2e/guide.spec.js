@@ -109,7 +109,7 @@ const CAPTURES = [
     'kanban',
     'les colonnes du kanban',
     1,
-    "Les cinq colonnes du kanban : À trier, Prêt, En cours, Fait et Livré, avec un ticket en cours et sa barre d'avancement",
+    "Les cinq colonnes du kanban : À trier, Prêt, Développement, Fait et Livré, avec un ticket en cours et sa barre d'avancement",
     'Pour lancer un ticket resté',
   ],
   [
@@ -151,7 +151,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40 : le guide depuis les neuf onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42 : le guide depuis les neuf onglets (P-007)', async ({
   page,
   context,
   request,

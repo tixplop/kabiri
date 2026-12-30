@@ -109,7 +109,7 @@ pub(crate) fn nom(ticket: &Ticket, longueur: usize) -> String {
 
 fn liste(kanban: &Kanban) {
     let colonnes = [
-        (Statut::EnCours, "EN COURS"),
+        (Statut::EnCours, "DÉVELOPPEMENT"),
         (Statut::Pret, "PRÊT"),
         (Statut::ATrier, "À TRIER"),
     ];

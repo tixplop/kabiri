@@ -9,7 +9,7 @@
 #                                           de « Prêt » ; sans périmètre : non-livré pour une revue, tout pour un audit
 #         kanban.sh soumettre livraison [version] [local]   ticket de livraison à la fin de « Prêt »
 #         kanban.sh prochain                le ticket en cours, à reprendre, sinon le premier de « Prêt »
-#         kanban.sh prendre <n>             le ticket passe « En cours » et le suivi de sa commande démarre
+#         kanban.sh prendre <n>             le ticket passe dans « Développement » et le suivi de sa commande démarre
 #         kanban.sh rapport <chemin>        rapport de .kabiri/reviews/ tout juste écrit : montré sur la page. Verdict « à corriger
 #                                           avant livraison » : un ticket par constat critique (sinon majeur) en tête de « À trier »,
 #                                           et les livraisons de « Prêt » y reviennent juste après (À CORRIGER:, LIVRAISON REPORTÉE:)

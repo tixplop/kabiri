@@ -139,8 +139,9 @@ Claude Code à ta place. Ne réponds « oui » que si tu fais confiance à tout 
 réponse arrête Kabiri sans rien changer.
 
 Un « oui » retire le mot de passe, le jeton de l'adresse et le certificat du projet (sans nouveau
-mot de passe, la page ne s'ouvre que sur ce poste) et ramène les tickets « Prêt » et « En cours »
-dans « À trier ». La question n'est ensuite plus posée. Un dossier déplacé ou renommé la repose.
+mot de passe, la page ne s'ouvre que sur ce poste) et ramène les tickets « Prêt » et
+« Développement » dans « À trier ». La question n'est ensuite plus posée. Un dossier déplacé ou
+renommé la repose.
 
 Les projets utilisés avec une version précédente la posent aussi une fois. Arrête d'abord l'ancien
 Kabiri (Ctrl+C) avant de lancer le nouveau : tant qu'il tourne, rien n'est retiré.
@@ -169,7 +170,7 @@ l'import si la ligne `Produit:` de `../project/factory/plan.md` est le nom de ce
 de tickets et de rapports.
 
 - « Importer » copie la mémoire dans `.kabiri/`. Le code et l'ancien `project/` ne changent pas.
-- Les tickets « Prêt » et « En cours » arrivent dans « À trier » : rien ne démarre sans toi.
+- Les tickets « Prêt » et « Développement » arrivent dans « À trier » : rien ne démarre sans toi.
 - Un lien de l'ancienne mémoire qui mène hors du dossier qui contient `project/` et le code fait
   refuser l'import : remplace-le par le vrai fichier ou dossier.
 - « Pas maintenant » ne copie rien ; l'import est proposé de nouveau au lancement suivant.

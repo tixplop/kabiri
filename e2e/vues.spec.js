@@ -421,7 +421,15 @@ test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-fa
     await expect(reference.locator('.col-k .ticket', { hasText: 'Lire le rapport' })).toBeVisible();
     await pareil(
       () => lireKanban(page),
-      () => lireKanban(reference),
+      // La colonne renommée (AC-009-22) : le seul écart voulu entre les deux kanbans.
+      async () => {
+        const lu = await lireKanban(reference);
+        const colonnes = lu.colonnes.map((c) => ({
+          ...c,
+          titre: c.titre.replace(/^Encours/, 'Développement'),
+        }));
+        return { ...lu, colonnes };
+      },
     );
     const regle = reference.locator('.outils .petit');
     expect(serre(remplace(await regle.innerText()))).toBe(
@@ -590,7 +598,7 @@ test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-fa
   });
 });
 
-test('REQ009_AC3_AC8 : tickets des constats, des revues et des audits', async ({ page }) => {
+test('REQ009_AC3_AC8_AC23 : tickets des constats, des revues et des audits', async ({ page }) => {
   memoire();
   kabiri.ecrire('factory/suivis/kanban.json', contenuKanban());
   await page.goto(`${kabiri.adresse}/#/revues/revue.md`);
@@ -627,6 +635,16 @@ test('REQ009_AC3_AC8 : tickets des constats, des revues et des audits', async ({
   await panneau.getByRole('button', { name: 'Créer le ticket' }).click();
   await expect(panneau).toHaveCount(0);
   expect(tickets().slice(3).map((t) => t.type)).toEqual(['revue', 'audit']);
+
+  // Le statut d'un ticket pris porte le nom de sa colonne ; sa session reste ouverte.
+  await page.goto(`${kabiri.adresse}/#/revues/revue.md`);
+  kabiri.ecrire('faux/garder', '');
+  const [pris, ...autres] = tickets();
+  kabiri.ecrire(
+    'factory/suivis/kanban.json',
+    contenuKanban([{ ...pris, statut: 'en-cours' }, ...autres]),
+  );
+  await expect(constat('C-003').getByRole('link')).toHaveText(/^Ticket #1\s*Développement$/);
 
   // Kabiri arrêté : rien n'est modifiable.
   await kabiri.couper();

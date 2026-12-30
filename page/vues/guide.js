@@ -87,7 +87,7 @@ const texte = () =>
     capture(
       'kanban',
       'les colonnes du kanban',
-      "Les cinq colonnes du kanban : À trier, Prêt, En cours, Fait et Livré, avec un ticket en cours et sa barre d'avancement",
+      "Les cinq colonnes du kanban : À trier, Prêt, Développement, Fait et Livré, avec un ticket en cours et sa barre d'avancement",
     ),
     p(
       'Kabiri traite « Prêt » de haut en bas, un ticket à la fois. Un ticket mis dans « Prêt » démarre seul. Pendant un atelier ou une construction, il attend.',

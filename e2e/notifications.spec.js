@@ -199,7 +199,7 @@ test('REQ010_AC1_AC5_AC7_AC10_AC12_AC16 REQ033_AC1_AC2_AC3_AC5 : être prévenu 
   const ailleurs = [];
   page.on('request', (r) => r.url().startsWith(`${kabiri.adresse}/`) || ailleurs.push(r.url()));
   await page.goto(kabiri.adresse);
-  await expect(page.getByRole('region', { name: 'En cours', exact: true })).toContainText(TITRE);
+  await expect(page.getByRole('region', { name: 'Développement', exact: true })).toContainText(TITRE);
 
   // Page au premier plan, une question pendant l'écriture d'un ticket : une notification et un
   // son, la saisie continue.
@@ -342,7 +342,7 @@ test('REQ010_AC18_AC19_AC20_AC23 REQ033_AC1 : sans accord, chaque annonce est un
   await page.addInitScript(espionner);
   await page.addInitScript(ecouterSons);
   await page.goto(kabiri.adresse);
-  await expect(page.getByRole('region', { name: 'En cours', exact: true })).toContainText(TITRE);
+  await expect(page.getByRole('region', { name: 'Développement', exact: true })).toContainText(TITRE);
   await page.evaluate(() => {
     window.sansRechargement = true;
   });
