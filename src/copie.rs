@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::memoire::{self, Memoire};
-use crate::tickets::{self, Erreur};
+use crate::tickets::{self, Erreur, Statut};
 use crate::{analyse, factory, proposition, rapports};
 
 /// Les seuls fichiers de la mémoire du projet que la copie reçoit, avec ceux de `DOSSIERS`,
@@ -68,20 +68,37 @@ pub fn possible(projet: &Path) -> Result<bool, Erreur> {
 /// `KABIRI_PROJET` si `ici` est dans sa copie, sinon la sienne. La variable, héritée ailleurs, ne
 /// fait ainsi écrire dans aucun autre projet.
 pub fn memoire_principale(ici: &Path) -> Memoire {
+    if let Some(projet) = std::env::var_os("KABIRI_PROJET").map(PathBuf::from)
+        && let Some(copie) = du_projet(&projet)
+        && reel(ici).starts_with(reel(&copie.code()))
+    {
+        return Memoire::de(&projet);
+    }
+    Memoire::de(ici)
+}
+
+/// La mémoire où la page lit le suivi et les maquettes : celle de la copie tant que le ticket de
+/// « Développement » y a un travail, sinon la principale.
+pub(crate) fn memoire_lue(principale: &Memoire) -> Memoire {
+    let projet = principale.projet();
+    let dans_la_copie = tickets::lire(principale).is_ok_and(|kanban| {
+        let en_cours = kanban.premier(Statut::EnCours);
+        en_cours.is_some_and(|ticket| ticket.travail.is_some())
+    });
+    match du_projet(projet).filter(|_| dans_la_copie) {
+        Some(copie) => Memoire::de(&copie.code()),
+        None => Memoire::de(projet),
+    }
+}
+
+/// La copie du projet, si l'utilisateur a un dossier d'état.
+pub(crate) fn du_projet(projet: &Path) -> Option<Copie> {
     let etat = factory::dossier_xdg(
         std::env::var_os("XDG_STATE_HOME"),
         std::env::var_os("HOME"),
         ".local/state",
-    );
-    let projet = std::env::var_os("KABIRI_PROJET").map(PathBuf::from);
-    match (projet, etat) {
-        (Some(projet), Some(etat))
-            if reel(ici).starts_with(reel(&Copie::de(&projet, &etat).code())) =>
-        {
-            Memoire::de(&projet)
-        }
-        _ => Memoire::de(ici),
-    }
+    )?;
+    Some(Copie::de(projet, &etat))
 }
 
 /// La copie de travail d'un projet.
@@ -154,9 +171,22 @@ impl Copie {
         Ok(serde_json::from_str(&depart).map_err(io::Error::from)?)
     }
 
-    /// Efface la branche, la référence et le dossier de tout ticket absent de `gardes`. La copie
-    /// occupée, rien n'est fait : l'appel suivant s'en chargera.
-    pub fn nettoyer(&self, gardes: &[u64]) -> Result<(), Erreur> {
+    /// Efface le travail des tickets qui n'en ont plus dans le kanban du projet.
+    pub(crate) fn nettoyer_les_abandonnes(&self) -> Result<(), Erreur> {
+        self.nettoyer(|| {
+            let kanban = tickets::lire(&Memoire::de(&self.projet))?;
+            let gardes = kanban.tickets.iter().filter(|t| t.travail.is_some());
+            Ok(gardes.map(|t| t.id).collect())
+        })
+    }
+
+    /// Efface la branche, la référence et le dossier de tout ticket absent de `gardes`, lus sous
+    /// le verrou de la copie : un ticket a pu repartir entre-temps. La copie occupée, rien n'est
+    /// fait : l'appel suivant s'en chargera.
+    pub fn nettoyer(
+        &self,
+        gardes: impl FnOnce() -> Result<Vec<u64>, Erreur>,
+    ) -> Result<(), Erreur> {
         if !tickets::a_un_depot(&self.projet) {
             return Ok(());
         }
@@ -172,6 +202,7 @@ impl Copie {
             },
         };
         self.noter_le_projet()?;
+        let gardes = gardes()?;
         let occupant = self.occupant()?;
         let mut ids: BTreeSet<u64> = occupant.into_iter().collect();
         match fs::read_dir(self.dossier.join("tickets")) {

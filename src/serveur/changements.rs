@@ -21,6 +21,7 @@ use super::page;
 use crate::acces;
 use crate::activites::Activites;
 use crate::budget::{Budget, duree_reglee};
+use crate::copie;
 use crate::discussion::{self, Discussion};
 use crate::mcp;
 use crate::memoire::{Memoire, Signature};
@@ -66,6 +67,8 @@ impl Sources {
         let _ = page::publier_les_rapports(memoire);
         let lue =
             |vue: Result<Value, tickets::Erreur>| vue.unwrap_or_else(|e| json!(e.to_string()));
+        // La copie pendant qu'un ticket s'y développe : le choix compte, à dates égales.
+        let developpement = copie::memoire_lue(memoire);
         Apercu {
             donnees: json!([
                 acces::reglage(memoire),
@@ -76,12 +79,23 @@ impl Sources {
                 modeles::vue(memoire),
                 reglages::vue(memoire),
                 lue(self.discussion.liste()),
+                developpement.projet().to_string_lossy(),
             ]),
             fichiers: page::SUIVIS
                 .iter()
-                .map(|(nom, _)| format!("{}/{nom}", tickets::DOSSIER))
-                .chain([modeles::FICHIER, reglages::FICHIER, mcp::FICHIER].map(String::from))
-                .map(|nom| memoire.signature(&nom))
+                .map(|(nom, _)| {
+                    let de_la_copie = page::DE_LA_COPIE.contains(nom);
+                    let source = if de_la_copie {
+                        &developpement
+                    } else {
+                        &**memoire
+                    };
+                    source.signature(&format!("{}/{nom}", tickets::DOSSIER))
+                })
+                .chain(
+                    [modeles::FICHIER, reglages::FICHIER, mcp::FICHIER]
+                        .map(|nom| memoire.signature(nom)),
+                )
                 .collect(),
             fils: discussion::signatures(memoire),
             ecriture: self.discussion.ecriture(),

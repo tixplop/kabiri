@@ -25,6 +25,7 @@ use crate::activites::Activites;
 use crate::analyse;
 use crate::budget::Budget;
 use crate::claude::Claude;
+use crate::copie;
 use crate::discussion::{self, Discussion};
 use crate::import;
 use crate::journal;
@@ -335,7 +336,10 @@ async fn lire_le_journal(
     };
     repondre(
         hors_des_requetes(move || {
-            journal::du_ticket(&memoire, ticket, &session, agent.as_deref(), depuis)
+            // Une analyse se mène toujours dans le dossier principal.
+            let developpement = (!analyse).then(|| copie::memoire_lue(&memoire));
+            let racine = developpement.as_ref().unwrap_or(&memoire).projet();
+            journal::du_ticket(&memoire, racine, ticket, &session, agent.as_deref(), depuis)
         })
         .await,
     )
@@ -478,7 +482,7 @@ fn agir(
             json!({"ticket": ticket, "kanban": kanban, "traitement": etat.vue(memoire, activites)?}),
         );
     }
-    tickets::modifier(memoire, |kanban| {
+    let fait = tickets::modifier(memoire, |kanban| {
         if demande.action == "repondre" {
             let ticket = questions::repondre(memoire, kanban, &demande.reponse)?;
             return Ok(json!({"ticket": ticket, "kanban": kanban}));
@@ -493,10 +497,19 @@ fn agir(
             }
             "constats" => kanban.creer_les_graves(&demande.rapport, projet)?,
             "modifier" => kanban.modifier(id, &demande.saisie, projet)?,
+            "repartir" => kanban.repartir(id, &demande.saisie, projet)?,
             "deplacer" => kanban.deplacer(id, &demande.saisie)?,
             "supprimer" => kanban.supprimer(id)?,
             _ => return Err(Erreur::refus("action inconnue")),
         };
         Ok(json!({"ticket": id, "kanban": kanban}))
-    })
+    })?;
+    // Le kanban d'abord : le travail abandonné s'efface d'après lui.
+    if matches!(demande.action.as_str(), "repartir" | "supprimer")
+        && let Some(copie) = copie::du_projet(memoire.projet())
+        && let Err(e) = copie.nettoyer_les_abandonnes()
+    {
+        eprintln!("Impossible d'effacer le travail abandonné : {e}");
+    }
+    Ok(fait)
 }

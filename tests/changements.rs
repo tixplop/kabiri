@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use commun::depot::{self, copie_du_serveur, noter_le_travail, poser, retenir_le_traitement};
+use kabiri::tickets::{EtatTravail, Statut};
+
 use commun::{
     Connexion, Projet, Relais, attendre_que, changer_le_reseau, connecter, donnees, ecrire, git,
     pret, projet, reussie, revue, session, suivi_sh,
@@ -208,4 +211,107 @@ fn REQ032_AC4_sans_cookie_refus_et_le_flux_se_ferme_quand_le_mot_de_passe_change
         let refus = projet.requete("localhost", "/donnees/changements", &["-H", &entete]);
         assert_eq!(refus.statut, 401);
     }
+}
+
+/// Ce que la page reçoit à cette adresse de `/donnees/`.
+fn recu(projet: &Projet, nom: &str) -> (u16, String) {
+    let reponse = projet.requete_retenue(&format!("/donnees/{nom}"), &[]);
+    (reponse.statut, reponse.corps)
+}
+
+/// Un projet dont le ticket #1 a sa copie, avec les mêmes suivis des deux côtés, marqués.
+fn avec_une_copie() -> (Projet, std::path::PathBuf) {
+    let projet = depot::projet();
+    ecrire(&projet, ".kabiri/factory/plan.md", "Produit: demo\n");
+    retenir_le_traitement(&projet);
+    reussie(projet.kanban(&["soumettre", "prêt"], "trier"));
+    let copie = copie_du_serveur(&projet);
+    drop(copie.occuper(1, true, None).expect("préparation"));
+    let code = copie.code().canonicalize().expect("copie");
+    for (racine, qui) in [(&projet.dossier, "principal"), (&code, "copie")] {
+        let suivis = racine.join(".kabiri/factory/suivis");
+        poser(suivis.join("suivi.json"), &format!(r#"{{"qui":"{qui}"}}"#));
+        poser(suivis.join("tests.js"), &format!("testsRecus('{qui}');"));
+        poser(
+            suivis.join("historique.js"),
+            &format!("historique('{qui}');"),
+        );
+    }
+    (projet, code)
+}
+
+#[test]
+fn REQ090_AC1_le_suivi_et_les_tests_de_la_copie_sont_lus_et_annonces() {
+    let (projet, code) = avec_une_copie();
+    noter_le_travail(&projet, 1, Statut::EnCours, Some(EtatTravail::EnCours));
+    let _kabiri = lancer(&projet, &[("KABIRI_SURVEILLANCE", PERIODE)]);
+
+    let suivi = (200, r#"{"qui":"copie"}"#.to_string());
+    assert_eq!(recu(&projet, "suivi.json"), suivi);
+    let tests = (200, "testsRecus('copie');".to_string());
+    assert_eq!(recu(&projet, "tests.js"), tests);
+    assert_eq!(
+        donnees(&projet, "projet")["copie"],
+        code.to_str().expect("chemin")
+    );
+
+    attendre_que("budget lu", || {
+        donnees(&projet, "budget")["etat"] != "lecture"
+    });
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    page.calme(SILENCE);
+    for fichier in ["suivi.json", "tests.js"] {
+        let chemin = code.join(".kabiri/factory/suivis").join(fichier);
+        poser(chemin, "{\"qui\":\"la copie, plus tard\"}");
+        assert!(page.message(DELAI), "{fichier} : {}", page.recu());
+        page.calme(SILENCE);
+    }
+}
+
+#[test]
+fn REQ090_AC2_fini_bloque_ou_arrete_la_page_relit_le_principal() {
+    let (projet, code) = avec_une_copie();
+    noter_le_travail(&projet, 1, Statut::EnCours, Some(EtatTravail::Fini));
+    revue(&projet, "r.md", "conforme", &[], &[]);
+    poser(
+        code.join(".kabiri/reglages.json"),
+        r#"{"accepterRecommandations": true}"#,
+    );
+    let _kabiri = lancer(&projet, &[("KABIRI_SURVEILLANCE", PERIODE)]);
+    let principal = (200, r#"{"qui":"principal"}"#.to_string());
+    let de_la_copie = (200, r#"{"qui":"copie"}"#.to_string());
+
+    // Pendant le développement, le reste vient déjà du dossier principal.
+    assert_eq!(recu(&projet, "suivi.json"), de_la_copie);
+    let historique = (200, "historique('principal');".to_string());
+    assert_eq!(recu(&projet, "historique.js"), historique);
+    let kanban = fs::read_to_string(projet.memoire("factory/suivis/kanban.json")).expect("kanban");
+    assert_eq!(recu(&projet, "kanban.json"), (200, kanban));
+    let revues = recu(&projet, "revues.json");
+    assert!(revues.1.contains("r.md"), "{revues:?}");
+    assert_eq!(
+        donnees(&projet, "reglages")["accepterRecommandations"],
+        false
+    );
+
+    // Fini, bloqué ou arrêté, puis développé dans le dossier principal.
+    for (statut, travail) in [
+        (Statut::Fait, None),
+        (Statut::ATrier, Some(EtatTravail::Garde)),
+        (Statut::ATrier, Some(EtatTravail::Fini)),
+        (Statut::EnCours, None),
+    ] {
+        noter_le_travail(&projet, 1, statut, travail);
+        assert_eq!(recu(&projet, "suivi.json"), principal);
+        let tests = (200, "testsRecus('principal');".to_string());
+        assert_eq!(recu(&projet, "tests.js"), tests);
+    }
+
+    // La copie effacée à la main : rien à lire, sans erreur.
+    noter_le_travail(&projet, 1, Statut::EnCours, Some(EtatTravail::EnCours));
+    fs::remove_dir_all(&code).expect("copie effacée");
+    for nom in ["suivi.json", "tests.js"] {
+        assert_eq!(recu(&projet, nom), (204, String::new()), "{nom}");
+    }
+    assert_eq!(donnees(&projet, "projet").get("copie"), None);
 }

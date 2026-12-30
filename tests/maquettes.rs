@@ -6,7 +6,9 @@ mod commun;
 use std::fs;
 use std::os::unix::fs::symlink;
 
-use commun::{Projet, Reponse};
+use commun::depot::{self, copie_du_serveur, noter_le_travail, retenir_le_traitement};
+use commun::{Projet, Reponse, reussie};
+use kabiri::tickets::{EtatTravail, Statut};
 
 const DOSSIER: &str = "factory/maquettes";
 
@@ -90,4 +92,47 @@ fn REQ007_AC4_un_dossier_de_maquettes_qui_est_un_lien_ne_sert_rien() {
     fs::create_dir_all(projet.memoire("factory")).expect("dossier");
     symlink("../ailleurs", projet.memoire(DOSSIER)).expect("lien");
     assert_eq!(lire(&projet, "secret.png").statut, 404);
+}
+
+#[test]
+fn REQ090_AC4_les_maquettes_de_la_copie_sont_servies_dans_les_memes_limites() {
+    let projet = depot::projet();
+    retenir_le_traitement(&projet);
+    reussie(projet.kanban(&["soumettre", "prêt"], "trier"));
+    let copie = copie_du_serveur(&projet);
+    drop(copie.occuper(1, true, None).expect("préparation"));
+    noter_le_travail(&projet, 1, Statut::EnCours, Some(EtatTravail::EnCours));
+    let memoire = copie.code().join(".kabiri");
+    let dossier = memoire.join(DOSSIER);
+    depot::poser(dossier.join("v.png"), "de la copie");
+    depot::poser(dossier.join("page.html"), "<script></script>");
+    depot::poser(memoire.join("secret.png"), "secret");
+    symlink(projet.memoire("secret.png"), dossier.join("dehors.png")).expect("lien");
+    symlink("../../secret.png", dossier.join("fuite.png")).expect("lien");
+    ecrire(&projet, "secret.png", "secret");
+    ecrire(&projet, &format!("{DOSSIER}/principale.png"), "principale");
+    let _kabiri = projet.lancer(&[]);
+
+    let reponse = lire(&projet, "v.png");
+    assert_eq!(
+        (reponse.statut, reponse.corps.as_str()),
+        (200, "de la copie")
+    );
+    assert_eq!(reponse.entete("content-type"), Some("image/png"));
+    assert_eq!(reponse.entete("content-security-policy"), Some("sandbox"));
+    for chemin in [
+        "page.html",
+        "dehors.png",
+        "fuite.png",
+        "../secret.png",
+        "%2e%2e/%2e%2e/secret.png",
+        "principale.png",
+    ] {
+        assert_eq!(lire(&projet, chemin).statut, 404, "{chemin}");
+    }
+
+    // Le ticket parti de « Développement », la page relit le dossier principal.
+    noter_le_travail(&projet, 1, Statut::ATrier, Some(EtatTravail::Garde));
+    assert_eq!(lire(&projet, "principale.png").corps, "principale");
+    assert_eq!(lire(&projet, "v.png").statut, 404);
 }

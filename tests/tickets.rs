@@ -6,6 +6,9 @@ mod commun;
 use std::fs;
 use std::path::Path;
 
+use commun::depot::{copie_du_serveur, noter_le_travail, retenir_le_traitement};
+use kabiri::tickets::{EtatTravail, Statut};
+
 use commun::{
     FICHIER_KANBAN, KABIRI, Projet, attendre_que, depot, ecrire, git, kanban, page, poster_gros,
     refusee, refuser_sans_type, reussie, suivi, suivi_sh, texte, ticket,
@@ -615,4 +618,135 @@ fn REQ013_AC3_kanban_fait_depuis_la_copie_attend_le_retour() {
     );
     assert!(suivi_de(&code).contains("terminé"));
     assert!(!code.join(".kabiri/factory/suivis/kanban.json").exists());
+}
+
+/// Deux demandes dans « À trier », la première avec un travail mis de côté dans sa branche, ses
+/// fichiers et sa mémoire, la seconde dans la copie.
+fn avec_des_travaux_gardes() -> Projet {
+    let projet = depot::projet();
+    ecrire(&projet, ".kabiri/factory/plan.md", "Produit: demo\n");
+    retenir_le_traitement(&projet);
+    for demande in ["trier", "filtrer"] {
+        reussie(projet.kanban(&["soumettre", "prêt"], demande));
+    }
+    let copie = copie_du_serveur(&projet);
+    drop(copie.occuper(1, true, None).expect("préparation"));
+    depot::poser(copie.code().join("entame.rs"), "du ticket 1");
+    drop(copie.occuper(2, true, None).expect("préparation"));
+    for id in [1, 2] {
+        noter_le_travail(&projet, id, Statut::ATrier, Some(EtatTravail::Garde));
+    }
+    projet
+}
+
+/// La branche, la référence et le dossier de travail du ticket qui restent.
+fn restes(projet: &Projet, id: u64) -> (bool, bool, bool) {
+    let refs = depot::references(projet);
+    let est_la = |nom: String| refs.lines().any(|ligne| ligne == nom);
+    let code = copie_du_serveur(projet).code();
+    (
+        est_la(format!("refs/heads/kabiri/ticket-{id}")),
+        est_la(format!("refs/kabiri/travail/{id}")),
+        code.with_file_name(format!("tickets/{id}")).exists(),
+    )
+}
+
+const REPARTIR: &str =
+    r#"{"action":"repartir","id":1,"titre":"Neuf","texte":"autre demande","depend_de":[2]}"#;
+
+#[test]
+fn REQ088_AC4_repartir_de_zero_enregistre_la_saisie_et_efface_le_travail() {
+    let projet = avec_des_travaux_gardes();
+    let _kabiri = projet.lancer(&[]);
+    assert_eq!(restes(&projet, 1), (true, true, true));
+
+    let (statut, reponse) = page(&projet, REPARTIR);
+
+    assert_eq!((statut, &reponse["ticket"]), (200, &json!(1)), "{reponse}");
+    assert_eq!(reponse["kanban"], kanban(&projet));
+    let refait = ticket(&projet, 1);
+    assert_eq!(
+        (&refait["statut"], &refait["titre"], &refait["texte"]),
+        (&json!("prêt"), &json!("Neuf"), &json!("autre demande"))
+    );
+    assert_eq!(refait["depend_de"], json!([2]));
+    assert_eq!(refait.get("travail"), None);
+    assert_eq!(refait.get("analyse"), None);
+    assert_eq!(restes(&projet, 1), (false, false, false));
+    // Le travail d'un autre ticket reste.
+    assert_eq!(ticket(&projet, 2)["travail"], "gardé");
+    assert!(restes(&projet, 2).0);
+    // Refait comme un ticket neuf, depuis le projet à jour.
+    ecrire(&projet, "avance.rs", "la branche avance");
+    depot::commiter(&projet, "avance");
+    let copie = copie_du_serveur(&projet);
+    drop(copie.occuper(1, true, None).expect("préparation"));
+    assert!(!copie.code().join("entame.rs").exists());
+    assert!(copie.code().join("avance.rs").exists());
+}
+
+#[test]
+fn REQ088_AC4_AC13_repartir_refuse_ne_change_rien() {
+    let projet = avec_des_travaux_gardes();
+    let _kabiri = projet.lancer(&[]);
+    let refus = |corps: &str, message: &str| {
+        let avant = texte(&projet);
+        assert_eq!(page(&projet, corps), (400, json!({"erreur": message})));
+        assert_eq!(texte(&projet), avant);
+        assert_eq!(restes(&projet, 1), (true, true, true));
+    };
+
+    // Une saisie refusée n'enregistre ni n'efface rien.
+    refus(
+        r#"{"action":"repartir","id":1,"titre":"Neuf","texte":" "}"#,
+        "écris ta demande avant de créer le ticket",
+    );
+    noter_le_travail(&projet, 1, Statut::Pret, Some(EtatTravail::Garde));
+    refus(
+        REPARTIR,
+        "Le ticket #1 n'est plus dans « À trier » : rien n'a changé. Ferme ce panneau pour voir \
+         où il en est.",
+    );
+    noter_le_travail(&projet, 1, Statut::ATrier, None);
+    refus(
+        REPARTIR,
+        "Le ticket #1 n'a plus de travail gardé : rien n'a changé. Clique sur « Mettre dans \
+         Prêt » pour le développer.",
+    );
+}
+
+#[test]
+fn REQ088_AC7_supprimer_le_ticket_supprime_sa_branche_et_son_travail() {
+    let projet = avec_des_travaux_gardes();
+    let _kabiri = projet.lancer(&[]);
+
+    let (statut, reponse) = page(&projet, r#"{"action":"supprimer","id":1}"#);
+
+    assert_eq!(statut, 200, "{reponse}");
+    assert_eq!(restes(&projet, 1), (false, false, false));
+    assert!(restes(&projet, 2).0, "le travail d'un autre ticket reste");
+}
+
+#[test]
+fn REQ088_AC7_un_nettoyage_impossible_ne_fait_pas_echouer_la_suppression() {
+    let projet = avec_des_travaux_gardes();
+    let _kabiri = projet.lancer(&[]);
+    // Git refuse d'effacer une branche extraite ailleurs.
+    let ailleurs = projet.dossier.with_file_name("ailleurs");
+    let ailleurs = ailleurs.to_str().expect("chemin");
+    git(
+        &projet,
+        &["worktree", "add", "--quiet", ailleurs, "kabiri/ticket-1"],
+    );
+
+    let (statut, reponse) = page(&projet, r#"{"action":"supprimer","id":1}"#);
+
+    assert_eq!(statut, 200, "{reponse}");
+    let restants = kanban(&projet)["tickets"].as_array().map(Vec::len);
+    assert_eq!(restants, Some(1));
+    assert!(restes(&projet, 1).0);
+    // Refait à la suppression suivante.
+    git(&projet, &["worktree", "remove", "--force", ailleurs]);
+    assert_eq!(page(&projet, r#"{"action":"supprimer","id":2}"#).0, 200);
+    assert_eq!(restes(&projet, 1), (false, false, false));
 }

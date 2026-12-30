@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 
 use crate::memoire::{self, Memoire};
-use crate::{import, rapports, tickets};
+use crate::{copie, import, rapports, tickets};
 
 const HTML: &str = "text/html; charset=utf-8";
 pub(super) const JS: &str = "text/javascript; charset=utf-8";
@@ -172,6 +172,10 @@ pub(super) const SUIVIS: [(&str, &str); 5] = [
     ("revues.json", JSON),
 ];
 
+/// Les suivis que le développement d'un ticket écrit dans sa copie ; les autres sont toujours lus
+/// du projet.
+pub(super) const DE_LA_COPIE: [&str; 2] = ["suivi.json", "tests.js"];
+
 /// Les seuls fichiers des maquettes donnés à la page : des images, par leur extension.
 const IMAGES: [(&str, &str); 4] = [
     ("png", "image/png"),
@@ -217,11 +221,16 @@ pub(super) fn projet(memoire: &Memoire, remis: bool) -> Value {
         import["remis"] = json!(remis);
         import
     });
-    json!({
+    let mut vue = json!({
         "nom": nom.to_string_lossy(),
         "produit": memoire.a_un_produit(),
         "import": import,
-    })
+    });
+    let copie = copie::du_projet(memoire.projet()).map(|copie| copie.code());
+    if let Some(code) = copie.filter(|code| code.is_dir()) {
+        vue["copie"] = json!(code.to_string_lossy());
+    }
+    vue
 }
 
 /// Met `revues.json` à jour ; rien n'est écrit dans ce que l'import va remplacer.
@@ -255,7 +264,7 @@ pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
     routes = routes.route(
         "/donnees/maquettes/{*chemin}",
         get(move |Path(chemin): Path<String>| async move {
-            match maquette(projet.projet(), &chemin) {
+            match maquette(copie::memoire_lue(&projet).projet(), &chemin) {
                 // Ouverte seule, elle ne peut rien faire sur Kabiri.
                 Some((genre, image)) => (
                     [(CONTENT_TYPE, genre), (CONTENT_SECURITY_POLICY, "sandbox")],
@@ -280,7 +289,11 @@ pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
                         .map_err(|e| io::Error::other(e.to_string())),
                     _ => Ok(()),
                 };
-                match publie.and_then(|()| memoire.lire(&format!("factory/suivis/{nom}"))) {
+                let developpement = DE_LA_COPIE
+                    .contains(&nom)
+                    .then(|| copie::memoire_lue(&memoire));
+                let lue = developpement.as_ref().unwrap_or(&memoire);
+                match publie.and_then(|()| lue.lire(&format!("factory/suivis/{nom}"))) {
                     Ok(Some(texte)) => ([(CONTENT_TYPE, genre)], texte).into_response(),
                     Ok(None) => StatusCode::NO_CONTENT.into_response(),
                     Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),

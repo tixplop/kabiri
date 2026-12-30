@@ -41,9 +41,10 @@ struct Entree {
     longueur: Option<usize>,
 }
 
-/// Le journal de `session`, qui mène le ticket `id`.
+/// Le journal de `session`, qui mène le ticket `id` depuis le dossier `racine`.
 pub(crate) fn du_ticket(
     memoire: &Memoire,
+    racine: &Path,
     id: u64,
     session: &str,
     agent: Option<&str>,
@@ -52,7 +53,7 @@ pub(crate) fn du_ticket(
     let kanban = tickets::lire(memoire)?;
     let tache = commandes::nom(kanban.trouver(id)?, usize::MAX);
     let claude = dossier_de_claude();
-    lire(memoire.projet(), &claude, session, tache, agent, depuis)
+    lire(racine, &claude, session, tache, agent, depuis)
 }
 
 /// La liste des journaux, et les entrées de celui d'`agent` après la position `depuis`.

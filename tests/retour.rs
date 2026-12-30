@@ -569,7 +569,7 @@ fn REQ087_AC6_un_fichier_de_l_humain_n_est_jamais_ecrase() {
 fn REQ087_AC6_sans_le_travail_du_ticket_le_retour_est_annule() {
     let (projet, _) = travail();
     couper(&projet, "note");
-    copie(&projet).nettoyer(&[]).expect("nettoyage");
+    copie(&projet).nettoyer(|| Ok(vec![])).expect("nettoyage");
     let avant = photo(&projet);
 
     let reprise = repris(&projet);
@@ -592,7 +592,7 @@ fn REQ087_AC6_tue_apres_l_effacement_du_travail_le_retour_reste_fini() {
         };
         assert_eq!(ramene(&projet), Ok(()));
         // Le ticket est rangé et son travail effacé ; la note est encore là.
-        copie(&projet).nettoyer(&[]).expect("nettoyage");
+        copie(&projet).nettoyer(|| Ok(vec![])).expect("nettoyage");
         let avant = photo(&projet);
 
         let reprise = repris(&projet);

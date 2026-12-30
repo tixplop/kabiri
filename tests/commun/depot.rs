@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use kabiri::copie::Copie;
+use kabiri::memoire::Memoire;
+use kabiri::tickets::{self, EtatTravail, Statut};
 
 use super::{Projet, ecrire, git, reussie};
 
@@ -39,6 +41,11 @@ pub fn sortie(dossier: &Path, args: &[&str]) -> String {
     reussie(sortie).trim().to_string()
 }
 
+/// Les références du dépôt du projet, branches et travaux mis de côté compris.
+pub fn references(projet: &Projet) -> String {
+    sortie(&projet.dossier, &["for-each-ref", "--format=%(refname)"])
+}
+
 pub fn lu(chemin: PathBuf) -> String {
     fs::read_to_string(&chemin).unwrap_or_else(|e| panic!("{} : {e}", chemin.display()))
 }
@@ -54,4 +61,28 @@ pub fn committer_en_session(dossier: &Path, message: &str) {
         dossier,
         &[&identite[..], &["commit", "-qm", message]].concat(),
     );
+}
+
+/// La copie que voit le Kabiri lancé pour ce projet.
+pub fn copie_du_serveur(projet: &Projet) -> Copie {
+    Copie::de(&projet.dossier, &projet.etat)
+}
+
+/// Des choix de MCP illisibles retiennent le traitement : les tickets écrits par le test restent
+/// où il les met.
+pub fn retenir_le_traitement(projet: &Projet) {
+    ecrire(projet, ".kabiri/mcp.json", "{");
+}
+
+/// La colonne et le travail du ticket #`id`, écrits dans le kanban.
+pub fn noter_le_travail(projet: &Projet, id: u64, statut: Statut, travail: Option<EtatTravail>) {
+    let memoire = Memoire::ouvrir(&projet.dossier).expect("mémoire");
+    tickets::modifier(&memoire, |kanban| {
+        let ticket = kanban.tickets.iter_mut().find(|t| t.id == id);
+        let ticket = ticket.expect("ticket");
+        ticket.statut = statut;
+        ticket.travail = travail;
+        Ok(())
+    })
+    .expect("kanban");
 }

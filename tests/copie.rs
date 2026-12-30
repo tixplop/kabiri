@@ -13,7 +13,9 @@ use std::thread;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use commun::depot::{commiter, committer_en_session, copie, etat, lu, poser, projet, sortie};
+use commun::depot::{
+    commiter, committer_en_session, copie, etat, lu, poser, projet, references, sortie,
+};
 use commun::{Projet, ecrire, git};
 use kabiri::copie::possible;
 use serde_json::{Value, json};
@@ -481,10 +483,6 @@ fn verifier_le_travail(code: &Path) {
     assert_eq!(lu(code.join(".kabiri/factory/spec.md")), "spec du ticket 1");
 }
 
-fn references(projet: &Projet) -> String {
-    sortie(&projet.dossier, &["for-each-ref", "--format=%(refname)"])
-}
-
 fn memoire_lue(projet: &Projet, id: u64) -> Option<String> {
     let memoire = copie(projet).memoire_de(id)?;
     Some(lu(memoire.chemin("factory/spec.md")))
@@ -649,20 +647,22 @@ fn REQ088_AC7_nettoyer_efface_tout_le_travail_des_tickets_qui_ne_sont_pas_gardes
 
     // La copie occupée : rien n'est fait.
     let verrou = copie(&projet).occuper(3, false, None).expect("verrou");
-    copie(&projet).nettoyer(&[]).expect("laissé");
+    copie(&projet).nettoyer(|| Ok(vec![])).expect("laissé");
     assert!(references(&projet).contains("refs/kabiri/travail/1"));
     assert!(code.join("du-ticket-3").exists());
     drop(verrou);
 
     // Le ticket 1, mis de côté, est supprimé ; le 2 et le 3, en place, sont gardés.
-    copie(&projet).nettoyer(&[2, 3]).expect("nettoyage");
+    copie(&projet)
+        .nettoyer(|| Ok(vec![2, 3]))
+        .expect("nettoyage");
     verifier_efface(&projet, &code, 1);
     assert!(references(&projet).contains("refs/kabiri/travail/2"));
     assert_eq!(memoire_lue(&projet, 2).as_deref(), Some("spec du projet"));
     assert_eq!(lu(code.join("du-ticket-3")), "3");
 
     // Celui qui occupe la copie : ses fichiers et sa mémoire partent aussi.
-    copie(&projet).nettoyer(&[2]).expect("nettoyage");
+    copie(&projet).nettoyer(|| Ok(vec![2])).expect("nettoyage");
     verifier_efface(&projet, &code, 3);
     assert!(!code.join("du-ticket-3").exists());
     assert!(!code.join(".kabiri").exists());
@@ -771,7 +771,7 @@ fn REQ088_AC8_un_effacement_coupe_est_fini_au_nettoyage_suivant() {
             git_projet(&["update-ref", "-d", "refs/kabiri/travail/1"]);
         }
 
-        copie(&projet).nettoyer(&[2]).expect("nettoyage");
+        copie(&projet).nettoyer(|| Ok(vec![2])).expect("nettoyage");
 
         verifier_efface(&projet, &code, 1);
     }
@@ -782,7 +782,7 @@ fn REQ088_AC8_une_copie_effacee_n_empeche_pas_d_effacer_le_travail() {
     let projet = projet();
     let code = travailler(&projet);
     fs::remove_dir_all(&code).expect("copie effacée");
-    copie(&projet).nettoyer(&[]).expect("nettoyage");
+    copie(&projet).nettoyer(|| Ok(vec![])).expect("nettoyage");
     verifier_efface(&projet, &code, 1);
 }
 
@@ -816,7 +816,7 @@ fn REQ088_AC7_AC8_une_preparation_en_echec_ou_coupee_reste_effacable() {
     assert!(references(&projet).contains("kabiri/ticket-1"));
     assert_eq!(memoire_lue(&projet, 1), None);
 
-    copie(&projet).nettoyer(&[2]).expect("nettoyage");
+    copie(&projet).nettoyer(|| Ok(vec![2])).expect("nettoyage");
 
     verifier_efface(&projet, &code, 1);
 }
@@ -830,11 +830,13 @@ fn REQ088_AC8_un_ticket_dont_la_branche_resiste_ne_retient_pas_les_suivants() {
     // La branche du ticket 1 est extraite dans le projet : git refuse de la supprimer.
     git(&projet, &["checkout", "--quiet", "kabiri/ticket-1"]);
 
-    let erreur = copie(&projet).nettoyer(&[3]).expect_err("branche extraite");
+    let erreur = copie(&projet)
+        .nettoyer(|| Ok(vec![3]))
+        .expect_err("branche extraite");
 
     assert!(erreur.to_string().contains("kabiri/ticket-1"), "{erreur}");
     verifier_efface(&projet, &code, 2);
     git(&projet, &["checkout", "--quiet", "master"]);
-    copie(&projet).nettoyer(&[3]).expect("nettoyage");
+    copie(&projet).nettoyer(|| Ok(vec![3])).expect("nettoyage");
     verifier_efface(&projet, &code, 1);
 }
