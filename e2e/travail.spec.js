@@ -153,7 +153,7 @@ test('REQ087_AC8_AC9_AC10 REQ088_AC5_AC9 REQ090_AC3_AC5 REQ014_AC13 : travail ga
   kabiri.kanban(['fait', '1'], '', copie);
   kabiri.finir(3, '{"is_error": false, "result": "fait"}');
   await expect(texte(pause)).toContainText(
-    'des fichiers du projet ne sont pas commités : brouillon.txt. Mets-les de côté avec git stash -u, sans les commiter, puis remets le ticket dans « Prêt ».',
+    'des fichiers du projet ne sont pas commités : brouillon.txt. Commite-les, ou mets-les de côté avec git stash -u, puis remets le ticket dans « Prêt ».',
   );
   rmSync(join(dossier, 'brouillon.txt'));
   await aTrier.click();

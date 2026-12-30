@@ -14,7 +14,9 @@ use std::time::Duration;
 
 use commun::depot::{commiter, committer_en_session, copie, lu, poser, projet, sortie};
 use commun::{Projet, ecrire, git};
-use kabiri::retour::{Reprise, oublier, ramener, reporter_le_suivi, reprendre_le_retour};
+use kabiri::retour::{
+    Reprise, controler, oublier, ramener, reporter_le_suivi, reprendre_le_retour,
+};
 
 const ARRET: &str = "KABIRI_ARRET_DU_RETOUR";
 const PROJET_COUPE: &str = "KABIRI_TEST_PROJET";
@@ -218,7 +220,7 @@ fn REQ087_AC2_AC10_chaque_blocage_dit_sa_cause_et_rien_ne_change() {
             ecrire(projet, "main.rs", "de l'humain");
             ecrire(projet, "notes.md", "notes");
         },
-        "des fichiers du projet ne sont pas commités : main.rs, notes.md. Mets-les de côté avec git stash -u, sans les commiter, puis remets le ticket dans « Prêt ».",
+        "des fichiers du projet ne sont pas commités : main.rs, notes.md. Commite-les, ou mets-les de côté avec git stash -u, puis remets le ticket dans « Prêt ».",
     );
     verifier(
         "sept fichiers non commités",
@@ -227,7 +229,7 @@ fn REQ087_AC2_AC10_chaque_blocage_dit_sa_cause_et_rien_ne_change() {
                 ecrire(projet, nom, nom);
             }
         },
-        "des fichiers du projet ne sont pas commités : a, b, c, d, e et 2 autres. Mets-les de côté avec git stash -u, sans les commiter, puis remets le ticket dans « Prêt ».",
+        "des fichiers du projet ne sont pas commités : a, b, c, d, e et 2 autres. Commite-les, ou mets-les de côté avec git stash -u, puis remets le ticket dans « Prêt ».",
     );
     verifier(
         "fichier ignoré",
@@ -269,6 +271,18 @@ fn REQ087_AC2_AC10_chaque_blocage_dit_sa_cause_et_rien_ne_change() {
             ecrire(projet, ".kabiri/factory/spec.md", "de l'humain");
         },
         avancee,
+    );
+    let reecrite = "la branche master a été réécrite : elle ne contient plus le départ du ticket. Clique sur « Repartir de zéro », dans le ticket, pour le refaire depuis le projet à jour.";
+    verifier("branche réécrite", |projet, _| reecrire(projet), reecrite);
+    verifier(
+        "branche réécrite, avant les autres blocages",
+        |projet, _| {
+            reecrire(projet);
+            git(projet, &["branch", "--quiet", "autre"]);
+            git(projet, &["checkout", "--quiet", "autre"]);
+            ecrire(projet, "notes.md", "notes");
+        },
+        reecrite,
     );
     let ailleurs = "le projet n'est plus sur la branche master. Reviens dessus, puis remets le ticket dans « Prêt ».";
     verifier(
@@ -412,6 +426,38 @@ fn REQ088_AC6_le_suivi_d_un_ticket_non_abouti_reste_visible() {
         lue("historique.js"),
         format!("projet({{}});\n{}", ligne("2"))
     );
+}
+
+/// Le dernier commit du projet, refait à la main : le départ du ticket n'y est plus.
+fn reecrire(projet: &Projet) {
+    git(projet, &["commit", "--quiet", "--amend", "-m", "refait"]);
+}
+
+#[test]
+fn REQ087_AC2_AC10_les_controles_seuls_ne_ramenent_rien_et_admettent_un_projet_avance() {
+    let (projet, code) = travail();
+    let controles = || controler(&copie(&projet), &projet.dossier, 1).map_err(|b| b.to_string());
+    // Le même fichier, ajouté des deux côtés et suivi : un conflit de fusion, pas un fichier ignoré.
+    ecrire(&projet, "neuf/ticket.rs", "fn projet() {}\n");
+    commiter(&projet, "projet");
+    ecrire(&projet, ".kabiri/factory/spec.md", "de l'humain");
+    let avant = photo(&projet);
+    assert_eq!(controles(), Ok(()));
+    assert_eq!(photo(&projet), avant);
+    assert!(!note(&projet).exists());
+
+    poser(code.join(".env"), "CLE=ticket");
+    sortie(&code, &["add", "-f", ".env"]);
+    committer_en_session(&code, "env");
+    ecrire(&projet, ".env", "CLE=humain");
+    let ignore = "le fichier .env, ignoré par git, serait remplacé. Déplace-le, puis remets le ticket dans « Prêt ».";
+    assert_eq!(controles(), Err(ignore.to_string()));
+    ecrire(&projet, "notes.md", "notes");
+    let non_commites = "des fichiers du projet ne sont pas commités : notes.md. Commite-les, ou mets-les de côté avec git stash -u, puis remets le ticket dans « Prêt ».";
+    assert_eq!(controles(), Err(non_commites.to_string()));
+    git(&projet, &["checkout", "--quiet", "-b", "autre"]);
+    let ailleurs = "le projet n'est plus sur la branche master.";
+    assert!(controles().is_err_and(|c| c.starts_with(ailleurs)));
 }
 
 /// Lancé par les tests de coupure dans un autre processus, que `ARRET` arrête.

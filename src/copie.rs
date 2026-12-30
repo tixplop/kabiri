@@ -9,12 +9,13 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
 use crate::memoire::{self, Memoire};
 use crate::tickets::{self, Erreur, Statut};
-use crate::{analyse, factory, proposition, rapports};
+use crate::{analyse, factory, fusion, proposition, rapports};
 
 /// Les seuls fichiers de la mémoire du projet que la copie reçoit, avec ceux de `DOSSIERS`,
 /// l'analyse du ticket et la note de discussion dont il est né. Tout autre reste dehors.
@@ -46,6 +47,14 @@ pub(crate) const DOSSIERS: [&str; 4] = [
 
 /// Les journaux de test, que la copie ne reçoit pas mais rend.
 pub(crate) const JOURNAUX: [&str; 2] = ["factory/last-test.log", "factory/full-test.log"];
+
+/// Un retour peut rendre au projet le fichier de mémoire `nom`.
+pub(crate) fn rendu(nom: &str) -> bool {
+    FICHIERS.contains(&nom)
+        || DOSSIERS
+            .iter()
+            .any(|dossier| Path::new(nom).starts_with(dossier))
+}
 
 /// Les noms que cette mémoire peut rendre au projet : ceux de `FICHIERS` et des journaux, là ou
 /// non, et les fichiers des `DOSSIERS`.
@@ -209,6 +218,29 @@ impl Copie {
         Ok(serde_json::from_str(&depart).map_err(io::Error::from)?)
     }
 
+    /// Remplace l'état de départ du ticket.
+    pub(crate) fn noter_le_depart(&self, id: u64, depart: &Depart) -> io::Result<()> {
+        let depart = serde_json::to_string(depart)?;
+        let note = format!("tickets/{id}/depart.json");
+        self.tenue().ecrire(&note, &depart, 0o600)
+    }
+
+    /// Le dossier des textes de départ du ticket.
+    pub(crate) fn textes(&self, id: u64) -> PathBuf {
+        self.dossier.join(format!("tickets/{id}/{TEXTES}"))
+    }
+
+    /// `ancetre` est `commit` ou l'un de ses ancêtres.
+    pub(crate) fn est_dans(&self, ancetre: &str, commit: &str) -> Result<bool, Erreur> {
+        let args = ["merge-base", "--is-ancestor", ancetre, commit];
+        let sortie = tickets::git(&self.projet, &args)?;
+        if sortie.status.code() != Some(1) {
+            tickets::reussie(&args, sortie)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Le texte d'un fichier de mémoire au départ du ticket, s'il a été gardé.
     pub fn texte_de_depart(&self, id: u64, nom: &str) -> io::Result<Option<String>> {
         self.tenue().lire(&format!("tickets/{id}/{TEXTES}/{nom}"))
@@ -310,6 +342,8 @@ impl Copie {
     fn mettre_de_cote(&self, id: u64) -> Result<(), Erreur> {
         // Sans copie, il n'y a plus rien à prendre : ce qui l'a déjà été reste.
         if self.reconnaitre()? {
+            // Une fusion pas commitée ne passe pas pour des fichiers du ticket.
+            fusion::reprendre(self, id)?;
             self.garder_les_fichiers(id)?;
             let ici = self.code().join(memoire::DOSSIER);
             if ici.is_dir() {
@@ -322,7 +356,7 @@ impl Copie {
 
     /// Range sous la référence du ticket un commit de ses fichiers, fait avec un index à part :
     /// ni la branche ni HEAD ne bougent.
-    fn garder_les_fichiers(&self, id: u64) -> Result<(), Erreur> {
+    pub(crate) fn garder_les_fichiers(&self, id: u64) -> Result<(), Erreur> {
         let code = self.code();
         let note = self.dossier.join(format!("tickets/{id}"));
         fs::create_dir_all(&note)?;
@@ -332,10 +366,7 @@ impl Copie {
         let a_part = |args: &[&str], chemins: &[PathBuf]| -> Result<Vec<u8>, Erreur> {
             let mut git = tickets::commande_git(&code, args);
             git.args(chemins).env("GIT_INDEX_FILE", &index);
-            for qui in ["AUTHOR", "COMMITTER"] {
-                git.env(format!("GIT_{qui}_NAME"), "Kabiri")
-                    .env(format!("GIT_{qui}_EMAIL"), "kabiri@localhost");
-            }
+            signer_kabiri(&mut git);
             tickets::reussie(args, git.output()?)
         };
         a_part(&["read-tree", "HEAD"], &[])?;
@@ -440,13 +471,27 @@ impl Copie {
         // La mémoire d'une préparation coupée, à personne.
         effacer(&ici)?;
         self.copier_les_inclus()?;
-        // Les fichiers gardés, puis l'index rendu à la branche : ils restent non commités.
-        sans_hooks(&code, &["read-tree", "--reset", "-u", &travail])?;
-        sans_hooks(&code, &["reset", "--quiet"])?;
-        self.rajouter_les_ignores(&travail)?;
+        self.rendre_les_fichiers(&travail)?;
         self.tenue().ecrire("occupant", &id.to_string(), 0o600)?;
         fs::rename(gardee, ici)?;
         Ok(())
+    }
+
+    /// Rend à la copie propre les fichiers rangés dans le commit `travail`, puis l'index à la
+    /// branche : ils restent non commités.
+    fn rendre_les_fichiers(&self, travail: &str) -> Result<(), Erreur> {
+        let code = self.code();
+        sans_hooks(&code, &["read-tree", "--reset", "-u", travail])?;
+        sans_hooks(&code, &["reset", "--quiet"])?;
+        self.rajouter_les_ignores(travail)
+    }
+
+    /// Rend au ticket `id` les fichiers non commités rangés sous sa référence.
+    pub(crate) fn rendre_les_ranges(&self, id: u64) -> Result<(), Erreur> {
+        let travail = self
+            .commit_de(&reference(id))?
+            .ok_or_else(|| Erreur::refus("ses fichiers non commités ne sont plus là"))?;
+        self.rendre_les_fichiers(&travail)
     }
 
     /// Un fichier ignoré que la session avait ajouté le redevient : sans cela, la prochaine mise
@@ -520,36 +565,33 @@ impl Copie {
         // qu'un travail abandonné a laissée.
         fs::create_dir_all(self.dossier.join(format!("tickets/{id}")))?;
         effacer(&self.memoire_gardee(id))?;
+        fusion::oublier(self, id)?;
         self.remettre_a_neuf(id, &commit)?;
         let date = tickets::maintenant();
         let memoire = self.copier_la_memoire(id, discussion)?;
         self.copier_les_inclus()?;
         // Les textes avant `depart.json`, qui dit que le départ est complet.
-        self.garder_les_textes(id)?;
+        self.garder_les_textes(id, &Memoire::de(&self.code()).chemin(""))?;
         let depart = Depart {
             branche,
             commit,
             memoire,
             date: Some(date),
         };
-        let note = format!("tickets/{id}");
-        let depart = serde_json::to_string(&depart).map_err(io::Error::from)?;
-        let tenue = self.tenue();
-        tenue.ecrire(&format!("{note}/depart.json"), &depart, 0o600)?;
-        tenue.ecrire("occupant", &id.to_string(), 0o600)?;
+        self.noter_le_depart(id, &depart)?;
+        self.tenue().ecrire("occupant", &id.to_string(), 0o600)?;
         Ok(())
     }
 
-    /// Garde le texte de la mémoire reçue, suivi excepté, à la place de tout ancien.
-    fn garder_les_textes(&self, id: u64) -> Result<(), Erreur> {
-        let recue = Memoire::de(&self.code()).chemin("");
-        let textes = self.dossier.join(format!("tickets/{id}/{TEXTES}"));
+    /// Garde le texte de la mémoire `recue`, suivi excepté, à la place de tout ancien.
+    pub(crate) fn garder_les_textes(&self, id: u64, recue: &Path) -> Result<(), Erreur> {
+        let textes = self.textes(id);
         effacer(&textes)?;
         fs::create_dir_all(&textes)?;
         let suivi = Path::new(tickets::DOSSIER);
         for nom in FICHIERS.iter().map(Path::new) {
             if !nom.starts_with(suivi) {
-                copier(&recue, &textes, nom)?;
+                copier(recue, &textes, nom)?;
             }
         }
         Ok(())
@@ -671,7 +713,7 @@ impl Copie {
     }
 
     /// La copie est là et bien à ce projet, au besoin réparée.
-    fn reconnaitre(&self) -> Result<bool, Erreur> {
+    pub(crate) fn reconnaitre(&self) -> Result<bool, Erreur> {
         let code = self.code();
         if self.admin()?.is_none() && code.exists() {
             // Le projet a été déplacé.
@@ -697,7 +739,7 @@ impl Copie {
     }
 
     /// La copie à l'état exact du commit, sur la branche du ticket ; les fichiers ignorés restent.
-    fn remettre_a_neuf(&self, id: u64, commit: &str) -> Result<(), Erreur> {
+    pub(crate) fn remettre_a_neuf(&self, id: u64, commit: &str) -> Result<(), Erreur> {
         self.vider(commit)?;
         let branche = nom_de_branche(id);
         sans_hooks(
@@ -794,6 +836,14 @@ pub(crate) fn nom_de_branche(id: u64) -> String {
 /// Où sont rangés les fichiers non commités d'un ticket mis de côté.
 fn reference(id: u64) -> String {
     format!("refs/kabiri/travail/{id}")
+}
+
+/// Signe de Kabiri les commits que fera cette commande.
+pub(crate) fn signer_kabiri(git: &mut Command) {
+    for qui in ["AUTHOR", "COMMITTER"] {
+        git.env(format!("GIT_{qui}_NAME"), "Kabiri")
+            .env(format!("GIT_{qui}_EMAIL"), "kabiri@localhost");
+    }
 }
 
 /// Les chemins d'une sortie de git séparée par des zéros.

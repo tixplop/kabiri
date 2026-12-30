@@ -83,19 +83,17 @@ pub fn ramener(copie: &Copie, projet: &Path, id: u64) -> Result<(), Blocage> {
 }
 
 fn essayer(copie: &Copie, projet: &Path, id: u64) -> Result<(), Blocage> {
-    let depart = copie.depart(id)?;
-    let branche = copie::nom_de_branche(id);
-    let arrivee = copie
-        .commit_de(&format!("refs/heads/{branche}"))?
-        .ok_or_else(|| Erreur::refus(format!("la branche {branche} n'est plus là")))?;
+    let Trajet {
+        depart,
+        arrivee,
+        tete,
+        code_la,
+    } = trajet(copie, id)?;
     let gardee = copie
         .memoire_de(id)
         .ok_or_else(|| Erreur::refus("la mémoire du ticket n'est plus là"))?;
     let source = gardee.chemin("");
     let principale = Memoire::de(projet);
-    let tete = copie.commit_de(&format!("refs/heads/{}", depart.branche))?;
-    // Un retour coupé a pu avancer le code : seule la mémoire reste.
-    let code_la = arrivee != depart.commit && tete.as_ref() == Some(&arrivee);
     let avancee = !code_la && tete.as_ref().is_some_and(|t| *t != depart.commit);
     if avancee {
         return Err(Blocage(format!(
@@ -105,14 +103,9 @@ fn essayer(copie: &Copie, projet: &Path, id: u64) -> Result<(), Blocage> {
     }
     memoire_a_ecrire(&source, &principale.chemin(""), &depart)?;
     // Code déjà arrivé compris : la mémoire ne va pas sur une branche qui ne l'a pas.
-    if tete.is_none() || copie.branche().ok().as_ref() != Some(&depart.branche) {
-        return Err(Blocage(format!(
-            "le projet n'est plus sur la branche {}. Reviens dessus, puis remets le ticket dans « Prêt ».",
-            depart.branche
-        )));
-    }
+    let tete = sur_la_branche(copie, &depart, tete)?;
     if !code_la {
-        controler_le_code(projet, &depart, &arrivee)?;
+        controler_le_code(copie, projet, &depart, &tete, &arrivee)?;
     }
 
     let mut note = Note {
@@ -159,16 +152,92 @@ fn noter(copie: &Copie, note: &Note) -> io::Result<()> {
 const REPARTIR: &str =
     "Clique sur « Repartir de zéro », dans le ticket, pour le refaire depuis le projet à jour.";
 
-/// Le projet est propre, et rien d'ignoré n'y serait remplacé.
-fn controler_le_code(projet: &Path, depart: &Depart, arrivee: &str) -> Result<(), Blocage> {
+/// Ce que le retour d'un ticket ferait avancer.
+struct Trajet {
+    depart: Depart,
+    arrivee: String,
+    /// Le dernier commit de la branche du projet, si elle est là.
+    tete: Option<String>,
+    /// Un retour coupé a pu avancer le code : seule la mémoire reste.
+    code_la: bool,
+}
+
+/// Une branche réécrite passe avant tout autre blocage : seul « Repartir de zéro » en sort.
+fn trajet(copie: &Copie, id: u64) -> Result<Trajet, Blocage> {
+    let depart = copie.depart(id)?;
+    let branche = copie::nom_de_branche(id);
+    let mut arrivee = copie
+        .commit_de(&format!("refs/heads/{branche}"))?
+        .ok_or_else(|| Erreur::refus(format!("la branche {branche} n'est plus là")))?;
+    // Sans commit propre, une fusion laisse la branche derrière le nouveau départ.
+    if copie.est_dans(&arrivee, &depart.commit)? {
+        arrivee = depart.commit.clone();
+    }
+    let tete = copie.commit_de(&format!("refs/heads/{}", depart.branche))?;
+    if let Some(tete) = &tete
+        && !copie.est_dans(&depart.commit, tete)?
+    {
+        return Err(Blocage(format!(
+            "la branche {} a été réécrite : elle ne contient plus le départ du ticket. {REPARTIR}",
+            depart.branche
+        )));
+    }
+    let code_la = arrivee != depart.commit && tete.as_ref() == Some(&arrivee);
+    Ok(Trajet {
+        depart,
+        arrivee,
+        tete,
+        code_la,
+    })
+}
+
+/// Le dernier commit de la branche de départ, si le projet y est toujours.
+fn sur_la_branche(copie: &Copie, depart: &Depart, tete: Option<String>) -> Result<String, Blocage> {
+    tete.filter(|_| copie.branche().ok().as_ref() == Some(&depart.branche))
+        .ok_or_else(|| {
+            Blocage(format!(
+                "le projet n'est plus sur la branche {}. Reviens dessus, puis remets le ticket dans « Prêt ».",
+                depart.branche
+            ))
+        })
+}
+
+/// Les contrôles du retour, avant ou après la fusion, sans rien ramener. Un projet qui a avancé et
+/// une mémoire changée les passent.
+pub fn controler(copie: &Copie, projet: &Path, id: u64) -> Result<(), Blocage> {
+    let trajet = trajet(copie, id)?;
+    let tete = sur_la_branche(copie, &trajet.depart, trajet.tete)?;
+    if !trajet.code_la {
+        controler_le_code(copie, projet, &trajet.depart, &tete, &trajet.arrivee)?;
+    }
+    Ok(())
+}
+
+/// Le projet est propre, et rien d'ignoré n'y serait remplacé par ce qui arrive sur `tete`.
+fn controler_le_code(
+    copie: &Copie,
+    projet: &Path,
+    depart: &Depart,
+    tete: &str,
+    arrivee: &str,
+) -> Result<(), Blocage> {
     let modifies = tickets::non_commites(projet)?;
     if !modifies.is_empty() {
         return Err(Blocage(format!(
-            "des fichiers du projet ne sont pas commités : {}. Mets-les de côté avec git stash -u, sans les commiter, puis remets le ticket dans « Prêt ».",
+            "des fichiers du projet ne sont pas commités : {}. Commite-les, ou mets-les de côté avec git stash -u, puis remets le ticket dans « Prêt ».",
             cinq(&modifies)
         )));
     }
-    let changes = changements(projet, &depart.commit, arrivee)?;
+    let mut changes = changements(projet, tete, arrivee)?;
+    if !copie.est_dans(tete, arrivee)? {
+        // Pas encore fusionné : un fichier que le projet a retiré depuis le départ n'arrive pas.
+        let du_ticket: BTreeSet<PathBuf> = changements(projet, &depart.commit, arrivee)?
+            .into_iter()
+            .filter(|(etat, _)| *etat == b'A')
+            .map(|(_, nom)| nom)
+            .collect();
+        changes.retain(|(etat, nom)| *etat != b'A' || du_ticket.contains(nom));
+    }
     for (_, nom) in changes.iter().filter(|(etat, _)| *etat == b'A') {
         // Lui ou un de ses dossiers : un fichier que git ne suit pas lui prend sa place.
         let mut parties: Vec<&Path> = nom.ancestors().collect();
@@ -195,37 +264,16 @@ fn memoire_a_ecrire(
     principale: &Path,
     depart: &Depart,
 ) -> Result<Vec<String>, Blocage> {
-    let rendu = |nom: &str| {
-        copie::FICHIERS.contains(&nom)
-            || copie::DOSSIERS
-                .iter()
-                .any(|dossier| Path::new(nom).starts_with(dossier))
-    };
-    let mut noms: BTreeSet<String> = depart
-        .memoire
-        .keys()
-        .filter(|nom| rendu(nom))
-        .cloned()
-        .collect();
-    noms.extend(copie::rendus(source)?);
-
-    let lire = |racine: &Path, nom: &str| -> io::Result<Option<String>> {
-        Ok(copie::lire(racine, nom)?.map(|contenu| memoire::empreinte(&contenu)))
-    };
     let (mut a_ecrire, mut conflits) = (Vec::new(), Vec::new());
-    for nom in noms.into_iter().filter(|nom| !suivi::est_du_suivi(nom)) {
-        let du_ticket = lire(source, &nom)?;
-        let du_projet = lire(principale, &nom)?;
+    for nom in noms_compares(depart, source)? {
+        let du_ticket = empreinte_de(source, &nom)?;
+        let du_projet = empreinte_de(principale, &nom)?;
         let au_depart = depart.memoire.get(&nom);
         if du_ticket == du_projet {
         } else if du_projet.as_ref() == au_depart {
             a_ecrire.push(nom);
         } else if du_ticket.as_ref() != au_depart {
-            // Les durées et les journaux ne bloquent jamais : ceux du ticket passent.
-            let libre = nom.starts_with("factory/durees/")
-                || nom == "factory/suivis/tests.js"
-                || copie::JOURNAUX.contains(&nom.as_str());
-            if !libre {
+            if !libre(&nom) {
                 conflits.push(nom);
             } else if du_ticket.is_some() {
                 a_ecrire.push(nom);
@@ -240,6 +288,28 @@ fn memoire_a_ecrire(
         memoire::DOSSIER,
         cinq(&conflits)
     )))
+}
+
+/// Les fichiers de mémoire à comparer au départ : ceux qui en viennent et ceux de `racine`. Le
+/// suivi et l'historique sont reportés à part.
+pub(crate) fn noms_compares(depart: &Depart, racine: &Path) -> io::Result<BTreeSet<String>> {
+    let du_depart = depart.memoire.keys().filter(|nom| copie::rendu(nom));
+    let mut noms: BTreeSet<String> = du_depart.cloned().collect();
+    noms.extend(copie::rendus(racine)?);
+    noms.retain(|nom| !suivi::est_du_suivi(nom));
+    Ok(noms)
+}
+
+/// L'empreinte du fichier de mémoire `nom`, s'il est là.
+pub(crate) fn empreinte_de(racine: &Path, nom: &str) -> io::Result<Option<String>> {
+    Ok(copie::lire(racine, nom)?.map(|contenu| memoire::empreinte(&contenu)))
+}
+
+/// Les durées et les journaux ne bloquent jamais un retour : ceux du ticket passent.
+pub(crate) fn libre(nom: &str) -> bool {
+    nom.starts_with("factory/durees/")
+        || nom == "factory/suivis/tests.js"
+        || copie::JOURNAUX.contains(&nom)
 }
 
 /// Les cinq premiers noms, puis le nombre des autres.

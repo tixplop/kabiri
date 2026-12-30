@@ -1177,6 +1177,18 @@ pub(crate) fn git(projet: &Path, args: &[&str]) -> Result<Output, Erreur> {
     Ok(commande_git(projet, args).output()?)
 }
 
+/// Héritées d'un hook, ces variables feraient agir git ailleurs que dans le dossier donné.
+pub(crate) fn sans_git_herite(commande: &mut Command) {
+    for heritee in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+    ] {
+        commande.env_remove(heritee);
+    }
+}
+
 /// `core.fsmonitor` nomme un programme, comme `uploadpack` qu'un clone partiel lance pour aller
 /// chercher un objet manquant : ceux des réglages d'un dépôt ne sont jamais lancés.
 pub(crate) fn commande_git(projet: &Path, args: &[&str]) -> Command {
@@ -1187,15 +1199,7 @@ pub(crate) fn commande_git(projet: &Path, args: &[&str]) -> Command {
         .args(["-c", "core.fsmonitor=false"])
         .args(args)
         .env("GIT_NO_LAZY_FETCH", "1");
-    // Héritées d'un hook, elles feraient agir git ailleurs que dans le dossier donné.
-    for heritee in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-    ] {
-        commande.env_remove(heritee);
-    }
+    sans_git_herite(&mut commande);
     commande
 }
 

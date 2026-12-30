@@ -455,7 +455,7 @@ fn REQ087_AC2_AC3_des_fichiers_non_commites_retiennent_le_retour_seul_retente() 
     let cause = attendre_blocage(&projet, 1);
     assert_eq!(
         cause,
-        "des fichiers du projet ne sont pas commités : main.rs. Mets-les de côté avec git stash -u, sans les commiter, puis remets le ticket dans « Prêt »."
+        "des fichiers du projet ne sont pas commités : main.rs. Commite-les, ou mets-les de côté avec git stash -u, puis remets le ticket dans « Prêt »."
     );
     assert_eq!(tete(&projet.dossier, "master"), master);
     assert_eq!(lu(projet.dossier.join("main.rs")), "// à moi\n");
