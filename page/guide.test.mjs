@@ -11,7 +11,7 @@ const lire = (fichier) =>
     .replaceAll("\\'", "'");
 // Absents de la page mot pour mot : un choix posé par l'atelier, le titre d'un ticket, un nombre
 // calculé.
-const AILLEURS = ['Approuver', 'Préparer le projet', 'Créer les 3 tickets'];
+const AILLEURS = ['Approuver', 'Préparer le projet', 'Créer les 3 tickets', 'Attend #41'];
 
 test('REQ034_AC31 : le guide nomme chaque onglet, et chaque nom cité est celui de la page', () => {
   const guide = lire('vues/guide.js');

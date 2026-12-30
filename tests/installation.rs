@@ -332,7 +332,7 @@ fn REQ022_AC6_le_readme_presente_le_guide_et_son_bouton() {
 }
 
 #[test]
-fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_le_readme_dit_comment_demander_un_changement() {
+fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_AC51_le_readme_dit_comment_demander_un_changement() {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
     let blocs: Vec<String> = section(&readme, "Premier lancement")
         .split("\n\n")
@@ -366,8 +366,13 @@ fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_le_readme_dit_comment_demander_un_c
         "Pour suivre une analyse, ouvre l'onglet « Analyse » : il montre le travail en cours. Une \
          fois l'analyse terminée, clique sur le ticket, puis sur « Lire l'analyse ». « Arrêter et \
          remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
-        "Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse \
-         consomme le budget Claude en même temps que le développement.",
+        "L'analyse dit aussi de quelles demandes le ticket dépend. Tant qu'elles ne sont pas dans \
+         « Fait », sa carte écrit « Attend #41 », et les demandes qui n'attendent rien passent \
+         devant. Pour corriger la liste, ouvre le ticket, coche ou décoche des demandes sous \
+         « Dépend de », puis clique sur « Enregistrer ».",
+        "Une analyse échouée ne bloque rien : le ticket est développé sans elle, après toutes les \
+         demandes qui le précédaient. L'analyse consomme le budget Claude en même temps que le \
+         développement.",
         "Si l'analyse montre qu'il n'y a rien à développer, Kabiri te le demande. Réponds « Rien à \
          développer » : le ticket passe dans « Fait » sans développement. Ouvre-le pour lire \
          l'analyse et ce qu'il te reste à faire.",

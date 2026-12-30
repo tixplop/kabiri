@@ -82,7 +82,9 @@ const PRET =
 const ANALYSE = [
   "Analyse. Pendant qu'un ticket est en développement, Kabiri analyse les demandes suivantes, une à une. Si rien n'est en développement et qu'aucune analyse n'attend, la demande démarre sans analyse. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.",
   "Pour suivre une analyse, ouvre l'onglet « Analyse » : il montre le travail en cours. Une fois l'analyse terminée, clique sur le ticket, puis sur « Lire l'analyse ». « Arrêter et remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
-  "Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse consomme le budget Claude en même temps que le développement.",
+  // Ce que le ticket attend et comment le corriger (AC-034-51).
+  "L'analyse dit aussi de quelles demandes le ticket dépend. Tant qu'elles ne sont pas dans « Fait », sa carte écrit « Attend #41 », et les demandes qui n'attendent rien passent devant. Pour corriger la liste, ouvre le ticket, coche ou décoche des demandes sous « Dépend de », puis clique sur « Enregistrer ».",
+  "Une analyse échouée ne bloque rien : le ticket est développé sans elle, après toutes les demandes qui le précédaient. L'analyse consomme le budget Claude en même temps que le développement.",
   // Rien à développer (AC-034-50).
   "Si l'analyse montre qu'il n'y a rien à développer, Kabiri te le demande. Réponds « Rien à développer » : le ticket passe dans « Fait » sans développement. Ouvre-le pour lire l'analyse et ce qu'il te reste à faire.",
 ];
@@ -186,7 +188,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49_AC50 : le guide depuis les dix onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49_AC50_AC51 : le guide depuis les dix onglets (P-007)', async ({
   page,
   context,
   request,

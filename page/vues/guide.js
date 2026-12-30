@@ -100,7 +100,10 @@ const texte = () =>
       "Pour suivre une analyse, ouvre l'onglet « Analyse » : il montre le travail en cours. Une fois l'analyse terminée, clique sur le ticket, puis sur « Lire l'analyse ». « Arrêter et remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
     ),
     p(
-      "Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse consomme le budget Claude en même temps que le développement.",
+      "L'analyse dit aussi de quelles demandes le ticket dépend. Tant qu'elles ne sont pas dans « Fait », sa carte écrit « Attend #41 », et les demandes qui n'attendent rien passent devant. Pour corriger la liste, ouvre le ticket, coche ou décoche des demandes sous « Dépend de », puis clique sur « Enregistrer ».",
+    ),
+    p(
+      "Une analyse échouée ne bloque rien : le ticket est développé sans elle, après toutes les demandes qui le précédaient. L'analyse consomme le budget Claude en même temps que le développement.",
     ),
     p(
       "Si l'analyse montre qu'il n'y a rien à développer, Kabiri te le demande. Réponds « Rien à développer » : le ticket passe dans « Fait » sans développement. Ouvre-le pour lire l'analyse et ce qu'il te reste à faire.",
