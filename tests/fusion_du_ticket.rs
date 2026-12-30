@@ -15,9 +15,10 @@ use commun::depot::{
     references, sortie, tete,
 };
 use commun::{
-    Appel, Projet, REUSSIE, agir, attendre_la_fin, attendre_que, attendre_statut, courant, demande,
-    donnees, ecrire, git, kanban_sh, lancer, lancer_et, lever_la_pause, pas_de_session, pause,
-    remettre_dans_pret, session, ticket, verdict, vit,
+    Appel, Projet, REUSSIE, Relais, accepter_les_recommandations, agir, attendre_la_fin,
+    attendre_que, attendre_statut, courant, dans_la_session, demande, donnees, ecrire, git, kanban,
+    kanban_sh, lancer, lancer_et, lever_la_pause, pas_de_session, pause, remettre_dans_pret,
+    reussie, script, session, ticket, transcrire, verdict, vit,
 };
 use kabiri::tickets::{EtatTravail, Statut};
 
@@ -27,7 +28,8 @@ const PLAN: &str = "Produit: demo\n\n## Commandes\n- install: timeout -k 10 30 b
 
 /// Les témoins que les scripts du projet lisent et écrivent sont à côté de lui : `journal`, ce
 /// qui a tourné ; `retenir`, la suite attend `lacher` ; `rouge`, `lint-rouge`, `commite`,
-/// `modifie` et `install-rouge`, les échecs.
+/// `modifie` et `install-rouge`, les échecs ; `echecs`, les noms des tests que le rapport de la
+/// suite dit en échec.
 const INSTALL: &str = r#"j=$KABIRI_PROJET/..
 echo "install $(git rev-parse HEAD)" >>"$j/journal"
 [ ! -e "$j/install-rouge" ] || { echo "réseau coupé." ; exit 1; }
@@ -42,6 +44,14 @@ fi
 echo fin >>"$j/journal"
 [ ! -e "$j/modifie" ] || echo // modifié >>main.rs
 [ ! -e "$j/commite" ] || git commit --quiet --allow-empty -m "de la suite"
+if [ -e "$j/echecs" ]; then
+  mkdir -p .test-data/junit
+  { echo '<testsuites><testsuite><testcase name="vert" time="1"></testcase>'
+    while read -r nom; do
+      printf '<testcase name="%s" time="1"><failure message="x"/></testcase>\n' "$nom"
+    done <"$j/echecs"
+    echo '</testsuite></testsuites>'; } >.test-data/junit/rapport.xml
+fi
 [ ! -e "$j/rouge" ]
 "#;
 const LINT: &str = r#"j=$KABIRI_PROJET/..
@@ -56,6 +66,7 @@ fn projet_a_fusionner() -> Projet {
     for (cle, valeur) in [("user.name", "t"), ("user.email", "t@example.invalid")] {
         git(&projet, &["config", cle, valeur]);
     }
+    completer(projet.dossier.join(".gitignore"), ".test-data/\n");
     ecrire(&projet, "outils/install.sh", INSTALL);
     ecrire(&projet, "outils/test.sh", TEST);
     ecrire(&projet, "outils/lint.sh", LINT);
@@ -361,7 +372,7 @@ fn REQ091_AC9_REQ087_AC3_des_fichiers_non_commites_arretent_avant_la_suite_puis_
 }
 
 #[test]
-fn REQ091_AC3_sans_suite_ni_lint_verts_sur_le_commit_la_branche_n_avance_pas() {
+fn REQ091_AC3_REQ093_AC4_sans_suite_ni_lint_verts_sur_le_commit_la_branche_n_avance_pas() {
     let projet = projet_a_fusionner();
     let _kabiri = lancer(&projet, "0");
     let appel = nouvelle_demande(&projet, "tri", 1);
@@ -371,7 +382,12 @@ fn REQ091_AC3_sans_suite_ni_lint_verts_sur_le_commit_la_branche_n_avance_pas() {
     ecrire(&projet, "main.rs", "// projet\n");
     commiter(&projet, "conflit");
     let conflit = tete(&projet.dossier, "master");
+    let du_ticket = tete(&code, "HEAD");
     verdict(&appel, &["fait", "1"]);
+    // La session se dit finie en laissant les marques : rien n'est commité.
+    let resolution = session(&projet, 2);
+    sortie(&code, &["add", "-A"]);
+    verdict(&resolution, &["fait", "1"]);
 
     let echoue = |projet: &Projet, attendue: &str, du_projet: &str| {
         assert_eq!(attendre_blocage(projet, 1), attendue);
@@ -387,10 +403,12 @@ fn REQ091_AC3_sans_suite_ni_lint_verts_sur_le_commit_la_branche_n_avance_pas() {
         "il reste un conflit après la fusion : main.rs. Remets le ticket dans « Prêt » pour réessayer.",
         &conflit,
     );
+    assert_eq!(tete(&code, "HEAD"), du_ticket);
     // Le conflit levé, chaque échec l'un après l'autre.
     ecrire(&projet, "main.rs", "fn main() {}\n");
     commiter(&projet, "sans conflit");
     let du_projet = tete(&projet.dossier, "master");
+    let mut rang = 2;
     for (temoin_d_echec, attendue) in [
         (
             "install-rouge",
@@ -416,6 +434,13 @@ fn REQ091_AC3_sans_suite_ni_lint_verts_sur_le_commit_la_branche_n_avance_pas() {
         poser_le_temoin(&projet, temoin_d_echec);
         remettre_dans_pret(&projet, 1);
         attendre_statut(&projet, 1, "en-cours");
+        // Rouge, deux sessions corrigent avant de renoncer.
+        if ["rouge", "lint-rouge"].contains(&temoin_d_echec) {
+            for _ in 0..2 {
+                rang += 1;
+                verdict(&session(&projet, rang), &["fait", "1"]);
+            }
+        }
         echoue(&projet, attendue, &du_projet);
         retirer_le_temoin(&projet, temoin_d_echec);
     }
@@ -428,7 +453,7 @@ fn REQ091_AC3_sans_suite_ni_lint_verts_sur_le_commit_la_branche_n_avance_pas() {
         ["install", "test", "fin", "lint"]
     );
     assert_eq!(lu(projet.dossier.join("tri.rs")), "// tri.rs\n");
-    pas_de_session(&projet, 2);
+    pas_de_session(&projet, 7);
 }
 
 /// Tient le verrou des tests de la copie, comme une suite restée en marche, tant que le fichier
@@ -625,4 +650,310 @@ fn REQ088_AC3_REQ087_AC3_REQ095_AC4_un_ticket_repris_apres_que_le_projet_a_avanc
     let suivi = donnees(&projet, "suivi");
     assert_eq!(suivi["statut"], "terminé");
     assert!(!suivi["etapes"].to_string().contains("fusion"), "{suivi}");
+}
+
+/// La session de fusion indexe sa résolution, puis donne son verdict.
+fn resoudre(appel: &Appel, fichiers: &[(&str, &str)]) {
+    let code = courant(appel);
+    for (nom, contenu) in fichiers {
+        poser(code.join(nom), contenu);
+    }
+    sortie(&code, &["add", "-A"]);
+    verdict(appel, &["fait", "1"]);
+}
+
+fn spec(liste: &str) -> String {
+    format!("Interface: web\n\n### REQ-009 — Liste\n{liste}\n")
+}
+
+#[test]
+fn REQ093_AC1_AC3_AC8_REQ095_AC2_un_conflit_est_resolu_par_une_session_dans_la_copie() {
+    let projet = projet_a_fusionner();
+    ecrire(&projet, ".kabiri/factory/spec.md", &spec("Une liste."));
+    let _kabiri = lancer(&projet, "0");
+    // Le ticket est commencé puis bloqué ; un autre passe, et l'humain commite.
+    let appel = nouvelle_demande(&projet, "trie la liste", 1);
+    let code = courant(&appel);
+    poser(code.join("main.rs"), "// ticket\n");
+    poser(
+        code.join("package.json"),
+        "{\n  \"name\": \"demo\",\n  \"version\": \"1.0.1\"\n}\n",
+    );
+    coder(&appel, "tri.rs");
+    poser(code.join(".kabiri/factory/spec.md"), &spec("Triée."));
+    verdict(&appel, &["bloqué", "1", "test rouge"]);
+    attendre_statut(&projet, 1, "à-trier");
+    attendre_que("pause", || pause(&projet)["genre"] == "echec");
+    lever_la_pause(&projet);
+    let autre = nouvelle_demande(&projet, "agrandis la liste", 2);
+    let autre_code = courant(&autre);
+    coder(&autre, "grande.rs");
+    poser(autre_code.join(".kabiri/factory/spec.md"), &spec("Grande."));
+    verdict(&autre, &["fait", "2"]);
+    attendre_statut(&projet, 2, "fait");
+    poser(projet.dossier.join("main.rs"), "// humain\n");
+    poser(
+        projet.dossier.join("package.json"),
+        "{\n  \"name\": \"demo\",\n  \"version\": \"1.0.2\"\n}\n",
+    );
+    commiter(&projet, "à la main : le point d'entrée");
+    accepter_les_recommandations(&projet);
+    poser_le_temoin(&projet, "retenir");
+    remettre_dans_pret(&projet, 1);
+    let reprise = session(&projet, 3);
+    verdict(&reprise, &["fait", "1"]);
+
+    let fusion = session(&projet, 4);
+    assert_eq!(fusion.lire("entree"), "/factory:fusion");
+    assert_eq!(courant(&fusion), code);
+    assert_eq!(fusion.variable("KANBAN_TICKET").as_deref(), Some("1"));
+    let dossier = code.join(".kabiri/factory/fusion");
+    let demandes = lu(dossier.join("demandes.md"));
+    for attendu in [
+        "trie la liste",
+        "agrandis la liste",
+        "à la main : le point d'entrée",
+        "main.rs",
+        "REQ-009",
+        "Garde le comportement voulu par chaque demande",
+    ] {
+        assert!(demandes.contains(attendu), "{attendu} :\n{demandes}");
+    }
+    for (version, main, liste) in [
+        ("depart", "fn main() {}\n", "Une liste."),
+        ("ticket", "// ticket\n", "Triée."),
+        ("projet", "// humain\n", "Grande."),
+    ] {
+        assert_eq!(lu(dossier.join(version).join("main.rs")), main, "{version}");
+        let memoire = dossier.join(version).join(".kabiri/factory/spec.md");
+        assert_eq!(lu(memoire), spec(liste), "{version}");
+    }
+    assert!(!dossier.join("projet/package.json").exists());
+    attendre_etape(&projet, "en-cours", "Conflit à résoudre : main.rs, REQ-009");
+    // Son journal, ses questions et ses autorisations sont ceux d'un développement.
+    assert_eq!(donnees(&projet, "traitement")["session"], 1);
+    let journal_lu = projet.requete_retenue("/donnees/journal.json?ticket=1", &[]);
+    assert_eq!(journal_lu.statut, 200, "{}", journal_lu.corps);
+    let mut relais = Relais::de_la_session(&fusion);
+    // Sans option recommandée, la question attend l'humain.
+    let question = json!({"question": "Trier ou agrandir ?", "header": "Liste", "multiSelect": false,
+        "options": [{"label": "Trier", "description": "#1"}, {"label": "Agrandir", "description": "#2"}]});
+    relais.appeler(1, "AskUserQuestion", json!({"questions": [question]}));
+    repondre_a_la_page(
+        &projet,
+        json!({"reponses": {"Trier ou agrandir ?": "Trier"}}),
+    );
+    let decision = relais.decision(1);
+    assert_eq!(
+        decision["updatedInput"]["answers"]["Trier ou agrandir ?"],
+        "Trier"
+    );
+    relais.appeler(2, "Bash", json!({"command": "cargo build"}));
+    repondre_a_la_page(&projet, json!({"accord": true}));
+    assert_eq!(relais.decision(2)["behavior"], "allow");
+    drop(relais);
+    let ici = lu(code.join(".kabiri/factory/suivis/suivi.json"));
+    let ici: Value = serde_json::from_str(&ici).expect("suivi");
+    let debut = ici["debut"].as_str().expect("début");
+    transcrire(&projet, &fusion.option("--session-id"), debut);
+    resoudre(
+        &fusion,
+        &[
+            ("main.rs", "// ticket et humain\n"),
+            (".kabiri/factory/spec.md", &spec("Triée et grande.")),
+        ],
+    );
+
+    suite_retenue(&projet, 1);
+    attendre_etape(
+        &projet,
+        "en-cours",
+        "Conflit résolu : main.rs, REQ-009 · suite complète en cours",
+    );
+    pas_de_session(&projet, 5);
+    poser_le_temoin(&projet, "lacher");
+    attendre_statut(&projet, 1, "fait");
+    assert_eq!(lu(projet.dossier.join("main.rs")), "// ticket et humain\n");
+    assert_eq!(
+        lu(projet.memoire("factory/spec.md")),
+        spec("Triée et grande.")
+    );
+    assert_eq!(
+        ticket(&projet, 1)["fusion"],
+        json!({"conflits": ["main.rs", "REQ-009"]})
+    );
+    assert_eq!(
+        etape(&projet),
+        ("fait".into(), "Conflit résolu : main.rs, REQ-009".into())
+    );
+    // Son coût est compté dans celui du ticket.
+    let cout = donnees(&projet, "suivi")["cout"].clone();
+    assert_eq!(cout["appels"], 1, "{cout}");
+    assert!(!dossier.exists());
+    assert!(!projet.memoire("factory/fusion").exists());
+}
+
+/// Attend la question posée sur la page et y répond.
+fn repondre_a_la_page(projet: &Projet, reponse: Value) {
+    attendre_que("question", || kanban(projet)["questions"][0].is_object());
+    let mut envoi = json!({"action": "repondre", "question": kanban(projet)["questions"][0]["id"]});
+    let champs = reponse.as_object().expect("réponse").clone();
+    envoi.as_object_mut().expect("envoi").extend(champs);
+    agir(projet, envoi);
+}
+
+/// La session de correction de rang `rang`, à la correction `correction` de la fusion.
+fn session_de_correction(projet: &Projet, rang: usize, correction: u32) -> Appel {
+    let appel = session(projet, rang);
+    assert_eq!(appel.lire("entree"), "/factory:fusion");
+    attendre_etape(
+        projet,
+        "en-cours",
+        &format!("Sans conflit · correction {correction} sur 2"),
+    );
+    appel
+}
+
+fn attendre_cause(projet: &Projet, tests: &str) {
+    let cause = format!(
+        "des tests échouent encore après la fusion et deux corrections : {tests}. Remets le ticket dans « Prêt » : Kabiri essaiera encore, deux fois au plus."
+    );
+    assert_eq!(attendre_blocage(projet, 1), cause);
+}
+
+#[test]
+fn REQ093_AC5_AC6_AC7_AC9_une_suite_rouge_est_corrigee_deux_fois_au_plus() {
+    let projet = projet_a_fusionner();
+    let _kabiri = lancer(&projet, "0");
+    let appel = nouvelle_demande(&projet, "trie la liste", 1);
+    let code = courant(&appel);
+    coder(&appel, "tri.rs");
+    avancer(&projet, "autre.rs");
+    poser_le_temoin(&projet, "rouge");
+    let echecs = temoin(&projet, "echecs");
+    poser(echecs.clone(), "trie par durée\nimporte une photo\n");
+    verdict(&appel, &["fait", "1"]);
+
+    // Sans conflit au départ, une session corrige la suite rouge.
+    let premiere = session_de_correction(&projet, 2, 1);
+    assert_eq!(courant(&premiere), code);
+    let demandes = lu(code.join(".kabiri/factory/fusion/demandes.md"));
+    for attendu in ["trie la liste", "trie par durée", "importe une photo"] {
+        assert!(demandes.contains(attendu), "{attendu} :\n{demandes}");
+    }
+    poser(code.join("correctif.rs"), "// correctif\n");
+    verdict(&premiere, &["fait", "1"]);
+    let seconde = session_de_correction(&projet, 3, 2);
+    let sujet = sortie(&code, &["log", "-1", "--format=%s"]);
+    assert_eq!(sujet, "fix: corriger après la fusion du ticket #1");
+    assert_eq!(
+        journal(&projet).last().map(String::as_str),
+        Some("fin"),
+        "la suite est relancée"
+    );
+    // La fusion qui recommence rend deux corrections.
+    let du_projet = avancer(&projet, "encore.rs");
+    let memoire = lu(projet.memoire("factory/decisions.md"));
+    verdict(&seconde, &["fait", "1"]);
+    verdict(&session_de_correction(&projet, 4, 1), &["fait", "1"]);
+    verdict(&session_de_correction(&projet, 5, 2), &["fait", "1"]);
+
+    attendre_cause(&projet, "trie par durée, importe une photo");
+    assert_eq!(tete(&projet.dossier, "master"), du_projet);
+    assert_eq!(lu(projet.memoire("factory/decisions.md")), memoire);
+    assert!(!projet.dossier.join("tri.rs").exists());
+    let branche = sortie(&projet.dossier, &["log", "--format=%s", "kabiri/ticket-1"]);
+    assert!(branche.contains("fix: corriger"), "{branche}");
+    assert!(branche.contains("chore: fusionner le projet"), "{branche}");
+    assert_eq!(
+        etape(&projet),
+        ("échec".into(), "Pas encore dans le projet".into())
+    );
+    pas_de_session(&projet, 6);
+
+    // Remis dans « Prêt », il reprend à la fusion, avec deux corrections.
+    poser(echecs, "a\nb\nc\nd\ne\nf\ng\n");
+    remettre_dans_pret(&projet, 1);
+    verdict(&session_de_correction(&projet, 6, 1), &["fait", "1"]);
+    verdict(&session_de_correction(&projet, 7, 2), &["fait", "1"]);
+    attendre_cause(&projet, "a, b, c, d, e et 2 autres");
+
+    remettre_dans_pret(&projet, 1);
+    let derniere = session_de_correction(&projet, 8, 1);
+    retirer_le_temoin(&projet, "rouge");
+    retirer_le_temoin(&projet, "echecs");
+    verdict(&derniere, &["fait", "1"]);
+    attendre_statut(&projet, 1, "fait");
+    for nom in ["tri.rs", "correctif.rs", "encore.rs"] {
+        assert!(projet.dossier.join(nom).exists(), "{nom}");
+    }
+}
+
+#[test]
+fn REQ093_AC8_une_session_de_fusion_sans_verdict_ou_bloquee_suit_les_regles_des_autres() {
+    let projet = projet_a_fusionner();
+    let _kabiri = lancer(&projet, "0");
+    let appel = nouvelle_demande(&projet, "tri", 1);
+    let code = courant(&appel);
+    poser(code.join("main.rs"), "// ticket\n");
+    coder(&appel, "tri.rs");
+    ecrire(&projet, "main.rs", "// projet\n");
+    commiter(&projet, "conflit");
+    let du_projet = tete(&projet.dossier, "master");
+    verdict(&appel, &["fait", "1"]);
+
+    // Sans verdict, la session est relancée une fois, puis le ticket reste en cours.
+    let fusion = session(&projet, 2);
+    let id = fusion.option("--session-id");
+    fusion.finir(REUSSIE);
+    let relance = session(&projet, 3);
+    assert_eq!(relance.option("--resume"), id);
+    relance.finir(REUSSIE);
+    attendre_que("coupure", || pause(&projet)["genre"] == "coupure");
+    assert_eq!(pause(&projet)["cause"], "session terminée sans verdict");
+    assert_eq!(ticket(&projet, 1)["statut"], "en-cours");
+
+    lever_la_pause(&projet);
+    let neuve = session(&projet, 4);
+    assert_ne!(neuve.option("--session-id"), id);
+    assert!(lu(code.join("main.rs")).contains("<<<<<<< "));
+    // Ce que la session écrit au suivi reste, la réunion annulée.
+    let session_id = neuve.option("--session-id");
+    let mut suivi_de_la_session = std::process::Command::new("bash");
+    suivi_de_la_session
+        .arg(script(&neuve).with_file_name("suivi.sh"))
+        .args(["message", "info", "vu par la session"]);
+    let ecrit = dans_la_session(&mut suivi_de_la_session, &neuve)
+        .env("CLAUDE_CODE_SESSION_ID", session_id)
+        .output();
+    reussie(ecrit.expect("suivi.sh"));
+    verdict(
+        &neuve,
+        &["bloqué", "1", "les demandes ne vont pas ensemble"],
+    );
+    assert_eq!(
+        attendre_blocage(&projet, 1),
+        "les demandes ne vont pas ensemble"
+    );
+    assert_eq!(tete(&projet.dossier, "master"), du_projet);
+    assert_eq!(
+        etape(&projet),
+        ("échec".into(), "Pas encore dans le projet".into())
+    );
+    assert_eq!(lu(code.join("main.rs")), "// ticket\n");
+    assert!(!code.join(".kabiri/factory/fusion").exists());
+    let messages = donnees(&projet, "suivi")["messages"].to_string();
+    assert!(messages.contains("vu par la session"), "{messages}");
+
+    // Arrêté une fois coupée, la fusion ne reste pas dans la copie.
+    remettre_dans_pret(&projet, 1);
+    session(&projet, 5).finir(REUSSIE);
+    session(&projet, 6).finir(REUSSIE);
+    attendre_que("coupure", || pause(&projet)["genre"] == "coupure");
+    assert!(code.join(".kabiri/factory/fusion/demandes.md").exists());
+    agir(&projet, json!({"action": "arreter-le-ticket", "id": 1}));
+    assert_eq!(ticket(&projet, 1)["statut"], "à-trier");
+    assert_eq!(lu(code.join("main.rs")), "// ticket\n");
+    assert_eq!(sortie(&code, &["status", "--porcelain"]), "");
+    assert!(!code.join(".kabiri/factory/fusion").exists());
 }

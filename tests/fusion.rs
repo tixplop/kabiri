@@ -483,12 +483,11 @@ fn REQ092_AC4_valider_refuse_les_conflits_en_les_nommant_code_d_abord() {
             .collect::<Vec<_>>(),
         ["DEC-001"]
     );
-    assert_eq!(
-        note(&projet)["conflits"],
-        serde_json::json!(["main.rs", "DEC-001"])
-    );
+    // Seuls les conflits résolus sont nommés : la première fusion a été annulée.
+    assert_eq!(note(&projet)["conflits"], serde_json::json!([]));
     poser(code.join(".kabiri/factory/decisions.md"), REUNIES);
     valider(&projet);
+    assert_eq!(note(&projet)["conflits"], serde_json::json!(["DEC-001"]));
     assert_eq!(parents(&projet).len(), 2);
 }
 

@@ -323,6 +323,7 @@ pub(crate) fn cinq(noms: &[String]) -> String {
     let premiers = noms[..noms.len().min(5)].join(", ");
     match noms.len().saturating_sub(5) {
         0 => premiers,
+        1 => format!("{premiers} et 1 autre"),
         autres => format!("{premiers} et {autres} autres"),
     }
 }

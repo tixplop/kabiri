@@ -3,6 +3,7 @@
 //! `tickets/<id>/fusion.json` fait finir ou annuler une fusion coupée. Le verrou de la copie, qui
 //! n'en permet qu'une à la fois, est à l'appelant.
 
+pub(crate) mod demandes;
 pub mod memoire;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::copie::{self, Copie, Depart};
 use crate::memoire::{Memoire, empreinte};
 use crate::retour;
+use crate::suivi;
 use crate::tickets::{self, Erreur, Fusion};
 pub use memoire::Conflit;
 
@@ -43,8 +45,12 @@ struct Note {
     code_fusionne: bool,
     /// Le moment où le projet a été lu.
     date: Option<String>,
-    /// Les conflits déjà nommés, gardés d'une fusion à la suivante.
+    /// Les conflits déjà résolus, gardés d'une fusion à la suivante : les `fichiers` premiers
+    /// sont du code, les autres de la mémoire.
     conflits: Vec<String>,
+    fichiers: usize,
+    /// Le commit et la date du premier départ : de là viennent les changements reçus.
+    origine: Option<(String, Option<String>)>,
     code_en_conflit: Vec<String>,
     /// Le nom et le fichier de chaque conflit de la mémoire.
     memoire_en_conflit: Vec<(String, String)>,
@@ -53,6 +59,27 @@ struct Note {
     corrections: u32,
     /// Le verdict de la session de fusion.
     verdict: Option<String>,
+}
+
+/// Le verdict attendu d'une session de fusion, puis donné.
+const ATTENDU: &str = "attendu";
+const RESOLU: &str = "résolu";
+
+impl Note {
+    /// Ajoute les conflits de la fusion qui vient d'aboutir, chacun une fois.
+    fn noter_les_resolus(&mut self) {
+        for nom in &self.code_en_conflit {
+            if !self.conflits.contains(nom) {
+                self.conflits.insert(self.fichiers, nom.clone());
+                self.fichiers += 1;
+            }
+        }
+        for (nom, _) in &self.memoire_en_conflit {
+            if !self.conflits.contains(nom) {
+                self.conflits.push(nom.clone());
+            }
+        }
+    }
 }
 
 fn fichier_de_note(id: u64) -> String {
@@ -128,12 +155,8 @@ pub(crate) enum Moment<'a> {
     Inchange,
     Reunion,
     Recommence,
-    // Montré par la session de fusion, qui arrive ensuite.
-    #[cfg_attr(not(test), allow(dead_code))]
     Conflit(&'a [String]),
     Suite(&'a [String]),
-    // Montré par la session de fusion, qui arrive ensuite.
-    #[cfg_attr(not(test), allow(dead_code))]
     Correction(&'a [String], u32),
     Finie(&'a [String]),
     Echec,
@@ -249,6 +272,10 @@ fn essayer(
         ranges,
         date: note.date,
         conflits: note.conflits,
+        fichiers: note.fichiers,
+        origine: note
+            .origine
+            .or_else(|| Some((depart.commit.clone(), depart.date.clone()))),
         defauts_connus: connus,
         fusionne: note.fusionne,
         code_fusionne: note.code_fusionne,
@@ -292,15 +319,12 @@ fn essayer(
         .collect();
     conflits.extend(en_memoire);
     if defaut_nouveau(scripts, &ici, &note)? && conflits.iter().all(|c| c.nom != PLAN) {
+        let fichier = "factory/plan.md".to_string();
+        note.memoire_en_conflit.push((PLAN.into(), fichier.clone()));
         conflits.push(Conflit {
             nom: PLAN.into(),
-            fichier: "factory/plan.md".into(),
+            fichier,
         });
-    }
-    for conflit in &conflits {
-        if !note.conflits.contains(&conflit.nom) {
-            note.conflits.push(conflit.nom.clone());
-        }
     }
     noter(copie, id, &note)?;
     Ok(conflits)
@@ -453,12 +477,60 @@ fn commitee(copie: &Copie, id: u64, commit: &str) -> Result<bool, Erreur> {
 /// tant qu'il reste une marque, un fichier en conflit ou un défaut nouveau du plan. `scripts` est le
 /// dossier des scripts de la factory.
 pub fn valider(copie: &Copie, id: u64, scripts: &Path) -> Result<(), Erreur> {
+    let restent = valider_sans_conflit(copie, id, scripts)?;
+    if restent.is_empty() {
+        return Ok(());
+    }
+    Err(Erreur::refus(format!(
+        "il reste un conflit après la fusion : {}",
+        restent.join(", ")
+    )))
+}
+
+/// Comme `valider`, mais rend les conflits qui restent, rien n'étant alors commité ; aucun une
+/// fois la réunion commitée.
+pub(crate) fn valider_sans_conflit(
+    copie: &Copie,
+    id: u64,
+    scripts: &Path,
+) -> Result<Vec<String>, Erreur> {
     let mut note = lire_la_note(copie, id)?;
     let Some(commit) = note.projet.clone() else {
         return Err(Erreur::refus(format!(
             "aucune fusion n'est en cours pour le ticket #{id}"
         )));
     };
+    let restent = restants(copie, id, scripts)?;
+    if !restent.is_empty() {
+        return Ok(restent);
+    }
+    let ici = copie.code();
+    if note.code {
+        if en_fusion(&ici)? {
+            // Ce qui a été contrôlé est sur le disque : c'est lui qui est commité.
+            copie::sans_hooks(&ici, &["add", "-A"])?;
+            let message = format!("chore: fusionner le projet dans le ticket #{id}");
+            commiter(&ici, &message)?;
+        }
+        if !commitee(copie, id, &commit)? {
+            return Err(Erreur::refus("la fusion commencée n'est plus là"));
+        }
+    }
+    note.validee = true;
+    noter(copie, id, &note)?;
+    finir(copie, id, note)?;
+    Ok(Vec::new())
+}
+
+fn commiter(ici: &Path, message: &str) -> Result<(), Erreur> {
+    let args = ["commit", "--quiet", "--no-verify", "-m", message];
+    tickets::reussie(&args, git_de_fusion(ici, &args)?).map(drop)
+}
+
+/// Les conflits de la fusion en cours pas encore réglés : une marque, un fichier en conflit ou un
+/// défaut nouveau du plan.
+fn restants(copie: &Copie, id: u64, scripts: &Path) -> Result<Vec<String>, Erreur> {
+    let note = lire_la_note(copie, id)?;
     let ici = copie.code();
     let en_memoire = Memoire::de(&ici);
     let mut restent = Vec::new();
@@ -478,27 +550,66 @@ pub fn valider(copie: &Copie, id: u64, scripts: &Path) -> Result<(), Erreur> {
     if !restent.iter().any(|nom| nom == PLAN) && defaut_nouveau(scripts, &ici, &note)? {
         restent.push(PLAN.into());
     }
-    if !restent.is_empty() {
-        return Err(Erreur::refus(format!(
-            "il reste un conflit après la fusion : {}",
-            restent.join(", ")
-        )));
+    Ok(restent)
+}
+
+/// Avant une session de fusion : son verdict est à venir.
+pub(crate) fn attendre_le_verdict(copie: &Copie, id: u64) -> Result<(), Erreur> {
+    let mut note = lire_la_note(copie, id)?;
+    note.verdict = Some(ATTENDU.into());
+    Ok(noter(copie, id, &note)?)
+}
+
+/// « kanban.sh fait » pendant une session de fusion : la fusion est dite résolue, sans que le
+/// ticket bouge. Faux hors d'une telle session.
+pub(crate) fn noter_resolu(copie: &Copie, id: u64) -> Result<bool, Erreur> {
+    let mut note = lire_la_note(copie, id)?;
+    if note.verdict.is_none() {
+        return Ok(false);
     }
-    if note.code {
-        if en_fusion(&ici)? {
-            // Ce qui a été contrôlé est sur le disque : c'est lui qui est commité.
-            copie::sans_hooks(&ici, &["add", "-A"])?;
-            let message = format!("chore: fusionner le projet dans le ticket #{id}");
-            let args = ["commit", "--quiet", "--no-verify", "-m", &message];
-            tickets::reussie(&args, git_de_fusion(&ici, &args)?)?;
-        }
-        if !commitee(copie, id, &commit)? {
-            return Err(Erreur::refus("la fusion commencée n'est plus là"));
-        }
-    }
-    note.validee = true;
+    note.verdict = Some(RESOLU.into());
     noter(copie, id, &note)?;
-    finir(copie, id, note)
+    Ok(true)
+}
+
+/// La session de fusion s'est dite finie.
+pub(crate) fn resolu(copie: &Copie, id: u64) -> Result<bool, Erreur> {
+    Ok(lire_la_note(copie, id)?.verdict.as_deref() == Some(RESOLU))
+}
+
+/// Les corrections déjà faites à la suite de cette fusion.
+pub(crate) fn corrections(copie: &Copie, id: u64) -> Result<u32, Erreur> {
+    Ok(lire_la_note(copie, id)?.corrections)
+}
+
+/// Commite ce que la session a corrigé et le compte.
+pub(crate) fn commiter_la_correction(copie: &Copie, id: u64) -> Result<(), Erreur> {
+    let ici = copie.code();
+    if !tickets::non_commites(&ici)?.is_empty() {
+        copie::sans_hooks(&ici, &["add", "-A"])?;
+        commiter(
+            &ici,
+            &format!("fix: corriger après la fusion du ticket #{id}"),
+        )?;
+    }
+    let mut note = lire_la_note(copie, id)?;
+    note.corrections += 1;
+    note.verdict = None;
+    Ok(noter(copie, id, &note)?)
+}
+
+/// La fusion est rendue à l'humain : une réunion pas commitée est annulée, plus aucun verdict
+/// n'est attendu et, au prochain « Prêt », les corrections repartent de zéro.
+pub(crate) fn abandonner(copie: &Copie, id: u64) -> Result<(), Erreur> {
+    reprendre(copie, id)?;
+    demandes::effacer(copie)?;
+    let mut note = lire_la_note(copie, id)?;
+    if note.corrections == 0 && note.verdict.is_none() {
+        return Ok(());
+    }
+    note.corrections = 0;
+    note.verdict = None;
+    Ok(noter(copie, id, &note)?)
 }
 
 /// Fait du projet réuni le départ du ticket. Se rejoue : la note et l'image restent jusqu'au bout.
@@ -529,6 +640,8 @@ fn finir(copie: &Copie, id: u64, mut note: Note) -> Result<(), Erreur> {
     depart.date = note.date.clone();
     copie.noter_le_depart(id, &depart)?;
     note.validee = false;
+    note.verdict = None;
+    note.noter_les_resolus();
     note.fusionne = true;
     note.code_fusionne |= note.code;
     noter(copie, id, &note)?;
@@ -559,7 +672,14 @@ pub fn reprendre(copie: &Copie, id: u64) -> Result<(), Erreur> {
     if avant.is_dir()
         && let Some(memoire) = copie.memoire_de(id)
     {
-        poser_la_memoire(&avant, &memoire.chemin(""))?;
+        let ici = memoire.chemin("");
+        // Le suivi n'est pas réuni : il garde ce que la session de fusion y a écrit.
+        for nom in copie::rendus(&ici)? {
+            if suivi::est_du_suivi(&nom) && !nom.ends_with("historique.js") {
+                copie::copier(&ici, &avant, nom.as_ref())?;
+            }
+        }
+        poser_la_memoire(&avant, &ici)?;
     }
     note.projet = None;
     noter(copie, id, &note)?;
@@ -571,6 +691,42 @@ pub fn reprendre(copie: &Copie, id: u64) -> Result<(), Erreur> {
 #[allow(non_snake_case)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn REQ095_AC6_les_conflits_resolus_fichiers_puis_blocs_chacun_une_fois() {
+        let paires = |noms: &[&str]| {
+            noms.iter()
+                .map(|n| (n.to_string(), "factory/spec.md".to_string()))
+                .collect::<Vec<_>>()
+        };
+        let noms = |noms: &[&str]| noms.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let mut note = Note {
+            code_en_conflit: noms(&["src/liste.css"]),
+            memoire_en_conflit: paires(&["REQ-009", "plan.md", "REQ-009"]),
+            ..Note::default()
+        };
+        note.noter_les_resolus();
+        assert_eq!(note.conflits, ["src/liste.css", "REQ-009", "plan.md"]);
+        // La fusion recommence : les conflits déjà résolus restent, les fichiers avant les blocs.
+        note.code_en_conflit = noms(&["src/liste.css", "src/a.rs", "src/b.rs"]);
+        note.memoire_en_conflit = paires(&["REQ-009", "DEC-002"]);
+        note.noter_les_resolus();
+        assert_eq!(
+            note.conflits,
+            [
+                "src/liste.css",
+                "src/a.rs",
+                "src/b.rs",
+                "REQ-009",
+                "plan.md",
+                "DEC-002"
+            ]
+        );
+        assert_eq!(
+            detail(&Moment::Finie(&note.conflits)),
+            "Conflit résolu : src/liste.css, src/a.rs, src/b.rs, REQ-009, plan.md et 1 autre"
+        );
+    }
 
     #[test]
     fn REQ095_AC5_chaque_moment_de_la_fusion_a_son_detail() {

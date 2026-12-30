@@ -1,6 +1,7 @@
 //! Le travail fini d'une demande amené dans le projet. Si le projet a changé depuis le départ du
 //! ticket, il est d'abord réuni avec lui dans la copie, puis vérifié par Kabiri : version,
-//! installation, suite complète et lint, sans session (DEC-065).
+//! installation, suite complète et lint. Une session n'est ouverte que pour un conflit ou une
+//! suite rouge (DEC-065).
 
 use std::fs::{self, File};
 use std::future::Future;
@@ -10,23 +11,36 @@ use std::sync::Arc;
 
 use tokio::time::sleep;
 
-use super::{PAS, Traitement, hors_des_requetes, nettoyer, reporter};
+use super::{PAS, SANS_VERDICT, Traitement, hors_des_requetes, nettoyer, reporter};
 use crate::activites::Reservation;
-use crate::copie::Copie;
-use crate::fusion::{self, Etat, Moment, bout};
-use crate::memoire::Memoire;
+use crate::claude::Travail;
+use crate::copie::{self, Copie};
+use crate::fusion::{self, Etat, Moment, bout, demandes};
+use crate::memoire::{self, Memoire};
 use crate::retour::{self, Retour};
 use crate::suivi::{self, Contexte};
-use crate::tickets::{self, Erreur};
+use crate::tickets::{self, Erreur, Statut};
 
 /// Le code de `suite.sh` quand une autre suite tient la copie.
 const SUITE_OCCUPEE: i32 = 75;
+/// Les sessions qui corrigent une suite rouge, au plus, pour une fusion.
+const CORRECTIONS: u32 = 2;
+/// Les dernières lignes du journal de la suite données à la session qui corrige.
+const LIGNES_DU_JOURNAL: usize = 60;
+
+/// Une suite ou un lint rouge : ce que dira le ticket, et ce que reçoit la correction.
+struct Rouge {
+    cause: String,
+    echecs: String,
+}
 
 /// Pourquoi le travail n'est pas arrivé dans le projet.
 enum Issue {
     /// L'humain a arrêté le ticket, ou Kabiri s'arrête.
     Arret,
     Bloque(String),
+    /// La session de fusion s'est coupée, ou a fini sans verdict.
+    Coupee(String),
 }
 
 /// La cause d'un échec technique de la fusion.
@@ -65,37 +79,111 @@ fn message_de(sortie: &Output) -> String {
         })
 }
 
-/// Réunit le projet avec le travail du ticket et le commite ; un conflit annule tout.
-fn reunir(copie: &Copie, projet: &Path, id: u64, scripts: &Path) -> Result<(), Issue> {
-    let conflits = fusion::reunir(copie, projet, id, scripts)?;
-    if !conflits.is_empty() {
-        fusion::reprendre(copie, id)?;
-        let noms: Vec<String> = conflits.into_iter().map(|c| c.nom).collect();
+/// Commite la réunion, sauf s'il y reste un conflit.
+fn valider(copie: &Copie, id: u64, scripts: &Path) -> Result<(), Issue> {
+    let restent = fusion::valider_sans_conflit(copie, id, scripts)?;
+    if !restent.is_empty() {
         return Err(Issue::Bloque(format!(
             "il reste un conflit après la fusion : {}. Remets le ticket dans « Prêt » pour réessayer.",
-            retour::cinq(&noms)
+            retour::cinq(&restent)
         )));
-    }
-    if let Err(e) = fusion::valider(copie, id, scripts) {
-        fusion::reprendre(copie, id)?;
-        return Err(e.into());
     }
     Ok(())
 }
 
-/// Écrit l'étape « Fusion » au suivi du ticket ; faux s'il la refuse, comme un suivi commencé
-/// avant elle.
-fn noter_l_etape(du_ticket: &Memoire, statut: &str, moment: &Moment) -> bool {
+/// Les noms des tests en échec, d'après les rapports JUnit de ce dossier, chacun une fois.
+fn tests_en_echec(rapports: &Path) -> Vec<String> {
+    let mut fichiers: Vec<_> = fs::read_dir(rapports)
+        .into_iter()
+        .flatten()
+        .filter_map(|entree| Some(entree.ok()?.path()))
+        .filter(|chemin| chemin.extension().is_some_and(|e| e == "xml"))
+        .collect();
+    fichiers.sort();
+    let mut noms: Vec<String> = Vec::new();
+    for fichier in fichiers {
+        let texte = fs::read_to_string(fichier).unwrap_or_default();
+        for cas in texte.split("<testcase ").skip(1) {
+            let cas = cas.split("</testcase>").next().unwrap_or_default();
+            if !cas.contains("<failure") && !cas.contains("<error") {
+                continue;
+            }
+            let cas = format!(" {cas}");
+            let Some((_, suite)) = cas.split_once(" name=\"") else {
+                continue;
+            };
+            let mut nom = suite.split('"').next().unwrap_or_default().to_string();
+            // « & » en dernier : il ne doit pas former une autre entité.
+            for (entite, caractere) in [
+                ("&lt;", "<"),
+                ("&gt;", ">"),
+                ("&quot;", "\""),
+                ("&apos;", "'"),
+                ("&#39;", "'"),
+                ("&amp;", "&"),
+            ] {
+                nom = nom.replace(entite, caractere);
+            }
+            if !noms.contains(&nom) {
+                noms.push(nom);
+            }
+        }
+    }
+    noms
+}
+
+/// Ce que dit une suite rouge, d'après son journal et ses rapports, dans la copie `code`.
+fn rouge(code: &Path) -> Rouge {
+    let journal = Memoire::de(code).chemin("factory/full-test.log");
+    let journal = String::from_utf8_lossy(&fs::read(journal).unwrap_or_default()).into_owned();
+    // `suite.sh` ne lance le lint que les tests verts.
+    let lint = journal.lines().any(|l| l == "--- lint");
+    let tests = if lint {
+        Vec::new()
+    } else {
+        tests_en_echec(&code.join(".test-data/junit"))
+    };
+    let quoi = if lint {
+        "le contrôle du code (lint) échoue".to_string()
+    } else if tests.is_empty() {
+        "la suite complète échoue".to_string()
+    } else {
+        "des tests échouent".to_string()
+    };
+    let liste = if tests.is_empty() {
+        String::new()
+    } else {
+        format!(" : {}", retour::cinq(&tests))
+    };
+    let lignes: Vec<&str> = journal.lines().collect();
+    let fin = lignes[lignes.len().saturating_sub(LIGNES_DU_JOURNAL)..].join("\n");
+    Rouge {
+        cause: format!(
+            "{quoi} encore après la fusion et deux corrections{liste}. Remets le ticket dans « Prêt » : Kabiri essaiera encore, deux fois au plus."
+        ),
+        echecs: format!(
+            "{quoi}.\n\n{}\n\nFin du journal de la suite :\n\n{fin}\n",
+            tests.join("\n")
+        ),
+    }
+}
+
+/// Écrit l'étape « Fusion » au suivi du ticket, qui la refuse s'il a été commencé avant elle.
+/// `session` compte dans son coût, même alors.
+fn noter_l_etape(du_ticket: &Memoire, statut: &str, moment: &Moment, session: Option<&str>) {
     let detail = fusion::detail(moment);
     let demande = ["étape", "fusion", statut, &detail].map(String::from);
-    suivi::tenir(du_ticket, &Contexte::de_l_environnement(), &demande).is_ok()
+    let mut contexte = Contexte::de_l_environnement();
+    if let Some(session) = session {
+        contexte.session = session.to_string();
+    }
+    let _ = suivi::tenir(du_ticket, &contexte, &demande);
 }
 
 /// Finit l'étape et referme le suivi que la session avait clos.
 fn fermer_l_etape(copie: &Copie, id: u64, statut: &str, moment: &Moment, fin: &str) {
-    if let Some(du_ticket) = copie.memoire_de(id)
-        && noter_l_etape(&du_ticket, statut, moment)
-    {
+    if let Some(du_ticket) = copie.memoire_de(id) {
+        noter_l_etape(&du_ticket, statut, moment, None);
         let demande = ["fin", fin].map(String::from);
         if let Err(e) = suivi::tenir(&du_ticket, &Contexte::de_l_environnement(), &demande) {
             eprintln!("Impossible de fermer le suivi du ticket #{id} : {e}");
@@ -120,15 +208,29 @@ impl Traitement {
         if issue.is_err() && self.claude.arrete() {
             return;
         }
+        // Le dossier de la session ne sert qu'à elle. Rendue à l'humain, `abandonner` l'efface.
+        if issue.is_ok()
+            && let Err(e) = demandes::effacer(&copie)
+        {
+            eprintln!("Impossible d'effacer le dossier de la fusion du ticket #{id} : {e}");
+        }
+        // Arrêté, le ticket l'abandonne de même, dans `Etat::arreter`.
+        if matches!(issue, Err(Issue::Bloque(_)))
+            && let Err(e) = fusion::abandonner(&copie, id)
+        {
+            eprintln!("Impossible d'annuler la fusion du ticket #{id} : {e}");
+        }
         match issue {
             Ok(()) => {
                 drop(verrou);
                 return self.ranger(&copie, id);
             }
+            // Le suivi reste ouvert : le ticket sera repris.
+            Err(Issue::Coupee(cause)) => self.interrompre(id, &cause).await,
             Err(Issue::Arret) => {
                 // Le suivi reste ouvert : l'arrêt le ferme.
                 if let Some(du_ticket) = copie.memoire_de(id) {
-                    noter_l_etape(&du_ticket, "échec", &Moment::Echec);
+                    noter_l_etape(&du_ticket, "échec", &Moment::Echec, None);
                 }
                 if let Err(e) = self.etat.arreter(&self.memoire, id) {
                     self.interrompre(id, &e.to_string()).await;
@@ -175,8 +277,25 @@ impl Traitement {
                 };
                 self.etape(copie, id, &moment);
                 let scripts = self.claude.scripts();
-                self.pas(reservation, copie, move |copie, projet| {
-                    reunir(copie, projet, id, &scripts)
+                let conflits = self
+                    .pas(reservation, copie, move |copie, projet| {
+                        Ok(fusion::reunir(copie, projet, id, &scripts)?)
+                    })
+                    .await?;
+                if !conflits.is_empty() {
+                    let mut noms: Vec<String> = Vec::new();
+                    for conflit in conflits {
+                        if !noms.contains(&conflit.nom) {
+                            noms.push(conflit.nom);
+                        }
+                    }
+                    let moment = Moment::Conflit(&noms);
+                    self.session_de_fusion(reservation, copie, id, &moment, None)
+                        .await?;
+                }
+                let scripts = self.claude.scripts();
+                self.pas(reservation, copie, move |copie, _| {
+                    valider(copie, id, &scripts)
                 })
                 .await?;
                 deja_reunie = true;
@@ -184,9 +303,20 @@ impl Traitement {
             }
             if fusion::a_verifier(copie, id)? && verifie != Some(bout(copie, id)?) {
                 let conflits = fusion::resultat(copie, id)?.map(|f| f.conflits);
-                self.etape(copie, id, &Moment::Suite(&conflits.unwrap_or_default()));
-                self.verifier(reservation, copie, id).await?;
-                verifie = Some(bout(copie, id)?);
+                let conflits = conflits.unwrap_or_default();
+                self.etape(copie, id, &Moment::Suite(&conflits));
+                match self.verifier(reservation, copie, id).await? {
+                    None => verifie = Some(bout(copie, id)?),
+                    Some(rouge) => {
+                        let faites = fusion::corrections(copie, id)?;
+                        if faites >= CORRECTIONS {
+                            return Err(Issue::Bloque(rouge.cause));
+                        }
+                        let moment = Moment::Correction(&conflits, faites + 1);
+                        self.corriger(reservation, copie, id, &moment, rouge.echecs)
+                            .await?;
+                    }
+                }
                 // Le projet a pu changer pendant la suite.
                 continue;
             }
@@ -211,18 +341,92 @@ impl Traitement {
     /// Montre l'étape « Fusion » en cours.
     fn etape(&self, copie: &Copie, id: u64, moment: &Moment) {
         if let Some(du_ticket) = copie.memoire_de(id) {
-            noter_l_etape(&du_ticket, "en-cours", moment);
+            noter_l_etape(&du_ticket, "en-cours", moment, None);
         }
     }
 
+    /// Fait corriger la suite rouge par une session, puis commite ce qu'elle a changé.
+    async fn corriger(
+        &self,
+        reservation: &Reservation,
+        copie: &Arc<Copie>,
+        id: u64,
+        moment: &Moment<'_>,
+        echecs: String,
+    ) -> Result<(), Issue> {
+        // Ce que la suite a laissé ne doit pas partir dans le commit de la correction.
+        self.pas(reservation, copie, move |copie, _| {
+            Ok(fusion::remettre_au_bout(copie, id)?)
+        })
+        .await?;
+        self.session_de_fusion(reservation, copie, id, moment, Some(echecs))
+            .await?;
+        self.pas(reservation, copie, move |copie, _| {
+            Ok(fusion::commiter_la_correction(copie, id)?)
+        })
+        .await
+    }
+
+    /// Confie à une session un conflit, ou les échecs d'une suite ; rend la main quand elle se
+    /// dit finie.
+    async fn session_de_fusion(
+        &self,
+        reservation: &Reservation,
+        copie: &Arc<Copie>,
+        id: u64,
+        moment: &Moment<'_>,
+        echecs: Option<String>,
+    ) -> Result<(), Issue> {
+        self.pas(reservation, copie, move |copie, projet| {
+            demandes::ecrire(copie, projet, id, echecs.as_deref())?;
+            Ok(fusion::attendre_le_verdict(copie, id)?)
+        })
+        .await?;
+        let session = memoire::uuid().map_err(|e| fusion_echouee(&e.to_string()))?;
+        if let Some(du_ticket) = copie.memoire_de(id) {
+            noter_l_etape(&du_ticket, "en-cours", moment, Some(&session));
+        }
+        // Une note illisible passe pour l'absence de verdict.
+        let resolu = || fusion::resolu(copie, id).unwrap_or(false);
+        let travail = Travail::Fusion { id };
+        let (fin, arretee) = self
+            .mener_la_session(
+                reservation,
+                id,
+                travail,
+                &session,
+                "/factory:fusion",
+                || !resolu(),
+            )
+            .await;
+        reporter(&self.memoire, copie, id);
+        if arretee || self.claude.arrete() {
+            return Err(Issue::Arret);
+        }
+        let kanban = tickets::lire(&self.memoire)?;
+        let ticket = kanban.trouver(id)?;
+        // La session a dit le ticket bloqué : il est déjà dans « À trier ».
+        if ticket.statut != Statut::EnCours {
+            return Err(Issue::Bloque(ticket.cause.clone().unwrap_or_default()));
+        }
+        if resolu() {
+            return Ok(());
+        }
+        Err(Issue::Coupee(if fin.reussie {
+            SANS_VERDICT.to_string()
+        } else {
+            fin.cause
+        }))
+    }
+
     /// Version alignée, dépendances installées, suite complète et lint verts sur le commit exact
-    /// de la branche du ticket, sans fichier modifié.
+    /// de la branche du ticket, sans fichier modifié ; rend ce qui est rouge, sinon rien.
     async fn verifier(
         &self,
         reservation: &Reservation,
         copie: &Arc<Copie>,
         id: u64,
-    ) -> Result<(), Issue> {
+    ) -> Result<Option<Rouge>, Issue> {
         // Une coupure a pu laisser la version à moitié écrite.
         self.pas(reservation, copie, move |copie, _| {
             Ok(fusion::remettre_au_bout(copie, id)?)
@@ -238,6 +442,9 @@ impl Traitement {
             }
         }
         let verifie = bout(copie, id)?;
+        let code = copie.code();
+        // Des rapports d'un passage précédent diraient en échec des tests qui ne le sont plus.
+        copie::effacer(&code.join(".test-data/junit")).map_err(Erreur::from)?;
         let sortie = loop {
             let sortie = self.lancer(reservation, id, "suite.sh", &[]).await?;
             if sortie.status.code() != Some(SUITE_OCCUPEE) {
@@ -245,7 +452,6 @@ impl Traitement {
             }
             self.surveiller(reservation, sleep(PAS)).await?;
         };
-        let code = copie.code();
         // Sans cette ligne, la suite n'a pas tourné.
         let lancee = String::from_utf8_lossy(&sortie.stdout)
             .lines()
@@ -254,20 +460,7 @@ impl Traitement {
             return Err(fusion_echouee(&message_de(&sortie)));
         }
         if !sortie.status.success() {
-            let journal = Memoire::de(&code).chemin("factory/full-test.log");
-            let journal = fs::read(journal).unwrap_or_default();
-            // `suite.sh` ne lance le lint que les tests verts.
-            let lint = String::from_utf8_lossy(&journal)
-                .lines()
-                .any(|l| l == "--- lint");
-            let quoi = if lint {
-                "le contrôle du code (lint) échoue"
-            } else {
-                "la suite complète échoue"
-            };
-            return Err(Issue::Bloque(format!(
-                "{quoi} encore après la fusion et deux corrections. Remets le ticket dans « Prêt » : Kabiri essaiera encore, deux fois au plus."
-            )));
+            return Ok(Some(rouge(&code)));
         }
         let modifies = tickets::non_commites(&code)?;
         if !modifies.is_empty() {
@@ -285,7 +478,7 @@ impl Traitement {
                 "la suite complète a changé le commit de la copie",
             ));
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Lance ce script de la factory dans la copie, au nom du ticket.
@@ -376,6 +569,34 @@ mod tests {
                 "{statut} {ecrit:?}"
             );
         }
+    }
+
+    #[test]
+    fn REQ093_AC9_les_tests_en_echec_sont_lus_dans_les_rapports() {
+        let dossier = crate::dossier_de_test("rapports-en-echec");
+        fs::write(
+            dossier.join("a.xml"),
+            r#"<testsuites><testsuite><testcase name="vert" time="1"/>
+<testcase classname="x" name="trie &quot;a&quot; &amp;lt; b" time="1"><failure message="x"/></testcase>
+<testcase name="casse"><error/></testcase>
+<testcase name="instable"><flakyFailure/></testcase></testsuite></testsuites>"#,
+        )
+        .expect("rapport");
+        fs::write(
+            dossier.join("b.xml"),
+            r#"<testcase name="casse"><failure/></testcase>"#,
+        )
+        .expect("rapport");
+        fs::write(
+            dossier.join("c.txt"),
+            r#"<testcase name="autre"><failure/>"#,
+        )
+        .expect("texte");
+        assert_eq!(tests_en_echec(&dossier), ["trie \"a\" &lt; b", "casse"]);
+        assert_eq!(
+            tests_en_echec(&dossier.join("absent")),
+            Vec::<String>::new()
+        );
     }
 
     #[tokio::test]

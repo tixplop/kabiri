@@ -174,6 +174,10 @@ pub enum Travail {
         /// Il se développe dans la copie de travail du projet.
         copie: bool,
     },
+    /// Résoudre un conflit ou une suite rouge de la fusion du ticket, dans la copie.
+    Fusion {
+        id: u64,
+    },
     Atelier,
     Construction,
     /// Finir une évolution inachevée.
@@ -184,7 +188,7 @@ pub enum Travail {
 impl Travail {
     fn sujet(self) -> Sujet {
         match self {
-            Self::Ticket { id, .. } => Sujet::Ticket(id),
+            Self::Ticket { id, .. } | Self::Fusion { id } => Sujet::Ticket(id),
             Self::Atelier => Sujet::Activite(Activite::Atelier),
             Self::Construction => Sujet::Activite(Activite::Construction),
             Self::Evolution => Sujet::Activite(Activite::Evolution),
@@ -365,7 +369,7 @@ impl Claude {
         refuser(&mut reglages, choix.refuses());
         let projet = self.memoire.projet();
         let code = match session.travail {
-            Travail::Ticket { copie: true, .. } => {
+            Travail::Ticket { copie: true, .. } | Travail::Fusion { .. } => {
                 let copie = copie::du_projet(projet).ok_or(copie::SANS_DOSSIER_D_ETAT)?;
                 refuser_le_projet(&mut reglages, projet);
                 Some(copie.code())
@@ -1217,6 +1221,11 @@ fn garder(reglages: &mut Value, permis: &[String]) {
     }]});
 }
 
+/// Comment lancer `kanban.sh`. Entre guillemets : le dossier du cache peut contenir une espace.
+fn kanban_sh(factory: &std::path::Path) -> String {
+    format!("bash \"{}/scripts/kanban.sh\"", factory.display())
+}
+
 /// La consigne ajoutée à celles de Claude Code.
 fn consigne(travail: Travail, factory: &std::path::Path) -> String {
     let commun = "- L'humain ne voit pas tes textes, seulement tes questions (AskUserQuestion) et tes demandes d'autorisation, sur la page de Kabiri. Tout ce qu'il doit savoir pour répondre va dans la question elle-même (son texte, la description et le preview de ses options) : ne le renvoie à rien que tu aurais écrit à côté, même si un skill dit de le lui donner avant la question. Pour une maquette, cite dans la question le chemin de chaque image (.kabiri/factory/maquettes/….png), celle d'avant comprise s'il y en a une : la page l'affiche. Il peut répondre longtemps après : attends sa réponse, ne réponds jamais à sa place.";
@@ -1228,6 +1237,16 @@ fn consigne(travail: Travail, factory: &std::path::Path) -> String {
             analyse,
             copie,
         } => (id, genre, repris, analyse, copie),
+        Travail::Fusion { id } => {
+            let kanban = kanban_sh(factory);
+            return format!(
+                "Cette session fusionne le travail fini du ticket #{id} avec le projet qui a avancé. Kabiri l'a lancée, sans terminal.
+- Tu travailles dans la copie du ticket (`git worktree`), avec sa propre mémoire .kabiri/. N'écris rien dans le dossier principal du projet.
+{commun}
+- Tout dernier acte : {kanban} fait {id} si le conflit est résolu ou la suite corrigée ; sinon {kanban} bloqué {id} \"<ce qui manque et pourquoi, en une ligne>\". Sans ce verdict, la fusion compte comme interrompue.
+- N'écris pas dans kanban.json, n'appelle pas le serveur de la page, ne touche à aucun autre ticket."
+            );
+        }
         Travail::Atelier => {
             return format!(
                 "Cette session mène l'atelier. Kabiri l'a lancée, sans terminal.\n{commun}"
@@ -1249,8 +1268,7 @@ fn consigne(travail: Travail, factory: &std::path::Path) -> String {
             );
         }
     };
-    // Entre guillemets : le dossier du cache peut contenir une espace.
-    let kanban = format!("bash \"{}/scripts/kanban.sh\"", factory.display());
+    let kanban = kanban_sh(factory);
     let cadre = match genre {
         Genre::Revue | Genre::Audit => "Le code n'est pas modifié : le résultat est le rapport, enregistré par « kanban.sh rapport » comme le skill le demande.".to_string(),
         Genre::Livraison => "L'humain a autorisé cette livraison en mettant le ticket dans « Prêt ».".to_string(),

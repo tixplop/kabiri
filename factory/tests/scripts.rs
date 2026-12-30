@@ -2093,3 +2093,54 @@ fn REQ089_AC5_les_consignes_demandent_de_reserver_avant_d_ecrire() {
     // Avant les modes : la règle vaut pour tous.
     assert!(architecte.find(REGLE) < architecte.find("\n## Mode build\n"));
 }
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ093_AC2_le_relecteur_controle_la_resolution_avant_la_suite() {
+    let skill = texte_de("skills/fusion/SKILL.md");
+    contient(
+        &skill,
+        &[
+            ".kabiri/factory/fusion/demandes.md",
+            "`factory:developer`",
+            "`factory:reviewer`",
+            "Ne commite pas",
+            "Ne change pas la version",
+            "Ne lance pas la suite complète",
+            "ni `suivi.sh début` ni `suivi.sh fin`",
+            "sans « (Recommandé) »",
+            "Le code et la spec suivent la réponse",
+        ],
+    );
+    contient(
+        &entre(&skill, "\n3. ", "\n4. "),
+        &[
+            "Rapport `BLOQUÉ:` avec deux demandes qui se contredisent : pose la question du point 2, puis relance le developer avec la réponse en `Note:`",
+            "Tout autre `BLOQUÉ:` : passe au point 5",
+        ],
+    );
+    let (avant, apres) = skill
+        .split_once("`factory:reviewer`, `Mode: fusion`")
+        .expect("relecture");
+    assert!(
+        avant.contains("`factory:developer`, `Mode: fusion`"),
+        "{avant}"
+    );
+    assert!(apres.contains("kanban.sh fait"), "{apres}");
+    contient(
+        &texte_de("agents/reviewer.md"),
+        &[
+            "**Mode fusion**",
+            "compare le résultat aux trois versions",
+            "rien de voulu par l'une ou l'autre demande n'est perdu",
+        ],
+    );
+    contient(
+        &texte_de("agents/developer.md"),
+        &[
+            "**Mode fusion**",
+            "Garde le comportement voulu par chaque demande",
+            "`git add`",
+        ],
+    );
+}

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use crate::claude::SESSION_DE_TICKET;
 use crate::copie;
 use crate::factory;
+use crate::fusion;
 use crate::memoire::{self, Memoire};
 use crate::projet;
 use crate::rapports;
@@ -66,8 +67,16 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
         "rapport" => rapport(&memoire, argument(0))?,
         "fait" => {
             let id = numero()?;
-            tickets::faire(&memoire, &locale, id)?;
-            println!("TICKET: #{id} · fait");
+            // Pendant une fusion, le travail est déjà fait : la session dit seulement qu'elle a
+            // fini.
+            if let Some(copie) = copie::du_projet(memoire.projet())
+                && fusion::noter_resolu(&copie, id)?
+            {
+                println!("TICKET: #{id} · résolu");
+            } else {
+                tickets::faire(&memoire, &locale, id)?;
+                println!("TICKET: #{id} · fait");
+            }
         }
         "bloqué" | "bloque" => {
             let cause = argument(1);

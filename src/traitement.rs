@@ -242,6 +242,10 @@ impl Etat {
         let du_ticket = du_ticket.unwrap_or_else(|| Memoire::de(memoire.projet()));
         tickets::arreter(memoire, &du_ticket, id)?;
         if let Some(copie) = copie {
+            // Coupée ou menée, sa fusion ne reste pas dans la copie, qu'un autre ticket peut prendre.
+            if let Err(e) = fusion::abandonner(&copie, id) {
+                eprintln!("Impossible d'annuler la fusion du ticket #{id} : {e}");
+            }
             reporter(memoire, &copie, id);
         }
         self.suspendre(memoire, id, Arret::Demande, tickets::ARRETE);
@@ -771,26 +775,10 @@ impl Traitement {
             };
             (fin, false)
         } else {
-            self.etat.interne().session = Some((id, session.clone()));
-            let lancer = |texte, reprise| {
-                self.claude.session(Session {
-                    travail,
-                    id: &session,
-                    reprise,
-                    texte,
-                })
-            };
-            let (mut fin, mut arretee) = reservation.mener(lancer(&texte, false)).await;
-            if !arretee
-                && fin.reussie
-                && !self.claude.arrete()
-                && self.statut(id) == Some(Statut::EnCours)
-                && !self.fini(id)
-            {
-                (fin, arretee) = reservation.mener(lancer(RELANCE, true)).await;
-            }
-            // Avant de publier l'issue : la page ne propose plus de lire le journal.
-            self.etat.interne().session = None;
+            let sans_verdict = || !self.fini(id);
+            let (fin, arretee) = self
+                .mener_la_session(reservation, id, travail, &session, &texte, sans_verdict)
+                .await;
             if let Some((copie, _)) = &chantier.copie {
                 reporter(&self.memoire, copie, id);
             }
@@ -831,6 +819,41 @@ impl Traitement {
             drop(verrou);
             nettoyer(&copie);
         }
+    }
+
+    /// Mène la session de ce ticket, relancée une fois si elle réussit sans le verdict que
+    /// `sans_verdict` attend ; son journal se lit tant qu'elle tourne. Rend sa fin, et vrai si
+    /// elle a été arrêtée.
+    async fn mener_la_session(
+        &self,
+        reservation: &Reservation,
+        id: u64,
+        travail: Travail,
+        session: &str,
+        texte: &str,
+        sans_verdict: impl Fn() -> bool,
+    ) -> (Fin, bool) {
+        self.etat.interne().session = Some((id, session.to_string()));
+        let lancer = |texte, reprise| {
+            self.claude.session(Session {
+                travail,
+                id: session,
+                reprise,
+                texte,
+            })
+        };
+        let (mut fin, mut arretee) = reservation.mener(lancer(texte, false)).await;
+        if !arretee
+            && fin.reussie
+            && !self.claude.arrete()
+            && self.statut(id) == Some(Statut::EnCours)
+            && sans_verdict()
+        {
+            (fin, arretee) = reservation.mener(lancer(RELANCE, true)).await;
+        }
+        // Avant de publier l'issue : la page ne propose plus de lire le journal.
+        self.etat.interne().session = None;
+        (fin, arretee)
     }
 
     /// Le ticket n'a pas pu commencer : noté sur lui, sauf si l'humain vient de le retirer de
