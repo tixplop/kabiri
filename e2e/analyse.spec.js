@@ -4,26 +4,24 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
+  ANALYSES,
   bouton,
   boutonsDe,
+  confirmationDArret,
   contenuKanban,
   lancerTraitement,
+  message,
   occuperLAnalyse,
+  rendu,
 } from './aides.js';
 
 let kabiri;
 test.afterEach(() => kabiri?.arreter());
 
-const ANALYSES = 'faux-analyses';
 const RAISON = 'Le journal se lit seulement pendant que la session tourne.';
 const SANS_COMMIT = 'Faite sans aucun commit dans le projet.';
-const arret = (id) =>
-  `Arrêter le ticket #${id} ? Il ira dans «\u00a0À trier\u00a0» et ne repartira pas seul. Kabiri continue avec les autres tickets.`;
 const illisible = (cause) =>
   `Impossible de lire l'analyse : ${cause}. Referme « Lire l'analyse », puis rouvre-la.`;
-
-// La sortie d'une session d'analyse.
-const rendu = (result, plus) => JSON.stringify({ is_error: false, result, ...plus });
 
 const colonne = (page, nom) => page.getByRole('region', { name: nom, exact: true });
 const carte = (page, nom, id) => colonne(page, nom).locator(`.ticket[data-id="${id}"]`);
@@ -56,9 +54,8 @@ async function deplier(page, texte) {
   await expect(bloc.locator('.texte-md')).toContainText(texte);
 }
 
-// Le processus noté par la session de ce rang (d'analyse, sauf `sous`) tourne encore.
-const vivant = (rang, nom, sous = ANALYSES) =>
-  existsSync(`/proc/${readFileSync(kabiri.session(rang, nom, sous), 'utf8').trim()}`);
+// Une session d'analyse, sauf `sous`.
+const vivant = (rang, nom, sous = ANALYSES) => kabiri.vivant(rang, nom, sous);
 const questions = () =>
   JSON.parse(readFileSync(join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json'), 'utf8'))
     .questions ?? [];
@@ -175,7 +172,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
     await route.continue();
   });
   await l.arreter.click();
-  expect(demandes).toEqual([arret(2)]);
+  expect(demandes).toEqual([confirmationDArret(2)]);
   expect(envois).toEqual([]);
   await expect(panneau).toBeVisible();
   expect(kabiri.ticket(2).statut).toBe('analyse');
@@ -216,11 +213,6 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   await expect(faite('Exporter en PDF')).toBeVisible();
 
   // Le journal de l'analyse de #4, qui passe dans « Développement » pendant sa lecture.
-  const message = (texte) => ({
-    type: 'assistant',
-    timestamp: '2026-12-25T14:20:51Z',
-    message: { content: [{ type: 'text', text: texte }] },
-  });
   kabiri.transcrire(3, [message('je lis les mesures')], { sous: ANALYSES });
   await carte(page, 'Analyse', 4).click();
   await lire.click();

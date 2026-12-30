@@ -49,6 +49,9 @@ export function nomTicket(t) {
 export const reportee = (t) => /à corriger avant livraison/.test(t?.cause);
 export const ticketsDe = (etat) => etat.kanban?.tickets ?? [];
 export const colonneDe = (etat, statut) => ticketsDe(etat).filter((t) => t.statut === statut);
+// Le ticket dont l'analyse est en cours ; il n'y en a qu'un à la fois.
+export const analyseEnCours = (etat) =>
+  colonneDe(etat, 'analyse').find((t) => t.analyse.etat === 'en-cours');
 export const commandesDe = (etat) => etat.historique ?? [];
 export const commandeDe = (etat, t) => commandesDe(etat).find((c) => c.id === t.commande);
 const ticketDeCommande = (etat, c) => ticketsDe(etat).find((t) => t.commande === c.id);
@@ -655,17 +658,22 @@ function ouvrirDemande(etat, t) {
 }
 
 // L'arrêt se confirme : le travail ne reprend pas là où il en était, et une analyse ne repart pas
-// seule.
-function arretDe(etat, t) {
+// seule. `envoyerArret` envoie depuis le panneau ou depuis une vue, qui n'a pas de `consigne`.
+export function arretDe(
+  etat,
+  t,
+  envoyerArret = envoyer,
+  consigne = ' Ferme ce panneau pour voir où il en est.',
+) {
   const analyse = t.statut === 'analyse';
   const action = analyse ? 'arreter-l-analyse' : 'arreter-le-ticket';
-  const arreter = envoyer(
+  const arreter = envoyerArret(
     () =>
       agir({ action, id: t.id }).catch((erreur) => {
         // Kabiri ne parle pas du panneau, pour ce refus qui se lit aussi hors de lui.
         const sorti = `Le ticket #${t.id} n'est plus dans « Analyse » : rien n'a changé.`;
         if (erreur.message !== sorti) throw erreur;
-        throw new Error(`${sorti} Ferme ce panneau pour voir où il en est.`);
+        throw new Error(`${sorti}${consigne}`);
       }),
     'Arrêt en cours…',
   );
@@ -693,16 +701,15 @@ function journalDe(etat, t, ticketOuvert) {
 }
 
 // Un bouton par question qui attend sur ce ticket, la première en principal.
-const reponsesDe = (etat, t) =>
-  questionsDe(etat, t).map((q, i) =>
-    quandEnvoyable(
-      etat,
-      bouton(`Répondre : ${resume(q).slice(0, 60)}`, {
-        principal: i === 0,
-        action: () => ouvrirQuestion(etat, q),
-      }),
-    ),
-  );
+export const reponsesDe = (etat, t) =>
+  questionsDe(etat, t).map((q, i) => {
+    const element = bouton(`Répondre : ${resume(q).slice(0, 60)}`, {
+      principal: i === 0,
+      action: () => ouvrirQuestion(etat, q),
+    });
+    element.dataset.cle = `repondre-${q.id}`;
+    return quandEnvoyable(etat, element);
+  });
 
 // Le panneau d'un ticket pris par Kabiri : son titre, ou son numéro si le titre est trop long, et
 // sa demande quand le panneau ne la dit pas déjà en entier.

@@ -31,9 +31,19 @@ export async function ouvrirJournal(id, ticketOuvert, analyse) {
   }
 }
 
+// Place l'avis de lecture du journal avant l'élément que rend `devant`, ou le retire.
+export function avertisseur(devant) {
+  let alerte = null;
+  return (nouvelle) => {
+    alerte?.remove();
+    alerte = nouvelle;
+    if (alerte) devant().before(alerte);
+  };
+}
+
 function afficher(cible, premiere) {
   const { ticket: id, analyse } = cible;
-  let alerte = null;
+  const avertir = avertisseur(() => suivi.element);
   const suivi = suivreJournal(cible, {
     premiere,
     present: () => panneau.element.isConnected,
@@ -47,12 +57,6 @@ function afficher(cible, premiere) {
     ample: true,
     journal: true,
   });
-
-  function avertir(nouvelle) {
-    alerte?.remove();
-    alerte = nouvelle;
-    if (alerte) suivi.element.before(alerte);
-  }
 
   function terminer({ vue, journaux, choisi, lu }) {
     const actif = document.activeElement;

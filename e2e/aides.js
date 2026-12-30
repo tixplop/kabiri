@@ -237,6 +237,22 @@ export const historique = (commandes) =>
     ...commandes.map((c) => `demande(${JSON.stringify(c)});\n`),
   ].join('');
 
+// Le dossier des sessions d'analyse du faux claude, et la confirmation de leur arrêt.
+export const ANALYSES = 'faux-analyses';
+export const confirmationDArret = (id) =>
+  `Arrêter le ticket #${id} ? Il ira dans «\u00a0À trier\u00a0» et ne repartira pas seul. Kabiri continue avec les autres tickets.`;
+
+// Les lignes d'une transcription, et la sortie d'une session.
+export const ligne = (type, bloc) => ({
+  type,
+  timestamp: '2026-12-25T14:20:51Z',
+  message: { content: [bloc] },
+});
+export const message = (text) => ligne('assistant', { type: 'text', text });
+export const resultat = (content, is_error = false) =>
+  ligne('user', { type: 'tool_result', content, is_error });
+export const rendu = (result, plus) => JSON.stringify({ is_error: false, result, ...plus });
+
 // Un Kabiri qui traite « Prêt » : le premier de ces titres est pris, les suivants attendent.
 export async function lancerTraitement(context, ...titres) {
   const kabiri = await lancerKabiri({ delai: 0 });
@@ -484,6 +500,9 @@ export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } =
     demander,
     proposer,
     session,
+    // Le processus noté par la session de ce rang tourne encore.
+    vivant: (rang, nom, sous) =>
+      existsSync(`/proc/${readFileSync(session(rang, nom, sous), 'utf8').trim()}`),
     attendreSession,
     ecrireTexte,
     finir,

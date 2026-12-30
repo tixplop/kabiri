@@ -4,7 +4,7 @@ import { avis, bouton, chargement, h } from './composants.js';
 import { agir } from './donnees.js';
 import { abreger, COMMANDES, quand, sansPoint } from './format.js';
 import { DEMANDER, ouvrirQuestion, quandEnvoyable, resume, ticketDe } from './vues/question.js';
-import { colonneDe } from './vues/ticket.js';
+import { analyseEnCours, colonneDe } from './vues/ticket.js';
 
 const PRET = '«\u00a0Prêt\u00a0»';
 const DE = {
@@ -193,9 +193,13 @@ function avisInterruption(etat, { genre, cause }, redessiner) {
 // La pause et les attentes ne se montrent que dans le kanban.
 export function lesAvis(etat, vue, redessiner) {
   const kanban = vue === 'kanban';
-  // L'onglet Atelier montre les questions de l'atelier en entier : pas d'avis pour elles.
+  // L'onglet Atelier montre les questions de l'atelier en entier, et l'onglet Analyse celles du
+  // ticket qu'il analyse : pas d'avis pour elles.
+  const analyse = vue === 'analyse' ? analyseEnCours(etat)?.id : undefined;
   const questions = (etat.kanban?.questions ?? []).filter(
-    (q) => vue !== 'atelier' || q.activite !== 'atelier',
+    (q) =>
+      (vue !== 'atelier' || q.activite !== 'atelier') &&
+      (analyse === undefined || ticketDe(q) !== analyse),
   );
   // Ce que Kabiri ne peut pas lire remplace la pause et les attentes, qu'il ne vérifie plus.
   const empechement = kanban ? etat.empechement : undefined;

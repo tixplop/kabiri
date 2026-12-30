@@ -2,7 +2,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { bouton, boutonsDe, lancerTraitement } from './aides.js';
+import {
+  bouton,
+  boutonsDe,
+  lancerTraitement,
+  ligne,
+  message,
+  resultat,
+} from './aides.js';
 
 let kabiri;
 test.afterEach(() => kabiri?.arreter());
@@ -15,14 +22,6 @@ const PANNE = 'Le journal ne se met plus à jour. Kabiri réessaie tout seul.';
 const FINIE =
   "La session est terminée. Ce journal reste lisible jusqu'à ce que tu fermes ce panneau. Les autres ne se lisent plus.";
 
-const ligne = (type, bloc) => ({
-  type,
-  timestamp: '2026-12-25T14:20:51Z',
-  message: { content: [bloc] },
-});
-const message = (text) => ligne('assistant', { type: 'text', text });
-const resultat = (content, is_error = false) =>
-  ligne('user', { type: 'tool_result', content, is_error });
 const messages = (debut, n) => Array.from({ length: n }, (_, i) => message(`${debut} ${i + 1}`));
 // Plus haut que la zone des entrées.
 const long = (debut) => message(`${debut}\n${'ligne\n'.repeat(40)}`);
