@@ -362,9 +362,9 @@ fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_le_readme_dit_comment_demander_un_c
          en développement. Une session lit le code et prépare le travail, sans rien modifier. Elle \
          peut te poser des questions. Les livraisons, les revues et les audits ne sont pas \
          analysés.",
-        "Pour suivre une analyse, ouvre le ticket dans « Kanban ». « Lire le journal » montre le \
-         travail en cours, puis « Lire l'analyse » montre le résultat. « Arrêter et remettre à \
-         trier » arrête l'analyse sans mettre Kabiri en pause.",
+        "Pour suivre une analyse, ouvre l'onglet « Analyse » : il montre le travail en cours. Une \
+         fois l'analyse terminée, clique sur le ticket, puis sur « Lire l'analyse ». « Arrêter et \
+         remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
         "Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse \
          consomme le budget Claude en même temps que le développement.",
         "**Voie directe.** Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul \

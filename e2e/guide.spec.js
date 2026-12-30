@@ -29,7 +29,7 @@ const EXPLIQUE = [
   [/« Nouveau ticket »/, /« Mettre dans Prêt »/],
   [/« Envoyer la réponse »/, /« Autoriser » ou « Refuser »/],
   [/se met en pause/, /« Continuer »/],
-  [/Revues\./, /Statistiques\./, /Versions\./, /Développement\./, /Durée des tests\./],
+  [/Revues\./, /Statistiques\./, /Versions\./, /Analyse\./, /Développement\./, /Durée des tests\./],
 ];
 // La fin de la partie 1 : un projet qui a déjà du code, texte de `maquettes/V-011-v3.html`.
 const EXISTANT = [
@@ -81,9 +81,12 @@ const PRET =
   'Kabiri traite « Prêt » de haut en bas. Un ticket mis dans « Prêt » démarre seul. Pendant un atelier ou une construction, il attend.';
 const ANALYSE = [
   "Analyse. Kabiri analyse d'abord chaque demande, pendant qu'un autre ticket peut être en développement. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.",
-  "Pour suivre une analyse, ouvre le ticket dans « Kanban ». « Lire le journal » montre le travail en cours, puis « Lire l'analyse » montre le résultat. « Arrêter et remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
+  "Pour suivre une analyse, ouvre l'onglet « Analyse » : il montre le travail en cours. Une fois l'analyse terminée, clique sur le ticket, puis sur « Lire l'analyse ». « Arrêter et remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
   "Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse consomme le budget Claude en même temps que le développement.",
 ];
+// La partie 5 : l'onglet « Analyse » (AC-034-49), juste avant « Développement. ».
+const ONGLET_ANALYSE =
+  'Analyse. Ce que Kabiri prépare maintenant : le ticket analysé, depuis combien de temps, et le journal de sa session. En dessous, les tickets déjà analysés, qui attendent leur tour.';
 // La voie directe (AC-034-36), entre l'analyse et « Un ticket fini ».
 const VOIE = [
   "Voie directe. Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul agent fait tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.",
@@ -100,6 +103,7 @@ const GRAS = [
     'Revues.',
     'Statistiques.',
     'Versions.',
+    'Analyse.',
     'Développement.',
     "Le journal d'un ticket.",
     'Durée des tests.',
@@ -180,7 +184,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46 : le guide depuis les dix onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49 : le guide depuis les dix onglets (P-007)', async ({
   page,
   context,
   request,
@@ -303,6 +307,7 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   expect(lignes[2].slice(-RECOMMANDATIONS.length)).toEqual(RECOMMANDATIONS);
   expect(lignes[3].at(-1)).toBe(ARRETER);
   expect(lignes[4][0]).toBe(BUDGET);
+  expect(lignes[4].at(-4)).toBe(ONGLET_ANALYSE);
   expect(lignes[4].at(-3)).toMatch(/^Développement\./);
   expect(lignes[4].slice(-2)).toEqual([JOURNAL, DUREE]);
   // Les paragraphes titrés de chaque partie ; la partie 5 nomme chaque écran comme son onglet.
