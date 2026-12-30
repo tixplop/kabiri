@@ -886,7 +886,7 @@ impl Traitement {
                 .trouver(id)
                 .is_ok_and(|t| t.statut == Statut::EnCours && t.travail == Some(EtatTravail::Fini));
             if a_ranger {
-                kanban.ranger_le_ramene(id)?;
+                kanban.ranger_le_ramene(id, None)?;
             }
             Ok(())
         });

@@ -658,6 +658,78 @@ fn REQ030_AC7_un_ancien_suivi_se_lit_se_poursuit_et_se_complete() {
 }
 
 #[test]
+fn REQ095_AC1_une_demande_a_l_etape_fusion_apres_la_suite_complete() {
+    let projet = Projet::nouveau();
+    projet.pas(&["début", "improve"]);
+    let json = projet.json();
+    let etapes = json["etapes"].as_array().expect("étapes");
+    let fin: Vec<Value> = etapes[etapes.len() - 2..]
+        .iter()
+        .map(|e| json!([e["id"], e["titre"], e["poids"]]))
+        .collect();
+    assert_eq!(
+        fin,
+        [
+            json!(["validation", "Version et suite complète", 10]),
+            json!(["fusion", "Fusion", 5]),
+        ]
+    );
+    assert_eq!(
+        etapes
+            .iter()
+            .filter_map(|e| e["poids"].as_u64())
+            .sum::<u64>(),
+        100
+    );
+
+    // La session ferme son suivi sans fusionner ; la fusion le rouvre.
+    projet.pas(&["fin", "terminé"]);
+    assert_eq!(
+        ligne(&projet.json(), "etapes", "fusion")["statut"],
+        "ignorée"
+    );
+    projet.pas(&["étape", "fusion", "en-cours"]);
+    let json = projet.json();
+    assert_eq!(json["statut"], "en-cours");
+    assert_eq!(ligne(&json, "etapes", "fusion")["statut"], "en-cours");
+
+    // Le projet n'a pas changé : l'étape ignorée ne compte pas.
+    projet.pas(&["étape", "fusion", "ignorée", "Le projet n'a pas changé"]);
+    projet.pas(&["fin", "terminé"]);
+    let json = projet.json();
+    let fusion = ligne(&json, "etapes", "fusion");
+    assert_eq!(fusion["statut"], "ignorée");
+    assert_eq!(fusion["detail"], "Le projet n'a pas changé");
+    assert_eq!(json["progression"], 100);
+}
+
+#[test]
+fn REQ095_AC4_un_suivi_sans_l_etape_fusion_se_poursuit_et_se_termine() {
+    let projet = Projet::nouveau();
+    let ancien = ANCIEN
+        .replace(r#""commande": "build""#, r#""commande": "improve""#)
+        .replace(r#""id": "boucle""#, r#""id": "validation""#);
+    projet.ecrire(&nom(FICHIER), &ancien);
+    assert_eq!(
+        projet.refus(&["étape", "fusion", "en-cours"]),
+        "étape inconnue : fusion (étapes : specifier, validation)"
+    );
+    projet.pas(&["début", "improve"]);
+    projet.pas(&["étape", "validation", "en-cours"]);
+    projet.pas(&["fin", "terminé"]);
+    let json = projet.json();
+    assert_eq!(json["statut"], "terminé");
+    assert_eq!(json["progression"], 100);
+    let ids: Vec<&Value> = json["etapes"]
+        .as_array()
+        .expect("étapes")
+        .iter()
+        .map(|e| &e["id"])
+        .collect();
+    assert_eq!(ids, ["specifier", "validation"]);
+}
+
+#[test]
 fn REQ030_AC8_la_version_est_celle_de_kabiri_et_les_tarifs_sont_inclus() {
     // Le projet n'a aucun script de la factory.
     let projet = Projet::nouveau();

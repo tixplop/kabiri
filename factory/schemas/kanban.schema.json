@@ -79,6 +79,15 @@
           },
           "depend_corrige": { "type": "boolean", "description": "Absent quand il est faux. L'humain a corrigé la liste depend_de." },
           "travail": { "enum": ["en-cours", "gardé", "fini"], "description": "Demande développée dans la copie de travail : en cours, mise de côté, ou finie mais pas encore dans le projet. Absent : dossier principal, ou aucun travail." },
+          "fusion": {
+            "type": "object",
+            "description": "Ticket fait dont le travail a été fusionné avec le projet qui avait avancé ; absent sans fusion.",
+            "additionalProperties": false,
+            "required": ["conflits"],
+            "properties": {
+              "conflits": { "type": "array", "items": { "type": "string" }, "description": "Ce qui était en conflit et a été résolu, en entier : fichiers, puis blocs de la mémoire. Vide : sans conflit." }
+            }
+          },
           "cree": { "$ref": "#/$defs/date" },
           "pret": { "$ref": "#/$defs/dateOuNull", "description": "Entrée dans « Prêt »." },
           "pris": { "$ref": "#/$defs/dateOuNull", "description": "Pris par la factory." },

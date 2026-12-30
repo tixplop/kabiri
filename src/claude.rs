@@ -14,14 +14,14 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::analyse;
 use crate::cli;
 use crate::copie;
 use crate::factory;
 use crate::mcp;
-use crate::memoire::Memoire;
+use crate::memoire::{self, Memoire};
 use crate::questions::{self, Activite, Sujet};
 use crate::relais;
 use crate::tickets::{self, Genre, Ticket, en_une_ligne};
@@ -134,6 +134,10 @@ const SESSION_EN_COURS: &str = "session";
 /// De même pour la discussion et pour l'analyse, qui tournent à côté du travail.
 const DISCUSSION_EN_COURS: &str = "session-discussion";
 const ANALYSE_EN_COURS: &str = "session-analyse";
+/// La note de l'identifiant de la commande en cours.
+const COMMANDE_EN_COURS: &str = "commande";
+/// Identifiant unique d'une commande, hérité par tous ses processus.
+const COMMANDE: &str = "KABIRI_COMMANDE";
 
 /// Vérifie que `claude` est installé et connecté ; l'erreur est le message à afficher.
 pub fn verifier() -> Result<(), String> {
@@ -283,6 +287,8 @@ impl McpDeDiscussion {
 struct Vivants {
     /// Groupes de processus des `claude` en cours, avec le travail de chaque session.
     groupes: HashMap<u32, Option<Sujet>>,
+    /// Identifiants des commandes en cours, avec leur ticket.
+    commandes: HashMap<String, Sujet>,
     arrete: bool,
 }
 
@@ -729,28 +735,92 @@ impl Claude {
         };
         self.vivants().groupes.remove(&groupe);
         if let Some((sujet, Some(_))) = session {
-            oublier_la_session(&self.memoire, note_de(sujet));
+            oublier_la_note(&self.memoire, note_de(sujet));
         }
         sortie
     }
 
-    /// Arrête les `claude` en cours et leurs processus, et n'en lance plus.
-    pub async fn arreter(&self) {
-        let groupes: Vec<u32> = {
-            let mut vivants = self.vivants();
-            vivants.arrete = true;
-            vivants.groupes.keys().copied().collect()
-        };
-        terminer(&groupes).await;
+    /// Lance un script de la factory dans la copie, au nom de ce ticket : `arreter_session`,
+    /// `arreter` et, Kabiri tué, le lancement suivant l'arrêtent avec tous ses enfants. Le script
+    /// reçoit ses `arguments` ; rend son code et ses sorties.
+    pub async fn executer(&self, id: u64, script: &str, arguments: &[&str]) -> io::Result<Output> {
+        let copie = copie::du_projet(self.memoire.projet())
+            .ok_or_else(|| io::Error::other(copie::SANS_DOSSIER_D_ETAT))?;
+        self.lancer_le_script(&copie.code(), Sujet::Ticket(id), script, arguments)
+            .await
     }
 
-    /// Arrête la session de ce travail et ses processus.
+    async fn lancer_le_script(
+        &self,
+        dans: &Path,
+        sujet: Sujet,
+        script: &str,
+        arguments: &[&str],
+    ) -> io::Result<Output> {
+        let marque = memoire::uuid().map_err(|e| io::Error::other(e.to_string()))?;
+        let mut commande = Command::new("bash");
+        commande
+            .arg(self.scripts().join(script))
+            .args(arguments)
+            .current_dir(dans);
+        for variable in HERITEES {
+            commande.env_remove(variable);
+        }
+        tickets::sans_git_herite(commande.as_std_mut());
+        commande
+            .env(PROGRAMME, &self.kabiri)
+            .env(copie::PROJET, self.memoire.projet())
+            .env(COMMANDE, &marque)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // Avant le lancement : Kabiri tué juste après, la note désigne déjà la commande.
+        self.memoire
+            .ecrire(COMMANDE_EN_COURS, &format!("{marque}\n"), 0o600)?;
+        let processus = {
+            // Sous le verrou : aucun lancement n'échappe à `arreter`.
+            let mut vivants = self.vivants();
+            if vivants.arrete {
+                return Err(io::Error::other("Kabiri s'arrête"));
+            }
+            let processus = commande.spawn()?;
+            vivants.commandes.insert(marque.clone(), sujet);
+            processus
+        };
+        let sortie = processus.wait_with_output().await;
+        self.vivants().commandes.remove(&marque);
+        oublier_la_note(&self.memoire, COMMANDE_EN_COURS);
+        sortie
+    }
+
+    /// Arrête les `claude` et les commandes en cours, avec leurs processus, et n'en lance plus.
+    pub async fn arreter(&self) {
+        let (groupes, marques) = {
+            let mut vivants = self.vivants();
+            vivants.arrete = true;
+            let groupes: Vec<u32> = vivants.groupes.keys().copied().collect();
+            let marques: Vec<String> = vivants.commandes.keys().cloned().collect();
+            (groupes, marques)
+        };
+        tokio::join!(terminer(&groupes), terminer_les_commandes(&marques));
+    }
+
+    /// Arrête la session ou la commande de ce travail, et ses processus.
     pub async fn arreter_session(&self, sujet: Sujet) {
-        let groupes: Vec<u32> = (self.vivants().groupes.iter())
-            .filter(|&(_, &de)| de == Some(sujet))
-            .map(|(&groupe, _)| groupe)
-            .collect();
-        terminer(&groupes).await;
+        let (groupes, marques) = {
+            let vivants = self.vivants();
+            let groupes: Vec<u32> = (vivants.groupes.iter())
+                .filter(|&(_, &de)| de == Some(sujet))
+                .map(|(&groupe, _)| groupe)
+                .collect();
+            let marques: Vec<String> = (vivants.commandes.iter())
+                .filter(|&(_, &de)| de == sujet)
+                .map(|(marque, _)| marque.clone())
+                .collect();
+            (groupes, marques)
+        };
+        tokio::join!(terminer(&groupes), terminer_les_commandes(&marques));
     }
 }
 
@@ -764,16 +834,24 @@ fn limiter_a_la_lecture(commande: &mut Command, permis: &str, consigne: &str) {
         .args(["--append-system-prompt", consigne]);
 }
 
-/// Arrête les sessions qu'un Kabiri tué a laissées en vie, avec leurs processus.
+/// Arrête les sessions et la commande qu'un Kabiri tué a laissées en vie, avec leurs processus.
 pub async fn arreter_la_session_restee(memoire: &Memoire) {
     let notes = [SESSION_EN_COURS, DISCUSSION_EN_COURS, ANALYSE_EN_COURS];
     // Une note illisible ne désigne rien.
     let groupes: Vec<u32> = (notes.iter())
         .filter_map(|nom| groupe_reste(&memoire.lire(nom).ok()??))
         .collect();
-    terminer(&groupes).await;
-    for nom in notes {
-        oublier_la_session(memoire, nom);
+    // Sans sa fin de ligne, la note est coupée.
+    let marque = memoire.lire(COMMANDE_EN_COURS).ok().flatten();
+    let marques: Vec<String> = (marque.as_deref())
+        .and_then(|note| note.strip_suffix('\n'))
+        .filter(|marque| !marque.is_empty())
+        .map(String::from)
+        .into_iter()
+        .collect();
+    tokio::join!(terminer(&groupes), terminer_les_commandes(&marques));
+    for nom in notes.into_iter().chain([COMMANDE_EN_COURS]) {
+        oublier_la_note(memoire, nom);
     }
 }
 
@@ -804,9 +882,9 @@ fn groupe_reste(note: &str) -> Option<u32> {
         .then_some(groupe)
 }
 
-fn oublier_la_session(memoire: &Memoire, note: &str) {
+fn oublier_la_note(memoire: &Memoire, note: &str) {
     if let Err(e) = memoire.supprimer(note) {
-        eprintln!("Impossible d'effacer la note de la session : {e}");
+        eprintln!("Impossible d'effacer la note « {note} » : {e}");
     }
 }
 
@@ -828,12 +906,63 @@ async fn terminer(groupes: &[u32]) {
     }
 }
 
-/// Envoie un signal à un groupe de processus ; faux s'il n'en reste aucun. La bibliothèque
-/// standard ne sait pas le faire : `kill` de bash, dont la factory a déjà besoin.
+/// Arrête tous les processus de ces commandes, cherchés jusqu'à ce qu'il n'y en ait plus : ceux
+/// encore là après `GRACE` sont tués.
+async fn terminer_les_commandes(marques: &[String]) {
+    let limite = Instant::now() + GRACE;
+    let mut prevenus = HashSet::new();
+    loop {
+        let mut presents = porteurs(marques);
+        if presents.is_empty() {
+            return;
+        }
+        let signal = if Instant::now() < limite {
+            // La demande n'est faite qu'une fois à chacun.
+            presents.retain(|&processus| prevenus.insert(processus));
+            "TERM"
+        } else {
+            "KILL"
+        };
+        if !presents.is_empty() {
+            tuer(signal, presents.iter().map(u32::to_string));
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Les processus dont l'environnement porte l'identifiant d'une de ces commandes : le groupe ne
+/// suffit pas, `timeout` crée le sien. Un processus mort n'a plus d'environnement.
+fn porteurs(marques: &[String]) -> Vec<u32> {
+    if marques.is_empty() {
+        return Vec::new();
+    }
+    let cherchees: Vec<String> = marques.iter().map(|m| format!("{COMMANDE}={m}")).collect();
+    let porte = |processus: &u32| {
+        // Illisible : il est à un autre utilisateur.
+        fs::read(format!("/proc/{processus}/environ")).is_ok_and(|environnement| {
+            environnement
+                .split(|&octet| octet == 0)
+                .any(|variable| cherchees.iter().any(|c| c.as_bytes() == variable))
+        })
+    };
+    let dossiers = fs::read_dir("/proc").into_iter().flatten().flatten();
+    dossiers
+        .filter_map(|entree| entree.file_name().to_str()?.parse().ok())
+        .filter(porte)
+        .collect()
+}
+
+/// Envoie un signal à un groupe de processus ; faux s'il n'en reste aucun.
 fn signaler(signal: &str, groupe: u32) -> bool {
+    tuer(signal, [format!("-{groupe}")])
+}
+
+/// La bibliothèque standard ne sait pas envoyer de signal : `kill` de bash, dont la factory a
+/// déjà besoin.
+fn tuer(signal: &str, cibles: impl IntoIterator<Item = String>) -> bool {
     std::process::Command::new("bash")
-        .args(["-c", "kill -s \"$1\" -- \"-$2\"", "kill", signal])
-        .arg(groupe.to_string())
+        .args(["-c", "kill -s \"$1\" -- \"${@:2}\"", "kill", signal])
+        .args(cibles)
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|statut| statut.success())
@@ -1168,6 +1297,7 @@ fn consigne(travail: Travail, factory: &std::path::Path) -> String {
 mod tests {
     use super::*;
     use std::os::unix::process::CommandExt;
+    use tokio::task::JoinHandle;
 
     /// La ligne d'un événement de la réponse, d'un sous-agent si `parent` en désigne un.
     fn evenement(evenement: Value, parent: Value) -> String {
@@ -1603,5 +1733,174 @@ mod tests {
         ] {
             assert!(refuses.contains(&json!(regle).to_string()), "{refuses}");
         }
+    }
+
+    /// Une commande qui note les processus qu'elle lance : elle-même, puis sous `timeout`, qui
+    /// crée son propre groupe, un shell et son enfant.
+    const SCRIPT: &str = r#"
+[ "$2" = sourd ] && trap '' TERM
+env >"$1.env"
+pwd >>"$1.env"
+echo $$ >"$1"
+timeout 30 bash -c 'echo $$ >>"$0"; sleep 30 & echo $! >>"$0"; echo >"$0.pret"; wait' "$1"
+"#;
+
+    /// Un lanceur dont la factory n'a que ce script, `longue.sh`, et le dossier du cas.
+    fn lanceur_de_commandes(nom: &str) -> (Arc<Claude>, Arc<Memoire>, PathBuf) {
+        let dossier = crate::dossier_de_test(nom);
+        fs::create_dir_all(dossier.join("scripts")).expect("scripts");
+        fs::create_dir_all(dossier.join("copie")).expect("copie");
+        fs::write(dossier.join("scripts/longue.sh"), SCRIPT).expect("script");
+        let memoire = Arc::new(Memoire::ouvrir(&dossier.join("projet")).expect("mémoire"));
+        let claude = Claude::new(
+            "claude".into(),
+            "/chemin/de/kabiri".into(),
+            dossier.clone(),
+            memoire.clone(),
+            None,
+        );
+        (Arc::new(claude), memoire, dossier)
+    }
+
+    /// Lance `longue.sh` au nom du ticket 7 et attend que ses trois processus tournent.
+    async fn commande_en_marche(
+        claude: &Arc<Claude>,
+        dossier: &Path,
+        humeur: &'static str,
+    ) -> (JoinHandle<io::Result<Output>>, Vec<u32>) {
+        let pids = dossier.join(format!("pids-{humeur}"));
+        let pret = dossier.join(format!("pids-{humeur}.pret"));
+        let _ = fs::remove_file(&pret);
+        let (claude, dans) = (claude.clone(), dossier.join("copie"));
+        let fichier = pids.to_str().expect("chemin").to_string();
+        let commande = tokio::spawn(async move {
+            let arguments = [fichier.as_str(), humeur];
+            claude
+                .lancer_le_script(&dans, Sujet::Ticket(7), "longue.sh", &arguments)
+                .await
+        });
+        for _ in 0..500 {
+            if pret.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(pret.exists(), "la commande n'a pas démarré");
+        let pids: Vec<u32> = fs::read_to_string(pids)
+            .expect("pids")
+            .lines()
+            .map(|l| l.parse().expect("pid"))
+            .collect();
+        assert_eq!(pids.len(), 3);
+        assert!(pids.iter().all(|&p| vit(p)), "{pids:?}");
+        (commande, pids)
+    }
+
+    /// Les champs de `/proc/<pid>/stat` après le nom : l'état, le parent, le groupe…
+    fn stat(pid: u32) -> Option<Vec<String>> {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let champs = stat.rsplit_once(')')?.1;
+        Some(champs.split_whitespace().map(String::from).collect())
+    }
+
+    /// Un processus mort pas encore recueilli est à l'état Z.
+    fn vit(pid: u32) -> bool {
+        stat(pid).is_some_and(|champs| champs[0] != "Z")
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn REQ094_AC3_l_arret_du_ticket_arrete_sa_commande_et_tous_ses_enfants() {
+        let (claude, memoire, dossier) = lanceur_de_commandes("commande-arretee");
+        let (commande, pids) = commande_en_marche(&claude, &dossier, "docile").await;
+        // Sous `timeout`, l'enfant n'est plus dans le groupe du script.
+        let groupe = |pid| stat(pid).expect("processus")[2].clone();
+        assert_ne!(groupe(pids[2]), groupe(pids[0]));
+
+        // Ce qu'elle reçoit.
+        let note = memoire
+            .lire(COMMANDE_EN_COURS)
+            .expect("note")
+            .expect("notée");
+        let recu = fs::read_to_string(dossier.join("pids-docile.env")).expect("environnement");
+        let lignes: Vec<&str> = recu.lines().collect();
+        for attendue in [
+            "KABIRI_PROGRAMME=/chemin/de/kabiri".to_string(),
+            format!("{}={}", copie::PROJET, memoire.projet().display()),
+            format!("{COMMANDE}={}", note.trim_end()),
+        ] {
+            assert!(lignes.contains(&attendue.as_str()), "{attendue}\n{recu}");
+        }
+        assert!(!note.trim_end().is_empty());
+        for heritee in HERITEES.iter().filter(|&&v| v != copie::PROJET) {
+            let debut = format!("{heritee}=");
+            assert!(!lignes.iter().any(|l| l.starts_with(&debut)), "{heritee}");
+        }
+        assert_eq!(
+            lignes.last().map(PathBuf::from),
+            Some(dossier.join("copie").canonicalize().expect("copie"))
+        );
+
+        // L'arrêt d'un autre ticket ne la touche pas.
+        claude.arreter_session(Sujet::Ticket(8)).await;
+        assert!(pids.iter().all(|&p| vit(p)), "{pids:?}");
+
+        claude.arreter_session(Sujet::Ticket(7)).await;
+        assert!(!pids.iter().any(|&p| vit(p)), "{pids:?}");
+        let sortie = commande.await.expect("tâche").expect("sortie");
+        assert!(!sortie.status.success());
+        assert_eq!(memoire.lire(COMMANDE_EN_COURS).expect("note"), None);
+
+        // Kabiri s'arrête : la commande aussi, même sourde à la demande, et aucune autre ne part.
+        let (commande, pids) = commande_en_marche(&claude, &dossier, "sourd").await;
+        // Le délai de grâce passe sans attente réelle.
+        tokio::time::pause();
+        claude.arreter().await;
+        assert!(!pids.iter().any(|&p| vit(p)), "{pids:?}");
+        assert!(
+            !commande
+                .await
+                .expect("tâche")
+                .expect("sortie")
+                .status
+                .success()
+        );
+        let refus = claude
+            .lancer_le_script(&dossier.join("copie"), Sujet::Ticket(7), "longue.sh", &[])
+            .await
+            .expect_err("plus de commande");
+        assert_eq!(refus.to_string(), "Kabiri s'arrête");
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn REQ094_AC4_la_commande_restee_d_un_kabiri_tue_est_arretee_au_lancement() {
+        let (claude, memoire, dossier) = lanceur_de_commandes("commande-restee");
+        let (commande, pids) = commande_en_marche(&claude, &dossier, "docile").await;
+        // Kabiri tué : plus personne n'attend la commande, qui tourne toujours.
+        commande.abort();
+        assert!(commande.await.expect_err("abandonnée").is_cancelled());
+        assert!(pids.iter().all(|&p| vit(p)), "{pids:?}");
+        let note = memoire
+            .lire(COMMANDE_EN_COURS)
+            .expect("note")
+            .expect("notée");
+
+        // Une note coupée, vide ou d'une autre commande n'arrête rien.
+        let autres = [note.trim_end().to_string(), "\n".into(), "autre\n".into()];
+        for autre in autres {
+            memoire
+                .ecrire(COMMANDE_EN_COURS, &autre, 0o600)
+                .expect("note");
+            arreter_la_session_restee(&memoire).await;
+            assert!(pids.iter().all(|&p| vit(p)), "{autre:?}");
+        }
+
+        memoire
+            .ecrire(COMMANDE_EN_COURS, &note, 0o600)
+            .expect("note");
+        arreter_la_session_restee(&memoire).await;
+        assert!(!pids.iter().any(|&p| vit(p)), "{pids:?}");
+        assert_eq!(memoire.lire(COMMANDE_EN_COURS).expect("note"), None);
     }
 }

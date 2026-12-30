@@ -20,6 +20,10 @@ serde_json = "1"
 time = "0.3"
 tokio = { version = "1.54", features = ["io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
 
+# L'horloge simulée des tests.
+[dev-dependencies]
+tokio = { version = "1.54", features = ["test-util"] }
+
 # Sans optimisation, chaque empreinte de mot de passe prend des secondes.
 [profile.dev.package.argon2]
 opt-level = 3

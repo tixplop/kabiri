@@ -194,6 +194,13 @@ pub enum EtatTravail {
     Fini,
 }
 
+/// Ce que la fusion d'un ticket avec le projet qui a avancé a réglé.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Fusion {
+    /// Le nom de chaque conflit résolu, tous ; vide sans conflit.
+    pub conflits: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ticket {
     pub id: u64,
@@ -241,6 +248,9 @@ pub struct Ticket {
     /// Absent : développée dans le dossier principal, ou aucun travail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub travail: Option<EtatTravail>,
+    /// Absent : le travail est entré dans le projet sans fusion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fusion: Option<Fusion>,
 }
 
 impl Ticket {
@@ -559,6 +569,7 @@ impl Kanban {
             depend_de: None,
             depend_corrige: false,
             travail: None,
+            fusion: None,
         };
         if let Some(source) = saisie
             .constat
@@ -867,14 +878,17 @@ impl Kanban {
         Ok(id)
     }
 
-    /// Passe dans « Fait » le ticket en cours dont le travail fini vient d'entrer dans le projet.
-    pub fn ranger_le_ramene(&mut self, id: u64) -> Result<u64, Erreur> {
+    /// Passe dans « Fait » le ticket en cours dont le travail fini vient d'entrer dans le projet,
+    /// avec ce que sa `fusion` a réglé, s'il y en a eu une.
+    pub fn ranger_le_ramene(&mut self, id: u64, fusion: Option<Fusion>) -> Result<u64, Erreur> {
         if self.en_cours(id)?.travail != Some(EtatTravail::Fini) {
             return Err(Erreur::refus(format!(
                 "le ticket #{id} n'a pas de travail fini à ranger"
             )));
         }
-        self.trouver_mut(id)?.terminer();
+        let ticket = self.trouver_mut(id)?;
+        ticket.terminer();
+        ticket.fusion = fusion;
         Ok(id)
     }
 
@@ -2740,7 +2754,57 @@ mod tests {
     }
 
     fn ranger(memoire: &Memoire) -> Result<u64, Erreur> {
-        modifier(memoire, |k| k.ranger_le_ramene(1))
+        modifier(memoire, |k| k.ranger_le_ramene(1, None))
+    }
+
+    #[test]
+    fn REQ095_AC3_le_ticket_fait_garde_sa_fusion() {
+        let (projet, memoire, copie) = avec_copie("fusion");
+        // Au-delà de ce que la page nomme : la liste entière est gardée.
+        let conflits: Vec<String> = (1..=7).map(|n| format!("src/{n}.css")).collect();
+        for (id, fusion) in [
+            (1, Some(conflits.clone())),
+            (2, Some(Vec::new())),
+            (3, None),
+        ] {
+            if id > 1 {
+                let saisie = Saisie {
+                    texte: Some("suivante".to_string()),
+                    statut: Some("prêt".to_string()),
+                    ..Saisie::default()
+                };
+                modifier(&memoire, |k| k.creer(&saisie, &projet)).expect("ticket");
+            }
+            let absent = Path::new("/nulle/part");
+            prendre(&memoire, &copie, absent, absent, id, None).expect("pris");
+            faire(&memoire, &copie, id).expect("fini");
+            let fusion = fusion.map(|conflits| Fusion { conflits });
+            modifier(&memoire, |k| k.ranger_le_ramene(id, fusion.clone())).expect("rangé");
+        }
+
+        // Relu du disque, comme par un Kabiri relancé.
+        let relue = Memoire::ouvrir(&projet).expect("mémoire");
+        let tickets = lire(&relue).expect("kanban").tickets;
+        let gardees: Vec<_> = tickets
+            .iter()
+            .map(|t| (t.id, t.statut, t.fusion.clone().map(|f| f.conflits)))
+            .collect();
+        assert_eq!(
+            gardees,
+            [
+                (1, Statut::Fait, Some(conflits)),
+                (2, Statut::Fait, Some(Vec::new())),
+                (3, Statut::Fait, None),
+            ]
+        );
+        // Un ticket sans fusion n'en dit rien.
+        let fichier = relue
+            .lire(&format!("{DOSSIER}/kanban.json"))
+            .expect("kanban")
+            .expect("écrit");
+        assert_eq!(fichier.matches(r#""fusion":"#).count(), 2, "{fichier}");
+        assert!(fichier.contains(r#""fusion":{"conflits":[]}"#), "{fichier}");
+        std::fs::remove_dir_all(&projet).expect("ménage");
     }
 
     #[test]

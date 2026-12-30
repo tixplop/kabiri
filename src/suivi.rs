@@ -57,7 +57,8 @@ fn etapes_de(commande: &str) -> Option<Catalogue> {
             ("specifier", 15, "Spécifier et planifier"),
             ("design", 10, "Approbation du design"),
             ("boucle", 55, "Réalisation des tâches"),
-            ("validation", 15, "Version et suite complète"),
+            ("validation", 10, "Version et suite complète"),
+            ("fusion", 5, "Fusion"),
         ],
         "release" => &[
             ("controles", 20, "Contrôles avant livraison"),
