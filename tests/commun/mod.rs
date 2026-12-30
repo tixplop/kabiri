@@ -565,6 +565,21 @@ pub fn exiger_la_connexion(
     assert_eq!(projet.requete("localhost", ecrit, &envoi).statut, 200);
 }
 
+/// Avec un mot de passe, lire `chemin` demande d'être connecté ; le mot de passe est retiré
+/// ensuite.
+pub fn lire_exige_la_connexion(projet: &Projet, chemin: &str) {
+    changer_le_reseau(projet, "courgette farcie");
+    let refus = projet.requete("localhost", chemin, &[]);
+    assert_eq!(
+        (refus.statut, refus.corps.as_str()),
+        (401, "Connexion requise.")
+    );
+    let cookie = format!("Cookie: {}", connecter(projet, "courgette farcie"));
+    let admis = projet.requete("localhost", chemin, &["-H", &cookie]);
+    assert_eq!(admis.statut, 200, "{}", admis.corps);
+    changer_le_reseau(projet, "");
+}
+
 pub fn envoyer(projet: &Projet, mot_de_passe: &str) -> Reponse {
     envoyer_avec(projet, mot_de_passe, &[])
 }

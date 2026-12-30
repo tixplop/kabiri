@@ -212,9 +212,6 @@ impl Activites {
         sujet: Sujet,
     ) -> Result<Reservation, Erreur> {
         loop {
-            if self.claude.arrete() {
-                return Err(Erreur::Panne("Kabiri s'arrête".to_string()));
-            }
             {
                 let mut occupation = self.occupation();
                 if occupation.is_none() {
@@ -226,8 +223,18 @@ impl Activites {
                     ));
                 }
             }
-            thread::sleep(PAS_ARRET);
+            self.attendre_un_arret()?;
         }
+    }
+
+    /// Une pause avant de regarder à nouveau si une session à arrêter est finie. Bloque ; une
+    /// erreur quand Kabiri s'arrête : elle peut ne plus jamais le dire.
+    pub(crate) fn attendre_un_arret(&self) -> Result<(), Erreur> {
+        if self.claude.arrete() {
+            return Err(Erreur::Panne("Kabiri s'arrête".to_string()));
+        }
+        thread::sleep(PAS_ARRET);
+        Ok(())
     }
 
     /// Réserve pour le traitement, sauf si une autre activité est en cours.

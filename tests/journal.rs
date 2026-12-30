@@ -10,8 +10,8 @@ use std::time::SystemTime;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, Projet, REUSSIE, attendre_que, changer_le_reseau, connecter, demande, donnees, git,
-    kanban_sh, lancer, pret, projet, revue, session, ticket, verdict,
+    Appel, Projet, REUSSIE, analyse, attendre_que, demande, donnees, git, kanban_sh, lancer,
+    lire_exige_la_connexion, pret, projet, projet_avec_analyses, revue, session, ticket, verdict,
 };
 
 fn lire(projet: &Projet, parametres: &str) -> (u16, Value) {
@@ -170,17 +170,7 @@ fn REQ045_AC4_AC5_AC7_la_suite_se_lit_sans_toucher_et_seul_le_ticket_en_cours_es
     }
 
     // Avec un mot de passe, il faut être connecté.
-    changer_le_reseau(&projet, "courgette farcie");
-    let chemin = "/donnees/journal.json?ticket=1";
-    let refus = projet.requete("localhost", chemin, &[]);
-    assert_eq!(
-        (refus.statut, refus.corps.as_str()),
-        (401, "Connexion requise.")
-    );
-    let cookie = format!("Cookie: {}", connecter(&projet, "courgette farcie"));
-    let admis = projet.requete("localhost", chemin, &["-H", &cookie]);
-    assert_eq!(admis.statut, 200, "{}", admis.corps);
-    changer_le_reseau(&projet, "");
+    lire_exige_la_connexion(&projet, "/donnees/journal.json?ticket=1");
 
     // Un ticket en cours dont la session est coupée : pendant la relance il se lit encore.
     premiere.finir(REUSSIE);
@@ -191,4 +181,68 @@ fn REQ045_AC4_AC5_AC7_la_suite_se_lit_sans_toucher_et_seul_le_ticket_en_cours_es
     attendre_que("session finie", || session_montree(&projet).is_null());
     assert_eq!(ticket(&projet, 1)["statut"], "en-cours");
     assert_eq!(lire(&projet, "ticket=1"), (404, pas_de_session));
+}
+
+#[test]
+fn REQ045_AC7_AC19_le_journal_d_une_analyse_se_lit_sans_celui_du_developpement() {
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    demande(&projet, "tri");
+    demande(&projet, "filtre");
+    analyse(&projet, 1).finir(r#"{"is_error": false, "result": "Texte"}"#);
+    let developpement = session(&projet, 1);
+    let en_cours = analyse(&projet, 2);
+
+    // Pas encore de transcription.
+    assert_eq!(journal(&projet, "ticket=2&analyse=true")["existe"], false);
+    ecrire_message(&projet, &developpement, ".jsonl", "développement");
+    ecrire_message(&projet, &developpement, "/subagents/agent-d1.jsonl", "aide");
+    ecrire_message(&projet, &en_cours, ".jsonl", "analyse");
+    ecrire_message(&projet, &en_cours, "/subagents/agent-a1.jsonl", "lecture");
+
+    // AC-045-19 : chacun les siennes, sous-agents compris.
+    let reponse = journal(&projet, "ticket=2&analyse=true");
+    assert_eq!(textes(&reponse), ["analyse"]);
+    assert_eq!(reponse["journaux"].as_array().map(Vec::len), Some(2));
+    assert_eq!(reponse["journaux"][1]["id"], "a1");
+    let position = reponse["position"].as_u64().expect("position");
+    ecrire_message(&projet, &en_cours, ".jsonl", "suite");
+    let suite = journal(&projet, &format!("ticket=2&analyse=true&depuis={position}"));
+    assert_eq!(textes(&suite), ["suite"]);
+    let sous_agent = journal(&projet, "ticket=2&analyse=true&agent=a1");
+    assert_eq!(textes(&sous_agent), ["lecture"]);
+    assert_eq!(textes(&journal(&projet, "ticket=1")), ["développement"]);
+    assert_eq!(
+        textes(&journal(&projet, "ticket=1&analyse=false")),
+        ["développement"]
+    );
+
+    // AC-045-7 : l'autre session, un autre ticket, un sous-agent inconnu.
+    let pas_de_session = json!({"erreur": "Ce ticket n'a pas de session qui tourne."});
+    for parametres in ["ticket=2", "ticket=1&analyse=true", "ticket=9&analyse=true"] {
+        let attendu = (404, pas_de_session.clone());
+        assert_eq!(lire(&projet, parametres), attendu, "{parametres}");
+    }
+    for parametres in [
+        "ticket=2&analyse=true&agent=d1",
+        "ticket=1&agent=a1",
+        "ticket=2&analyse=true&agent=../../../kanban.json",
+    ] {
+        let attendu = json!({"erreur": "sous-agent inconnu"});
+        assert_eq!(lire(&projet, parametres), (400, attendu), "{parametres}");
+    }
+    let illisible = json!({"erreur": "requête illisible"});
+    assert_eq!(lire(&projet, "ticket=2&analyse=oui"), (400, illisible));
+    lire_exige_la_connexion(&projet, "/donnees/journal.json?ticket=2&analyse=true");
+
+    // Finie, son journal ne se lit plus ; celui du développement reste.
+    en_cours.finir(r#"{"is_error": false, "result": "Texte"}"#);
+    attendre_que("analyse finie", || {
+        ticket(&projet, 2)["analyse"]["etat"] == "terminée"
+    });
+    assert_eq!(
+        lire(&projet, "ticket=2&analyse=true"),
+        (404, pas_de_session)
+    );
+    assert_eq!(textes(&journal(&projet, "ticket=1")), ["développement"]);
 }

@@ -18,12 +18,13 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/budget.rs — REQ-026 : budget restant de Claude Code, lu au lancement puis toutes les 5 minutes, limites tirées du texte (sans celle de Fable), état en mémoire pour la page ; durées réglables par les tests, partagées avec le serveur — Budget::suivre(), vue(), duree_reglee()
 - src/traitement.rs — traitement automatique de « Prêt » : délai, attentes, confirmation d'une livraison, session, relance, pause, reprise, « Terminer », arrêt d'un ticket en cours, session du ticket mené (`session` de la vue) — Traitement::traiter(), Etat::vue(), session_de(), arreter_le_ticket()
 - src/traitement.rs, analyses — seconde boucle : une demande à la fois, à côté du développement, place unique de l'analyse en cours, attentes, résultat gardé ; le développement attend la fin d'une analyse (REQ-077, REQ-078) — Traitement::analyser_les_demandes()
+- src/traitement.rs, analyse ouverte depuis la page — session de l'analyse d'un ticket pour son journal ; arrêt : le kanban d'abord, sous son verrou, puis la session, attendue, sans pause (REQ-045, REQ-079) — Etat::session_de_l_analyse(), arreter_l_analyse()
 - src/traitement.rs, kanban illisible — `/donnees/traitement.json` en erreur (REQ-015)
 - src/traitement.rs, choix de MCP illisibles — rien ne démarre, « Terminer » refusé, attente `mcp` de la vue (REQ-046) — Etat::terminer()
 - src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution, prise en charge) ; session menée jusqu'à sa fin ou son arrêt ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) ; construction et prise en charge : lancement, fin, interruption (REQ-040, REQ-041, REQ-042) — Activites::reserver(), commencer(), vue(), mener(), livre()
 - src/activites.rs, réservations — refusées à l'atelier, à la construction et à la prise en charge si les choix de MCP sont illisibles (REQ-046)
 - src/activites.rs, construction — dépôt créé, session `build`, construction interrompue (`factory/suivis/construction`) — Activites::construire(), construction_interrompue()
-- src/analyse.rs — fichier d'une analyse, `.kabiri/analyses/<id>.md` : commit du départ puis texte entier (REQ-078) — commit_du_projet(), ecrire(), lire()
+- src/analyse.rs — fichier d'une analyse, `.kabiri/analyses/<id>.md` : commit du départ puis texte entier (REQ-078) — commit_du_projet(), ecrire(), lire(), chemin_dans_le_projet()
 - src/questions.rs — questions et autorisations des sessions, dans le kanban, et leurs réponses — poser(), repondre(), oublier()
 - src/questions.rs, recommandations (REQ-050) — réponses recommandées d'un envoi — recommandees()
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) ; répond seul par les recommandations si le réglage le demande (REQ-050) — executer()
@@ -64,6 +65,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/commandes.rs — commande interne `kabiri kanban` des scripts et des sessions, lancée à la racine du projet — executer()
 - src/serveur/api.rs — `POST /api/kanban` : créer, modifier, déplacer, supprimer un ticket, tickets des constats, répondre à une question, lever une pause, « Terminer », arrêter un ticket en cours, « importer » ou « plus-tard », lancer ou reprendre la prise en charge ; corps décodé par `Json` ; `GET /donnees/journal.json`
 - src/serveur/changements.rs — `GET /donnees/changements` : flux qui prévient les pages ouvertes, fermé quand le réglage d'accès change ; surveillance unique qui compare ce qu'elles liraient (liste des discussions, date des modèles, des réglages et de chaque fil comprises, REQ-065), au repos sans page (REQ-032) — Changements, Sources, routes()
+- src/serveur/api.rs, analyses — `GET /donnees/analyse.json?ticket=` (commit et texte, 404 sans ticket ou sans fichier), `analyse=true` sur le journal, action « arreter-l-analyse » (REQ-045, REQ-079)
 - src/serveur/api.rs, atelier et construction — « commencer-atelier », « reprendre-atelier », « arreter-atelier », « construire » ; `GET /donnees/traitement.json` (pause et attente), `/donnees/atelier.json` et `/donnees/budget.json` — routes()
 - src/serveur/api.rs, discussion — `GET /donnees/discussions.json` (liste, REQ-065), `GET /donnees/discussion.json?id=` et `POST /api/discussion` (champ `discussion`, 404 si introuvable ; REQ-053, REQ-054, REQ-055, REQ-065), création des tickets, limite de 256 Ko propre à cette route (REQ-058), corps décodé par `Json` — routes()
 - src/serveur/api.rs, MCP (REQ-046, REQ-047) — `GET /donnees/mcp.json`, `POST /api/mcp`, corps décodé par `Json`
@@ -172,6 +174,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-006 factory adaptée à `.kabiri/` → factory/plugin/scripts/, src/claude.rs, factory/tests/, tests/sessions.rs, tests/traitement.rs
 - REQ-013, REQ-014 traiter « Prêt », échec, pause et reprise → src/traitement.rs, src/tickets.rs, src/serveur/api.rs, src/activites.rs, tests/traitement.rs, page/avis.js, page/vues/ticket.js, page/notifications.js, e2e/avis.spec.js
 - REQ-077, REQ-078 analyser les demandes avant leur développement → src/traitement.rs, src/tickets.rs, src/activites.rs, src/analyse.rs, src/claude.rs, src/relais.rs, src/serveur/mod.rs, src/main.rs, tests/analyse.rs, tests/sessions.rs
+- REQ-079 lire et arrêter une analyse depuis la page → src/serveur/api.rs, src/traitement.rs, src/analyse.rs, src/activites.rs, tests/analyse.rs
 - REQ-015 tickets en attente, raison affichée → src/traitement.rs, src/tickets.rs, src/serveur/api.rs, src/serveur/page.rs, page/avis.js, page/donnees.js, page/vues/kanban.js, tests/attente.rs, tests/atelier.rs, e2e/avis.spec.js, e2e/kanban.spec.js
 - REQ-015, REQ-016, REQ-017 atelier : un seul à la fois, commencer, arrêter, reprendre → src/activites.rs, src/claude.rs, src/traitement.rs, src/serveur/api.rs, factory/plugin/skills/ideate/, tests/atelier.rs, page/vues/atelier.js, e2e/atelier.spec.js
 - REQ-012 gérer les tickets → src/tickets.rs, src/commandes.rs, src/serveur/api.rs, src/rapports.rs, src/claude.rs, tests/tickets.rs, tests/rapports.rs, tests/sessions.rs, page/vues/kanban.js, page/vues/ticket.js

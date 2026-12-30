@@ -113,7 +113,6 @@ enum Attente {
 }
 
 /// L'analyse en cours : sa place est unique.
-#[expect(dead_code, reason = "lus par son journal et son arrêt (T-172)")]
 struct AnalyseEnCours {
     ticket: u64,
     /// L'identifiant de sa session.
@@ -177,6 +176,38 @@ impl Etat {
         }
     }
 
+    /// Renvoie ce ticket de « Analyse » dans « À trier », puis arrête sa session, sans pause.
+    /// Attend la fin de la session : bloque.
+    pub fn arreter_l_analyse(
+        &self,
+        memoire: &Memoire,
+        activites: &Activites,
+        id: u64,
+    ) -> Result<(), Erreur> {
+        // La session est lue sous le verrou du kanban, comme sa place est prise.
+        let session = tickets::modifier(memoire, |kanban| {
+            if !kanban
+                .trouver(id)
+                .is_ok_and(|t| t.statut == Statut::Analyse)
+            {
+                return Err(Erreur::refus(format!(
+                    "Le ticket #{id} n'est plus dans « Analyse » : rien n'a changé. Ferme ce panneau pour voir où il en est."
+                )));
+            }
+            kanban.renvoyer(id, tickets::ARRETE)?;
+            let interne = self.interne();
+            let analyse = interne.analyse.as_ref().filter(|a| a.ticket == id);
+            Ok(analyse.map(|a| {
+                a.arret.notify_one();
+                a.session.clone()
+            }))
+        })?;
+        while session.is_some() && self.session_de_l_analyse(id) == session {
+            activites.attendre_un_arret()?;
+        }
+        Ok(())
+    }
+
     /// Renvoie le ticket arrêté dans « À trier », puis met en pause.
     fn arreter(&self, memoire: &Memoire, id: u64) -> Result<(), Erreur> {
         tickets::arreter(memoire, id)?;
@@ -222,6 +253,13 @@ impl Etat {
             Some((mene, session)) if *mene == ticket => Some(session.clone()),
             _ => None,
         }
+    }
+
+    /// L'identifiant de la session qui analyse ce ticket, s'il y en a une.
+    pub fn session_de_l_analyse(&self, ticket: u64) -> Option<String> {
+        let interne = self.interne();
+        let analyse = interne.analyse.as_ref().filter(|a| a.ticket == ticket);
+        analyse.map(|a| a.session.clone())
     }
 
     /// La pause, l'attente et le ticket dont la session tourne, tels que la page les montre ; un
@@ -427,11 +465,12 @@ impl Traitement {
             }
             Err(e) => (Replique::sans_session(non_enregistre(&e)), false, None),
         };
+        // Avant de publier l'issue : la page ne propose plus de lire le journal.
+        self.etat.interne().analyse = None;
         // Kabiri arrêté : l'analyse recommencera au lancement suivant.
         if !arretee && !self.claude.arrete() {
             self.finir_l_analyse(id, commit.as_deref(), replique);
         }
-        self.etat.interne().analyse = None;
     }
 
     /// Si rien ne s'y oppose encore, efface l'ancien fichier, note l'analyse en cours et prend sa
@@ -459,12 +498,16 @@ impl Traitement {
                 };
                 let efface = analyse::effacer(&self.memoire, id);
                 kanban.commencer_l_analyse(id)?;
+                // Sous le verrou du kanban : un arrêt voit le ticket et sa place ensemble.
+                self.etat.interne().analyse = Some(place);
                 Ok((texte, efface))
             });
-            // La place n'est prise qu'une fois le kanban écrit : sinon rien ne la rendrait.
-            note.inspect(|_| self.etat.interne().analyse = Some(place))
-                .inspect_err(|e| eprintln!("Analyse non commencée : {e}"))
-                .ok()
+            // Kanban non écrit : la place est rendue, sinon rien ne le ferait.
+            note.inspect_err(|e| {
+                self.etat.interne().analyse = None;
+                eprintln!("Analyse non commencée : {e}");
+            })
+            .ok()
         })
     }
 

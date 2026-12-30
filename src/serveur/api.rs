@@ -4,6 +4,7 @@
 //! l'import d'un projet simple-factory ; commencer, arrêter et reprendre l'atelier ; construire ;
 //! lancer ou reprendre la prise en charge ;
 //! l'état du traitement, de l'atelier et du budget qu'elle lit, et le journal d'un ticket en cours ;
+//! l'analyse d'un ticket, son journal et son arrêt ;
 //! la liste des MCP du projet et les choix faits pour chacun ; les modèles de tickets.
 
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ use serde_json::json;
 
 use super::{oublier_les_questions, page};
 use crate::activites::Activites;
+use crate::analyse;
 use crate::budget::Budget;
 use crate::claude::Claude;
 use crate::discussion::{self, Discussion};
@@ -96,6 +98,7 @@ pub(super) fn routes(
         .route("/donnees/traitement.json", get(traitement))
         .route("/donnees/atelier.json", get(atelier))
         .route("/donnees/journal.json", get(lire_le_journal))
+        .route("/donnees/analyse.json", get(lire_l_analyse))
         .layer(DefaultBodyLimit::max(CORPS_MAX))
         .with_state((memoire, etat, remis, activites))
         .merge(lecture)
@@ -142,17 +145,19 @@ async fn lire_la_discussion(
         let visee = demandee.filter(|id| discussion::enregistree(&memoire, id));
         visee.map(|id| fil.vue(&id)).transpose()
     });
-    trouvee(lue.await)
+    trouvee(lue.await, discussion::INTROUVABLE)
 }
 
-/// Comme `repondre` ; 404 sans discussion à cet identifiant.
-fn trouvee(fait: Result<Option<serde_json::Value>, Erreur>) -> Response {
+/// 404, avec ce qui manque.
+fn introuvable(erreur: &str) -> Response {
+    (StatusCode::NOT_FOUND, Json(json!({"erreur": erreur}))).into_response()
+}
+
+/// Comme `repondre` ; sans rien à rendre, 404 avec cette erreur.
+fn trouvee(fait: Result<Option<serde_json::Value>, Erreur>, absent: &str) -> Response {
     match fait.transpose() {
         Some(fait) => repondre(fait),
-        None => {
-            let erreur = json!({"erreur": discussion::INTROUVABLE});
-            (StatusCode::NOT_FOUND, Json(erreur)).into_response()
-        }
+        None => introuvable(absent),
     }
 }
 
@@ -178,7 +183,7 @@ async fn discuter(
     };
     let id = match visee.await {
         Ok(Some(id)) => id,
-        autre => return trouvee(autre.map(|_| None)),
+        autre => return trouvee(autre.map(|_| None), discussion::INTROUVABLE),
     };
     // L'arrêt attend la fin de la session ; le reste bloque.
     let arret = match demande.action.as_str() {
@@ -301,9 +306,12 @@ struct Lecture {
     /// La position rendue par la lecture précédente ; 0, l'ouverture.
     #[serde(default)]
     depuis: u64,
+    /// La session d'analyse, à la place de celle du développement.
+    #[serde(default)]
+    analyse: bool,
 }
 
-/// Le journal de la session du ticket en cours, lu sans y toucher.
+/// Le journal d'une session d'un ticket, lu sans y toucher.
 async fn lire_le_journal(
     State((memoire, etat, ..)): State<Contexte>,
     lecture: Result<Query<Lecture>, QueryRejection>,
@@ -312,13 +320,18 @@ async fn lire_le_journal(
         ticket,
         agent,
         depuis,
+        analyse,
     })) = lecture
     else {
         return repondre(Err(Erreur::refus("requête illisible")));
     };
-    let Some(session) = etat.session_de(ticket) else {
-        let erreur = json!({"erreur": "Ce ticket n'a pas de session qui tourne."});
-        return (StatusCode::NOT_FOUND, Json(erreur)).into_response();
+    let session = if analyse {
+        etat.session_de_l_analyse(ticket)
+    } else {
+        etat.session_de(ticket)
+    };
+    let Some(session) = session else {
+        return introuvable("Ce ticket n'a pas de session qui tourne.");
     };
     repondre(
         hors_des_requetes(move || {
@@ -326,6 +339,31 @@ async fn lire_le_journal(
         })
         .await,
     )
+}
+
+/// Le ticket dont la page lit l'analyse : un numéro, jamais un chemin.
+#[derive(Deserialize)]
+struct Analysee {
+    ticket: u64,
+}
+
+/// L'analyse terminée d'un ticket existant : son commit de départ et son texte.
+async fn lire_l_analyse(
+    State((memoire, ..)): State<Contexte>,
+    demande: Result<Query<Analysee>, QueryRejection>,
+) -> Response {
+    let Ok(Query(Analysee { ticket })) = demande else {
+        return repondre(Err(Erreur::refus("requête illisible")));
+    };
+    let lue = hors_des_requetes(move || {
+        if tickets::lire(&memoire)?.trouver(ticket).is_err() {
+            return Ok(None);
+        }
+        let lue = analyse::lire(&memoire, ticket)?;
+        Ok(lue.map(|(commit, texte)| json!({"commit": commit, "texte": texte})))
+    });
+    let fichier = analyse::chemin_dans_le_projet(ticket);
+    trouvee(lue.await, &format!("le fichier {fichier} est introuvable"))
 }
 
 /// Le ticket touché et le kanban à jour.
@@ -424,6 +462,11 @@ fn agir(
         "arreter-le-ticket" => {
             let id = demande.id.unwrap_or_default();
             let arret = etat.arreter_le_ticket(memoire, activites, id);
+            Some(arret.map(|()| Some(id)))
+        }
+        "arreter-l-analyse" => {
+            let id = demande.id.unwrap_or_default();
+            let arret = etat.arreter_l_analyse(memoire, activites, id);
             Some(arret.map(|()| Some(id)))
         }
         _ => None,

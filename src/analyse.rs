@@ -14,6 +14,11 @@ fn fichier(id: u64) -> String {
     format!("{DOSSIER}/{id}.md")
 }
 
+/// Le chemin du fichier depuis le projet, tel qu'un message le nomme.
+pub fn chemin_dans_le_projet(id: u64) -> String {
+    format!(".kabiri/{}", fichier(id))
+}
+
 /// Le commit sur lequel est le projet ; aucun sans dépôt à sa racine ou sans commit.
 pub fn commit_du_projet(projet: &Path) -> Result<Option<String>, Erreur> {
     if !tickets::a_un_depot(projet) {

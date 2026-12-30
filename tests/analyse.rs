@@ -11,10 +11,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, CALME, CHOIX_MCP, PLAN_A_FAIRE, PLAN_FAIT, Projet, REUSSIE, Relais, agir, analyse,
-    attendre_que, attente, continuer, demande, donnees, dossier_d_analyse, ecrire,
-    evolution_inachevee, git, kanban, lancer, pret, projet_avec_analyses, reussie, session, suivi,
-    texte, ticket, verdict, vit,
+    Appel, CALME, CHOIX_MCP, Connexion, PLAN_A_FAIRE, PLAN_FAIT, Projet, REUSSIE, Relais, agir,
+    analyse, attendre_que, attente, continuer, demande, donnees, dossier_d_analyse, ecrire,
+    evolution_inachevee, git, kanban, lancer, lancer_et, lire_exige_la_connexion, page, pret,
+    projet_avec_analyses, reussie, session, suivi, texte, ticket, verdict, vit,
 };
 
 /// Une analyse réussie, avec son coût.
@@ -538,4 +538,197 @@ fn REQ014_AC1_un_ticket_analyse_qui_echoue_avant_sa_session_revient_dans_a_trier
     fs::remove_file(projet.dossier.join(".git/index")).expect("index");
     assert_eq!(pause(&projet)["genre"], "echec");
     commun::pas_de_session(&projet, 1);
+}
+
+/// L'analyse d'un ticket, comme la page la lit.
+fn lire_l_analyse(projet: &Projet, parametres: &str) -> (u16, Value) {
+    let chemin = format!("/donnees/analyse.json?{parametres}");
+    let reponse = projet.requete_retenue(&chemin, &[]);
+    let valeur = serde_json::from_str(&reponse.corps).unwrap_or(Value::Null);
+    (reponse.statut, valeur)
+}
+
+fn introuvable(id: u64) -> (u16, Value) {
+    let erreur = format!("le fichier .kabiri/analyses/{id}.md est introuvable");
+    (404, json!({"erreur": erreur}))
+}
+
+#[test]
+fn REQ079_AC1_AC2_AC3_une_analyse_terminee_se_lit_dans_chaque_colonne() {
+    let projet = projet_avec_analyses();
+    git(&projet, &["init", "--quiet"]);
+    git(
+        &projet,
+        &["commit", "--quiet", "--allow-empty", "-m", "socle"],
+    );
+    let commit = tete(&projet);
+    let _kabiri = lancer(&projet, "0");
+    demande(&projet, "export");
+    demande(&projet, "tri");
+    let rendu = "## Voie\n\n<script>alert(1)</script> & <b>\n";
+    finir(&analyse(&projet, 1), "Texte un");
+    let developpement = session(&projet, 1);
+    finir(&analyse(&projet, 2), rendu);
+    attendre_etat(&projet, 2, "terminée");
+
+    // Le texte entier, tel quel, et le commit entier du départ.
+    let lue = (200, json!({"commit": commit, "texte": rendu}));
+    let lire_2 = |colonne: &str| {
+        assert_eq!(statut(&projet, 2), colonne);
+        assert_eq!(lire_l_analyse(&projet, "ticket=2"), lue, "{colonne}");
+    };
+    lire_2("analyse");
+    // Le ticket en développement garde son coût.
+    assert_eq!(statut(&projet, 1), "en-cours");
+    assert_eq!(ticket(&projet, 1)["analyse"]["cout"], 0.25);
+    assert_eq!(lire_l_analyse(&projet, "ticket=1").1["texte"], "Texte un");
+
+    verdict(&projet, &developpement, &["fait", "1"]);
+    let developpement = session(&projet, 2);
+    lire_2("en-cours");
+    assert_eq!(statut(&projet, 1), "fait");
+    assert_eq!(lire_l_analyse(&projet, "ticket=1").1["texte"], "Texte un");
+    reussie(projet.kanban(&["bloqué", "2", "test rouge"], ""));
+    developpement.finir(REUSSIE);
+    attendre_que("pause", || pause(&projet).is_object());
+    lire_2("à-trier");
+    // Des choix de MCP illisibles retiennent toute session : il reste dans « Prêt ».
+    ecrire(&projet, CHOIX_MCP, "{");
+    agir(
+        &projet,
+        json!({"action": "deplacer", "id": 2, "statut": "prêt"}),
+    );
+    lire_2("prêt");
+
+    // Seule l'analyse d'un ticket existant, jamais un autre fichier.
+    ecrire(&projet, ".kabiri/analyses/9.md", "Commit: aucun\n\nsecret");
+    assert_eq!(lire_l_analyse(&projet, "ticket=9"), introuvable(9));
+    let illisible = (400, json!({"erreur": "requête illisible"}));
+    for parametres in [
+        "",
+        "ticket=",
+        "ticket=../2",
+        "ticket=2.md",
+        "ticket=-1",
+        "ticket=%2Fetc%2Fpasswd",
+    ] {
+        assert_eq!(
+            lire_l_analyse(&projet, parametres),
+            illisible,
+            "{parametres}"
+        );
+    }
+
+    lire_exige_la_connexion(&projet, "/donnees/analyse.json?ticket=2");
+
+    fs::remove_file(fichier(&projet, 2)).expect("analyse");
+    assert_eq!(lire_l_analyse(&projet, "ticket=2"), introuvable(2));
+}
+
+/// « Arrêter et remettre à trier » d'un ticket de « Analyse ».
+fn arreter_l_analyse(projet: &Projet, id: u64) -> (u16, Value) {
+    let action = json!({"action": "arreter-l-analyse", "id": id});
+    page(projet, &action.to_string())
+}
+
+/// Arrêté, le ticket est en tête de « À trier » ; la réponse le dit.
+fn arrete(projet: &Projet, id: u64) -> Value {
+    let (statut_http, corps) = arreter_l_analyse(projet, id);
+    assert_eq!(statut_http, 200, "{corps}");
+    assert_eq!(corps["ticket"], id);
+    assert_eq!(corps["kanban"], kanban(projet));
+    assert_eq!(corps["traitement"]["pause"], Value::Null);
+    assert_eq!(colonne(projet, "à-trier")[0], id);
+    let arrete = ticket(projet, id);
+    assert_eq!(arrete["cause"], "arrêté à ta demande");
+    arrete
+}
+
+#[test]
+fn REQ079_AC4_AC5_AC7_arreter_une_analyse_renvoie_le_ticket_sans_pause() {
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer_et(&projet, "0", &[("KABIRI_SURVEILLANCE", "50")]);
+    agir(&projet, json!({"action": "creer", "texte": "plus tard"}));
+    for texte in ["export", "tri", "filtre", "couleurs"] {
+        demande(&projet, texte);
+    }
+    finir(&analyse(&projet, 1), "Texte un");
+    let developpement = session(&projet, 1);
+    let en_cours = analyse(&projet, 2);
+    let mut relais = Relais::de_la_session(&projet, &en_cours);
+    poser(&mut relais, "Quel ordre ?");
+    question(&projet, "analyse", 3);
+    let processus = en_cours.processus();
+    let mut suivie = Connexion::suivre(&projet, &projet.cookie());
+    suivie.calme(Duration::from_millis(150));
+
+    // En cours : à la réponse, la session est finie et ses questions parties.
+    let renvoye = arrete(&projet, 3);
+    assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
+    assert_eq!(kanban(&projet)["questions"], Value::Null);
+    assert_eq!(renvoye["analyse"], Value::Null);
+    assert!(!fichier(&projet, 3).exists());
+    assert_eq!(colonne(&projet, "à-trier"), [3, 1]);
+    assert!(suivie.message(Duration::from_secs(2)), "arrêt annoncé");
+    // Le développement continue, et l'analyse suivante démarre.
+    assert!(developpement.processus().iter().all(|p| vit(p)));
+    assert_eq!(statut(&projet, 2), "en-cours");
+    let suivante = analyse(&projet, 3);
+    assert!(suivante.lire("entree").ends_with("\nfiltre"));
+
+    // La fin d'une analyse, son état et son coût sont annoncés.
+    suivie.calme(Duration::from_millis(150));
+    finir(&suivante, "Texte trois");
+    assert!(suivie.message(Duration::from_secs(2)), "fin annoncée");
+    attendre_etat(&projet, 4, "terminée");
+
+    // Terminée : elle reste lisible.
+    let renvoye = arrete(&projet, 4);
+    let terminee = json!({"etat": "terminée", "cause": null, "cout": 0.25});
+    assert_eq!(renvoye["analyse"], terminee);
+    assert_eq!(
+        lire_l_analyse(&projet, "ticket=4").1["texte"],
+        "Texte trois"
+    );
+
+    // Échouée.
+    analyse(&projet, 4).finir(ERREUR);
+    attendre_etat(&projet, 5, "échouée");
+    assert_eq!(arrete(&projet, 5)["analyse"], Value::Null);
+
+    // Aucun ne repart seul.
+    assert_eq!(colonne(&projet, "à-trier"), [5, 4, 3, 1]);
+    rien_de_plus(&projet, 1, 4);
+    assert_eq!(pause(&projet), Value::Null);
+}
+
+#[test]
+fn REQ079_AC6_l_arret_d_un_ticket_sorti_d_analyse_est_refuse() {
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    agir(&projet, json!({"action": "creer", "texte": "plus tard"}));
+    demande(&projet, "export");
+    finir(&analyse(&projet, 1), "Texte");
+    let developpement = session(&projet, 1);
+    assert_eq!(statut(&projet, 2), "en-cours");
+
+    let avant = texte(&projet);
+    // Développé, à trier, inconnu.
+    for id in [2, 1, 9] {
+        let refus = format!(
+            "Le ticket #{id} n'est plus dans « Analyse » : rien n'a changé. Ferme ce panneau pour voir où il en est."
+        );
+        assert_eq!(
+            arreter_l_analyse(&projet, id),
+            (400, json!({"erreur": refus})),
+            "#{id}"
+        );
+    }
+    let (statut_http, _) = page(&projet, r#"{"action":"arreter-l-analyse"}"#);
+    assert_eq!(statut_http, 400);
+    assert_eq!(texte(&projet), avant);
+    assert!(developpement.processus().iter().all(|p| vit(p)));
+    assert_eq!(pause(&projet), Value::Null);
+    verdict(&projet, &developpement, &["fait", "2"]);
+    attendre_statut(&projet, 2, "fait");
 }
