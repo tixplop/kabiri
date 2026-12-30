@@ -1364,6 +1364,120 @@ test('REQ045_AC18 C-022 journal en 390px : liste au-dessus, deux zones qui défi
   expect(bouton.x + bouton.width).toBeLessThanOrEqual(390);
 });
 
+// Les styles calculés d'une entrée et de la liste, pour comparer le panneau et la page.
+const stylesDuJournal = (lieu) =>
+  lieu.evaluate((racine) => {
+    const lus = {
+      '.agents ul': ['display', 'listStyleType', 'margin', 'padding', 'rowGap'],
+      '.agents li': ['display', 'padding', 'borderTopWidth'],
+      '.agent': ['color', 'fontSize', 'whiteSpace', 'textAlign'],
+      '.entree:nth-child(3)': ['display', 'justifyContent', 'columnGap', 'padding', 'borderTop'],
+      '.entree:nth-child(3) > time': ['color', 'fontSize', 'fontVariantNumeric'],
+      '.entree:nth-child(3) > div': ['color', 'fontSize', 'whiteSpace', 'minWidth'],
+      '.entree:nth-child(3) pre': [
+        ...['margin', 'padding', 'backgroundColor', 'borderRadius', 'overflowX'],
+        ...['fontFamily', 'fontSize', 'lineHeight', 'whiteSpace', 'overflowWrap'],
+      ],
+    };
+    return Object.fromEntries(
+      Object.entries(lus).map(([selecteur, proprietes]) => {
+        const style = getComputedStyle(racine.querySelector(selecteur));
+        return [selecteur, Object.fromEntries(proprietes.map((p) => [p, style[p]]))];
+      }),
+    );
+  });
+
+test('REQ081_AC20 C-022 journal dans la page : hauteur gardée à l’arrivée d’une entrée, de « Voir la suite » et d’un avis, liste au-dessus à 390px', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.evaluate(() => window.galerie.lire());
+  const duPanneau = await stylesDuJournal(page.getByRole('dialog'));
+  await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).click();
+
+  const debut = await page.evaluate(() => window.galerie.entrees.slice(0, 3));
+  const message = { ...debut[1], texte: 'Je lis les pages.' };
+  const journaux = [{ id: null, nom: 'Session principale', tache: 'Importer', fini: false }];
+  let panne;
+  let suite;
+  let repondre;
+  let attendue;
+  await page.route(`${ORIGINE}/donnees/journal.json*`, async (route) => {
+    await attendue;
+    if (panne) return route.abort();
+    const depuis = Number(new URL(route.request().url()).searchParams.get('depuis'));
+    let entrees = [];
+    if (!depuis) entrees = [...debut, ...Array(20).fill(message)];
+    else if (depuis === 23) entrees = suite;
+    const position = depuis ? depuis + entrees.length : 23;
+    return route.fulfill({ json: { journaux, existe: true, avant: 0, entrees, position } });
+  });
+
+  for (const [largeur, hauteur, voulue] of [
+    [1280, 720, 0.52 * 720],
+    [390, 740, 0.64 * 740],
+  ]) {
+    await page.setViewportSize({ width: largeur, height: hauteur });
+    panne = false;
+    suite = [];
+    attendue = new Promise((ok) => {
+      repondre = ok;
+    });
+    await page.evaluate(() => window.galerie.suivreDansLaPage());
+    const cadre = page.locator('.journal.page');
+    const corps = cadre.locator('.corps');
+    const liste = cadre.locator('.agents');
+    const zoneEntrees = cadre.locator('.entrees');
+    const entrees = zoneEntrees.getByRole('listitem');
+    const hauteurDe = async (lieu) => (await lieu.boundingBox()).height;
+    const gardee = async () => expect(await hauteurDe(cadre)).toBeCloseTo(voulue, 0);
+
+    await expect(zoneEntrees).toHaveText('Lecture du journal…');
+    await gardee();
+    repondre();
+    await expect(entrees).toHaveCount(23);
+    await gardee();
+    const zoneAvant = await hauteurDe(zoneEntrees);
+
+    // Une entrée, puis « Voir la suite » : la zone des entrées ne bouge pas.
+    suite = [message];
+    await page.clock.runFor(1000);
+    await expect(entrees).toHaveCount(24);
+    await expect(cadre.getByRole('button', { name: 'Voir la suite (1)' })).toBeVisible();
+    await gardee();
+    expect(await hauteurDe(zoneEntrees)).toBe(zoneAvant);
+
+    // L'avis de lecture prend sa place sur le corps, sans agrandir le journal.
+    panne = true;
+    await page.clock.runFor(1000);
+    const avis = cadre.locator('.avis');
+    await expect(avis).toHaveText('Le journal ne se met plus à jour. Kabiri réessaie tout seul.');
+    await gardee();
+    const [haut, bas, dedans] = [
+      await avis.boundingBox(),
+      await corps.boundingBox(),
+      await cadre.boundingBox(),
+    ];
+    expect(haut.y + haut.height).toBeLessThanOrEqual(bas.y);
+    expect(bas.y + bas.height).toBeLessThanOrEqual(dedans.y + dedans.height + 0.5);
+    expect(await zoneEntrees.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+    // La lecture reprend : l'avis part.
+    panne = false;
+    await page.clock.runFor(1000);
+    await expect(avis).toHaveCount(0);
+    await gardee();
+
+    const listeLa = await liste.boundingBox();
+    const entreesLa = await zoneEntrees.boundingBox();
+    if (largeur === 390) {
+      expect(listeLa.y + listeLa.height).toBeLessThanOrEqual(entreesLa.y);
+    } else {
+      expect(listeLa.x + listeLa.width).toBeLessThanOrEqual(entreesLa.x);
+      expect(await stylesDuJournal(cadre)).toEqual(duPanneau);
+    }
+  }
+});
+
 test('REQ048_AC11_AC13_AC18_REQ049_AC2_AC14 C-023 liste d’éléments, listes en pleine largeur, date, texte à lire, 390px', async ({
   page,
 }) => {

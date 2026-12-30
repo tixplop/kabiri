@@ -16,6 +16,7 @@
 // fil, la question ouverte et les MCP de C-024, et le journal de leurs actions.
 import * as C from '../page/composants.js';
 import { toast } from '../page/toasts.js';
+import { suivreJournal } from '../page/vues/journal.js';
 import { suivreQuestion } from '../page/vues/question.js';
 import { envoyer as envoyerDuPanneau, montrer } from '../page/vues/ticket.js';
 
@@ -102,6 +103,24 @@ const panneauJournal = C.panneau({ titre: 'Journal du ticket #38', ample: true, 
 const lire = () => {
   panneauJournal.ouvrir();
   choisir(null);
+};
+
+// C-022, variante `page`, à la demande et seule dans la page : dans une carte, avec la vraie
+// boucle de lecture, qui lit `journal.json`.
+const suivreDansLaPage = () => {
+  let alerte;
+  const suivi = suivreJournal({ ticket: 38, analyse: true }, {
+    present: () => suivi.element.isConnected,
+    avertir(nouvelle) {
+      alerte?.remove();
+      alerte = nouvelle;
+      if (alerte) suivi.element.before(alerte);
+    },
+    surFin: noter('fin'),
+  });
+  document.querySelector('main').replaceChildren(
+    C.h('div', { class: 'carte' }, C.h('div', { class: 'journal page' }, suivi.element)));
+  suivi.lire();
 };
 
 // C-023 et les champs d'un modèle : une carte de modèles, et un panneau avec les types de ses
@@ -358,7 +377,7 @@ document.querySelector('main').append(...[
 
 window.galerie = { journal, reglage: reglageRepos.reglage, titre, partage, usages, panneau, envoyer, refaireEntete, chargement: C.chargement,
   toast, montrer, envoyerDuPanneau, suivreQuestion, bouton: C.bouton, champ: C.champ,
-  lecture, lire, journaux, entrees, tableau, lignes, modele, saisies, C, discussion, noter, proposer, montrerHistorique, zonerLeFil, monterLaDiscussion };
+  lecture, lire, suivreDansLaPage, journaux, entrees, tableau, lignes, modele, saisies, C, discussion, noter, proposer, montrerHistorique, zonerLeFil, monterLaDiscussion };
 </script>
 </body>
 </html>

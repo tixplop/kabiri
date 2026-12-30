@@ -1,5 +1,5 @@
-// V-013 — le journal de la session d'un ticket en cours et de ses sous-agents, suivi pendant que
-// le panneau est ouvert, sans rien envoyer à la session.
+// Le journal de la session d'un ticket en cours et de ses sous-agents, suivi tant qu'il est
+// affiché, sans rien envoyer à la session : sa lecture, et son panneau (V-013).
 import { avis, h, journal } from '../composants.js';
 import { lireJournal } from '../donnees.js';
 import { montrer } from './ticket.js';
@@ -33,7 +33,49 @@ export async function ouvrirJournal(id, ticketOuvert, analyse) {
 
 function afficher(cible, premiere) {
   const { ticket: id, analyse } = cible;
-  let journaux = premiere.journaux;
+  let alerte = null;
+  const suivi = suivreJournal(cible, {
+    premiere,
+    present: () => panneau.element.isConnected,
+    avertir,
+    surFin: terminer,
+  });
+  const panneau = montrer({
+    titre: analyse ? `Journal de l'analyse #${id}` : `Journal du ticket #${id}`,
+    sousTitre: 'Lecture seule : la session continue sans être dérangée.',
+    contenu: suivi.element,
+    ample: true,
+    journal: true,
+  });
+
+  function avertir(nouvelle) {
+    alerte?.remove();
+    alerte = nouvelle;
+    if (alerte) suivi.element.before(alerte);
+  }
+
+  function terminer({ vue, journaux, choisi, lu }) {
+    const actif = document.activeElement;
+    vue.lister(journaux, choisi, { termine: true });
+    if (actif?.disabled) panneau.element.querySelector('.tete button').focus();
+    panneau.element.querySelector('.tete .doux').textContent = 'Lecture seule.';
+    // Rien n'a été lu du journal choisi : il n'y a rien à garder.
+    const autres = journaux.length > 1 ? ' Les autres ne se lisent plus.' : '';
+    const garde = `Ce journal reste lisible jusqu'à ce que tu fermes ce panneau.${autres}`;
+    avertir(avis({ debut: 'La session est terminée.', texte: lu ? garde : '' }));
+    if (!lu) vue.zone.replaceChildren(h('p', { class: 'doux' }, finie(id)));
+  }
+
+  suivi.lire();
+}
+
+// La lecture d'un journal, pour le panneau comme pour une vue : le choix de l'agent, « Voir la
+// suite », la relecture chaque seconde tant que `present()` est vrai, et l'avis de panne, placé ou
+// retiré par `avertir`. `premiere` : une première lecture déjà faite. `surFin` : la session est
+// finie, et reçoit `{ vue, journaux, choisi, lu }`, `lu` disant si le journal choisi est affiché.
+// `lire()` lance la lecture, une fois `element` dans la page.
+export function suivreJournal(cible, { premiere, present, avertir, surFin }) {
+  let journaux = premiere?.journaux ?? [];
   // Le sous-agent choisi ; `null`, la session principale.
   let choisi = null;
   // Compte les choix : une réponse demandée avant le dernier est jetée.
@@ -42,21 +84,15 @@ function afficher(cible, premiere) {
   let position = null;
   let enLecture = false;
   let minuterie;
-  let alerte = null;
+  let enPanne = false;
   // Les entrées arrivées depuis qu'on les a vues, et la première d'entre elles.
   let nouvelles = 0;
   let aVoir = null;
 
   const vue = journal({ surChoix: choisir, surSuite: voirLaSuite });
   const { zone } = vue;
-  const panneau = montrer({
-    titre: analyse ? `Journal de l'analyse #${id}` : `Journal du ticket #${id}`,
-    sousTitre: 'Lecture seule : la session continue sans être dérangée.',
-    contenu: vue.element,
-    ample: true,
-    journal: true,
-  });
-  const nom = () => journaux.find((j) => j.id === choisi).nom;
+  // La liste n'est pas arrivée : seule la session principale peut être choisie.
+  const nom = () => journaux.find((j) => j.id === choisi)?.nom ?? 'Session principale';
 
   function compter(n) {
     nouvelles = n;
@@ -72,12 +108,6 @@ function afficher(cible, premiere) {
   zone.addEventListener('scroll', () => {
     if (nouvelles && zone.scrollHeight - zone.scrollTop - zone.clientHeight <= 1) compter(0);
   });
-
-  function avertir(nouvelle) {
-    alerte?.remove();
-    alerte = nouvelle;
-    if (alerte) vue.element.before(alerte);
-  }
 
   function recevoir(lecture) {
     journaux = lecture.journaux;
@@ -97,22 +127,10 @@ function afficher(cible, premiere) {
     position = lecture.position;
   }
 
-  function terminer() {
-    const actif = document.activeElement;
-    vue.lister(journaux, choisi, { termine: true });
-    if (actif?.disabled) panneau.element.querySelector('.tete button').focus();
-    panneau.element.querySelector('.tete .doux').textContent = 'Lecture seule.';
-    // Rien n'a été lu du journal choisi : il n'y a rien à garder.
-    const autres = journaux.length > 1 ? ' Les autres ne se lisent plus.' : '';
-    const garde = `Ce journal reste lisible jusqu'à ce que tu fermes ce panneau.${autres}`;
-    avertir(avis({ debut: 'La session est terminée.', texte: position ? garde : '' }));
-    if (!position) zone.replaceChildren(h('p', { class: 'doux' }, finie(id)));
-  }
-
-  // Une seule lecture à la fois, jusqu'à la fin de la session ou du panneau.
+  // Une seule lecture à la fois, jusqu'à la fin de la session ou de l'affichage.
   async function lire() {
     clearTimeout(minuterie);
-    if (enLecture || !panneau.element.isConnected) return;
+    if (enLecture || !present()) return;
     enLecture = true;
     const demande = choix;
     let lecture;
@@ -127,19 +145,21 @@ function afficher(cible, premiere) {
       echec = true;
     }
     enLecture = false;
-    if (!panneau.element.isConnected) return;
+    if (!present()) return;
     if (demande !== choix) {
       lire();
       return;
     }
     if (lecture === null) {
-      terminer();
+      surFin({ vue, journaux, choisi, lu: Boolean(position) });
       return;
     }
     if (!echec) {
+      enPanne = false;
       avertir(null);
       recevoir(lecture);
-    } else if (!alerte) {
+    } else if (!enPanne) {
+      enPanne = true;
       avertir(
         avis({ debut: 'Le journal ne se met plus à jour.', texte: 'Kabiri réessaie tout seul.' }),
       );
@@ -158,6 +178,14 @@ function afficher(cible, premiere) {
     lire();
   }
 
-  recevoir(premiere);
-  minuterie = setTimeout(lire, PERIODE);
+  if (!premiere) vue.ouvrir(nom());
+
+  return {
+    element: vue.element,
+    lire() {
+      if (!premiere) return lire();
+      recevoir(premiere);
+      minuterie = setTimeout(lire, PERIODE);
+    },
+  };
 }
