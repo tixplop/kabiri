@@ -348,6 +348,8 @@ test('REQ010_AC18_AC19_AC20_AC23 REQ033_AC1 : sans accord, chaque annonce est un
 }) => {
   await preparer(context);
   kabiri.kanban(['soumettre', 'prêt'], SUIVANT);
+  // La page se charge après l'analyse de #2 : sinon son passage dans « Analyse » s'annoncerait.
+  await expect.poll(() => kabiri.ticket(2).analyse?.etat).toBe('terminée');
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.addInitScript(espionner);
   await page.addInitScript(ecouterSons);

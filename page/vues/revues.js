@@ -10,7 +10,7 @@ import {
   texteMisEnForme,
 } from '../composants.js';
 import { agir } from '../donnees.js';
-import { dureeActive, jour, pluriel } from '../format.js';
+import { STATUTS, dureeActive, jour, pluriel } from '../format.js';
 import {
   REVUES,
   commandeDe,
@@ -119,7 +119,6 @@ function repli(cle, titreRepli, sous, contenu) {
 const ticketDuConstat = (etat, r, c) =>
   ticketsDe(etat).find((t) => t.constat?.rapport === r.fichier && t.constat.id === c.id);
 
-const STATUTS = { 'à-trier': 'À trier', prêt: 'Prêt', analyse: 'Analyse', 'en-cours': 'Développement', fait: 'Fait' };
 const EFFORTS = { S: 'petit', M: 'moyen', L: 'grand' };
 
 // Le ticket d'un constat, ou le bouton qui le crée.

@@ -10,6 +10,7 @@ import {
   chargement,
   chiffres,
   choix,
+  choixListe,
   h,
   indisponible,
   lignes,
@@ -19,9 +20,11 @@ import {
   repartition,
   toastActif,
 } from '../composants.js';
+import { aCocher, phraseDAttente } from '../dependances.js';
 import { agir, lireAnalyse } from '../donnees.js';
 import {
   COMMANDES,
+  STATUTS,
   duree,
   dureeActive,
   jour,
@@ -644,7 +647,11 @@ export function ouvrirTicket(etat, id) {
     montrer({
       titre,
       sousTitre: t.statut === 'prêt' ? 'Prêt' : 'À trier',
-      contenu: [texteTicket(t), t.cause ? h('p', { class: 'doux' }, `Bloqué : ${t.cause}`) : null],
+      contenu: [
+        texteTicket(t),
+        t.cause ? h('p', { class: 'doux' }, `Bloqué : ${t.cause}`) : null,
+        t.type === 'demande' ? dependDe(etat, t)?.element : null,
+      ],
     }, t);
   } else if (t.type === 'livraison') {
     ouvrirLivraison(etat, t);
@@ -655,15 +662,61 @@ export function ouvrirTicket(etat, id) {
   }
 }
 
+// « Dépend de » (REQ-085) : la liste se corrige, sauf pendant l'analyse du ticket et Kabiri arrêté,
+// qui ne montrent que les cochées ; `null` si Kabiri arrêté n'en a aucune. `saisie()`, absente quand
+// elle ne se corrige pas : `depend_de` à envoyer, seulement si les cases ont changé depuis
+// l'ouverture.
+function dependDe(etat, t) {
+  const enAnalyse = t.statut === 'analyse' && t.analyse.etat === 'en-cours';
+  const fige = enAnalyse || etat.arrete;
+  const cases = aCocher(ticketsDe(etat), t).filter((c) => !fige || c.coche);
+  if (etat.arrete && !cases.length) return null;
+  const groupe = choixListe({
+    legende: 'Dépend de',
+    aide: fige
+      ? null
+      : 'Ce ticket attend que les demandes cochées soient dans «\u00a0Fait\u00a0». L\'analyse les coche pour toi. Si tu changes la liste, elle n\'y touche plus.',
+    suite:
+      enAnalyse && !etat.arrete
+        ? "Tu pourras corriger cette liste à la fin de l'analyse."
+        : null,
+    vide: fige ? null : 'Aucune autre demande à attendre.',
+    options: cases.map(({ ticket, coche }) => ({
+      valeur: ticket.id,
+      libelle: `#${ticket.id} · ${nomTicket(ticket)}`,
+      description: STATUTS[ticket.statut],
+      coche,
+      desactive: fige,
+    })),
+  });
+  const ouverture = String(groupe.valeurs());
+  return {
+    element: groupe.element,
+    saisie: fige
+      ? null
+      : () => {
+          const valeurs = groupe.valeurs();
+          return String(valeurs) === ouverture ? {} : { depend_de: valeurs.map(Number) };
+        },
+  };
+}
+
 function ouvrirDemande(etat, t) {
   const titre = champTitre(t.titre ?? '');
   const demande = champDemande('Demande', t.texte);
+  const liste = dependDe(etat, t);
   const enregistrer = () =>
-    agir({ action: 'modifier', id: t.id, titre: titre.saisie.value, texte: demande.saisie.value });
+    agir({
+      action: 'modifier',
+      id: t.id,
+      titre: titre.saisie.value,
+      texte: demande.saisie.value,
+      ...liste.saisie(),
+    });
   montrer({
     titre: `Ticket #${t.id}`,
     sousTitre: `${etatDe(t)} · créé le ${quand(t.cree)}`,
-    contenu: [bloque('Bloqué.', t.cause), titre.element, demande.element],
+    contenu: [bloque('Bloqué.', t.cause), titre.element, demande.element, liste.element],
     actions: [
       t.statut === 'à-trier' ? versPret(t, enregistrer) : null,
       envoi('Enregistrer', enregistrer, t.statut === 'prêt'),
@@ -758,14 +811,14 @@ const ANALYSES = {
       t,
       'Une session lit le code et prépare le développement, sans rien modifier.',
     ),
-  terminée: (t) =>
-    etatDAnalyse('Analyse terminée', 'fait', t, 'Le ticket sera développé à son tour.'),
-  échouée: (t) => [
+  terminée: (t, attente) => etatDAnalyse('Analyse terminée', 'fait', t, attente),
+  échouée: (t, attente) => [
     avis({
       debut: 'Analyse échouée.',
-      texte: `${sansPoint(t.analyse.cause)}. Le ticket sera développé quand même.`,
+      texte: `${sansPoint(t.analyse.cause)}. Le ticket sera développé sans cette analyse.`,
     }),
     coutDe(t) ? note(coutDe(t)) : null,
+    note(attente),
   ],
   interrompue: () =>
     avis({
@@ -784,16 +837,30 @@ function ouvrirClos(t) {
   );
 }
 
-// Lecture seule : l'état de l'analyse et son arrêt.
+// L'état de l'analyse et son arrêt ; seul « Dépend de » se modifie.
 function ouvrirEnAnalyse(etat, t) {
   const { titre, demande } = enTeteDe(t);
+  const liste = dependDe(etat, t);
+  const enregistrer = () => {
+    const saisie = liste.saisie();
+    return saisie.depend_de && agir({ action: 'modifier', id: t.id, ...saisie });
+  };
   const lecture = t.analyse.etat === 'terminée' ? null : journalDe(etat, t, () => ouvert);
   const ouvert = montrer(
     {
       titre,
       sousTitre: `Ticket #${t.id} · Analyse`,
-      contenu: [demande, ANALYSES[t.analyse.etat](t)],
-      actions: [reponsesDe(etat, t), lecture?.element, arretDe(etat, t)],
+      contenu: [
+        demande,
+        ANALYSES[t.analyse.etat](t, phraseDAttente(ticketsDe(etat), t)),
+        liste?.element,
+      ],
+      actions: [
+        reponsesDe(etat, t),
+        liste?.saisie ? envoi('Enregistrer', enregistrer, true) : null,
+        lecture?.element,
+        arretDe(etat, t),
+      ],
       pied: lecture?.raison,
     },
     t,

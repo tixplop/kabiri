@@ -186,6 +186,55 @@ test('C-003 question : rien de coché, ligne cliquable, clavier, erreur si incom
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
+test('REQ085_AC7_AC11 C-003 liste : 30 options qui défilent seules sur 240px, au clavier, 390px', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const groupe = zone(page, 'dépendances').getByRole('group', { name: 'Dépend de', exact: true });
+  await expect(groupe).toHaveAccessibleDescription('Coche les demandes à attendre.');
+  const liste = groupe.locator('.liste-choix');
+  const cases = liste.getByRole('checkbox');
+  await expect(cases).toHaveCount(30);
+  await expect(cases.first()).toBeChecked();
+  const boite = await liste.evaluate((e) => ({
+    hauteur: e.getBoundingClientRect().height,
+    contenu: e.scrollHeight,
+    cote: e.scrollWidth - e.clientWidth,
+    page: document.documentElement.scrollWidth,
+  }));
+  expect(boite.hauteur).toBe(240);
+  expect(boite.contenu).toBeGreaterThan(240);
+  expect(boite.cote).toBe(0);
+  expect(boite.page).toBeLessThanOrEqual(390);
+
+  // Tab et Espace suffisent : chaque case vient dans la partie visible, son contour en dedans.
+  await cases.first().focus();
+  for (let i = 1; i < 30; i++) {
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Space');
+  }
+  await expect(cases.last()).toBeFocused();
+  await expect(cases.last()).toBeInViewport({ ratio: 1 });
+  expect(await style(liste.locator('.option').last(), 'outline-offset')).toBe('-2px');
+  expect(await page.evaluate(() => window.galerie.dependances.valeurs())).toEqual(
+    Array.from({ length: 30 }, (_, i) => String(i + 1)),
+  );
+});
+
+test('REQ085_AC7 panneau : sans autre demande à attendre, ni aide ni case', async ({ page }) => {
+  await page.evaluate(async () => {
+    const { ouvrirTicket } = await import('/page/vues/ticket.js');
+    const seule = { id: 1, type: 'demande', statut: 'à-trier', texte: 'Seule', cree: '2026-01-01' };
+    ouvrirTicket({ kanban: { tickets: [seule] } }, 1);
+  });
+  const groupe = page.getByRole('dialog').getByRole('group', { name: 'Dépend de', exact: true });
+  await expect(groupe).toHaveAccessibleDescription('Aucune autre demande à attendre.');
+  await expect(groupe.locator(':scope > *')).toHaveText([
+    'Dépend de',
+    'Aucune autre demande à attendre.',
+  ]);
+});
+
 test('REQ050_AC10_AC12_AC13_AC15_AC16 C-003 réglage : nom, description, messages, clavier, désactivé, 390px', async ({
   page,
 }) => {

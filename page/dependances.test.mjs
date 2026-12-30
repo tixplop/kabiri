@@ -1,7 +1,14 @@
 // REQ-084 : ce qu'un ticket attend, écrit sur sa carte.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aDeplacer, attendus, lignesDAttente, retenue } from './dependances.js';
+import {
+  aCocher,
+  aDeplacer,
+  attendus,
+  lignesDAttente,
+  phraseDAttente,
+  retenue,
+} from './dependances.js';
 
 const t = (id, statut, depend_de, etat) => ({
   id,
@@ -92,4 +99,53 @@ test('REQ077_AC17 REQ084_AC12 : hors de ce cas, la livraison n’est pas dite re
     [attendu, bloque, analyse(43, [41], 'interrompue')],
   ])
     assert.equal(retenue(tickets), null);
+});
+
+const demande = (id, statut, depend_de) => ({ ...t(id, statut, depend_de), type: 'demande' });
+
+test('REQ085_AC7 : une case par demande pas faite ou déjà listée, les cochées en premier', () => {
+  const tickets = [
+    demande(50, 'à-trier'),
+    demande(41, 'à-trier'),
+    demande(45, 'prêt'),
+    demande(46, 'prêt'),
+    demande(44, 'analyse'),
+    demande(43, 'en-cours'),
+    demande(39, 'fait'),
+    demande(38, 'fait'),
+    { ...t(47, 'prêt'), type: 'livraison' },
+    { ...t(48, 'à-trier'), type: 'revue' },
+  ];
+  const ouvert = demande(42, 'analyse', [38, 41, 46]);
+  assert.deepEqual(
+    aCocher([...tickets, ouvert], ouvert).map((c) => [c.ticket.id, c.coche]),
+    [
+      // Les cochées, dans l'ordre des colonnes, la faite après les autres.
+      [46, true],
+      [41, true],
+      [38, true],
+      // Puis « Développement », « Analyse », « Prêt », « À trier », chacune dans son ordre.
+      [43, false],
+      [44, false],
+      [45, false],
+      [50, false],
+    ],
+  );
+  // Aucune autre demande à attendre.
+  const seul = demande(42, 'prêt');
+  assert.deepEqual(aCocher([seul, demande(39, 'fait'), tickets[8]], seul), []);
+});
+
+test('REQ079_AC8 : la phrase d’attente du panneau d’un ticket de « Analyse »', () => {
+  const tickets = [t(40, 'prêt'), t(41, 'à-trier'), t(39, 'fait')];
+  assert.equal(phraseDAttente(tickets, analyse(42, [40])), 'Le ticket attend #40.');
+  assert.equal(
+    phraseDAttente(tickets, analyse(42, [41, 40], 'échouée')),
+    `Le ticket attend #40, #41. ${A_TRIER('#41 est', 'le')}`,
+  );
+  for (const liste of [[], [39], undefined])
+    assert.equal(
+      phraseDAttente(tickets, analyse(42, liste)),
+      "Le ticket n'attend aucune autre demande.",
+    );
 });

@@ -13,6 +13,30 @@ export function aDeplacer(liste) {
   return `${numeros(aTrier)} ${sont} dans «\u00a0À trier\u00a0»\u00a0: mets-${les} dans «\u00a0Prêt\u00a0».`;
 }
 
+// La phrase du panneau d'un ticket de « Analyse » (REQ-079).
+export function phraseDAttente(tickets, t) {
+  const liste = attendus(tickets, t);
+  if (!liste.length) return "Le ticket n'attend aucune autre demande.";
+  return [`Le ticket attend ${numeros(liste)}.`, aDeplacer(liste)].filter(Boolean).join(' ');
+}
+
+// Les colonnes des cases de « Dépend de », après les cochées.
+const COLONNES = ['en-cours', 'analyse', 'prêt', 'à-trier', 'fait'];
+
+// Les cases de « Dépend de » à l'ouverture (REQ-085) : une par demande pas faite, sauf le ticket
+// ouvert, et par demande déjà dans sa liste. Dans une colonne, l'ordre de `tickets` est gardé.
+export function aCocher(tickets, t) {
+  return tickets
+    .filter((a) => a.type === 'demande' && a.id !== t.id)
+    .map((a) => ({ ticket: a, coche: !!t.depend_de?.includes(a.id) }))
+    .filter(({ ticket, coche }) => coche || ticket.statut !== 'fait')
+    .sort(
+      (a, b) =>
+        b.coche - a.coche ||
+        COLONNES.indexOf(a.ticket.statut) - COLONNES.indexOf(b.ticket.statut),
+    );
+}
+
 // Une demande le dit dans « À trier », « Prêt », et dans « Analyse » une fois analysée.
 const ditSonAttente = (t) =>
   t.statut === 'à-trier' ||

@@ -502,3 +502,7 @@ textarea.saisie.longue { min-height:240px; }
 .analyse-en-cours h2 { margin:0 0 var(--e-8); overflow-wrap:anywhere; }
 .analyse-en-cours h2 small { font-size:var(--t-m); font-weight:400; color:var(--doux); }
 .analyse-en-cours .actions { margin-top:var(--e-12); }
+/* REQ-085 (C-003, variante liste) */
+.liste-choix { display:flex; flex-direction:column; gap:var(--e-8); max-height:240px; overflow-y:auto; overflow-wrap:anywhere; }
+.liste-choix .option { flex:none; padding:var(--e-8) var(--e-12); } .liste-choix .option:has(:focus-visible) { outline-offset:-2px; }
+.panneau fieldset > .aide { margin:0; }

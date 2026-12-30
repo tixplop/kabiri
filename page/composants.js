@@ -232,6 +232,36 @@ export function choix({ legende, options, type = 'radio', surChoix }) {
   };
 }
 
+// C-003, variante `liste` : des cases nombreuses, qui défilent seules ; `valeurs()` rend toutes les
+// cochées. `aide` avant la liste, `suite` après ; `vide` remplace les deux et la liste sans option.
+export function choixListe({ legende, aide, suite, vide, options }) {
+  const cases = options.map((o) =>
+    h('input', { type: 'checkbox', value: o.valeur, checked: o.coche, disabled: o.desactive }),
+  );
+  const id = identifiant('aide');
+  const texte = (contenu) => (contenu ? h('p', { class: 'aide', id }, contenu) : null);
+  const corps =
+    !options.length && vide
+      ? [texte(vide)]
+      : [
+          texte(aide),
+          options.length
+            ? h(
+                'div',
+                { class: 'liste-choix' },
+                options.map((o, i) => option(cases[i], o)),
+              )
+            : null,
+          texte(suite),
+        ];
+  // Kabiri arrêté, ni aide ni suite : rien à désigner.
+  const decrit = aide || suite || (!options.length && vide) ? id : null;
+  return {
+    element: h('fieldset', { 'aria-describedby': decrit }, h('legend', null, legende), corps),
+    valeurs: () => cases.filter((c) => c.checked).map((c) => c.value),
+  };
+}
+
 // C-003, variante `réglage` : une case à cocher seule. `surChoix` reçoit son nouvel état au clic.
 // `message` : `{ texte, echec }`, confirmation ou erreur. `elements` se pose tel quel dans la
 // carte, `suite` (l'aide de la vue) entre la case et le message.

@@ -85,9 +85,10 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
     await expect(panneau).toHaveCount(0);
   };
 
+  // Les cartes s'ouvrent par Entrée : un toast peut les couvrir, et un clic attendrait qu'il parte.
   // En cours.
   await expect(carte(page, 'Analyse', 2)).toContainText('Analyse en cours');
-  await carte(page, 'Analyse', 2).click();
+  await carte(page, 'Analyse', 2).press('Enter');
   await expect(l.titre).toHaveText('Copier la liste');
   await expect(l.sousTitre).toHaveText('Ticket #2 · Analyse');
   await expect(panneau.locator('.pastille-s')).toHaveText('Analyse en cours');
@@ -118,31 +119,37 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   await expect(carte(page, 'Analyse', 4)).toContainText('Attend ta réponse');
 
   // Terminée : coût, pas de journal, l'analyse à déplier.
-  await carte(page, 'Analyse', 2).click();
+  await carte(page, 'Analyse', 2).press('Enter');
   await expect(panneau.locator('.rang')).toHaveText("Analyse terminéeCoût de l'analyse : 0,35 $");
-  await expect(note).toHaveText('Le ticket sera développé à son tour.');
-  await expect(boutonsDe(panneau)).toHaveText(['Fermer', 'Arrêter et remettre à trier']);
+  await expect(note).toHaveText('Le ticket attend #1.');
+  await expect(boutonsDe(panneau)).toHaveText([
+    'Fermer',
+    'Enregistrer',
+    'Arrêter et remettre à trier',
+  ]);
   await deplier(page, 'Directe, pour copier.');
   await fermerLe();
 
   // Échouée : la cause, et un journal désactivé avec sa raison.
-  await carte(page, 'Analyse', 3).click();
+  await carte(page, 'Analyse', 3).press('Enter');
   await expect(avis).toHaveText(
-    "Analyse échouée. La session s'est coupée. Le ticket sera développé quand même.",
+    "Analyse échouée. La session s'est coupée. Le ticket sera développé sans cette analyse.",
   );
   await expect(boutonsDe(panneau)).toHaveText([
     'Fermer',
+    'Enregistrer',
     'Lire le journal',
     'Arrêter et remettre à trier',
   ]);
-  await expect(note).toHaveText("Coût de l'analyse : 0,10 $");
+  await expect(note).toHaveText(["Coût de l'analyse : 0,10 $", 'Le ticket attend #1, #2.']);
+  await expect(bouton(panneau, 'Enregistrer')).toHaveClass('bouton fort');
   await expect(lire).toBeDisabled();
   await expect(lire).toHaveAccessibleDescription(RAISON);
   await expect(l.bloc).toHaveCount(0);
   await fermerLe();
 
   // Une question attend.
-  await carte(page, 'Analyse', 4).click();
+  await carte(page, 'Analyse', 4).press('Enter');
   await expect(boutonsDe(panneau)).toHaveText([
     'Fermer',
     'Répondre : Garder les mesures ?',
@@ -155,7 +162,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   // Arrêter #2 : refuser ne change rien ; accepter le remet en tête de « À trier ».
   soumettre('Traduire une recette');
   kabiri.kanban(['soumettre', 'à-trier'], 'Une autre idée');
-  await carte(page, 'Analyse', 2).click();
+  await carte(page, 'Analyse', 2).press('Enter');
   const demandes = [];
   let accepter = false;
   page.on('dialog', (d) => {
@@ -198,7 +205,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   await expect(carte(page, 'Analyse', 4)).toContainText('Analyse en cours');
 
   // Revenu dans « À trier », son analyse se lit toujours.
-  await carte(page, 'À trier', 2).click();
+  await carte(page, 'À trier', 2).press('Enter');
   await expect(panneau.getByLabel('Demande')).toHaveValue('Copier la liste');
   await deplier(page, 'Directe, pour copier.');
   await fermerLe();
@@ -223,7 +230,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
 
   // Le journal de l'analyse de #4, qui passe dans « Développement » pendant sa lecture.
   kabiri.transcrire(3, [message('je lis les mesures')], { sous: ANALYSES });
-  await carte(page, 'Analyse', 4).click();
+  await carte(page, 'Analyse', 4).press('Enter');
   await lire.click();
   await expect(l.titre).toHaveText("Journal de l'analyse #4");
   const agents = panneau.getByRole('navigation').getByRole('button');
@@ -243,7 +250,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   await fermerLe();
 
   // Dans « Développement ».
-  await carte(page, 'Développement', 4).click();
+  await carte(page, 'Développement', 4).press('Enter');
   await deplier(page, 'Convertir par personne.');
   await fermerLe();
 
@@ -251,7 +258,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   await analyse(4);
   kabiri.finir(4, '{"is_error": true, "result": ""}', ANALYSES);
   await expect(carte(page, 'Analyse', 5)).toContainText('Analyse échouée');
-  await carte(page, 'Analyse', 5).click();
+  await carte(page, 'Analyse', 5).press('Enter');
   await l.arreter.click();
   await expect(panneau).toHaveCount(0);
   await expect(carte(page, 'À trier', 5)).toContainText('Non réalisé : arrêté à ta demande');
@@ -264,7 +271,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   });
   await expect(carte(page, 'Analyse', 6)).toContainText('Attend ta réponse');
   expect([vivant(5, 'pid'), vivant(5, 'enfant')]).toEqual([true, true]);
-  await carte(page, 'Analyse', 6).click();
+  await carte(page, 'Analyse', 6).press('Enter');
   await l.arreter.click();
   await expect(panneau).toHaveCount(0);
   await expect(carte(page, 'À trier', 6)).toContainText('Non réalisé : arrêté à ta demande');
@@ -306,12 +313,13 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
       ajoute(12, 'fait', 'terminée'),
     ]),
   );
-  await carte(page, 'Analyse', 9).click();
+  await carte(page, 'Analyse', 9).press('Enter');
   await expect(avis).toHaveText(
     'Analyse interrompue. Elle recommencera en premier, dans une nouvelle session.',
   );
   await expect(boutonsDe(panneau)).toHaveText([
     'Fermer',
+    'Enregistrer',
     'Lire le journal',
     'Arrêter et remettre à trier',
   ]);
@@ -319,22 +327,22 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   await expect(lire).toHaveAccessibleDescription(RAISON);
   await expect(l.bloc).toHaveCount(0);
   await fermerLe();
-  await carte(page, 'Analyse', 11).click();
+  await carte(page, 'Analyse', 11).press('Enter');
   // Coût inconnu : rien à sa place.
   await expect(panneau.locator('.rang')).toHaveText('Analyse terminée');
   await fermerLe();
-  await carte(page, 'Prêt', 10).click();
+  await carte(page, 'Prêt', 10).press('Enter');
   await expect(panneau.getByLabel('Demande')).toHaveValue('Ticket 10');
   await deplier(page, 'Déjà étudié 10.');
   await fermerLe();
-  await carte(page, 'Fait', 12).click();
+  await carte(page, 'Fait', 12).press('Enter');
   await expect(l.sousTitre).toHaveText('Fait');
   await deplier(page, 'Déjà étudié 12.');
   await fermerLe();
   // #4 finit : fait, avec son bilan.
   kabiri.kanban(['fait', '4']);
   kabiri.finir(3, '{"is_error": false, "result": "fait"}');
-  await faite('Convertir les mesures').click();
+  await faite('Convertir les mesures').press('Enter');
   await expect(bouton(panneau, 'Voir tout le détail')).toBeVisible();
   await deplier(page, 'Convertir par personne.');
   await fermerLe();
@@ -555,4 +563,202 @@ test("REQ082_AC9_AC10_AC11_AC12_AC13_REQ069_AC6_REQ079_AC3 : une demande close p
   await expect(nombre('Fait')).toHaveText('1');
   // Les trois demandes développées, sans les deux tickets clos.
   await expect(nombre('Livré')).toHaveText('3');
+});
+
+const AIDE =
+  "Ce ticket attend que les demandes cochées soient dans « Fait ». L'analyse les coche pour toi. Si tu changes la liste, elle n'y touche plus.";
+const SANS_FIN = 'ces tickets s\'attendraient sans fin. Rien n\'a été enregistré.';
+
+test('REQ085_AC1_AC3_AC6_AC7_AC8_AC9_AC10_REQ079_AC8 : corriger « Dépend de » depuis le panneau (P-026)', async ({
+  page,
+  context,
+}) => {
+  kabiri = await lancerTraitement(context, 'Importer une recette');
+  await occuperLAnalyse(kabiri, () => kabiri.kanban(['soumettre', 'prêt'], 'Convertir les mesures'));
+  kabiri.kanban(['soumettre', 'à-trier'], 'Exporter en PDF');
+  kabiri.kanban(['soumettre', 'à-trier'], 'Noter une recette');
+  kabiri.kanban(['soumettre', 'prêt'], 'Imprimer une fiche');
+  const lireKanban = () =>
+    JSON.parse(
+      readFileSync(join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json'), 'utf8'),
+    ).tickets;
+  // #2, en cours d'analyse, a déjà une liste.
+  kabiri.ecrire(
+    'factory/suivis/kanban.json',
+    contenuKanban(lireKanban().map((t) => (t.id === 2 ? { ...t, depend_de: [1] } : t))),
+  );
+  await page.goto(kabiri.adresse);
+  const { panneau, fermer } = lieux(page);
+  const groupe = panneau.getByRole('group', { name: 'Dépend de', exact: true });
+  const cases = groupe.getByRole('checkbox');
+  const caseDe = (id) => groupe.getByRole('checkbox', { name: new RegExp(`^#${id} ·`) });
+  const enregistrer = bouton(panneau, 'Enregistrer');
+  const alerte = panneau.getByRole('alert');
+  const ouvrir = async (nom, id) => {
+    await carte(page, nom, id).click();
+    await expect(panneau).toBeVisible();
+  };
+  // Entrée, pas de clic : un toast peut couvrir le bouton, et le clic attendrait qu'il s'en aille.
+  const enregistre = async (nom, id) => {
+    await enregistrer.press('Enter');
+    await expect(panneau).toHaveCount(0);
+    await expect(carte(page, nom, id)).toBeFocused();
+  };
+
+  // « À trier » : les demandes pas faites, sauf le ticket ouvert, juste avant les boutons.
+  await ouvrir('À trier', 3);
+  await expect(groupe).toHaveAccessibleDescription(AIDE);
+  await expect(groupe.locator('.option')).toHaveText([
+    '#1 · Importer une recetteDéveloppement',
+    '#2 · Convertir les mesuresAnalyse',
+    '#5 · Imprimer une fichePrêt',
+    '#4 · Noter une recetteÀ trier',
+  ]);
+  await expect(panneau.locator('fieldset + .erreur + .actions')).toBeVisible();
+  // En ajouter une : cocher ne change pas l'ordre.
+  await caseDe(4).check();
+  await expect(cases.nth(3)).toBeChecked();
+  await enregistre('À trier', 3);
+  expect(kabiri.ticket(3).depend_de).toEqual([4]);
+  await expect(carte(page, 'À trier', 3)).toContainText('Attend #4');
+
+  // « Prêt » : #5 attend #3.
+  await ouvrir('Prêt', 5);
+  await caseDe(3).check();
+  await enregistre('Prêt', 5);
+  expect(kabiri.ticket(5).depend_de).toEqual([3]);
+
+  // Une boucle est refusée : rien n'est enregistré, la saisie reste.
+  await ouvrir('À trier', 4);
+  const titre = panneau.getByLabel('Titre');
+  const demande = panneau.getByLabel('Demande');
+  await titre.fill('Noter sur cinq');
+  await demande.fill('Noter une recette sur cinq');
+  await caseDe(3).check();
+  await enregistrer.click();
+  const directe = `#3 attend déjà #4 : ${SANS_FIN} Décoche #3, puis réessaie.`;
+  await expect(alerte).toHaveText(directe);
+  await expect(panneau.locator('[role=alert] + .actions')).toBeVisible();
+  await expect(titre).toHaveValue('Noter sur cinq');
+  await expect(demande).toHaveValue('Noter une recette sur cinq');
+  await expect(caseDe(3)).toBeChecked();
+  expect(kabiri.ticket(4)).toMatchObject({ texte: 'Noter une recette', statut: 'à-trier' });
+  expect(kabiri.ticket(4).depend_de ?? []).toEqual([]);
+  // « Mettre dans Prêt » enregistre d'abord : refusé, le ticket ne bouge pas.
+  await caseDe(3).uncheck();
+  await caseDe(5).check();
+  await bouton(panneau, 'Mettre dans Prêt').click();
+  await expect(alerte).toHaveText(
+    `#5 attend #3, qui attend #4 : ${SANS_FIN} Décoche #5, puis réessaie.`,
+  );
+  await expect(panneau).toBeVisible();
+  await expect(caseDe(5)).toBeChecked();
+  expect(kabiri.ticket(4)).toMatchObject({ texte: 'Noter une recette', statut: 'à-trier' });
+  // Liste revenue comme à l'ouverture : elle n'est pas envoyée, le reste l'est.
+  await caseDe(5).uncheck();
+  const envoi = page.waitForRequest('**/api/kanban');
+  await enregistre('À trier', 4);
+  expect((await envoi).postDataJSON()).toEqual({
+    action: 'modifier',
+    id: 4,
+    titre: 'Noter sur cinq',
+    texte: 'Noter une recette sur cinq',
+  });
+
+  // En retirer une.
+  await ouvrir('À trier', 3);
+  await expect(cases.first()).toHaveAccessibleName(/^#4 · Noter sur cinq/);
+  await caseDe(4).uncheck();
+  await enregistre('À trier', 3);
+  expect(kabiri.ticket(3).depend_de).toEqual([]);
+
+  // Analyse en cours : les seules cochées, désactivées, sans « Enregistrer ».
+  await ouvrir('Analyse', 2);
+  await expect(cases).toHaveCount(1);
+  await expect(caseDe(1)).toBeChecked();
+  await expect(caseDe(1)).toBeDisabled();
+  await expect(groupe).toHaveAccessibleDescription(
+    "Tu pourras corriger cette liste à la fin de l'analyse.",
+  );
+  await expect(groupe).not.toContainText(AIDE);
+  await expect(enregistrer).toHaveCount(0);
+  await expect(panneau.locator('.tete .doux')).toHaveText('Ticket #2 · Analyse');
+  await expect(panneau.locator('.note')).toHaveText(
+    'Une session lit le code et prépare le développement, sans rien modifier.',
+  );
+  await fermer.click();
+
+  // « Développement » : pas de liste.
+  await ouvrir('Développement', 1);
+  await expect(groupe).toHaveCount(0);
+  await fermer.click();
+
+  // Analyse terminée : seule la liste se modifie.
+  kabiri.finir(1, rendu('Directe.\n\nDépend de: #1', { total_cost_usd: 0.35 }), ANALYSES);
+  await expect(carte(page, 'Analyse', 2)).toContainText('Analyse terminée');
+  await ouvrir('Analyse', 2);
+  await expect(panneau.locator('.rang')).toHaveText("Analyse terminéeCoût de l'analyse : 0,35 $");
+  await expect(panneau.locator('.note')).toHaveText('Le ticket attend #1.');
+  await expect(groupe).toHaveAccessibleDescription(AIDE);
+  await expect(panneau.locator('textarea, select, input:not([type=checkbox])')).toHaveCount(0);
+  await expect(boutonsDe(panneau)).toHaveText([
+    'Fermer',
+    'Enregistrer',
+    'Arrêter et remettre à trier',
+  ]);
+  await expect(enregistrer).toHaveClass('bouton fort');
+  // Au clavier : Espace coche, Entrée enregistre, le focus revient au ticket.
+  await caseDe(3).focus();
+  await page.keyboard.press('Space');
+  await enregistrer.focus();
+  await page.keyboard.press('Enter');
+  await expect(panneau).toHaveCount(0);
+  await expect(carte(page, 'Analyse', 2)).toBeFocused();
+  await expect(carte(page, 'Analyse', 2)).toContainText('Attend #1, #3');
+  expect(kabiri.ticket(2)).toMatchObject({
+    statut: 'analyse',
+    texte: 'Convertir les mesures',
+    depend_de: [1, 3],
+  });
+
+  // À 390 px, rien ne défile de côté.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ouvrir('Analyse', 2);
+  await expect(panneau.locator('.note')).toHaveText(
+    'Le ticket attend #1, #3. #3 est dans «\u00a0À trier\u00a0»\u00a0: mets-le dans «\u00a0Prêt\u00a0».',
+  );
+  const debord = (e) => e.scrollWidth - e.clientWidth;
+  expect(await panneau.evaluate(debord)).toBe(0);
+  expect(await groupe.locator('.liste-choix').evaluate(debord)).toBe(0);
+  await caseDe(1).uncheck();
+  await caseDe(3).uncheck();
+  await enregistre('Analyse', 2);
+  await ouvrir('Analyse', 2);
+  await expect(panneau.locator('.note')).toHaveText("Le ticket n'attend aucune autre demande.");
+  await caseDe(1).check();
+  await enregistre('Analyse', 2);
+
+  // Kabiri arrêté : les seules cochées, désactivées ; aucune cochée, pas de liste.
+  await ouvrir('À trier', 3);
+  await caseDe(1).check();
+  await enregistre('À trier', 3);
+  await kabiri.couper();
+  await expect(page.getByText('Kabiri est arrêté.')).toBeVisible();
+  for (const [nom, id, coche] of [
+    ['Analyse', 2, 1],
+    ['À trier', 3, 1],
+  ]) {
+    await ouvrir(nom, id);
+    await expect(cases).toHaveCount(1);
+    await expect(caseDe(coche)).toBeDisabled();
+    await expect(groupe).not.toContainText(AIDE);
+    await expect(groupe).not.toHaveAttribute('aria-describedby');
+    await expect(enregistrer).toHaveCount(0);
+    // Échap, pour la même raison : le toast peut couvrir « Fermer ».
+    await page.keyboard.press('Escape');
+    await expect(panneau).toHaveCount(0);
+  }
+  await ouvrir('À trier', 4);
+  await expect(panneau).toContainText('Noter une recette sur cinq');
+  await expect(groupe).toHaveCount(0);
 });

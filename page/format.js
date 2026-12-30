@@ -104,3 +104,12 @@ export const COMMANDES = {
   security: 'Audit de sécurité',
   adopt: 'Prise en charge',
 };
+
+// Le nom de la colonne du kanban où est un ticket.
+export const STATUTS = {
+  'à-trier': 'À trier',
+  prêt: 'Prêt',
+  analyse: 'Analyse',
+  'en-cours': 'Développement',
+  fait: 'Fait',
+};
