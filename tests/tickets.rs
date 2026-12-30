@@ -231,6 +231,31 @@ fn REQ012_AC1_les_quatre_types_champs_controles_et_messages() {
 }
 
 #[test]
+fn REQ085_AC3_une_correction_refusee_par_la_page_n_enregistre_rien() {
+    let projet = projet();
+    let _kabiri = projet.lancer(&[]);
+    for texte in ["champ", "affichage"] {
+        let corps = json!({"action": "creer", "texte": texte});
+        assert_eq!(page(&projet, &corps.to_string()).0, 200);
+    }
+    let corriger = |id: u64, liste: &[u64]| {
+        let corps = json!({"action": "modifier", "id": id, "titre": "Autre",
+            "texte": "autre demande", "depend_de": liste});
+        page(&projet, &corps.to_string())
+    };
+    assert_eq!(corriger(2, &[1]).0, 200);
+    assert_eq!(ticket(&projet, 2)["depend_de"], json!([1]));
+    assert_eq!(ticket(&projet, 2)["depend_corrige"], true);
+    assert_eq!(ticket(&projet, 2)["texte"], "autre demande");
+
+    let avant = texte(&projet);
+    let boucle = "#2 attend déjà #1 : ces tickets s'attendraient sans fin. Rien n'a été \
+                  enregistré. Décoche #2, puis réessaie.";
+    assert_eq!(corriger(1, &[2]), (400, json!({"erreur": boucle})));
+    assert_eq!(texte(&projet), avant, "un refus n'écrit rien");
+}
+
+#[test]
 fn REQ012_AC1_AC6_les_commandes_des_sessions() {
     let projet = projet();
 

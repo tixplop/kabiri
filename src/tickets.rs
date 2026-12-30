@@ -259,6 +259,8 @@ pub struct Saisie {
     pub avant: Option<u64>,
     /// Le constat dont naît une demande.
     pub constat: Option<Source>,
+    /// La liste de dépendances corrigée à la main ; ignorée à la création.
+    pub depend_de: Option<Vec<u64>>,
     /// Seul un rapport à corriger le pose : la page et les sessions ne le donnent pas.
     #[serde(skip)]
     pub bloquant: bool,
@@ -447,7 +449,8 @@ impl Kanban {
         liste.filter(pas_fait).collect()
     }
 
-    /// Le plus court chemin de dépendances de `de` à `vers`, extrémités comprises.
+    /// Le plus court chemin de dépendances de `de` à `vers`, extrémités comprises. La liste
+    /// d'un ticket fait ne retient plus rien : elle n'est pas suivie.
     pub fn chaine(&self, de: u64, vers: u64) -> Option<Vec<u64>> {
         let mut vus = BTreeSet::from([de]);
         let mut chemins = VecDeque::from([vec![de]]);
@@ -457,6 +460,7 @@ impl Kanban {
                 return Some(chemin);
             }
             let ticket = self.trouver(dernier).ok();
+            let ticket = ticket.filter(|t| t.statut != Statut::Fait);
             let liste = ticket.and_then(|t| t.depend_de.as_deref());
             // Un numéro déjà vu n'est pas suivi : une boucle écrite à la main s'arrête là.
             for &suivant in liste.unwrap_or_default() {
@@ -728,10 +732,83 @@ impl Kanban {
         Ok((corrections, livraisons))
     }
 
+    /// Dans « À trier » et « Prêt », la saisie entière, liste comprise ; dans « Analyse », la
+    /// liste seule.
     pub fn modifier(&mut self, id: u64, saisie: &Saisie, projet: &Path) -> Result<u64, Erreur> {
-        let position = self.libre(id)?;
-        remplir(&mut self.tickets[position], saisie, projet)?;
+        let position = self.position(id)?;
+        let ticket = &self.tickets[position];
+        let liste = saisie.depend_de.as_deref();
+        if liste.is_some() && ticket.genre != Genre::Demande {
+            return Err(Erreur::refus(format!(
+                "Le ticket #{id} n'est pas une demande. Rien n'a été enregistré."
+            )));
+        }
+        let seule = liste.is_some() && saisie.titre.is_none() && saisie.texte.is_none();
+        if !seule {
+            self.libre(id)?;
+        } else if ticket.en_analyse(EtatAnalyse::EnCours) {
+            return Err(Erreur::refus(format!(
+                "L'analyse du ticket #{id} est en cours : sa liste se corrige après. Rien n'a \
+                 été enregistré."
+            )));
+        } else if ticket.statut != Statut::Analyse {
+            return Err(Erreur::refus(format!(
+                "Le ticket #{id} n'est plus dans « Analyse ». Rien n'a été enregistré."
+            )));
+        }
+        // La liste est contrôlée avant que la saisie ne change le ticket.
+        let correction = match liste {
+            Some(liste) => self.correction(id, liste)?,
+            None => None,
+        };
+        let ticket = &mut self.tickets[position];
+        if !seule {
+            remplir(ticket, saisie, projet)?;
+        }
+        if let Some(liste) = correction {
+            ticket.depend_de = Some(liste);
+            ticket.depend_corrige = true;
+        }
         Ok(id)
+    }
+
+    /// La liste reçue, par numéros croissants, si elle change celle du ticket #`id` ; refusée
+    /// au premier numéro que ce ticket ne peut pas attendre.
+    fn correction(&self, id: u64, recue: &[u64]) -> Result<Option<Vec<u64>>, Erreur> {
+        let ancienne = self.trouver(id)?.depend_de.as_deref().unwrap_or_default();
+        let recue: BTreeSet<u64> = recue.iter().copied().collect();
+        if recue == ancienne.iter().copied().collect() {
+            return Ok(None);
+        }
+        let refus = |message: String| Err(Erreur::refus(message));
+        for &autre in &recue {
+            if autre == id {
+                return refus(format!(
+                    "Le ticket #{id} ne peut pas s'attendre lui-même. Rien n'a été enregistré."
+                ));
+            }
+            let decoche = format!("Décoche #{autre}, puis réessaie.");
+            let Ok(ticket) = self.trouver(autre) else {
+                return refus(format!(
+                    "Le ticket #{autre} n'existe pas. Rien n'a été enregistré. {decoche}"
+                ));
+            };
+            if ticket.genre != Genre::Demande {
+                return refus(format!(
+                    "Le ticket #{autre} n'est pas une demande. Rien n'a été enregistré. {decoche}"
+                ));
+            }
+            if let Some(chaine) = self.chaine(autre, id) {
+                let suite: Vec<String> = chaine[1..].iter().map(|n| format!("#{n}")).collect();
+                let deja = if suite.len() == 1 { "déjà " } else { "" };
+                return refus(format!(
+                    "#{autre} attend {deja}{} : ces tickets s'attendraient sans fin. Rien n'a été \
+                     enregistré. {decoche}",
+                    suite.join(", qui attend ")
+                ));
+            }
+        }
+        Ok(Some(recue.into_iter().collect()))
     }
 
     pub fn deplacer(&mut self, id: u64, saisie: &Saisie) -> Result<u64, Erreur> {
@@ -1654,6 +1731,254 @@ mod tests {
 
     fn attend(kanban: &Kanban, id: u64) -> Vec<u64> {
         kanban.attend(kanban.trouver(id).expect("ticket"))
+    }
+
+    /// La correction d'une liste, seule comme depuis « Analyse » ou avec le titre et la demande.
+    fn correction(liste: &[u64], texte: Option<&str>) -> Saisie {
+        Saisie {
+            titre: texte.map(String::from),
+            texte: texte.map(String::from),
+            depend_de: Some(liste.to_vec()),
+            ..Saisie::default()
+        }
+    }
+
+    /// La correction refusée avec ce message, sans que rien ne change.
+    fn refus_de_correction(kanban: &mut Kanban, id: u64, saisie: &Saisie, message: &str) {
+        let avant = kanban.ecrit().expect("texte");
+        let resultat = kanban.modifier(id, saisie, Path::new("."));
+        assert!(
+            matches!(&resultat, Err(Erreur::Refus(m)) if m == message),
+            "{message} : {resultat:?}"
+        );
+        assert_eq!(kanban.ecrit().expect("texte"), avant, "{message}");
+    }
+
+    #[test]
+    fn REQ085_AC2_la_correction_est_refusee_hors_de_ses_colonnes_et_pour_les_autres_types() {
+        let projet = Path::new(".");
+        let commencee = "L'analyse du ticket #2 est en cours : sa liste se corrige après. \
+                         Rien n'a été enregistré.";
+        let partie = "Le ticket #2 n'est plus dans « Analyse ». Rien n'a été enregistré.";
+        let mut kanban = demandes(&[(Statut::ATrier, None), (Statut::Analyse, None)]);
+        kanban.tickets[1].analyse = Some(analyse_a(EtatAnalyse::EnCours));
+        refus_de_correction(&mut kanban, 2, &correction(&[1], None), commencee);
+        refus_de_correction(
+            &mut kanban,
+            2,
+            &correction(&[1], Some("après")),
+            "Le ticket #2 est en analyse : il ne se modifie plus.",
+        );
+        // Passé ailleurs entre-temps, y compris revenu dans « À trier » ou « Prêt ».
+        for statut in [Statut::EnCours, Statut::Fait, Statut::ATrier, Statut::Pret] {
+            let mut kanban = demandes(&[(Statut::ATrier, None), (statut, None)]);
+            refus_de_correction(&mut kanban, 2, &correction(&[1], None), partie);
+        }
+        for (statut, etat) in [(Statut::EnCours, "en cours"), (Statut::Fait, "fait")] {
+            let mut kanban = demandes(&[(Statut::ATrier, None), (statut, None)]);
+            let message = format!("le ticket #2 est {etat} : il ne se modifie plus");
+            refus_de_correction(&mut kanban, 2, &correction(&[1], Some("après")), &message);
+        }
+        for genre in [Genre::Livraison, Genre::Revue, Genre::Audit] {
+            for statut in [Statut::ATrier, Statut::Pret] {
+                let mut kanban = demandes(&[(Statut::ATrier, None), (statut, None)]);
+                kanban.tickets[1].genre = genre;
+                for liste in [&[1][..], &[]] {
+                    refus_de_correction(
+                        &mut kanban,
+                        2,
+                        &correction(liste, None),
+                        "Le ticket #2 n'est pas une demande. Rien n'a été enregistré.",
+                    );
+                }
+                // Sans liste, ce ticket se modifie comme avant.
+                kanban
+                    .modifier(2, &Saisie::default(), projet)
+                    .expect("modification");
+            }
+        }
+    }
+
+    #[test]
+    fn REQ085_AC3_une_liste_fausse_est_refusee_en_nommant_les_tickets_sans_rien_changer() {
+        // #2 attend #1, #3 attend #2, #4 attend #3 ; #5 est une livraison.
+        let mut kanban = demandes(&[
+            (Statut::ATrier, None),
+            (Statut::Pret, Some(&[1])),
+            (Statut::ATrier, Some(&[2])),
+            (Statut::Analyse, Some(&[3])),
+            (Statut::ATrier, None),
+        ]);
+        kanban.tickets[4].genre = Genre::Livraison;
+        let sans_fin = "ces tickets s'attendraient sans fin. Rien n'a été enregistré.";
+        for (liste, message) in [
+            (
+                &[1][..],
+                "Le ticket #1 ne peut pas s'attendre lui-même. Rien n'a été enregistré."
+                    .to_string(),
+            ),
+            (
+                &[9],
+                "Le ticket #9 n'existe pas. Rien n'a été enregistré. Décoche #9, puis réessaie."
+                    .to_string(),
+            ),
+            (
+                &[5],
+                "Le ticket #5 n'est pas une demande. Rien n'a été enregistré. Décoche #5, puis \
+                 réessaie."
+                    .to_string(),
+            ),
+            (
+                &[2],
+                format!("#2 attend déjà #1 : {sans_fin} Décoche #2, puis réessaie."),
+            ),
+            (
+                &[3],
+                format!("#3 attend #2, qui attend #1 : {sans_fin} Décoche #3, puis réessaie."),
+            ),
+            (
+                &[4],
+                format!(
+                    "#4 attend #3, qui attend #2, qui attend #1 : {sans_fin} Décoche #4, puis \
+                     réessaie."
+                ),
+            ),
+            // Plusieurs numéros en faute : le premier est cité.
+            (
+                &[9, 5],
+                "Le ticket #5 n'est pas une demande. Rien n'a été enregistré. Décoche #5, puis \
+                 réessaie."
+                    .to_string(),
+            ),
+        ] {
+            refus_de_correction(&mut kanban, 1, &correction(liste, Some("après")), &message);
+        }
+        // Envoyée seule depuis « Analyse », une boucle est refusée de même.
+        kanban.tickets[0].depend_de = None;
+        kanban.tickets[1].depend_de = Some(vec![4]);
+        refus_de_correction(
+            &mut kanban,
+            4,
+            &correction(&[2], None),
+            &format!("#2 attend déjà #4 : {sans_fin} Décoche #2, puis réessaie."),
+        );
+        // La liste juste ne passe pas sans le reste de la saisie.
+        refus_de_correction(
+            &mut kanban,
+            2,
+            &correction(&[], Some("  ")),
+            "écris ta demande avant de créer le ticket",
+        );
+        // Un ticket fait déjà dans la liste peut y rester.
+        let mut kanban = demandes(&[
+            (Statut::ATrier, Some(&[2])),
+            (Statut::Fait, Some(&[1])),
+            (Statut::ATrier, None),
+        ]);
+        kanban
+            .modifier(1, &correction(&[2, 3], Some("après")), Path::new("."))
+            .expect("correction");
+        assert_eq!(kanban.tickets[0].depend_de, Some(vec![2, 3]));
+        // La liste d'un ticket fait ne retient plus rien : elle ne ferme aucune boucle.
+        let mut kanban = demandes(&[
+            (Statut::ATrier, None),
+            (Statut::Fait, Some(&[1])),
+            (Statut::ATrier, Some(&[2])),
+        ]);
+        kanban
+            .modifier(1, &correction(&[3], Some("après")), Path::new("."))
+            .expect("correction");
+        assert_eq!(kanban.tickets[0].depend_de, Some(vec![3]));
+    }
+
+    #[test]
+    fn REQ085_AC4_seule_une_liste_changee_compte_comme_une_correction() {
+        let projet = Path::new(".");
+        for (ancienne, recue, attendue, corrige) in [
+            (None, &[][..], None, false),
+            (Some(&[][..]), &[][..], Some(vec![]), false),
+            (Some(&[1, 2][..]), &[2, 1, 2][..], Some(vec![1, 2]), false),
+            (None, &[2, 1, 2][..], Some(vec![1, 2]), true),
+            (Some(&[1, 2][..]), &[][..], Some(vec![]), true),
+            (Some(&[1, 2][..]), &[2][..], Some(vec![2]), true),
+        ] {
+            let mut kanban = demandes(&[
+                (Statut::ATrier, None),
+                (Statut::ATrier, None),
+                (Statut::Pret, ancienne),
+            ]);
+            kanban
+                .modifier(3, &correction(recue, Some("après")), projet)
+                .expect("correction");
+            let ticket = &kanban.tickets[2];
+            assert_eq!(ticket.depend_de, attendue, "{ancienne:?} {recue:?}");
+            assert_eq!(ticket.depend_corrige, corrige, "{ancienne:?} {recue:?}");
+            assert_eq!(ticket.texte, "après");
+            // Enregistrer sans la liste ne la touche pas.
+            let saisie = Saisie {
+                texte: Some("encore".to_string()),
+                ..Saisie::default()
+            };
+            kanban.modifier(3, &saisie, projet).expect("modification");
+            assert_eq!(kanban.tickets[2].depend_de, attendue);
+            assert_eq!(kanban.tickets[2].depend_corrige, corrige);
+        }
+        // À la création, la liste est ignorée.
+        let mut kanban = demandes(&[(Statut::ATrier, None)]);
+        kanban
+            .creer(&correction(&[1], Some("trier")), projet)
+            .expect("ticket");
+        assert_eq!(kanban.tickets[1].depend_de, None);
+        assert!(!kanban.tickets[1].depend_corrige);
+    }
+
+    #[test]
+    fn REQ085_AC6_REQ012_AC2_dans_analyse_seule_la_liste_se_modifie() {
+        let projet = Path::new(".");
+        let message = "Le ticket #2 est en analyse : il ne se modifie plus.";
+        for etat in [
+            EtatAnalyse::Terminee,
+            EtatAnalyse::Echouee,
+            EtatAnalyse::Interrompue,
+        ] {
+            let mut kanban = demandes(&[
+                (Statut::ATrier, None),
+                (Statut::Analyse, None),
+                (Statut::Analyse, None),
+            ]);
+            kanban.tickets[1].analyse = Some(analyse_a(etat));
+            let avant = kanban.tickets[1].clone();
+            // Avec un titre ou un texte, ou sans liste, le refus reste.
+            for (titre, texte, liste) in [
+                (Some("T"), None, Some(vec![1])),
+                (None, Some("après"), Some(vec![1])),
+                (None, Some("après"), None),
+                (None, None, None),
+            ] {
+                let saisie = Saisie {
+                    titre: titre.map(String::from),
+                    texte: texte.map(String::from),
+                    depend_de: liste,
+                    ..Saisie::default()
+                };
+                refus_de_correction(&mut kanban, 2, &saisie, message);
+            }
+            assert!(kanban.supprimer(2).is_err());
+            assert!(kanban.deplacer(2, &Saisie::default()).is_err());
+
+            kanban
+                .modifier(2, &correction(&[1], None), projet)
+                .expect("correction");
+            let ids: Vec<u64> = kanban.tickets.iter().map(|t| t.id).collect();
+            assert_eq!(ids, [1, 2, 3], "même place");
+            let ticket = &kanban.tickets[1];
+            assert_eq!(ticket.depend_de, Some(vec![1]), "{etat:?}");
+            assert!(ticket.depend_corrige);
+            assert_eq!(
+                (&ticket.titre, &ticket.texte, ticket.statut, &ticket.analyse),
+                (&avant.titre, &avant.texte, avant.statut, &avant.analyse)
+            );
+        }
     }
 
     #[test]

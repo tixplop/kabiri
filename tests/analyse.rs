@@ -1340,6 +1340,48 @@ fn REQ084_AC1_une_correction_faite_juste_avant_le_depart_compte() {
 }
 
 #[test]
+fn REQ085_AC4_AC5_une_liste_corrigee_fait_partir_le_ticket_et_l_analyse_la_garde() {
+    // #2 attend #1, resté dans « À trier », comme #3.
+    let projet = demandes_qui_dependent(
+        &[
+            ("à-trier", "champ"),
+            ("prêt", "affichage"),
+            ("à-trier", "guide"),
+        ],
+        &[(2, &[1]), (3, &[1])],
+    );
+    let _kabiri = lancer(&projet, "0");
+    finir(&analyse(&projet, 1), "Texte\nDépend de: #1");
+    attendre_etat(&projet, 2, "terminée");
+    rien_de_plus(&projet, 0, 1);
+
+    // La liste vidée, #2 part sans autre action.
+    agir(
+        &projet,
+        json!({"action": "modifier", "id": 2, "depend_de": []}),
+    );
+    let developpement = session(&projet, 1);
+    assert_eq!(developpement.lire("entree"), "/factory:improve affichage");
+
+    // #3, corrigée à la main avec une liste vide, reste sans dépendance après son analyse.
+    agir(
+        &projet,
+        json!({"action": "modifier", "id": 3, "titre": "Guide", "texte": "guide",
+            "depend_de": []}),
+    );
+    agir(
+        &projet,
+        json!({"action": "deplacer", "id": 3, "statut": "prêt"}),
+    );
+    let appel = analyse(&projet, 2);
+    // #2 est bien proposée à cette analyse : sa ligne aurait été suivie.
+    assert!(appel.lire("entree").contains("\n#2 — "));
+    finir(&appel, "Texte\nDépend de: #2");
+    attendre_etat(&projet, 3, "terminée");
+    assert_eq!(liste(&projet, 3), json!([]));
+}
+
+#[test]
 fn REQ083_AC1_AC2_AC4_AC9_REQ077_AC20_AC21_l_analyse_dit_de_quoi_la_demande_depend() {
     let projet = projet_avec_analyses();
     let _kabiri = lancer(&projet, "0");
