@@ -235,8 +235,7 @@ impl Copie {
     }
 
     fn libre(&self) -> io::Result<bool> {
-        let verrou = self.tenue().verrouiller(&self.nom("verrou"))?;
-        Ok(verrou.is_some())
+        Ok(!self.tenue().occupe(&self.nom("verrou"))?)
     }
 
     /// L'emplacement à donner au ticket : le sien ; un libre sans occupant ; un libre, jamais

@@ -128,15 +128,17 @@ const DELAI_TITRE: Duration = Duration::from_secs(60);
 const RELECTURE: Duration = Duration::from_millis(500);
 /// Temps laissé à une session pour s'arrêter d'elle-même avant d'être tuée.
 const GRACE: Duration = Duration::from_secs(5);
-/// La note de la session de travail en cours, « <groupe> <identifiant> » : de quoi l'arrêter au
-/// lancement suivant si Kabiri est tué.
+/// La note d'une session de travail en cours, « <groupe> <identifiant> » : de quoi l'arrêter au
+/// lancement suivant si Kabiri est tué. Celle d'un ticket est `session-<numéro>` ; les autres
+/// activités, et les versions précédentes, notent `session`.
 const SESSION_EN_COURS: &str = "session";
 /// De même pour la discussion et pour l'analyse, qui tournent à côté du travail.
 const DISCUSSION_EN_COURS: &str = "session-discussion";
 const ANALYSE_EN_COURS: &str = "session-analyse";
 /// La note de l'identifiant de la commande en cours.
 const COMMANDE_EN_COURS: &str = "commande";
-/// Identifiant unique d'une commande, hérité par tous ses processus.
+/// Identifiant unique d'une commande, hérité par tous ses processus ; celui d'une session de
+/// ticket est le sien.
 const COMMANDE: &str = "KABIRI_COMMANDE";
 
 /// Vérifie que `claude` est installé et connecté ; l'erreur est le message à afficher.
@@ -399,7 +401,9 @@ impl Claude {
                 (3 * 3_600_000_u64).to_string(),
             );
         if let Sujet::Ticket(id) = sujet {
-            commande.env(SESSION_DE_TICKET, id.to_string());
+            commande
+                .env(SESSION_DE_TICKET, id.to_string())
+                .env(COMMANDE, session.id);
         }
         Ok(commande)
     }
@@ -664,7 +668,8 @@ impl Claude {
 
     /// Lance la commande dans son propre groupe de processus, pour l'arrêter avec ses enfants.
     /// `session` : le sujet dont l'arrêt l'arrête, et, pour une session de travail ou de
-    /// discussion, son identifiant, noté tant qu'elle tourne. Avec `flux` (le texte provisoire et
+    /// discussion, son identifiant, noté tant qu'elle tourne ; celui d'une session de ticket
+    /// désigne aussi ses commandes. Avec `flux` (le texte provisoire et
     /// la mesure à remplir), la sortie est lue pendant qu'elle s'écrit : seul son résultat est
     /// rendu.
     async fn lancer(
@@ -680,6 +685,10 @@ impl Claude {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let marque = match session {
+            Some((Sujet::Ticket(_), identifiant)) => identifiant,
+            _ => None,
+        };
         let (mut processus, groupe) = {
             // Sous le verrou : aucun lancement n'échappe à `arreter`.
             let mut vivants = self.vivants();
@@ -691,12 +700,15 @@ impl Claude {
             vivants
                 .groupes
                 .insert(groupe, session.map(|(sujet, _)| sujet));
+            if let (Some(marque), Some((sujet, _))) = (marque, session) {
+                vivants.commandes.insert(marque.to_string(), sujet);
+            }
             (processus, groupe)
         };
         // Avant l'entrée : la session n'a encore rien à faire.
         if let Some((sujet, Some(identifiant))) = session {
             let note = format!("{groupe} {identifiant}\n");
-            if let Err(e) = self.memoire.ecrire(note_de(sujet), &note, 0o600) {
+            if let Err(e) = self.memoire.ecrire(&note_de(sujet), &note, 0o600) {
                 eprintln!("Impossible de noter la session en cours : {e}");
             }
         }
@@ -740,9 +752,15 @@ impl Claude {
                     Err(io::ErrorKind::TimedOut.into())
                 }),
         };
-        self.vivants().groupes.remove(&groupe);
+        {
+            let mut vivants = self.vivants();
+            vivants.groupes.remove(&groupe);
+            if let Some(marque) = marque {
+                vivants.commandes.remove(marque);
+            }
+        }
         if let Some((sujet, Some(_))) = session {
-            oublier_la_note(&self.memoire, note_de(sujet));
+            oublier_la_note(&self.memoire, &note_de(sujet));
         }
         sortie
     }
@@ -841,43 +859,70 @@ fn limiter_a_la_lecture(commande: &mut Command, permis: &str, consigne: &str) {
         .args(["--append-system-prompt", consigne]);
 }
 
-/// Arrête les sessions et la commande qu'un Kabiri tué a laissées en vie, avec leurs processus.
+/// Arrête les sessions et les commandes qu'un Kabiri tué a laissées en vie, avec leurs
+/// processus.
 pub async fn arreter_la_session_restee(memoire: &Memoire) {
-    let notes = [SESSION_EN_COURS, DISCUSSION_EN_COURS, ANALYSE_EN_COURS];
+    let notes: Vec<String> = [SESSION_EN_COURS, DISCUSSION_EN_COURS, ANALYSE_EN_COURS]
+        .map(String::from)
+        .into_iter()
+        .chain(notes_des_tickets(memoire))
+        .collect();
     // Une note illisible ne désigne rien.
-    let groupes: Vec<u32> = (notes.iter())
-        .filter_map(|nom| groupe_reste(&memoire.lire(nom).ok()??))
+    let lues: Vec<String> = (notes.iter())
+        .filter_map(|nom| memoire.lire(nom).ok()?)
+        .collect();
+    let sessions: Vec<(&str, &str)> = lues.iter().filter_map(|note| note_lue(note)).collect();
+    let groupes: Vec<u32> = (sessions.iter())
+        .filter_map(|&(groupe, identifiant)| groupe_reste(groupe, identifiant))
         .collect();
     // Sans sa fin de ligne, la note est coupée.
     let marque = memoire.lire(COMMANDE_EN_COURS).ok().flatten();
+    // Les commandes d'une session lui survivent : cherchées même si elle n'est plus là.
     let marques: Vec<String> = (marque.as_deref())
         .and_then(|note| note.strip_suffix('\n'))
         .filter(|marque| !marque.is_empty())
-        .map(String::from)
         .into_iter()
+        .chain(sessions.iter().map(|&(_, identifiant)| identifiant))
+        .map(String::from)
         .collect();
     tokio::join!(terminer(&groupes), terminer_les_commandes(&marques));
-    for nom in notes.into_iter().chain([COMMANDE_EN_COURS]) {
+    for nom in notes.iter().map(String::as_str).chain([COMMANDE_EN_COURS]) {
         oublier_la_note(memoire, nom);
     }
 }
 
-fn note_de(sujet: Sujet) -> &'static str {
+/// Les noms des notes de session des tickets présentes dans `.kabiri/`.
+fn notes_des_tickets(memoire: &Memoire) -> Vec<String> {
+    let entrees = fs::read_dir(memoire.chemin("")).into_iter().flatten();
+    entrees
+        .filter_map(|entree| entree.ok()?.file_name().into_string().ok())
+        .filter(|nom| {
+            let numero = nom.strip_prefix(SESSION_EN_COURS);
+            numero
+                .and_then(|reste| reste.strip_prefix('-'))
+                .is_some_and(|numero| numero.parse::<u64>().is_ok())
+        })
+        .collect()
+}
+
+fn note_de(sujet: Sujet) -> String {
     match sujet {
-        Sujet::Activite(Activite::Discussion) => DISCUSSION_EN_COURS,
-        Sujet::Analyse(_) => ANALYSE_EN_COURS,
-        _ => SESSION_EN_COURS,
+        Sujet::Activite(Activite::Discussion) => DISCUSSION_EN_COURS.to_string(),
+        Sujet::Analyse(_) => ANALYSE_EN_COURS.to_string(),
+        Sujet::Ticket(id) => format!("{SESSION_EN_COURS}-{id}"),
+        Sujet::Activite(_) => SESSION_EN_COURS.to_string(),
     }
+}
+
+/// Le groupe et l'identifiant d'une note ; rien si elle est coupée, sans sa fin de ligne.
+fn note_lue(note: &str) -> Option<(&str, &str)> {
+    let (groupe, identifiant) = note.strip_suffix('\n')?.split_once(' ')?;
+    (!identifiant.is_empty()).then_some((groupe, identifiant))
 }
 
 /// Le groupe noté, si son processus porte encore l'identifiant noté : le système a pu redonner
 /// son numéro à un autre programme.
-fn groupe_reste(note: &str) -> Option<u32> {
-    // Sans sa fin de ligne, la note est coupée.
-    let (groupe, identifiant) = note.strip_suffix('\n')?.split_once(' ')?;
-    if identifiant.is_empty() {
-        return None;
-    }
+fn groupe_reste(groupe: &str, identifiant: &str) -> Option<u32> {
     let groupe: u32 = groupe.parse().ok()?;
     let ligne = fs::read(format!("/proc/{groupe}/cmdline")).ok()?;
     let arguments: Vec<&[u8]> = ligne.split(|&octet| octet == 0).collect();
@@ -1927,5 +1972,148 @@ timeout 30 bash -c 'echo $$ >>"$0"; sleep 30 & echo $! >>"$0"; echo >"$0.pret"; 
         arreter_la_session_restee(&memoire).await;
         assert!(!pids.iter().any(|&p| vit(p)), "{pids:?}");
         assert_eq!(memoire.lire(COMMANDE_EN_COURS).expect("note"), None);
+    }
+
+    /// Une fausse session : son groupe porte l'identifiant en argument et, avec `marquee`, dans
+    /// son environnement ; sa commande, lancée par `timeout`, est dans un autre groupe.
+    fn fausse_session(dossier: &Path, identifiant: &str, marquee: bool) -> std::process::Command {
+        let pid = dossier.join(format!("pid-{identifiant}"));
+        let mut commande = std::process::Command::new("bash");
+        commande
+            .args([
+                "-c",
+                SESSION_ET_SA_COMMANDE,
+                "bash",
+                "--session-id",
+                identifiant,
+            ])
+            .arg(pid)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if marquee {
+            commande.env(COMMANDE, identifiant);
+        }
+        commande
+    }
+
+    const SESSION_ET_SA_COMMANDE: &str =
+        r#"timeout 30 sleep 30 & echo $! >"$3.tmp"; mv "$3.tmp" "$3"; sleep 30; :"#;
+
+    /// Le processus `timeout` d'une fausse session, une fois lancé.
+    async fn commande_de(dossier: &Path, identifiant: &str) -> u32 {
+        let pid = dossier.join(format!("pid-{identifiant}"));
+        for _ in 0..500 {
+            if let Ok(lu) = fs::read_to_string(&pid) {
+                return lu.trim().parse().expect("pid");
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("la fausse session {identifiant} n'a pas démarré");
+    }
+
+    /// Lancée en chef de groupe, et recueillie dès sa mort.
+    async fn lancee(dossier: &Path, identifiant: &str, marquee: bool) -> (u32, u32) {
+        let mut session = fausse_session(dossier, identifiant, marquee)
+            .process_group(0)
+            .spawn()
+            .expect("fausse session");
+        let chef = session.id();
+        std::thread::spawn(move || session.wait());
+        (chef, commande_de(dossier, identifiant).await)
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn REQ001_AC8_REQ100_AC1_les_notes_de_chaque_ticket_sont_lues_au_lancement() {
+        let dossier = crate::dossier_de_test("notes-par-ticket");
+        let memoire = Memoire::ouvrir(&dossier).expect("mémoire");
+        let id = || memoire::uuid().expect("identifiant");
+        let noter = |nom: &str, groupe: u32, identifiant: &str| {
+            let note = format!("{groupe} {identifiant}\n");
+            memoire.ecrire(nom, &note, 0o600).expect("note");
+        };
+        let mut restes = Vec::new();
+        // Deux tickets en cours, et la note d'une version précédente, sans rien à chercher dans
+        // l'environnement.
+        for (nom, marquee) in [
+            ("session-1", true),
+            ("session-23", true),
+            ("session", false),
+        ] {
+            let identifiant = id();
+            let (chef, commande) = lancee(&dossier, &identifiant, marquee).await;
+            noter(nom, chef, &identifiant);
+            restes.push(chef);
+            if marquee {
+                restes.push(commande);
+            }
+        }
+        // Une session morte d'elle-même, dont la commande tourne encore.
+        let identifiant = id();
+        let (chef, commande) = lancee(&dossier, &identifiant, true).await;
+        noter("session-3", chef, &identifiant);
+        signaler("KILL", chef);
+        restes.push(commande);
+        assert!(vit(commande));
+        // Un autre nom n'est pas une note de session.
+        let identifiant = id();
+        let (chef, commande) = lancee(&dossier, &identifiant, true).await;
+        noter("session-x", chef, &identifiant);
+
+        arreter_la_session_restee(&memoire).await;
+        let vivants: Vec<&u32> = restes.iter().filter(|&&p| vit(p)).collect();
+        assert_eq!(vivants, Vec::<&u32>::new());
+        for nom in ["session", "session-1", "session-3", "session-23"] {
+            assert_eq!(memoire.lire(nom).expect("note"), None, "{nom}");
+        }
+        assert!(vit(chef) && vit(commande));
+        assert!(memoire.lire("session-x").expect("note").is_some());
+        signaler("KILL", chef);
+        signaler("KILL", commande);
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn REQ100_AC1_chaque_ticket_note_sa_session_et_son_arret_atteint_ses_commandes() {
+        let dossier = crate::dossier_de_test("arret-des-commandes");
+        let memoire = Arc::new(Memoire::ouvrir(&dossier).expect("mémoire"));
+        let claude = Arc::new(Claude::new(
+            "claude".into(),
+            "kabiri".into(),
+            dossier.clone(),
+            memoire.clone(),
+            None,
+        ));
+        let mut tickets = Vec::new();
+        for ticket in [1, 2] {
+            let identifiant = memoire::uuid().expect("identifiant");
+            let commande = Command::from(fausse_session(&dossier, &identifiant, true));
+            let (claude, id) = (claude.clone(), identifiant.clone());
+            let session = tokio::spawn(async move {
+                let session = Some((Sujet::Ticket(ticket), Some(id.as_str())));
+                claude.lancer(commande, "", None, session, None).await
+            });
+            let pid = commande_de(&dossier, &identifiant).await;
+            let note = memoire.lire(&format!("session-{ticket}")).expect("note");
+            let note = note.expect("chaque ticket a sa note");
+            assert!(note.ends_with(&format!(" {identifiant}\n")), "{note}");
+            tickets.push((session, pid));
+        }
+        assert_eq!(memoire.lire("session").expect("note"), None);
+        let (deux, commande_2) = tickets.pop().expect("ticket 2");
+        let (un, commande_1) = tickets.pop().expect("ticket 1");
+
+        claude.arreter_session(Sujet::Ticket(1)).await;
+        un.await.expect("fil").expect("session");
+        assert!(
+            !vit(commande_1),
+            "la commande du ticket arrêté tourne encore"
+        );
+        assert!(vit(commande_2));
+        assert!(!deux.is_finished());
+
+        claude.arreter().await;
+        deux.await.expect("fil").expect("session");
+        assert!(!vit(commande_2), "la commande tourne encore après l'arrêt");
     }
 }

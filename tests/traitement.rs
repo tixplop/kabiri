@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 
 use commun::{
     Projet, REUSSIE, Relais, agir, attendre_que, attendre_statut, aucune_session, continuer,
-    demande, donnees, dossier_de_session, git, kanban, kanban_sh, lancer, lever_la_pause, page,
-    pas_de_session, pause, pret, projet, refus, reussie, revue, script, session, suivi, texte,
-    ticket, verdict, vit,
+    demande, donnees, dossier_de_session, git, kanban, kanban_sh, lancer, lancer_et,
+    lever_la_pause, page, pas_de_session, pause, pret, projet, refus, reussie, revue, script,
+    session, suivi, texte, ticket, verdict, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -320,14 +320,23 @@ fn REQ014_AC4_le_ticket_interrompu_par_l_arret_est_repris_en_premier() {
 }
 
 #[test]
-fn REQ001_AC8_la_session_restee_apres_un_arret_brutal_est_arretee_avant_la_suivante() {
+fn REQ001_AC8_REQ100_AC1_la_session_restee_apres_un_arret_brutal_est_arretee_avant_la_suivante() {
     let projet = projet();
-    let mut kabiri = lancer(&projet, "0");
+    // Lancé depuis la session d'un autre Kabiri : la sienne a son propre identifiant.
+    let mut kabiri = lancer_et(&projet, "0", &[("KABIRI_COMMANDE", "exterieur")]);
     demande(&projet, "export");
     let premiere = session(&projet, 1);
-    let processus = premiere.processus();
     let identifiant = premiere.option("--session-id");
-    let note = projet.memoire("session");
+    assert_eq!(
+        premiere.variable("KABIRI_COMMANDE"),
+        Some(identifiant.clone())
+    );
+    fs::write(premiere.0.join("commande"), "").expect("commande demandée");
+    let lancee = premiere.0.join("commande.pid");
+    attendre_que("commande lancée", || lancee.exists());
+    let mut processus = premiere.processus().to_vec();
+    processus.push(premiere.lire("commande.pid").trim().to_string());
+    let note = projet.memoire("session-1");
     let ecrite = fs::read_to_string(&note).expect("note de la session");
     assert_eq!(ecrite, format!("{} {identifiant}\n", processus[0]));
     let droits = fs::metadata(&note).expect("note").permissions().mode();
@@ -339,6 +348,9 @@ fn REQ001_AC8_la_session_restee_apres_un_arret_brutal_est_arretee_avant_la_suiva
     let reprise = session(&projet, 2);
     assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
     assert_eq!(reprise.lire("entree"), "/factory:improve export");
+    // Une seule session, là où est son travail.
+    assert_eq!(reprise.lire("courant"), premiere.lire("courant"));
+    aucune_session(&projet, 3);
 
     verdict(&reprise, &["fait", "1"]);
     attendre_que("note effacée", || !note.exists());

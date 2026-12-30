@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use kabiri::claude::{Claude, Fin, Replique, Session, Travail};
 use kabiri::cli::{self, Demande};
@@ -26,7 +26,10 @@ use commun::{
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
 const FAUX_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/faux-claude/claude");
-const SESSION: &str = "0b9c6f1e-52d4-4c3a-9d55-2f7a1d9e8c10";
+/// Propre à chaque test, qui a son processus : l'arrêt d'une session de ticket cherche son
+/// identifiant sur tout le poste.
+static SESSION: LazyLock<String> =
+    LazyLock::new(|| format!("0b9c6f1e-52d4-4c3a-9d55-{:012}", std::process::id()));
 const TICKET_7: Travail = Travail::Ticket {
     id: 7,
     genre: Genre::Demande,
@@ -76,7 +79,7 @@ fn demarrer(claude: &Arc<Claude>, travail: Travail, reprise: bool) -> JoinHandle
     tokio::spawn(async move {
         let session = Session {
             travail,
-            id: SESSION,
+            id: &SESSION,
             reprise,
             texte: "/factory:improve -- exporter en CSV",
         };
@@ -185,7 +188,7 @@ async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
         assert!(factory.join(fichier).is_file(), "{fichier}");
     }
     assert_eq!(appel.arguments()[0], "-p");
-    assert_eq!(appel.option("--session-id"), SESSION);
+    assert_eq!(appel.option("--session-id"), *SESSION);
     assert_eq!(appel.option("--output-format"), "json");
     assert_eq!(
         appel.option("--permission-prompt-tool"),
@@ -223,7 +226,7 @@ async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
     fs::create_dir(projet.memoire("faux")).expect("faux");
     let session = demarrer(&claude, Travail::Atelier, true);
     let appel = appel_de_session(&projet);
-    assert_eq!(appel.option("--resume"), SESSION);
+    assert_eq!(appel.option("--resume"), *SESSION);
     assert!(appel.option("--plugin-dir") == factory.to_str().unwrap());
     assert_eq!(appel.variable("KANBAN_TICKET"), None);
     let consigne = appel.option("--append-system-prompt");
@@ -895,7 +898,7 @@ async fn REQ055_AC6_la_session_de_la_discussion_est_arretee_avec_kabiri_ou_au_la
     let processus = [travail.processus(), discussion.processus()].concat();
     // Chacune a sa note : de quoi les retrouver après un Kabiri tué.
     for (note, appel, id) in [
-        ("session", &travail, SESSION),
+        ("session-7", &travail, SESSION.as_str()),
         ("session-discussion", &discussion, DISCUSSION),
     ] {
         let attendue = format!("{} {id}\n", appel.processus()[0]);
@@ -909,7 +912,7 @@ async fn REQ055_AC6_la_session_de_la_discussion_est_arretee_avec_kabiri_ou_au_la
     attendre_que("processus arrêtés", || !processus.iter().any(|p| vit(p)));
     assert!(!ticket.await.expect("session").reussie);
     replique.await.expect("réplique");
-    assert!(!projet.memoire("session").exists());
+    assert!(!projet.memoire("session-7").exists());
     assert!(!projet.memoire("session-discussion").exists());
 
     // Kabiri s'arrête.

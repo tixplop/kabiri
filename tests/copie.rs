@@ -1198,7 +1198,7 @@ fn REQ086_AC10_un_projet_deplace_retrouve_ses_deux_copies() {
 }
 
 #[test]
-fn REQ096_AC1_la_commande_d_une_session_de_la_seconde_copie_suit_le_projet() {
+fn REQ086_AC2_la_commande_d_une_session_de_la_seconde_copie_suit_le_projet() {
     let projet = projet();
     let (_premiere, _verrou) = reserver(&projet, 1, true);
     let (seconde, _verrou_2) = reserver(&projet, 2, true);

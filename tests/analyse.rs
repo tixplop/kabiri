@@ -208,15 +208,23 @@ fn REQ077_AC2_une_livraison_attend_qu_analyse_et_developpement_soient_vides() {
     finir(&premiere, "Texte");
     let developpement = session(&projet, 2);
     assert_eq!(developpement.lire("entree"), "/factory:improve tri");
-    rien_de_plus(&projet, 2, 1);
     assert_eq!(colonne(&projet, "prêt"), [3, 4]);
 
     verdict(&developpement, &["fait", "2"]);
-    assert_eq!(session(&projet, 3).lire("entree"), "/factory:release");
+    let livraison = session(&projet, 3);
+    assert_eq!(livraison.lire("entree"), "/factory:release");
     assert_eq!(statut(&projet, 3), "en-cours");
     assert_eq!(ticket(&projet, 3)["analyse"], Value::Null);
+    assert_eq!(colonne(&projet, "prêt"), [4]);
     // La demande placée dessous avance à son tour.
-    assert!(analyse(&projet, 2).lire("entree").ends_with("\nfiltre"));
+    verdict(&livraison, &["fait", "3"]);
+    assert_eq!(
+        session(&projet, 4).lire("entree"),
+        "/factory:improve filtre"
+    );
+    // Rien n'a tourné à côté de la livraison, pas même une analyse.
+    commun::pas_de_session(&projet, 5);
+    assert!(!dossier_d_analyse(&projet, 2).exists());
 }
 
 #[test]

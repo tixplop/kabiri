@@ -1,5 +1,5 @@
-//! Une seule activité à la fois (ticket, atelier, construction, évolution à finir), et ce que la
-//! page mène : l'atelier, qu'elle commence, arrête et reprend, la construction et la prise en
+//! Ce qui est mené, une activité seule ou des demandes en développement, et ce que la page mène :
+//! l'atelier, qu'elle commence, arrête et reprend, la construction et la prise en
 //! charge. L'état de l'atelier est dans `factory/suivis/atelier.json` jusqu'à l'atelier suivant ;
 //! sa phase vient de la spec qu'il écrit. `factory/suivis/construction` dit qu'une construction
 //! n'est pas livrée, `factory/suivis/prise-en-charge` qu'une prise en charge n'est pas finie.
@@ -74,15 +74,42 @@ struct Atelier {
     validee: Option<PathBuf>,
 }
 
-struct Occupation {
-    sujet: Sujet,
+/// Une activité menée, et de quoi lui demander de s'arrêter.
+pub(crate) struct Menee {
+    pub(crate) sujet: Sujet,
     arret: Arc<Notify>,
+}
+
+/// Ce que Kabiri mène.
+#[derive(Default)]
+pub(crate) enum Occupation {
+    #[default]
+    Rien,
+    /// Une activité qui ne tourne à côté d'aucune autre : une livraison, une revue et un audit en
+    /// sont.
+    Seule(Menee),
+    /// Les demandes en développement, jamais vide.
+    Demandes(Vec<Menee>),
+}
+
+impl Occupation {
+    fn menees(&self) -> &[Menee] {
+        match self {
+            Self::Rien => &[],
+            Self::Seule(menee) => std::slice::from_ref(menee),
+            Self::Demandes(menees) => menees,
+        }
+    }
+
+    fn menee(&self, sujet: Sujet) -> Option<&Menee> {
+        self.menees().iter().find(|m| m.sujet == sujet)
+    }
 }
 
 pub(crate) struct Activites {
     memoire: Arc<Memoire>,
     claude: Arc<Claude>,
-    occupation: Mutex<Option<Occupation>>,
+    occupation: Mutex<Occupation>,
 }
 
 /// L'activité réservée, jusqu'à l'abandon de cette valeur.
@@ -122,7 +149,16 @@ pub(crate) async fn mener<T>(
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        *self.activites.occupation() = None;
+        let mut occupation = self.activites.occupation();
+        match &mut *occupation {
+            Occupation::Demandes(menees) => {
+                menees.retain(|m| m.sujet != self.sujet);
+                if menees.is_empty() {
+                    *occupation = Occupation::Rien;
+                }
+            }
+            _ => *occupation = Occupation::Rien,
+        }
     }
 }
 
@@ -135,20 +171,19 @@ impl Activites {
         }
     }
 
-    fn occupation(&self) -> MutexGuard<'_, Option<Occupation>> {
+    fn occupation(&self) -> MutexGuard<'_, Occupation> {
         self.occupation
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn occupee(&self) -> Option<Sujet> {
-        self.occupation().as_ref().map(|o| o.sujet)
+        self.occupation().menees().first().map(|m| m.sujet)
     }
 
-    /// Fait `action` d'après l'activité menée : aucune ne commence ni ne finit pendant ce temps.
-    pub(crate) fn sous_verrou<T>(&self, action: impl FnOnce(Option<Sujet>) -> T) -> T {
-        let occupation = self.occupation();
-        action(occupation.as_ref().map(|o| o.sujet))
+    /// Fait `action` d'après ce qui est mené : rien ne commence ni ne finit pendant ce temps.
+    pub(crate) fn sous_verrou<T>(&self, action: impl FnOnce(&Occupation) -> T) -> T {
+        action(&self.occupation())
     }
 
     /// Aucune activité n'est menée.
@@ -186,47 +221,60 @@ impl Activites {
         })
     }
 
-    fn prise(self: &Arc<Self>, occupation: &mut Option<Occupation>, sujet: Sujet) -> Reservation {
+    /// Une activité de ce sujet et sa réservation, à inscrire dans l'occupation.
+    fn menee(self: &Arc<Self>, sujet: Sujet) -> (Menee, Reservation) {
         let arret = Arc::new(Notify::new());
-        *occupation = Some(Occupation {
-            sujet,
-            arret: arret.clone(),
-        });
-        Reservation {
+        let reservation = Reservation {
             activites: self.clone(),
             sujet,
-            arret,
+            arret: arret.clone(),
+        };
+        (Menee { sujet, arret }, reservation)
+    }
+
+    /// Prend tout pour ce sujet : rien ne doit être mené.
+    fn prise(self: &Arc<Self>, occupation: &mut Occupation, sujet: Sujet) -> Reservation {
+        let (menee, reservation) = self.menee(sujet);
+        *occupation = Occupation::Seule(menee);
+        reservation
+    }
+
+    /// Ajoute ce ticket aux demandes en développement : rien de seul ne doit être mené.
+    fn ajoutee(self: &Arc<Self>, occupation: &mut Occupation, id: u64) -> Reservation {
+        let (menee, reservation) = self.menee(Sujet::Ticket(id));
+        match occupation {
+            Occupation::Demandes(menees) => menees.push(menee),
+            _ => *occupation = Occupation::Demandes(vec![menee]),
         }
+        reservation
     }
 
     /// Demande à l'activité menée sur ce sujet de s'arrêter ; faux s'il n'y en a pas.
-    fn signaler_l_arret(&self, occupation: Option<&Occupation>, sujet: Sujet) -> bool {
-        let menee = occupation.filter(|o| o.sujet == sujet);
-        menee.inspect(|o| o.arret.notify_one()).is_some()
+    fn signaler_l_arret(&self, occupation: &Occupation, sujet: Sujet) -> bool {
+        let menee = occupation.menee(sujet);
+        menee.inspect(|m| m.arret.notify_one()).is_some()
     }
 
     /// Demande l'arrêt sans attendre la fin : un test sait alors que la demande est là.
     #[cfg(test)]
     pub(crate) fn demander_l_arret(&self, sujet: Sujet) -> bool {
-        self.signaler_l_arret(self.occupation().as_ref(), sujet)
+        self.signaler_l_arret(&self.occupation(), sujet)
     }
 
-    /// Réserve ce sujet, après avoir arrêté l'activité qui le mène et attendu qu'elle rende sa
-    /// réservation. Bloque : à appeler hors des fils qui servent les requêtes.
-    pub(crate) fn arreter_et_reserver(
-        self: &Arc<Self>,
-        sujet: Sujet,
-    ) -> Result<Reservation, Erreur> {
+    /// Réserve ce ticket, après avoir arrêté l'activité qui le mène et attendu qu'elle rende sa
+    /// réservation ; les autres demandes en développement continuent. Bloque : à appeler hors des
+    /// fils qui servent les requêtes.
+    pub(crate) fn arreter_et_reserver(self: &Arc<Self>, id: u64) -> Result<Reservation, Erreur> {
         loop {
             {
                 let mut occupation = self.occupation();
-                if occupation.is_none() {
-                    return Ok(self.prise(&mut occupation, sujet));
-                }
-                if !self.signaler_l_arret(occupation.as_ref(), sujet) {
-                    return Err(Erreur::refus(
-                        "Une autre activité est en cours : réessaie quand elle sera finie.",
-                    ));
+                if !self.signaler_l_arret(&occupation, Sujet::Ticket(id)) {
+                    if matches!(*occupation, Occupation::Seule(_)) {
+                        return Err(Erreur::refus(
+                            "Une autre activité est en cours : réessaie quand elle sera finie.",
+                        ));
+                    }
+                    return Ok(self.ajoutee(&mut occupation, id));
                 }
             }
             self.attendre_un_arret()?;
@@ -243,13 +291,23 @@ impl Activites {
         Ok(())
     }
 
-    /// Réserve pour le traitement, sauf si une autre activité est en cours.
+    /// Réserve une activité seule, si rien n'est mené.
     pub fn reserver(self: &Arc<Self>, sujet: Sujet) -> Option<Reservation> {
         let mut occupation = self.occupation();
         match *occupation {
-            Some(_) => None,
-            None => Some(self.prise(&mut occupation, sujet)),
+            Occupation::Rien => Some(self.prise(&mut occupation, sujet)),
+            _ => None,
         }
+    }
+
+    /// Réserve le développement de la demande `id`, à côté d'autres : refusée si une activité
+    /// seule est menée, si ce ticket l'est déjà, ou si `places` demandes le sont.
+    pub fn reserver_une_demande(self: &Arc<Self>, id: u64, places: usize) -> Option<Reservation> {
+        let mut occupation = self.occupation();
+        let refusee = matches!(*occupation, Occupation::Seule(_))
+            || occupation.menee(Sujet::Ticket(id)).is_some()
+            || occupation.menees().len() >= places;
+        (!refusee).then(|| self.ajoutee(&mut occupation, id))
     }
 
     /// Réserve pour ce sujet, sauf si les choix de MCP sont illisibles ou si `raison` dit, de
@@ -261,7 +319,7 @@ impl Activites {
     ) -> Result<Reservation, Erreur> {
         mcp::lire(&self.memoire)?;
         let mut occupation = self.occupation();
-        let occupee = occupation.as_ref().map(|o| o.sujet);
+        let occupee = occupation.menees().first().map(|m| m.sujet);
         match raison(&self.memoire, occupee)? {
             Some(raison) => Err(Erreur::refus(raison)),
             None => Ok(self.prise(&mut occupation, sujet)),
@@ -468,7 +526,7 @@ impl Activites {
 
     /// Arrête la session de l'atelier ; mené hors de Kabiri, ferme son suivi resté ouvert.
     pub fn arreter(&self) -> Result<(), Erreur> {
-        if self.signaler_l_arret(self.occupation().as_ref(), ATELIER) {
+        if self.signaler_l_arret(&self.occupation(), ATELIER) {
             return Ok(());
         }
         if !self.suivi_d_atelier_ouvert()? {
@@ -922,4 +980,146 @@ fn phase_inachevee(memoire: &Memoire) -> io::Result<Option<usize>> {
             .and_then(|(_, n)| n.trim().parse().ok());
         phase.unwrap_or(1).clamp(1, PHASES.len())
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Barrier;
+
+    use super::*;
+
+    fn activites(cas: &str) -> Arc<Activites> {
+        let projet = crate::dossier_de_test(cas);
+        let memoire = Arc::new(Memoire::ouvrir(&projet).expect("mémoire"));
+        let claude = Claude::new(
+            "claude".into(),
+            "kabiri".into(),
+            projet,
+            memoire.clone(),
+            None,
+        );
+        Arc::new(Activites::new(memoire, Arc::new(claude)))
+    }
+
+    /// Les demandes en développement ; rien si une autre chose, ou rien, est menée.
+    fn demandes(activites: &Activites) -> Option<Vec<Sujet>> {
+        activites.sous_verrou(|occupation| match occupation {
+            Occupation::Demandes(menees) => Some(menees.iter().map(|m| m.sujet).collect()),
+            _ => None,
+        })
+    }
+
+    /// Les réservations obtenues par ces demandes lancées au même instant sur deux places.
+    fn reservees_ensemble(activites: &Arc<Activites>, ids: [u64; 8]) -> Vec<Reservation> {
+        let depart = Barrier::new(ids.len());
+        thread::scope(|portee| {
+            let fils: Vec<_> = (ids.into_iter())
+                .map(|id| {
+                    let depart = &depart;
+                    portee.spawn(move || {
+                        depart.wait();
+                        activites.reserver_une_demande(id, 2)
+                    })
+                })
+                .collect();
+            let obtenues = fils.into_iter().map(|fil| fil.join().expect("fil"));
+            obtenues.flatten().collect()
+        })
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ096_AC1_deux_demandes_au_plus_et_jamais_a_cote_d_une_activite_seule() {
+        let activites = activites("deux-demandes");
+        let une = activites.reserver_une_demande(1, 2);
+        let deux = activites.reserver_une_demande(2, 2);
+        assert!(une.is_some() && deux.is_some());
+        assert!(activites.reserver_une_demande(3, 2).is_none());
+        // L'analyse les voit toutes les deux : elle peut tourner à côté.
+        assert_eq!(
+            demandes(&activites),
+            Some(vec![Sujet::Ticket(1), Sujet::Ticket(2)])
+        );
+        assert!(activites.reserver(CONSTRUIRE).is_none());
+
+        // La place rendue est la sienne seule.
+        drop(une);
+        assert_eq!(demandes(&activites), Some(vec![Sujet::Ticket(2)]));
+        // Le nombre permis est donné à chaque réservation.
+        assert!(activites.reserver_une_demande(3, 1).is_none());
+        let trois = activites.reserver_une_demande(3, 2);
+        assert!(trois.is_some());
+        drop((deux, trois));
+        assert!(activites.libre());
+
+        // Seule : une livraison, comme une construction, ne laisse aucune place.
+        for sujet in [Sujet::Ticket(4), CONSTRUIRE] {
+            let seule = activites.reserver(sujet).expect("libre");
+            assert!(activites.reserver_une_demande(5, 2).is_none());
+            assert_eq!(demandes(&activites), None);
+            drop(seule);
+        }
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ096_AC5_un_meme_ticket_n_est_jamais_developpe_deux_fois_meme_au_meme_instant() {
+        let activites = activites("meme-instant");
+        for _ in 0..20 {
+            let meme = reservees_ensemble(&activites, [7; 8]);
+            assert_eq!(meme.len(), 1);
+            assert_eq!(demandes(&activites), Some(vec![Sujet::Ticket(7)]));
+            drop(meme);
+
+            let autres = reservees_ensemble(&activites, [1, 1, 2, 2, 3, 3, 4, 4]);
+            let menees = demandes(&activites).expect("demandes");
+            assert_eq!((autres.len(), menees.len()), (2, 2));
+            assert_ne!(menees[0], menees[1]);
+        }
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ097_AC3_un_ticket_s_arrete_pendant_que_l_autre_travaille() {
+        let activites = activites("arret-d-un-sur-deux");
+        for (arrete, autre) in [(1, 2), (2, 1)] {
+            // Session coupée : le ticket n'est plus mené, l'autre travaille.
+            let travail = activites.reserver_une_demande(autre, 1).expect("libre");
+            let coupe = activites.arreter_et_reserver(arrete);
+            assert!(coupe.is_ok());
+            assert_eq!(
+                demandes(&activites),
+                Some(vec![Sujet::Ticket(autre), Sujet::Ticket(arrete)])
+            );
+            drop(coupe);
+            assert_eq!(demandes(&activites), Some(vec![Sujet::Ticket(autre)]));
+
+            // Session active : elle seule est avertie, et attendue.
+            let vise = activites.reserver_une_demande(arrete, 2).expect("place");
+            let (signal_vise, signal_autre) = (vise.arret.clone(), travail.arret.clone());
+            thread::scope(|portee| {
+                let arret = portee.spawn(|| activites.arreter_et_reserver(arrete));
+                let attente = tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .expect("horloge");
+                attente.block_on(async {
+                    let court = Duration::from_secs(5);
+                    let averti = tokio::time::timeout(court, signal_vise.notified()).await;
+                    assert!(averti.is_ok(), "le ticket visé n'est pas averti");
+                    let epargne = tokio::time::timeout(PAS_ARRET, signal_autre.notified()).await;
+                    assert!(epargne.is_err(), "l'autre est averti");
+                });
+                assert!(!arret.is_finished());
+                drop(vise);
+                assert!(arret.join().expect("fil").is_ok());
+            });
+            assert_eq!(demandes(&activites), Some(vec![Sujet::Ticket(autre)]));
+            drop(travail);
+        }
+
+        // Une activité seule, elle, retient l'arrêt d'un ticket.
+        let _construction = activites.reserver(CONSTRUIRE).expect("libre");
+        assert!(activites.arreter_et_reserver(1).is_err());
+    }
 }

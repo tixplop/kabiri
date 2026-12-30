@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio::time::sleep;
 
-use crate::activites::{self, Activites, Reservation, construction_interrompue};
+use crate::activites::{self, Activites, Menee, Occupation, Reservation, construction_interrompue};
 use crate::analyse;
 use crate::claude::{Claude, Fin, Replique, Session, Travail};
 use crate::commandes;
@@ -186,7 +186,7 @@ impl Etat {
             return Err(refus());
         }
         // Menée, sa session est arrêtée par le traitement, qui renvoie le ticket lui-même.
-        let reservation = activites.arreter_et_reserver(Sujet::Ticket(id))?;
+        let reservation = activites.arreter_et_reserver(id)?;
         if en_cours()? {
             self.arreter(memoire, id)?;
         }
@@ -546,12 +546,16 @@ impl Traitement {
         seuil: &str,
     ) -> Option<(String, Vec<Ticket>, Result<(), Erreur>)> {
         let id = place.ticket;
-        self.activites.sous_verrou(|occupee| {
-            // À côté d'un développement seulement, jamais d'une autre activité.
-            let libre = match occupee {
-                None => true,
-                Some(Sujet::Ticket(mene)) => self.statut(mene) == Some(Statut::EnCours),
-                Some(_) => false,
+        self.activites.sous_verrou(|occupation| {
+            // À côté de demandes en développement seulement, jamais d'une autre activité.
+            let developpe = |menee: &Menee| {
+                matches!(menee.sujet, Sujet::Ticket(mene)
+                    if self.statut(mene) == Some(Statut::EnCours))
+            };
+            let libre = match occupation {
+                Occupation::Rien => true,
+                Occupation::Seule(_) => false,
+                Occupation::Demandes(menees) => menees.iter().all(developpe),
             };
             if !libre || self.en_pause() {
                 return None;
@@ -666,10 +670,13 @@ impl Traitement {
             return;
         };
         let repris = ticket.statut == Statut::EnCours;
-        // Une seule activité à la fois : le ticket attend la fin de l'atelier. La pause est relue
-        // une fois la réservation obtenue : un arrêt a pu se glisser entre les deux.
+        // Un seul développement à la fois : le ticket attend aussi la fin de l'atelier. La pause
+        // est relue une fois la réservation obtenue : un arrêt a pu se glisser entre les deux.
         let reserver = || {
-            let reservation = self.activites.reserver(Sujet::Ticket(ticket.id));
+            let reservation = match ticket.genre {
+                Genre::Demande => self.activites.reserver_une_demande(ticket.id, 1),
+                _ => self.activites.reserver(Sujet::Ticket(ticket.id)),
+            };
             reservation.filter(|_| !self.en_pause())
         };
         let reservation = if repris {

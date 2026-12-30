@@ -7,13 +7,13 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/main.rs — commande `kabiri` : contrôles, accord si le projet est inconnu, puis lancement pour le dossier courant, mise à jour par le script d'installation inclus, messages du terminal — main(), lancer(), mettre_a_jour()
 - src/lib.rs — bibliothèque de Kabiri, dossier vide des tests unitaires — VERSION, dossier_de_test(), memoire_de_test()
 - src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`, commandes internes), numéros de port et modes d'autorisation — lire(), port()
-- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, titres des tickets et des discussions (REQ-064), lecture du budget (`/usage`) et de la liste des MCP, sans démarrer les désactivés (REQ-046), arrêt des processus — verifier(), Claude::session(), Claude::arreter(), Claude::arreter_session()
+- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, titres des tickets et des discussions (REQ-064), lecture du budget (`/usage`) et de la liste des MCP, sans démarrer les désactivés (REQ-046), arrêt des processus, commandes d'une session de ticket comprises (REQ-097, REQ-100) — verifier(), Claude::session(), Claude::arreter(), Claude::arreter_session()
 - src/claude.rs, discussion — une session par message, outils intégrés en lecture seule, sa consigne (quand et comment proposer des tickets comprise) et sa réplique (REQ-053, REQ-054, REQ-055, REQ-056) — Claude::discuter(), Replique
 - src/claude.rs, MCP de la discussion — liste relue avant la session, les non cochés retirés, garde, états lus au début de la session (REQ-073, REQ-054) — Claude::mcp_de_discussion(), McpDeDiscussion, EtatsMcp
 - src/claude.rs, réponse pendant l'écriture — sortie `stream-json` de la discussion lue ligne par ligne : texte provisoire gardé en mémoire, dernier `result` pour la fin (REQ-071) — lire_le_flux()
 - src/claude.rs, copie — session d'un ticket lancée dans la copie avec `KABIRI_PROJET`, sa consigne, refus du projet en chemin absolu (REQ-086, REQ-007, REQ-080) — Claude::session()
 - src/claude.rs, part du contexte — dernier appel de la conversation principale rapporté à la fenêtre donnée par `modelUsage` (REQ-072) — Mesure
-- src/claude.rs, sessions restées — notes `.kabiri/session`, `session-discussion`, `session-analyse` et `commande`, arrêt au lancement de ce qui est resté en vie — arreter_la_session_restee()
+- src/claude.rs, sessions restées — notes `.kabiri/session` (et `session-<numéro>` pour un ticket), `session-discussion`, `session-analyse` et `commande`, arrêt au lancement de ce qui est resté en vie, commandes d'une session comprises (REQ-001, REQ-100) — arreter_la_session_restee()
 - src/claude.rs, commandes d'une fusion — script de la factory lancé dans la copie au nom d'un ticket, marqué par `KABIRI_COMMANDE` et noté dans `.kabiri/commande` : arrêté avec tous ses enfants, depuis la page ou au lancement suivant (REQ-094) — Claude::executer()
 - src/claude.rs, analyse — session neuve en lecture seule, relais pour seul MCP, sa consigne, les demandes dont la sienne peut dépendre données avant elle, la réponse entière et son coût (REQ-078, REQ-083) — Claude::analyser()
 - src/claude.rs, sessions — commande d'une session, sa consigne, ses règles de refus et les choix de MCP du moment (REQ-046, REQ-047) — Claude::session()
@@ -25,7 +25,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/traitement.rs, analyse ouverte depuis la page — session de l'analyse d'un ticket pour son journal ; arrêt : le kanban d'abord, sous son verrou, puis la session, attendue, sans pause (REQ-045, REQ-079) — Etat::session_de_l_analyse(), arreter_l_analyse()
 - src/traitement.rs, kanban illisible — `/donnees/traitement.json` en erreur (REQ-015)
 - src/traitement.rs, choix de MCP illisibles — rien ne démarre, « Terminer » refusé, attente `mcp` de la vue (REQ-046) — Etat::terminer()
-- src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution, prise en charge) ; session menée jusqu'à sa fin ou son arrêt ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) ; construction et prise en charge : lancement, fin, interruption (REQ-040, REQ-041, REQ-042) — Activites::reserver(), commencer(), vue(), mener(), livre()
+- src/activites.rs — ce qui est mené : rien, une activité seule (livraison, revue, audit, atelier, construction, évolution, prise en charge) ou des demandes en développement, chacune arrêtée à part (REQ-096, REQ-097) ; session menée jusqu'à sa fin ou son arrêt — Activites::reserver(), reserver_une_demande(), mener()
+- src/activites.rs, activités de la page — atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) ; construction et prise en charge : lancement, fin, interruption (REQ-040, REQ-041, REQ-042) — Activites::commencer(), vue(), livre()
 - src/activites.rs, réservations — refusées à l'atelier, à la construction et à la prise en charge si les choix de MCP sont illisibles (REQ-046)
 - src/activites.rs, construction — dépôt créé, session `build`, construction interrompue (`factory/suivis/construction`) — Activites::construire(), construction_interrompue()
 - src/analyse.rs — fichier d'une analyse, `.kabiri/analyses/<id>.md` : commit du départ puis texte entier (REQ-078), sa ligne « rien à développer » (REQ-082) et sa ligne des dépendances (REQ-083) — ecrire(), lire(), conclut_a_rien(), dependances()
@@ -171,7 +172,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 
 ## Tests et outils
 - tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, analyse.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, changements.rs, installation.rs, budget.rs, accord.rs, prise_en_charge.rs, journal.rs, mcp.rs, modeles.rs, reglages.rs, discussion.rs
-- tests/copie.rs — copie de travail préparée, mise de côté, reprise et nettoyée par la bibliothèque sur de vrais dépôts, coupures comprises (REQ-086, REQ-088)
+- tests/copie.rs — copie de travail préparée, mise de côté, reprise et nettoyée par la bibliothèque sur de vrais dépôts, coupures comprises (REQ-086, REQ-088, REQ-096, REQ-100)
 - tests/fusion.rs — fusion d'un ticket par la bibliothèque : code et mémoire réunis, manifestes, conflits, défaut du plan, fusion coupée (REQ-091, REQ-092, REQ-094)
 - tests/fusion_du_ticket.rs — fusion à travers Kabiri, sur un dépôt aux commandes factices : ordre et version, projet changé, mémoire seule, échecs, sessions de conflit et de suite rouge, arrêt et Kabiri tué (REQ-091, REQ-093, REQ-094, REQ-095, REQ-087, REQ-088)
 - tests/retour.rs — retour d'un travail fini par la bibliothèque : avance, mémoire, blocages, processus tué à chaque étape, git coupé (REQ-087, REQ-088)
@@ -223,8 +224,9 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-093 session de fusion : conflit ou suite rouge → factory/plugin/skills/fusion/SKILL.md, factory/plugin/agents/developer.md, factory/plugin/agents/reviewer.md, src/fusion.rs, src/fusion/demandes.rs, src/traitement/amener.rs, src/claude.rs, src/commandes.rs, tests/fusion_du_ticket.rs, factory/tests/scripts.rs
 - REQ-094 arrêt pendant une fusion → src/fusion.rs, src/copie.rs, src/claude.rs, tests/fusion.rs, src/traitement/amener.rs, tests/fusion_du_ticket.rs
 - REQ-095 voir la fusion → src/suivi.rs, src/tickets.rs (champ `fusion`), src/fusion.rs, src/traitement/amener.rs, tests/fusion_du_ticket.rs, page/vues/ticket.js, page/vues/statistiques.js, e2e/travail.spec.js
-- REQ-096 développer deux demandes en même temps → src/copie.rs, src/claude.rs, src/traitement.rs, tests/copie.rs
-- REQ-100 reprendre deux tickets après une relance → src/copie.rs, src/retour.rs, src/traitement.rs, tests/copie.rs
+- REQ-096 développer deux demandes en même temps → src/copie.rs, src/claude.rs, src/traitement.rs, src/activites.rs, tests/copie.rs
+- REQ-097 garder deux tickets indépendants → src/activites.rs, src/claude.rs
+- REQ-100 reprendre deux tickets après une relance → src/copie.rs, src/retour.rs, src/traitement.rs, src/claude.rs, tests/copie.rs, tests/traitement.rs
 - REQ-080 développer une demande à partir de son analyse → src/claude.rs, src/traitement.rs, factory/plugin/skills/improve/SKILL.md, factory/plugin/agents/architect.md, factory/plugin/agents/ux-designer.md, factory/plugin/agents/direct.md, factory/tests/scripts.rs, tests/analyse.rs, tests/attente.rs, tests/travail.rs
 - REQ-079 lire et arrêter une analyse depuis la page → src/serveur/api.rs, src/traitement.rs, src/analyse.rs, src/activites.rs, page/vues/kanban.js, e2e/kanban.spec.js, tests/analyse.rs, page/vues/ticket.js, page/composants.js, page/donnees.js, page/styles/composants.css, e2e/analyse.spec.js, e2e/composants.spec.js, page/vues/analyse.js, e2e/onglet-analyse.spec.js
 - REQ-081 suivre l'analyse en cours : heure de départ sur le ticket, refus d'arrêt sans parler de panneau, onglet « Analyse » → page/vues/analyse.js, e2e/onglet-analyse.spec.js, src/tickets.rs, src/traitement.rs, factory/schemas/kanban.schema.json, page/vues/ticket.js, tests/analyse.rs, page/vues/journal.js, page/avis.js, page/styles/composants.css, e2e/composants.spec.js
