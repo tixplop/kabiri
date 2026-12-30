@@ -559,6 +559,17 @@ test('REQ034_AC11_AC13 C-009 panneau : modal, fermeture, focus rendu, erreur, va
   await page.keyboard.press('Escape');
   await ferme();
 
+  // Un focus donné entre la fermeture et l'événement « close » reste où il est.
+  const spec = page.getByRole('button', { name: 'Lire la spec' });
+  await ouvrir();
+  await spec.evaluate(async (ailleurs) => {
+    window.galerie.panneau.fermer();
+    await null;
+    ailleurs.focus();
+  });
+  await expect(page.locator('dialog')).toHaveCount(0);
+  await expect(spec).toBeFocused();
+
   await ouvrir();
   await dialogue.click({ position: { x: 5, y: 5 } });
   await expect(dialogue).toBeVisible();
@@ -1047,6 +1058,26 @@ test('REQ010_AC24_AC25 : panneau ouvert, les toasts restent devant le voile, cli
   await expect(page.locator('dialog')).toHaveCount(0);
   expect(await enFin()).toBe('toasts');
   await expect(leToast(page, '#8 est prêt')).toBeFocused();
+
+  // Ouvert depuis un bouton, Échap rend aussi le focus au toast, pas au bouton.
+  const spec = page.getByRole('button', { name: 'Lire la spec' });
+  await spec.focus();
+  await ouvrir('Ticket 8');
+  await leToast(page, '#8 est prêt').focus();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog')).toHaveCount(0);
+  await expect(leToast(page, '#8 est prêt')).toBeFocused();
+
+  // Sauf si le focus a été donné ailleurs avant l'événement « close ».
+  await ouvrir('Ticket 8');
+  await leToast(page, '#8 est prêt').focus();
+  await spec.evaluate(async (ailleurs) => {
+    window.galerie.ouvert.fermer();
+    await null;
+    ailleurs.focus();
+  });
+  await expect(page.locator('dialog')).toHaveCount(0);
+  await expect(spec).toBeFocused();
 
   // Le décompte a continué pendant ces déplacements.
   await leToast(page, '#8 est prêt').blur();

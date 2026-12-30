@@ -2044,18 +2044,34 @@ export function panneau({
       autre.focus();
     }
   });
+  // Échap passe par `close()` : fermé par le navigateur, la microtâche de `beforetoggle` passerait
+  // avant le retour natif du focus.
+  element.addEventListener('cancel', (e) => {
+    if (e.target !== element) return;
+    e.preventDefault();
+    element.close();
+  });
   // La fermeture déplace le focus : le toast qui l'avait est retenu avant.
   let garde = null;
+  // Le focus tel que la fermeture le laisse : `close` n'arrive qu'à l'image suivante.
+  let laisse = null;
   element.addEventListener('beforetoggle', (e) => {
-    if (e.newState === 'closed') garde = toastActif();
+    if (e.newState !== 'closed') return;
+    garde = toastActif();
+    queueMicrotask(() => {
+      laisse = document.activeElement;
+    });
   });
   element.addEventListener('close', () => {
     // L'événement arrive en différé : le panneau a pu être rouvert depuis.
     if (element.open) return;
+    // Un focus donné ailleurs depuis la fermeture y reste.
+    const actif = document.activeElement;
+    const deplace = actif !== document.body && actif !== laisse;
     // La pile a pu passer entre-temps dans un autre panneau : elle y reste.
-    if (element.querySelector('.toasts')) placerPile(document.body, garde);
+    if (element.querySelector('.toasts')) placerPile(document.body, deplace ? null : garde);
     element.remove();
-    if (!garde?.isConnected) rendreFocus(origine);
+    if (!deplace && !garde?.isConnected) rendreFocus(origine);
   });
   return {
     element,
