@@ -90,9 +90,11 @@ impl Copie {
         self.dossier.join("code")
     }
 
-    /// Prépare la copie pour un ticket neuf, au dernier commit de la branche du projet, avec sa
-    /// branche et sa mémoire. Rend le verrou de la copie, tenu tant qu'il reste ouvert.
-    pub fn preparer(&self, id: u64, discussion: Option<&str>) -> Result<File, Erreur> {
+    /// Donne la copie au ticket `id`, après avoir mis de côté le travail d'un autre : `neuf`,
+    /// elle est préparée au dernier commit de la branche du projet, avec sa branche et sa
+    /// mémoire ; sinon son travail gardé lui est rendu. Rend le verrou de la copie, tenu tant
+    /// qu'il reste ouvert.
+    pub fn occuper(&self, id: u64, neuf: bool, discussion: Option<&str>) -> Result<File, Erreur> {
         let panne = |cause: Erreur| {
             Erreur::Panne(format!(
                 "Impossible de préparer la copie de travail : {cause}"
@@ -100,10 +102,310 @@ impl Copie {
         };
         let verrou = self.verrouiller().map_err(panne)?;
         // Lus sous le verrou, le départ est à jour ; et avant de toucher à la copie.
-        let branche = self.branche()?;
-        self.preparer_depuis(branche, id, discussion)
-            .map_err(panne)?;
+        let branche = neuf.then(|| self.branche()).transpose()?;
+        let occupant = self.occupant().map_err(|e| panne(e.into()))?;
+        if let Some(autre) = occupant.filter(|&autre| autre != id) {
+            self.mettre_de_cote(autre).map_err(panne)?;
+        }
+        match branche {
+            Some(branche) => self.preparer_depuis(branche, id, discussion),
+            None => self.reprendre(id, occupant == Some(id)),
+        }
+        .map_err(panne)?;
         Ok(verrou)
+    }
+
+    /// La mémoire du ticket, mise de côté ou dans la copie ; aucune si elle n'est plus là.
+    pub fn memoire_de(&self, id: u64) -> Option<Memoire> {
+        let gardee = self.memoire_gardee(id);
+        if gardee.is_dir() {
+            return Some(Memoire::dans(gardee));
+        }
+        let code = self.code();
+        let ici = self.occupant().ok().flatten() == Some(id);
+        (ici && code.join(memoire::DOSSIER).is_dir()).then(|| Memoire::de(&code))
+    }
+
+    /// Efface la branche, la référence et le dossier de tout ticket absent de `gardes`. La copie
+    /// occupée, rien n'est fait : l'appel suivant s'en chargera.
+    pub fn nettoyer(&self, gardes: &[u64]) -> Result<(), Erreur> {
+        if !tickets::a_un_depot(&self.projet) {
+            return Ok(());
+        }
+        let repris = self.retrouver()?;
+        if !self.dossier.is_dir() {
+            return Ok(());
+        }
+        let _verrou = match repris {
+            Some(verrou) => verrou,
+            None => match self.tenue().verrouiller("verrou")? {
+                Some(verrou) => verrou,
+                None => return Ok(()),
+            },
+        };
+        self.noter_le_projet()?;
+        let occupant = self.occupant()?;
+        let mut ids: BTreeSet<u64> = occupant.into_iter().collect();
+        match fs::read_dir(self.dossier.join("tickets")) {
+            Ok(entrees) => {
+                for entree in entrees {
+                    let nom = entree?.file_name();
+                    ids.extend(nom.to_str().and_then(|nom| nom.parse::<u64>().ok()));
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        // Un ticket qui résiste ne retient pas les suivants.
+        let mut resultat = Ok(());
+        for id in ids.into_iter().filter(|id| !gardes.contains(id)) {
+            resultat = resultat.and(self.effacer_le_travail(id, occupant == Some(id)));
+        }
+        resultat
+    }
+
+    fn effacer_le_travail(&self, id: u64, occupe: bool) -> Result<(), Erreur> {
+        let code = self.code();
+        let branche = format!("refs/heads/{}", nom_de_branche(id));
+        if self.reconnaitre()? {
+            let tete = tickets::git(&code, &["symbolic-ref", "-q", "HEAD"])?;
+            let dessus = tete.stdout.trim_ascii_end() == branche.as_bytes();
+            if occupe || dessus {
+                let commit = tickets::dernier_commit(&self.projet)?
+                    .ok_or_else(|| Erreur::refus("le projet n'a aucun commit"))?;
+                if occupe {
+                    self.vider(&commit)?;
+                    effacer(&code.join(memoire::DOSSIER))?;
+                } else {
+                    // Les fichiers, à un autre ticket ou à personne, restent.
+                    sans_hooks(&code, &["update-ref", "--no-deref", "HEAD", &commit])?;
+                }
+            }
+        } else if occupe || !code.exists() {
+            // La note d'une copie perdue retiendrait la branche.
+            effacer(&code)?;
+            let retrait = ["worktree", "remove", "-f", "-f", texte(&code)?];
+            let _ = tickets::git(&self.projet, &retrait)?;
+        }
+        if occupe {
+            self.tenue().supprimer("occupant")?;
+        }
+        if self.commit_de(&branche)?.is_some() {
+            sans_hooks(
+                &self.projet,
+                &["branch", "--quiet", "-D", &nom_de_branche(id)],
+            )?;
+        }
+        self.liberer_la_reference(id)?;
+        sans_hooks(&self.projet, &["update-ref", "-d", &reference(id)])?;
+        // En dernier : c'est par lui qu'un effacement coupé est repris.
+        effacer(&self.dossier.join(format!("tickets/{id}")))?;
+        Ok(())
+    }
+
+    /// Met de côté les fichiers non commités et la mémoire du ticket qui occupe la copie. Chaque
+    /// étape se rejoue, et `occupant` n'est effacé qu'en dernier.
+    fn mettre_de_cote(&self, id: u64) -> Result<(), Erreur> {
+        // Sans copie, il n'y a plus rien à prendre : ce qui l'a déjà été reste.
+        if self.reconnaitre()? {
+            self.garder_les_fichiers(id)?;
+            let ici = self.code().join(memoire::DOSSIER);
+            if ici.is_dir() {
+                fs::rename(ici, self.memoire_gardee(id))?;
+            }
+        }
+        self.tenue().supprimer("occupant")?;
+        Ok(())
+    }
+
+    /// Range sous la référence du ticket un commit de ses fichiers, fait avec un index à part :
+    /// ni la branche ni HEAD ne bougent.
+    fn garder_les_fichiers(&self, id: u64) -> Result<(), Erreur> {
+        let code = self.code();
+        let note = self.dossier.join(format!("tickets/{id}"));
+        fs::create_dir_all(&note)?;
+        let index = note.join("index");
+        effacer(&index)?;
+        effacer(&note.join("index.lock"))?;
+        let a_part = |args: &[&str], chemins: &[PathBuf]| -> Result<Vec<u8>, Erreur> {
+            let mut git = tickets::commande_git(&code, args);
+            git.args(chemins).env("GIT_INDEX_FILE", &index);
+            for qui in ["AUTHOR", "COMMITTER"] {
+                git.env(format!("GIT_{qui}_NAME"), "Kabiri")
+                    .env(format!("GIT_{qui}_EMAIL"), "kabiri@localhost");
+            }
+            tickets::reussie(args, git.output()?)
+        };
+        a_part(&["read-tree", "HEAD"], &[])?;
+        // Ajoutés par la session, même ignorés : seul l'index de la copie le sait.
+        let ajoutes = tickets::git_reussi(
+            &code,
+            &[
+                "diff",
+                "--cached",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                "--ita-visible-in-index",
+                "--diff-filter=A",
+            ],
+        )?;
+        // Un dossier est un dépôt imbriqué, pris plus bas.
+        let ajoutes: Vec<PathBuf> = noms(&ajoutes)
+            .filter(|nom| !code.join(nom).is_dir())
+            .collect();
+        for lot in ajoutes.chunks(500) {
+            a_part(&["update-index", "--add", "--remove", "--"], lot)?;
+        }
+        // Les fichiers d'un dépôt imbriqué, ajoutés un à un : `add` n'en garderait que le commit.
+        let nouveaux = a_part(&["ls-files", "-z", "--others", "--exclude-standard"], &[])?;
+        for depot in noms(&nouveaux).filter(|nom| nom.as_os_str().as_bytes().ends_with(b"/")) {
+            let siens = tickets::git_reussi(
+                &code.join(&depot),
+                &[
+                    "ls-files",
+                    "-z",
+                    "--cached",
+                    "--others",
+                    "--exclude-standard",
+                ],
+            )?;
+            let siens: Vec<PathBuf> = noms(&siens)
+                .filter(|nom| !nom.as_os_str().as_bytes().ends_with(b"/"))
+                .map(|nom| depot.join(nom))
+                .collect();
+            for lot in siens.chunks(500) {
+                a_part(&["update-index", "--add", "--remove", "--"], lot)?;
+            }
+        }
+        a_part(&["add", "-A"], &[])?;
+        let arbre = a_part(&["write-tree"], &[])?;
+        let arbre = String::from_utf8_lossy(&arbre);
+        let commit = a_part(
+            &[
+                "commit-tree",
+                arbre.trim(),
+                "-p",
+                "HEAD",
+                "-m",
+                "Travail mis de côté",
+            ],
+            &[],
+        )?;
+        self.liberer_la_reference(id)?;
+        let commit = String::from_utf8_lossy(&commit);
+        sans_hooks(&code, &["update-ref", &reference(id), commit.trim()])?;
+        effacer(&index)?;
+        Ok(())
+    }
+
+    /// Rend au ticket son travail gardé, là où il est resté ou d'où il a été mis. Rien n'est refait
+    /// à neuf s'il en manque une partie.
+    fn reprendre(&self, id: u64, en_place: bool) -> Result<(), Erreur> {
+        let introuvable = |cause: &str| {
+            Erreur::refus(format!(
+                "le travail gardé du ticket #{id} est introuvable : {cause}"
+            ))
+        };
+        let sans_memoire = || introuvable("sa mémoire n'est plus là");
+        let gardee = self.memoire_gardee(id);
+        let ici = self.code().join(memoire::DOSSIER);
+        if en_place {
+            if !self.reconnaitre()? {
+                return Err(introuvable("la copie de travail n'est plus là"));
+            }
+            if gardee.is_dir() {
+                fs::rename(gardee, ici)?;
+            } else if !ici.is_dir() {
+                return Err(sans_memoire());
+            }
+            return Ok(());
+        }
+        let branche = nom_de_branche(id);
+        let bout = self
+            .commit_de(&format!("refs/heads/{branche}"))?
+            .ok_or_else(|| introuvable(&format!("sa branche {branche} n'est plus là")))?;
+        let travail = self
+            .commit_de(&reference(id))?
+            .ok_or_else(|| introuvable("ses fichiers non commités ne sont plus là"))?;
+        if !gardee.is_dir() {
+            return Err(sans_memoire());
+        }
+        self.assurer(&bout)?;
+        self.vider(&bout)?;
+        let code = self.code();
+        sans_hooks(&code, &["checkout", "--quiet", &branche])?;
+        // La mémoire d'une préparation coupée, à personne.
+        effacer(&ici)?;
+        self.copier_les_inclus()?;
+        // Les fichiers gardés, puis l'index rendu à la branche : ils restent non commités.
+        sans_hooks(&code, &["read-tree", "--reset", "-u", &travail])?;
+        sans_hooks(&code, &["reset", "--quiet"])?;
+        self.rajouter_les_ignores(&travail)?;
+        self.tenue().ecrire("occupant", &id.to_string(), 0o600)?;
+        fs::rename(gardee, ici)?;
+        Ok(())
+    }
+
+    /// Un fichier ignoré que la session avait ajouté le redevient : sans cela, la prochaine mise
+    /// de côté ne le prendrait pas.
+    fn rajouter_les_ignores(&self, travail: &str) -> Result<(), Erreur> {
+        let code = self.code();
+        let ajoutes = [
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--diff-filter=A",
+            "HEAD",
+            travail,
+        ];
+        let ajoutes: BTreeSet<PathBuf> = noms(&tickets::git_reussi(&code, &ajoutes)?).collect();
+        let ignores = [
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+        ];
+        let ignores: BTreeSet<PathBuf> = noms(&tickets::git_reussi(&code, &ignores)?).collect();
+        let forces: Vec<&PathBuf> = ajoutes.intersection(&ignores).collect();
+        let ajout = ["-c", "core.hooksPath=/dev/null", "add", "-f", "--"];
+        for lot in forces.chunks(500) {
+            let sortie = tickets::commande_git(&code, &ajout).args(lot).output()?;
+            tickets::reussie(&ajout, sortie)?;
+        }
+        Ok(())
+    }
+
+    /// Le dossier des notes de la copie, à côté du code.
+    fn tenue(&self) -> Memoire {
+        Memoire::dans(self.dossier.clone())
+    }
+
+    /// Le ticket dont le travail est dans la copie.
+    fn occupant(&self) -> io::Result<Option<u64>> {
+        let note = self.tenue().lire("occupant")?;
+        Ok(note.and_then(|id| id.parse().ok()))
+    }
+
+    fn memoire_gardee(&self, id: u64) -> PathBuf {
+        self.dossier.join(format!("tickets/{id}/memoire"))
+    }
+
+    /// Le commit que désigne cette référence du projet, si elle est là.
+    fn commit_de(&self, reference: &str) -> Result<Option<String>, Erreur> {
+        let nom = format!("{reference}^{{commit}}");
+        let sortie = tickets::git(&self.projet, &["rev-parse", "--verify", "--quiet", &nom])?;
+        let commit = String::from_utf8_lossy(&sortie.stdout);
+        Ok(sortie.status.success().then(|| commit.trim().to_string()))
+    }
+
+    /// Retire le verrou qu'un git arrêté net a laissé sur la référence du ticket : Kabiri seul
+    /// l'écrit, sous le verrou de la copie.
+    fn liberer_la_reference(&self, id: u64) -> Result<(), Erreur> {
+        effacer(&self.depot()?.join(format!("{}.lock", reference(id))))?;
+        Ok(())
     }
 
     fn preparer_depuis(
@@ -116,7 +418,11 @@ impl Copie {
             .ok_or_else(|| Erreur::refus("le projet n'a aucun commit"))?;
         self.assurer(&commit)?;
         // Écrit en dernier : une préparation coupée ne laisse aucun occupant.
-        Memoire::dans(self.dossier.clone()).supprimer("occupant")?;
+        self.tenue().supprimer("occupant")?;
+        // Avant la branche, pour que `nettoyer` trouve une préparation coupée ; sans la mémoire
+        // qu'un travail abandonné a laissée.
+        fs::create_dir_all(self.dossier.join(format!("tickets/{id}")))?;
+        effacer(&self.memoire_gardee(id))?;
         self.remettre_a_neuf(id, &commit)?;
         let memoire = self.copier_la_memoire(id, discussion)?;
         self.copier_les_inclus()?;
@@ -126,9 +432,8 @@ impl Copie {
             memoire,
         };
         let note = format!("tickets/{id}");
-        fs::create_dir_all(self.dossier.join(&note))?;
         let depart = serde_json::to_string(&depart).map_err(io::Error::from)?;
-        let tenue = Memoire::dans(self.dossier.clone());
+        let tenue = self.tenue();
         tenue.ecrire(&format!("{note}/depart.json"), &depart, 0o600)?;
         tenue.ecrire("occupant", &id.to_string(), 0o600)?;
         Ok(())
@@ -164,14 +469,18 @@ impl Copie {
         // Celui d'une copie reprise est déjà tenu : le reprendre bloquerait.
         let verrou = match repris {
             Some(verrou) => verrou,
-            None => Memoire::dans(self.dossier.clone()).attendre_verrou("verrou")?,
+            None => self.tenue().attendre_verrou("verrou")?,
         };
+        self.noter_le_projet()?;
+        Ok(verrou)
+    }
+
+    fn noter_le_projet(&self) -> io::Result<()> {
         // En octets, un chemin n'étant pas toujours du texte ; d'un seul coup, un chemin coupé
         // passerait pour un projet disparu.
         let provisoire = self.dossier.join("projet.tmp");
         fs::write(&provisoire, self.projet.as_os_str().as_bytes())?;
-        fs::rename(&provisoire, self.dossier.join("projet"))?;
-        Ok(verrou)
+        fs::rename(&provisoire, self.dossier.join("projet"))
     }
 
     /// Les copies que le dépôt du projet note sous un autre nom que la sienne. Celle d'un projet
@@ -245,20 +554,23 @@ impl Copie {
         Ok(en_est.then_some(admin))
     }
 
+    /// La copie est là et bien à ce projet, au besoin réparée.
+    fn reconnaitre(&self) -> Result<bool, Erreur> {
+        let code = self.code();
+        if self.admin()?.is_none() && code.exists() {
+            // Le projet a été déplacé.
+            let _ = tickets::git(&self.projet, &["worktree", "repair", texte(&code)?])?;
+        }
+        Ok(self.admin()?.is_some())
+    }
+
     /// Crée la copie, ou la recrée si elle n'est plus utilisable.
     fn assurer(&self, commit: &str) -> Result<(), Erreur> {
-        let code = self.code();
-        if self.admin()?.is_some() {
+        if self.reconnaitre()? {
             return Ok(());
         }
+        let code = self.code();
         let ou = texte(&code)?;
-        if code.exists() {
-            // Le projet a été déplacé ; un échec mène à une copie neuve.
-            let _ = tickets::git(&self.projet, &["worktree", "repair", ou])?;
-            if self.admin()?.is_some() {
-                return Ok(());
-            }
-        }
         effacer(&code)?;
         // Deux `-f` : la note d'une création coupée est verrouillée.
         let ajout = [
@@ -270,19 +582,28 @@ impl Copie {
 
     /// La copie à l'état exact du commit, sur la branche du ticket ; les fichiers ignorés restent.
     fn remettre_a_neuf(&self, id: u64, commit: &str) -> Result<(), Erreur> {
+        self.vider(commit)?;
+        let branche = nom_de_branche(id);
+        sans_hooks(
+            &self.code(),
+            &["checkout", "--quiet", "-B", &branche, commit],
+        )?;
+        Ok(())
+    }
+
+    /// La copie à l'état exact du commit, HEAD détachée ; les fichiers ignorés restent.
+    fn vider(&self, commit: &str) -> Result<(), Erreur> {
         let code = self.code();
         let admin = self
             .admin()?
             .ok_or_else(|| Erreur::Panne("la copie n'est pas reconnue par git".into()))?;
         // Laissé par un git arrêté net : personne d'autre ne travaille ici sous le verrou.
         effacer(&admin.join("index.lock"))?;
-        let branche = format!("kabiri/ticket-{id}");
         for commande in [
             &["update-ref", "--no-deref", "HEAD", commit][..],
             &["reset", "--quiet", "--hard", commit],
             // Deux `-f` : un dépôt imbriqué résiste à un seul.
             &["clean", "--quiet", "-ffd"],
-            &["checkout", "--quiet", "-B", &branche, commit],
         ] {
             sans_hooks(&code, commande)?;
         }
@@ -330,9 +651,7 @@ impl Copie {
         }
         let lister = |dossier: &Path, args: &[&str]| -> Result<BTreeSet<PathBuf>, Erreur> {
             let args = [&["ls-files", "-z"], args].concat();
-            let sortie = tickets::git_reussi(dossier, &args)?;
-            let noms = sortie.split(|&octet| octet == 0);
-            Ok(noms.filter(|nom| !nom.is_empty()).map(chemin).collect())
+            Ok(noms(&tickets::git_reussi(dossier, &args)?).collect())
         };
         let exclus = format!("--exclude-from={}", texte(&liste)?);
         let designes = lister(&self.projet, &["--others", "--ignored", &exclus])?;
@@ -350,6 +669,21 @@ impl Copie {
         }
         Ok(())
     }
+}
+
+fn nom_de_branche(id: u64) -> String {
+    format!("kabiri/ticket-{id}")
+}
+
+/// Où sont rangés les fichiers non commités d'un ticket mis de côté.
+fn reference(id: u64) -> String {
+    format!("refs/kabiri/travail/{id}")
+}
+
+/// Les chemins d'une sortie de git séparée par des zéros.
+fn noms(sortie: &[u8]) -> impl Iterator<Item = PathBuf> {
+    let noms = sortie.split(|&octet| octet == 0);
+    noms.filter(|nom| !nom.is_empty()).map(chemin)
 }
 
 /// `git` sans lancer les hooks du dépôt.

@@ -44,7 +44,7 @@ fn copie(projet: &Projet) -> Copie {
 /// Prépare la copie pour le ticket `id` et rend son dossier de code, verrou relâché.
 fn preparer(projet: &Projet, id: u64) -> PathBuf {
     let copie = copie(projet);
-    copie.preparer(id, None).expect("préparation");
+    copie.occuper(id, true, None).expect("préparation");
     copie.code()
 }
 
@@ -90,7 +90,7 @@ fn REQ086_AC1_AC3_la_copie_revient_a_l_etat_du_commit_de_depart() {
     fs::set_permissions(&crochet, droits).expect("droits");
 
     let premiere = copie(&projet);
-    let verrou = premiere.preparer(1, None).expect("préparation");
+    let verrou = premiere.occuper(1, true, None).expect("préparation");
     let code = premiere.code();
     let fichier_verrou = code.parent().expect("dossier").join("verrou");
     let autre = File::options()
@@ -109,18 +109,7 @@ fn REQ086_AC1_AC3_la_copie_revient_a_l_etat_du_commit_de_depart() {
     // Le travail du ticket 1 : commité, modifié, nouveau, un dépôt imbriqué et de l'ignoré.
     poser(code.join("commite.rs"), "du ticket 1");
     sortie(&code, &["add", "commite.rs"]);
-    sortie(
-        &code,
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.invalid",
-            "commit",
-            "-qm",
-            "t1",
-        ],
-    );
+    committer_en_session(&code, "t1");
     poser(code.join("main.rs"), "modifié");
     poser(code.join("nouveau.rs"), "nouveau");
     poser(code.join("imbrique/f"), "f");
@@ -215,7 +204,7 @@ fn REQ086_AC4_AC5_la_copie_recoit_la_memoire_permise_et_elle_seule() {
 
     let premiere = copie(&projet);
     premiere
-        .preparer(1, Some("note-1.md"))
+        .occuper(1, true, Some("note-1.md"))
         .expect("préparation");
     let memoire = premiere.code().join(".kabiri");
 
@@ -251,7 +240,9 @@ fn REQ086_AC4_AC5_la_copie_recoit_la_memoire_permise_et_elle_seule() {
     poser(memoire.join("factory/reste.md"), "du ticket 1");
     // Une note au nom trafiqué ne fait rien sortir de la mémoire.
     let seconde = copie(&projet);
-    seconde.preparer(2, Some("../jeton")).expect("préparation");
+    seconde
+        .occuper(2, true, Some("../jeton"))
+        .expect("préparation");
     let mut attendus_2 = attendus;
     attendus_2.remove("analyses/1.md");
     attendus_2.remove("discussions/note-1.md");
@@ -377,7 +368,7 @@ fn REQ086_AC10_un_projet_deplace_retrouve_sa_copie() {
     let deplacee = copie(&projet);
     let (fini, preparation) = channel();
     let fil = thread::spawn(move || {
-        deplacee.preparer(2, None).expect("préparation");
+        deplacee.occuper(2, true, None).expect("préparation");
         fini.send(deplacee.code()).expect("envoi");
     });
     let attente = preparation.recv_timeout(Duration::from_millis(300));
@@ -408,7 +399,7 @@ fn REQ086_AC10_deux_worktrees_d_un_depot_gardent_chacun_leur_copie() {
     git(&projet, &["worktree", "add", "--quiet", chemin]);
     let tenue = copie(&projet);
     // Un ticket est en cours sur le premier : son verrou est tenu.
-    let _verrou = tenue.preparer(1, None).expect("préparation");
+    let _verrou = tenue.occuper(1, true, None).expect("préparation");
     poser(tenue.code().join("travail"), "du premier");
 
     projet.dossier = second;
@@ -459,7 +450,9 @@ fn REQ086_AC10_sans_branche_ou_sans_copie_possible_la_cause_est_dite_et_le_proje
     };
     git(&projet, &["checkout", "--quiet", "--detach"]);
     let avant = photo();
-    let cause = copie(&projet).preparer(1, None).expect_err("sans branche");
+    let cause = copie(&projet)
+        .occuper(1, true, None)
+        .expect_err("sans branche");
     assert_eq!(
         cause.to_string(),
         "le projet n'est sur aucune branche : reviens sur une branche, puis réessaie"
@@ -473,9 +466,422 @@ fn REQ086_AC10_sans_branche_ou_sans_copie_possible_la_cause_est_dite_et_le_proje
     poser(etat(&projet), "");
     let avant = photo();
     let cause = copie(&projet)
-        .preparer(1, None)
+        .occuper(1, true, None)
         .expect_err("état impossible");
     let debut = "Impossible de préparer la copie de travail : ";
     assert!(cause.to_string().starts_with(debut), "{cause}");
     assert_eq!(photo(), avant);
+}
+
+/// Le travail du ticket 1 dans la copie : un commit, puis des fichiers modifiés, nouveaux (dont
+/// ceux de dépôts imbriqués) et supprimés, et sa mémoire.
+fn travailler(projet: &Projet) -> PathBuf {
+    ecrire(projet, "a_supprimer.rs", "à supprimer");
+    ecrire(projet, ".kabiri/factory/spec.md", "spec du projet");
+    commiter(projet, "de quoi travailler");
+    let code = preparer(projet, 1);
+    poser(code.join("commite.rs"), "commité");
+    sortie(&code, &["add", "commite.rs"]);
+    committer_en_session(&code, "t1");
+    poser(code.join("main.rs"), "modifié");
+    poser(code.join("neuf/nouveau.rs"), "nouveau");
+    // Ignoré, mais ajouté par la session.
+    poser(code.join("conf/force.txt"), "forcé");
+    sortie(&code, &["add", "-f", "conf/force.txt"]);
+    fs::remove_file(code.join("a_supprimer.rs")).expect("suppression");
+    // Sans commit, puis avec un commit : git ne prendrait ni l'un ni l'autre tels quels.
+    for depot in ["vide", "plein"] {
+        poser(code.join(depot).join("f"), depot);
+        sortie(&code.join(depot), &["init", "--quiet"]);
+    }
+    sortie(&code.join("plein"), &["add", "f"]);
+    committer_en_session(&code.join("plein"), "plein");
+    poser(code.join(".kabiri/factory/spec.md"), "spec du ticket 1");
+    code
+}
+
+fn committer_en_session(dossier: &Path, message: &str) {
+    let identite = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+    sortie(
+        dossier,
+        &[&identite[..], &["commit", "-qm", message]].concat(),
+    );
+}
+
+/// Le travail de `travailler` est dans la copie, tel qu'il était : rien n'est commité.
+fn verifier_le_travail(code: &Path) {
+    assert_eq!(
+        sortie(code, &["symbolic-ref", "--short", "HEAD"]),
+        "kabiri/ticket-1"
+    );
+    assert_eq!(sortie(code, &["log", "-1", "--format=%s"]), "t1");
+    assert_eq!(
+        sortie(code, &["status", "--porcelain", "-uall"]),
+        "D a_supprimer.rs\nA  conf/force.txt\n M main.rs\n?? neuf/nouveau.rs\n?? plein/f\n?? vide/f"
+    );
+    assert_eq!(lu(code.join("main.rs")), "modifié");
+    assert_eq!(lu(code.join("neuf/nouveau.rs")), "nouveau");
+    assert_eq!(lu(code.join("commite.rs")), "commité");
+    assert_eq!(lu(code.join("conf/force.txt")), "forcé");
+    assert_eq!(lu(code.join("plein/f")), "plein");
+    assert_eq!(lu(code.join("vide/f")), "vide");
+    assert_eq!(lu(code.join(".kabiri/factory/spec.md")), "spec du ticket 1");
+}
+
+fn references(projet: &Projet) -> String {
+    sortie(&projet.dossier, &["for-each-ref", "--format=%(refname)"])
+}
+
+fn memoire_lue(projet: &Projet, id: u64) -> Option<String> {
+    let memoire = copie(projet).memoire_de(id)?;
+    Some(lu(memoire.chemin("factory/spec.md")))
+}
+
+fn occuper(projet: &Projet, id: u64, neuf: bool) {
+    let occupee = copie(projet).occuper(id, neuf, None);
+    occupee.unwrap_or_else(|e| panic!("ticket {id} : {e}"));
+}
+
+#[test]
+fn REQ088_AC1_le_travail_mis_de_cote_est_entier_et_le_projet_ne_recoit_rien() {
+    let projet = projet();
+    let code = travailler(&projet);
+    let tete = sortie(&projet.dossier, &["rev-parse", "master"]);
+    let branche = sortie(&code, &["rev-parse", "HEAD"]);
+    let fichiers = commun::fichiers(&projet.dossier.join(".kabiri"));
+    assert_eq!(memoire_lue(&projet, 1).as_deref(), Some("spec du ticket 1"));
+
+    occuper(&projet, 2, true);
+
+    // Le projet n'a ni commit, ni fichier, ni mémoire du ticket.
+    assert_eq!(sortie(&projet.dossier, &["rev-parse", "master"]), tete);
+    assert_eq!(sortie(&projet.dossier, &["status", "--porcelain"]), "");
+    assert_eq!(lu(projet.dossier.join("main.rs")), "fn main() {}\n");
+    assert_eq!(commun::fichiers(&projet.dossier.join(".kabiri")), fichiers);
+
+    // Sa branche, ses fichiers non commités et sa mémoire sont gardés.
+    let travail = "refs/kabiri/travail/1";
+    assert!(references(&projet).contains(travail), "référence");
+    let git = |args: &[&str]| sortie(&projet.dossier, args);
+    assert_eq!(git(&["rev-parse", "kabiri/ticket-1"]), branche);
+    assert_eq!(git(&["rev-parse", &format!("{travail}^")]), branche);
+    assert_eq!(
+        git(&["log", "-1", "--format=%an %cn", travail]),
+        "Kabiri Kabiri"
+    );
+    assert_eq!(
+        git(&["diff", "--name-status", "kabiri/ticket-1", travail]),
+        "D\ta_supprimer.rs\nA\tconf/force.txt\nM\tmain.rs\nA\tneuf/nouveau.rs\nA\tplein/f\nA\tvide/f"
+    );
+    assert_eq!(memoire_lue(&projet, 1).as_deref(), Some("spec du ticket 1"));
+    assert_eq!(memoire_lue(&projet, 2).as_deref(), Some("spec du projet"));
+    assert_eq!(sortie(&code, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn REQ088_AC2_le_travail_est_repris_tel_quel_apres_d_autres_tickets() {
+    let projet = projet();
+    ecrire(&projet, ".worktreeinclude", ".env\n");
+    ecrire(&projet, ".env", "CLE=1");
+    let code = travailler(&projet);
+    // Encore en place : rien ne bouge, et rien n'est mis de côté.
+    let avant = commun::fichiers(&code);
+    occuper(&projet, 1, false);
+    assert_eq!(commun::fichiers(&code), avant);
+    assert!(!references(&projet).contains("refs/kabiri/travail"));
+
+    occuper(&projet, 2, true);
+    poser(code.join("main.rs"), "du ticket 2");
+    ecrire(&projet, "avance.rs", "la branche avance");
+    commiter(&projet, "avance");
+    occuper(&projet, 3, true);
+
+    occuper(&projet, 1, false);
+
+    verifier_le_travail(&code);
+    assert!(!code.join("avance.rs").exists());
+    assert_eq!(lu(code.join(".env")), "CLE=1");
+    assert_eq!(memoire_lue(&projet, 1).as_deref(), Some("spec du ticket 1"));
+    assert!(code.parent().expect("dossier").join("occupant").is_file());
+    // Celui qu'il remplace est mis de côté à son tour.
+    assert!(references(&projet).contains("refs/kabiri/travail/3"));
+
+    // La copie effacée pendant que le travail est de côté.
+    occuper(&projet, 2, false);
+    fs::remove_dir_all(&code).expect("copie effacée");
+    occuper(&projet, 1, false);
+    verifier_le_travail(&code);
+}
+
+#[test]
+fn REQ088_AC2_un_travail_introuvable_est_dit_et_rien_n_est_refait() {
+    let projet = projet();
+    let code = travailler(&projet);
+    occuper(&projet, 2, true);
+    let dossier = code.parent().expect("dossier");
+    let refus = |cause: &str| {
+        let erreur = copie(&projet).occuper(1, false, None).expect_err(cause);
+        assert_eq!(
+            erreur.to_string(),
+            format!(
+                "Impossible de préparer la copie de travail : le travail gardé du ticket #1 est \
+                 introuvable : {cause}"
+            )
+        );
+        // La copie reste au ticket 2, ou à personne.
+        assert_eq!(
+            sortie(&code, &["symbolic-ref", "--short", "HEAD"]),
+            "kabiri/ticket-2"
+        );
+        assert!(!code.join("neuf").exists());
+    };
+    let git = |args: &[&str]| sortie(&projet.dossier, args);
+
+    let memoire = dossier.join("tickets/1/memoire");
+    let ailleurs = dossier.join("ailleurs");
+    assert!(memoire.is_dir(), "mémoire mise de côté");
+    fs::rename(&memoire, &ailleurs).expect("mémoire retirée");
+    refus("sa mémoire n'est plus là");
+    fs::rename(&ailleurs, &memoire).expect("mémoire rendue");
+
+    let travail = git(&["rev-parse", "refs/kabiri/travail/1"]);
+    git(&["update-ref", "-d", "refs/kabiri/travail/1"]);
+    refus("ses fichiers non commités ne sont plus là");
+    git(&["update-ref", "refs/kabiri/travail/1", &travail]);
+
+    git(&["branch", "--quiet", "-D", "kabiri/ticket-1"]);
+    refus("sa branche kabiri/ticket-1 n'est plus là");
+}
+
+#[test]
+fn REQ088_AC2_une_copie_effacee_avec_le_travail_en_place_ne_le_refait_pas() {
+    let projet = projet();
+    let code = travailler(&projet);
+    fs::remove_dir_all(&code).expect("copie effacée");
+    let erreur = copie(&projet).occuper(1, false, None).expect_err("perdu");
+    assert!(
+        erreur
+            .to_string()
+            .ends_with("la copie de travail n'est plus là"),
+        "{erreur}"
+    );
+    assert!(!code.exists());
+
+    // Le ticket suivant passe, et le travail perdu reste dit perdu.
+    occuper(&projet, 2, true);
+    let erreur = copie(&projet).occuper(1, false, None).expect_err("perdu");
+    assert!(erreur.to_string().contains("introuvable"), "{erreur}");
+    assert_eq!(memoire_lue(&projet, 1), None);
+}
+
+/// Il ne reste rien du ticket : branche, référence, dossier ni mémoire.
+fn verifier_efface(projet: &Projet, code: &Path, id: u64) {
+    let restes = references(projet);
+    assert!(!restes.contains(&format!("kabiri/ticket-{id}")), "{restes}");
+    assert!(
+        !restes.contains(&format!("kabiri/travail/{id}")),
+        "{restes}"
+    );
+    assert!(!code.with_file_name("tickets").join(id.to_string()).exists());
+    assert_eq!(memoire_lue(projet, id), None);
+}
+
+#[test]
+fn REQ088_AC7_nettoyer_efface_tout_le_travail_des_tickets_qui_ne_sont_pas_gardes() {
+    let projet = projet();
+    let code = travailler(&projet);
+    occuper(&projet, 2, true);
+    occuper(&projet, 3, true);
+    poser(code.join("du-ticket-3"), "3");
+
+    // La copie occupée : rien n'est fait.
+    let verrou = copie(&projet).occuper(3, false, None).expect("verrou");
+    copie(&projet).nettoyer(&[]).expect("laissé");
+    assert!(references(&projet).contains("refs/kabiri/travail/1"));
+    assert!(code.join("du-ticket-3").exists());
+    drop(verrou);
+
+    // Le ticket 1, mis de côté, est supprimé ; le 2 et le 3, en place, sont gardés.
+    copie(&projet).nettoyer(&[2, 3]).expect("nettoyage");
+    verifier_efface(&projet, &code, 1);
+    assert!(references(&projet).contains("refs/kabiri/travail/2"));
+    assert_eq!(memoire_lue(&projet, 2).as_deref(), Some("spec du projet"));
+    assert_eq!(lu(code.join("du-ticket-3")), "3");
+
+    // Celui qui occupe la copie : ses fichiers et sa mémoire partent aussi.
+    copie(&projet).nettoyer(&[2]).expect("nettoyage");
+    verifier_efface(&projet, &code, 3);
+    assert!(!code.join("du-ticket-3").exists());
+    assert!(!code.join(".kabiri").exists());
+    assert!(!code.with_file_name("occupant").exists());
+    assert_eq!(sortie(&projet.dossier, &["status", "--porcelain"]), "");
+    occuper(&projet, 2, false);
+    assert_eq!(memoire_lue(&projet, 2).as_deref(), Some("spec du projet"));
+}
+
+#[test]
+fn REQ088_AC8_une_mise_de_cote_coupee_garde_le_travail_entier() {
+    // Coupée après la référence, puis après le déplacement de la mémoire.
+    for memoire_deplacee in [false, true] {
+        for suivant_d_abord in [false, true] {
+            let projet = projet();
+            let code = travailler(&projet);
+            let dossier = code.parent().expect("dossier");
+            let avant = commun::fichiers(&code);
+            // Ancienne référence, et les verrous d'un git arrêté net.
+            git(&projet, &["update-ref", "refs/kabiri/travail/1", "HEAD"]);
+            poser(projet.dossier.join(".git/refs/kabiri/travail/1.lock"), "");
+            poser(dossier.join("tickets/1/index.lock"), "");
+            if memoire_deplacee {
+                fs::rename(code.join(".kabiri"), dossier.join("tickets/1/memoire"))
+                    .expect("déplacement");
+            }
+            if !suivant_d_abord {
+                occuper(&projet, 1, false);
+                assert_eq!(commun::fichiers(&code), avant);
+            }
+
+            occuper(&projet, 2, true);
+            assert_eq!(memoire_lue(&projet, 1).as_deref(), Some("spec du ticket 1"));
+            occuper(&projet, 1, false);
+            verifier_le_travail(&code);
+        }
+    }
+}
+
+#[test]
+fn REQ088_AC8_aucun_ticket_ne_commence_si_le_travail_du_precedent_n_est_pas_en_surete() {
+    let projet = projet();
+    let code = travailler(&projet);
+    // La mémoire ne peut pas être mise de côté : sa place est prise.
+    let place = code.with_file_name("tickets").join("1/memoire");
+    poser(place.clone(), "");
+    let avant = commun::fichiers(&code);
+
+    let erreur = copie(&projet)
+        .occuper(2, true, None)
+        .expect_err("place prise");
+
+    let debut = "Impossible de préparer la copie de travail : ";
+    assert!(erreur.to_string().starts_with(debut), "{erreur}");
+    assert_eq!(commun::fichiers(&code), avant);
+    assert_eq!(lu(code.with_file_name("occupant")), "1");
+    fs::remove_file(place).expect("place rendue");
+    occuper(&projet, 2, true);
+    occuper(&projet, 1, false);
+    verifier_le_travail(&code);
+}
+
+#[test]
+fn REQ088_AC8_une_reprise_coupee_garde_le_travail_entier() {
+    let projet = projet();
+    let code = travailler(&projet);
+    let dossier = code.parent().expect("dossier");
+    occuper(&projet, 2, true);
+
+    // Coupée au milieu des fichiers rendus : personne n'occupe encore la copie.
+    fs::remove_file(dossier.join("occupant")).expect("occupant");
+    fs::remove_dir_all(code.join(".kabiri")).expect("mémoire du 2");
+    poser(code.join("main.rs"), "à moitié");
+    poser(code.join("neuf/nouveau.rs"), "nou");
+    let admin = sortie(&code, &["rev-parse", "--absolute-git-dir"]);
+    poser(Path::new(&admin).join("index.lock"), "");
+    occuper(&projet, 1, false);
+    verifier_le_travail(&code);
+
+    // Coupée juste avant le retour de la mémoire.
+    let memoire = dossier.join("tickets/1/memoire");
+    fs::rename(code.join(".kabiri"), &memoire).expect("déplacement");
+    occuper(&projet, 1, false);
+    verifier_le_travail(&code);
+    assert!(!memoire.exists());
+}
+
+#[test]
+fn REQ088_AC8_un_effacement_coupe_est_fini_au_nettoyage_suivant() {
+    // Coupé après la copie vidée, après la branche, puis après la référence.
+    for etape in 0..3 {
+        let projet = projet();
+        let code = travailler(&projet);
+        if etape > 0 {
+            occuper(&projet, 2, true);
+        }
+        let git_projet = |args: &[&str]| git(&projet, args);
+        match etape {
+            0 => {
+                sortie(&code, &["checkout", "--quiet", "--detach", "--force"]);
+                sortie(&code, &["clean", "--quiet", "-ffd"]);
+            }
+            _ => git_projet(&["branch", "--quiet", "-D", "kabiri/ticket-1"]),
+        }
+        if etape == 2 {
+            git_projet(&["update-ref", "-d", "refs/kabiri/travail/1"]);
+        }
+
+        copie(&projet).nettoyer(&[2]).expect("nettoyage");
+
+        verifier_efface(&projet, &code, 1);
+    }
+}
+
+#[test]
+fn REQ088_AC8_une_copie_effacee_n_empeche_pas_d_effacer_le_travail() {
+    let projet = projet();
+    let code = travailler(&projet);
+    fs::remove_dir_all(&code).expect("copie effacée");
+    copie(&projet).nettoyer(&[]).expect("nettoyage");
+    verifier_efface(&projet, &code, 1);
+}
+
+#[test]
+fn REQ088_AC8_un_ticket_refait_a_neuf_oublie_son_ancien_travail() {
+    let projet = projet();
+    let code = travailler(&projet);
+    occuper(&projet, 2, true);
+    // « Repartir de zéro » sans que le nettoyage ait eu lieu.
+    occuper(&projet, 1, true);
+    assert_eq!(sortie(&code, &["status", "--porcelain"]), "");
+    assert_eq!(memoire_lue(&projet, 1).as_deref(), Some("spec du projet"));
+    occuper(&projet, 3, true);
+    assert_eq!(memoire_lue(&projet, 1).as_deref(), Some("spec du projet"));
+}
+
+#[test]
+fn REQ088_AC7_AC8_une_preparation_en_echec_ou_coupee_reste_effacable() {
+    let projet = projet();
+    let code = travailler(&projet);
+    occuper(&projet, 2, true);
+    // « Repartir de zéro » échoue : la mémoire du projet ne se lit pas.
+    let plan = projet.memoire("factory/plan.md");
+    poser(plan.clone(), "plan");
+    let droits = |mode| std::os::unix::fs::PermissionsExt::from_mode(mode);
+    fs::set_permissions(&plan, droits(0o000)).expect("droits");
+    copie(&projet)
+        .occuper(1, true, None)
+        .expect_err("illisible");
+    fs::set_permissions(&plan, droits(0o644)).expect("droits");
+    assert!(references(&projet).contains("kabiri/ticket-1"));
+    assert_eq!(memoire_lue(&projet, 1), None);
+
+    copie(&projet).nettoyer(&[2]).expect("nettoyage");
+
+    verifier_efface(&projet, &code, 1);
+}
+
+#[test]
+fn REQ088_AC8_un_ticket_dont_la_branche_resiste_ne_retient_pas_les_suivants() {
+    let projet = projet();
+    let code = travailler(&projet);
+    occuper(&projet, 2, true);
+    occuper(&projet, 3, true);
+    // La branche du ticket 1 est extraite dans le projet : git refuse de la supprimer.
+    git(&projet, &["checkout", "--quiet", "kabiri/ticket-1"]);
+
+    let erreur = copie(&projet).nettoyer(&[3]).expect_err("branche extraite");
+
+    assert!(erreur.to_string().contains("kabiri/ticket-1"), "{erreur}");
+    verifier_efface(&projet, &code, 2);
+    git(&projet, &["checkout", "--quiet", "master"]);
+    copie(&projet).nettoyer(&[3]).expect("nettoyage");
+    verifier_efface(&projet, &code, 1);
 }

@@ -1099,7 +1099,7 @@ pub(crate) fn git(projet: &Path, args: &[&str]) -> Result<Output, Erreur> {
 
 /// `core.fsmonitor` nomme un programme, comme `uploadpack` qu'un clone partiel lance pour aller
 /// chercher un objet manquant : ceux des réglages d'un dépôt ne sont jamais lancés.
-fn commande_git(projet: &Path, args: &[&str]) -> Command {
+pub(crate) fn commande_git(projet: &Path, args: &[&str]) -> Command {
     let mut commande = Command::new("git");
     commande
         .arg("-C")
@@ -1137,7 +1137,7 @@ pub(crate) fn git_reussi(projet: &Path, args: &[&str]) -> Result<Vec<u8>, Erreur
     reussie(args, git(projet, args)?)
 }
 
-fn reussie(args: &[&str], sortie: Output) -> Result<Vec<u8>, Erreur> {
+pub(crate) fn reussie(args: &[&str], sortie: Output) -> Result<Vec<u8>, Erreur> {
     if sortie.status.success() {
         return Ok(sortie.stdout);
     }
