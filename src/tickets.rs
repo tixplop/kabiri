@@ -162,6 +162,9 @@ pub struct Analyse {
     pub cause: Option<String>,
     /// En dollars.
     pub cout: Option<f64>,
+    /// Le départ de l'analyse, tant qu'elle est en cours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub debut: Option<String>,
 }
 
 /// Le constat d'un rapport dont une demande est née.
@@ -337,6 +340,7 @@ pub fn interrompre_les_analyses(memoire: &Memoire) -> Result<(), Erreur> {
         for ticket in kanban.tickets.iter_mut().filter(|t| coupee(t)) {
             if let Some(analyse) = &mut ticket.analyse {
                 analyse.etat = EtatAnalyse::Interrompue;
+                analyse.debut = None;
             }
         }
         Ok(())
@@ -743,6 +747,7 @@ impl Kanban {
             etat: EtatAnalyse::EnCours,
             cause: None,
             cout: None,
+            debut: Some(maintenant()),
         });
         Ok(())
     }
@@ -1608,12 +1613,49 @@ mod tests {
                 let etat = attendu;
                 assert_eq!(
                     kanban.tickets[0].analyse,
-                    Some(Analyse { etat, cause, cout })
+                    Some(Analyse {
+                        etat,
+                        cause,
+                        cout,
+                        debut: None
+                    })
                 );
                 assert_eq!(kanban.ecrit().expect("texte"), texte);
             }
         }
         assert_eq!(Statut::Analyse.nom(), "analyse");
+    }
+
+    #[test]
+    fn REQ077_AC18_l_heure_de_depart_se_lit_et_s_ecrit_et_reste_facultative() {
+        let fichier = |analyse: &str| {
+            format!(
+                "{{\n  \"$schema\": \"s\",\n  \"format\": 1,\n  \"suivant\": 2,\n  \"tickets\": [\n    {{\"id\":1,\"type\":\"demande\",\"titre\":\"T\",\"titre_auto\":false,\"texte\":\"t\",\"statut\":\"analyse\",\"version\":null,\"local\":false,\"cree\":\"c\",\"pret\":null,\"pris\":null,\"fini\":null,\"commande\":null,\"session\":null,\"cause\":null,\"bloque\":null,\"analyse\":{analyse}}}\n  ]\n}}\n"
+            )
+        };
+        let heure = "2026-01-01T10:00:00Z";
+        for (champ, debut) in [
+            (String::new(), None),
+            (format!(r#","debut":"{heure}""#), Some(heure.to_string())),
+        ] {
+            let texte = fichier(&format!(
+                r#"{{"etat":"en-cours","cause":null,"cout":null{champ}}}"#
+            ));
+            let kanban: Kanban = serde_json::from_str(&texte).expect("kanban");
+            let lue = kanban.tickets[0].analyse.as_ref().expect("analyse");
+            assert_eq!(lue.debut, debut);
+            assert_eq!(kanban.ecrit().expect("texte"), texte);
+        }
+
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../factory/schemas/kanban.schema.json"))
+                .expect("schéma");
+        let analyse = &schema["properties"]["tickets"]["items"]["properties"]["analyse"];
+        assert_eq!(analyse["properties"]["debut"]["$ref"], "#/$defs/date");
+        assert_eq!(
+            analyse["required"],
+            serde_json::json!(["etat", "cause", "cout"])
+        );
     }
 
     /// La mémoire d'un projet à part, sans les transcriptions ni les sessions de ce poste.
@@ -1647,6 +1689,7 @@ mod tests {
                     etat,
                     cause: None,
                     cout: None,
+                    debut: None,
                 });
             }
             Ok(())

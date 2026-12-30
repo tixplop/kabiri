@@ -487,6 +487,51 @@ fn REQ077_AC12_REQ078_AC6_une_analyse_coupee_recommence_avant_toute_autre() {
 }
 
 #[test]
+fn REQ077_AC18_l_heure_de_depart_n_est_gardee_que_pendant_l_analyse() {
+    const PREMIERE: &str = "2026-01-01T10:00:00Z";
+    const SECONDE: &str = "2026-01-01T11:00:00Z";
+    let projet = projet_avec_analyses();
+    let mut kabiri = lancer_et(&projet, "0", &[("SUIVI_MAINTENANT", PREMIERE)]);
+    demande(&projet, "export");
+    demande(&projet, "tri");
+    demande(&projet, "filtre");
+
+    let premiere = analyse(&projet, 1);
+    assert_eq!(ticket(&projet, 1)["analyse"]["debut"], PREMIERE);
+    // La page la lit avec le kanban.
+    let lus = donnees(&projet, "kanban");
+    let lu = lus["tickets"]
+        .as_array()
+        .and_then(|t| t.iter().find(|t| t["id"] == 1));
+    assert_eq!(lu.expect("ticket")["analyse"]["debut"], PREMIERE);
+
+    // Finie, réussie ou échouée : le ticket ne l'a plus.
+    finir(&premiere, "Texte");
+    attendre_etat(&projet, 1, "terminée");
+    assert_eq!(
+        ticket(&projet, 1)["analyse"],
+        json!({"etat": "terminée", "cause": null, "cout": 0.25})
+    );
+    analyse(&projet, 2).finir(ERREUR);
+    attendre_etat(&projet, 2, "échouée");
+    assert_eq!(ticket(&projet, 2)["analyse"].get("debut"), None);
+
+    // Interrompue non plus ; des choix de MCP illisibles retiennent la reprise.
+    analyse(&projet, 3);
+    assert_eq!(ticket(&projet, 3)["analyse"]["debut"], PREMIERE);
+    assert_eq!(kabiri.arreter_par("TERM"), Some(0));
+    ecrire(&projet, CHOIX_MCP, "{");
+    let _kabiri = lancer_et(&projet, "0", &[("SUIVI_MAINTENANT", SECONDE)]);
+    assert_eq!(etat(&projet, 3), "interrompue");
+    assert_eq!(ticket(&projet, 3)["analyse"].get("debut"), None);
+
+    // Recommencée, elle a une nouvelle heure.
+    fs::remove_file(projet.dossier.join(CHOIX_MCP)).expect("choix");
+    analyse(&projet, 4);
+    assert_eq!(ticket(&projet, 3)["analyse"]["debut"], SECONDE);
+}
+
+#[test]
 fn REQ077_AC13_un_ticket_remis_dans_pret_est_analyse_de_nouveau() {
     let projet = projet_avec_analyses();
     let _kabiri = lancer(&projet, "0");
@@ -760,7 +805,7 @@ fn REQ079_AC4_AC5_AC7_arreter_une_analyse_renvoie_le_ticket_sans_pause() {
 }
 
 #[test]
-fn REQ079_AC6_l_arret_d_un_ticket_sorti_d_analyse_est_refuse() {
+fn REQ079_AC6_REQ081_AC9_l_arret_d_un_ticket_sorti_d_analyse_est_refuse() {
     let projet = projet_avec_analyses();
     let _kabiri = lancer(&projet, "0");
     agir(&projet, json!({"action": "creer", "texte": "plus tard"}));
@@ -772,9 +817,7 @@ fn REQ079_AC6_l_arret_d_un_ticket_sorti_d_analyse_est_refuse() {
     let avant = texte(&projet);
     // Développé, à trier, inconnu.
     for id in [2, 1, 9] {
-        let refus = format!(
-            "Le ticket #{id} n'est plus dans « Analyse » : rien n'a changé. Ferme ce panneau pour voir où il en est."
-        );
+        let refus = format!("Le ticket #{id} n'est plus dans « Analyse » : rien n'a changé.");
         assert_eq!(
             arreter_l_analyse(&projet, id),
             (400, json!({"erreur": refus})),

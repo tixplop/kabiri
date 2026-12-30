@@ -67,7 +67,8 @@
             "properties": {
               "etat": { "enum": ["en-cours", "terminée", "échouée", "interrompue"] },
               "cause": { "type": ["string", "null"], "description": "Pourquoi l'analyse a échoué." },
-              "cout": { "type": ["number", "null"], "description": "En dollars." }
+              "cout": { "type": ["number", "null"], "description": "En dollars." },
+              "debut": { "$ref": "#/$defs/date", "description": "Départ de l'analyse ; présent seulement quand elle est en cours." }
             }
           },
           "cree": { "$ref": "#/$defs/date" },

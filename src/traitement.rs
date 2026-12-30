@@ -191,7 +191,7 @@ impl Etat {
                 .is_ok_and(|t| t.statut == Statut::Analyse)
             {
                 return Err(Erreur::refus(format!(
-                    "Le ticket #{id} n'est plus dans « Analyse » : rien n'a changé. Ferme ce panneau pour voir où il en est."
+                    "Le ticket #{id} n'est plus dans « Analyse » : rien n'a changé."
                 )));
             }
             kanban.renvoyer(id, tickets::ARRETE)?;
@@ -529,7 +529,12 @@ impl Traitement {
                 // Une session neuve n'en reprend aucune.
                 Replique::SessionInconnue => (EtatAnalyse::Echouee, None, None),
             };
-            ticket.analyse = Some(Analyse { etat, cause, cout });
+            ticket.analyse = Some(Analyse {
+                etat,
+                cause,
+                cout,
+                debut: None,
+            });
             Ok(())
         });
         if let Err(e) = note {

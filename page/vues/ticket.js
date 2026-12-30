@@ -659,7 +659,16 @@ function ouvrirDemande(etat, t) {
 function arretDe(etat, t) {
   const analyse = t.statut === 'analyse';
   const action = analyse ? 'arreter-l-analyse' : 'arreter-le-ticket';
-  const arreter = envoyer(() => agir({ action, id: t.id }), 'Arrêt en cours…');
+  const arreter = envoyer(
+    () =>
+      agir({ action, id: t.id }).catch((erreur) => {
+        // Kabiri ne parle pas du panneau, pour ce refus qui se lit aussi hors de lui.
+        const sorti = `Le ticket #${t.id} n'est plus dans « Analyse » : rien n'a changé.`;
+        if (erreur.message !== sorti) throw erreur;
+        throw new Error(`${sorti} Ferme ce panneau pour voir où il en est.`);
+      }),
+    'Arrêt en cours…',
+  );
   const suite = analyse
     ? 'ne repartira pas seul. Kabiri continue avec les autres tickets.'
     : 'ne reprendra pas là où il en était. Les commits et les fichiers déjà modifiés restent.';
