@@ -13,8 +13,11 @@ const ACTIVITES = {
 // Les maquettes qu'une question cite par leur chemin.
 export const IMAGES = /maquettes\/[\p{L}\p{N}_./-]+\.(?:png|jpe?g|webp)/gu;
 
+// Le ticket d'une question, de son développement ou de son analyse.
+export const ticketDe = ({ ticket, analyse }) => ticket ?? analyse;
+
 export const questionsDe = (etat, t) =>
-  (etat.kanban?.questions ?? []).filter((q) => q.ticket === t.id);
+  (etat.kanban?.questions ?? []).filter((q) => ticketDe(q) === t.id);
 
 // Ce que demande la session, en une ligne.
 export const resume = ({ outil, entree }) =>
@@ -113,8 +116,9 @@ function contenuAutorisation(etat, { id, outil, entree }, envoyeur) {
   };
 }
 
-function origine(etat, { ticket, activite }) {
-  if (!ticket) return `${ACTIVITES[activite]} · ${etat.projet.nom}`;
+function origine(etat, question) {
+  const ticket = ticketDe(question);
+  if (!ticket) return `${ACTIVITES[question.activite]} · ${etat.projet.nom}`;
   const t = ticketsDe(etat).find((x) => x.id === ticket);
   return [`Ticket #${ticket}`, t && nomTicket(t)].filter(Boolean).join(' · ');
 }

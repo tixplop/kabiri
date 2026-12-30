@@ -9,6 +9,7 @@ import {
   contenuKanban,
   historique,
   lancerKabiri,
+  occuperLAnalyse,
   verifierPied,
 } from './aides.js';
 
@@ -382,7 +383,7 @@ test('REQ009_AC11_AC18 REQ024_AC3_AC5 : en 390 px, le kanban défile dans sa zon
   const depassements = await page
     .locator('.col-k .liste')
     .evaluateAll((listes) => listes.map((liste) => liste.scrollHeight - liste.clientHeight));
-  expect(depassements).toEqual([0, 0, 0, 0, 0]);
+  expect(depassements).toEqual([0, 0, 0, 0, 0, 0]);
   // Contenu long : la version suit le contenu, et n'est vue qu'en bas de la page.
   const pied = await verifierPied(page);
   await expect(pied).not.toBeInViewport();
@@ -461,6 +462,58 @@ test('REQ009_AC11_AC18 REQ024_AC3_AC5 : en 390 px, le kanban défile dans sa zon
   expect(decalages).toEqual([0, 0, 0, 0]);
 });
 
+// Ce qui doit tenir : combien de chaque, et s'il est en entier dans la fenêtre.
+const fenetre = (page) =>
+  page.evaluate(() => {
+    const racine = document.documentElement;
+    const dedans = (e) => {
+      const b = e.getBoundingClientRect();
+      return (
+        b.height > 0 &&
+        b.top >= 0 &&
+        b.left >= 0 &&
+        b.right <= racine.clientWidth &&
+        b.bottom <= racine.clientHeight
+      );
+    };
+    const blocs = ['.haut', '.budget', '.outils button', '.avis', '.chiffres', '.col-k', '.pied'];
+    return {
+      depasse: [racine.scrollWidth - racine.clientWidth, racine.scrollHeight - racine.clientHeight],
+      blocs: blocs.map((bloc) => {
+        const trouves = [...document.querySelectorAll(bloc)];
+        return `${bloc} ${trouves.filter(dedans).length}/${trouves.length}`;
+      }),
+    };
+  });
+// Tout tient, avec `avis` avis.
+const tient = (avis) => ({
+  depasse: [0, 0],
+  blocs: [
+    '.haut 1/1',
+    '.budget 1/1',
+    '.outils button 1/1',
+    `.avis ${avis}/${avis}`,
+    '.chiffres 1/1',
+    '.col-k 6/6',
+    '.pied 1/1',
+  ],
+});
+// Les libellés, valeurs et précisions des chiffres qui sont coupés.
+const chiffresCoupes = (page) =>
+  page.locator('.chiffres > div').evaluateAll((cartes) =>
+    cartes.flatMap((carte) => {
+      const cadre = carte.getBoundingClientRect();
+      return [...carte.querySelectorAll('dt, dd, small')]
+        .filter((e) => {
+          const b = e.getBoundingClientRect();
+          return (
+            !b.height || e.scrollWidth > e.clientWidth || b.bottom > cadre.bottom || b.right > cadre.right
+          );
+        })
+        .map((e) => e.textContent);
+    }),
+  );
+
 test('REQ009_AC12_AC13_AC14_AC15_AC16_AC17 : le kanban tient dans la fenêtre, chaque colonne défile seule', async ({
   page,
 }) => {
@@ -504,65 +557,13 @@ test('REQ009_AC12_AC13_AC14_AC15_AC16_AC17 : le kanban tient dans la fenêtre, c
     page
       .locator('.col-k')
       .evaluateAll((colonnes) => colonnes.map((c) => c.getBoundingClientRect().height));
-  // Ce qui doit tenir : combien de chaque, et s'il est en entier dans la fenêtre.
-  const fenetre = () =>
-    page.evaluate(() => {
-      const racine = document.documentElement;
-      const dedans = (e) => {
-        const b = e.getBoundingClientRect();
-        return (
-          b.height > 0 &&
-          b.top >= 0 &&
-          b.left >= 0 &&
-          b.right <= racine.clientWidth &&
-          b.bottom <= racine.clientHeight
-        );
-      };
-      const blocs = ['.haut', '.budget', '.outils button', '.avis', '.chiffres', '.col-k', '.pied'];
-      return {
-        depasse: [
-          racine.scrollWidth - racine.clientWidth,
-          racine.scrollHeight - racine.clientHeight,
-        ],
-        blocs: blocs.map((bloc) => {
-          const trouves = [...document.querySelectorAll(bloc)];
-          return `${bloc} ${trouves.filter(dedans).length}/${trouves.length}`;
-        }),
-      };
-    });
-  const attendu = (avisVus) => ({
-    depasse: [0, 0],
-    blocs: [
-      '.haut 1/1',
-      '.budget 1/1',
-      '.outils button 1/1',
-      `.avis ${avisVus}/${avisVus}`,
-      '.chiffres 1/1',
-      '.col-k 5/5',
-      '.pied 1/1',
-    ],
-  });
-  expect(await fenetre()).toEqual(attendu(1));
+  expect(await fenetre(page)).toEqual(tient(1));
   for (const hauteur of await hauteurs()) expect(hauteur).toBeGreaterThanOrEqual(240);
-  // Libellé, valeur et précision de chaque chiffre : rien n'est coupé.
-  const coupes = await page.locator('.chiffres > div').evaluateAll((cartes) =>
-    cartes.flatMap((carte) => {
-      const cadre = carte.getBoundingClientRect();
-      return [...carte.querySelectorAll('dt, dd, small')]
-        .filter((e) => {
-          const b = e.getBoundingClientRect();
-          return (
-            !b.height || e.scrollWidth > e.clientWidth || b.bottom > cadre.bottom || b.right > cadre.right
-          );
-        })
-        .map((e) => e.textContent);
-    }),
-  );
-  expect(coupes).toEqual([]);
+  expect(await chiffresCoupes(page)).toEqual([]);
   await expect(page.locator('.chiffres small')).toHaveCount(5);
   ecrireKanban(lireKanban());
   await expect(avis).toHaveCount(0);
-  expect(await fenetre()).toEqual(attendu(0));
+  expect(await fenetre(page)).toEqual(tient(0));
 
   // « Prêt » défile seule à la molette jusqu'au dernier ticket, sous son titre et son nombre.
   const liste = (nom) => colonne(page, nom).locator('.liste');
@@ -614,4 +615,196 @@ test('REQ009_AC12_AC13_AC14_AC15_AC16_AC17 : le kanban tient dans la fenêtre, c
   await page.mouse.move(8, 250);
   await page.mouse.wheel(0, 5000);
   await expect(pied).toBeInViewport({ ratio: 0.95 });
+});
+
+const analyse = (etat, cout = null, cause = null) => ({ etat, cause, cout });
+
+test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17 REQ078_AC9 REQ079_AC3_AC14 : la colonne « Analyse » à 1280 × 720 (P-023)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  kabiri.ecrire('factory/suivis/historique.js', HISTORIQUE);
+  // La session de développement de #38 reste en cours.
+  kabiri.ecrire('faux/garder', '');
+  const aPrendre = (id, titre) => ({ ...ticket(id, titre, 'prêt'), pret: '2026-01-02T11:00:00Z' });
+  ecrireKanban([aPrendre(38, 'Importer une recette')]);
+  await expect.poll(() => kabiri.ticket(38).commande).toBeTruthy();
+  // Puis l'analyse de #41 dure : la seule place est prise, plus aucune analyse ne démarre.
+  await occuperLAnalyse(kabiri, () =>
+    ecrireKanban([...lireKanban(), aPrendre(41, 'Convertir les mesures')]),
+  );
+  const [dev, enCours] = [kabiri.ticket(38), kabiri.ticket(41)];
+  kabiri.ecrire('factory/suivis/suivi.json', {
+    commande: 'improve',
+    statut: 'en-cours',
+    arguments: 'Importer une recette',
+    debut: dev.commande,
+    progression: 45,
+    cout: { usd: 1.2 },
+  });
+  await page.goto(kabiri.adresse);
+  const region = (nom) => colonne(page, nom);
+  const numero = (id) => page.locator(`.ticket[data-id="${id}"]`);
+  const lignes = (id) => numero(id).locator(':scope > *');
+  // P-023, étape 1 : #41 est en analyse sans attendre la fin de #38.
+  await expect(region('Analyse').locator('.ticket')).toHaveCount(1);
+  await expect(lignes(41)).toHaveText(['Convertir les mesures', '#41', 'Analyse en cours']);
+
+  // Étape 2 : une analyse finie, une échouée, une coupée, et #41 pose une question.
+  const enAnalyse = (id, titre, etat) => ({ ...ticket(id, titre, 'analyse'), analyse: etat });
+  const finie = enAnalyse(39, 'Copier la liste de courses', analyse('terminée', 0.35));
+  const echouee = enAnalyse(
+    40,
+    'Exporter en PDF',
+    analyse('échouée', null, "La session s'est coupée"),
+  );
+  const coupee = enAnalyse(42, 'Noter une recette', analyse('interrompue'));
+  const analyses = [finie, echouee, enCours, coupee];
+  const developpe = { ...dev, analyse: analyse('terminée', 0.3) };
+  const livraison = { ...ticket(43, 'Livraison', 'prêt'), type: 'livraison' };
+  const aTrier = ticket(44, 'Traduire une recette');
+  const question = {
+    id: 'a',
+    analyse: 41,
+    date: '2026-01-02T12:00:00Z',
+    outil: 'AskUserQuestion',
+    entree: { questions: [{ question: 'Garder les mesures ?' }] },
+  };
+  ecrireKanban([developpe, ...analyses, livraison, aTrier], [question]);
+  await expect(page.locator('.col-k h2')).toHaveText([
+    'À trier 1',
+    'Prêt 1',
+    'Analyse 4',
+    'Développement 1',
+    'Fait 1',
+    'Livré 1',
+  ]);
+  await expect(region('Analyse').locator('.liste > p')).toHaveText('Kabiri prépare chaque demande.');
+  await expect(lignes(39)).toHaveText([
+    'Copier la liste de courses',
+    '#39',
+    'Analyse terminée',
+    'Analyse : 0,35 $',
+  ]);
+  await expect(lignes(40)).toHaveText([
+    'Exporter en PDF',
+    '#40',
+    'Analyse échouée',
+    "La session s'est coupée. Il sera développé quand même.",
+  ]);
+  await expect(lignes(41)).toHaveText([
+    'Convertir les mesures',
+    '#41',
+    'Analyse en cours',
+    'Attend ta réponse',
+  ]);
+  await expect(lignes(42)).toHaveText([
+    'Noter une recette',
+    '#42',
+    'Analyse interrompue',
+    'Elle recommencera en premier.',
+  ]);
+  // Le développement : sans « Attend ta réponse », le coût de l'analyse sur sa propre ligne.
+  await expect(lignes(38)).toHaveText([
+    'Importer une recette',
+    '#38',
+    '',
+    '45 %',
+    '1,20 $ à ce jour',
+    'Analyse : 0,30 $',
+  ]);
+  await expect(lignes(39).nth(2)).toHaveClass('pastille-s oui');
+  await expect(lignes(40).nth(2)).toHaveClass('pastille-s critique');
+  await expect(lignes(41).nth(2)).toHaveClass('pastille-s mineure');
+  await expect(lignes(42).nth(2)).toHaveClass('jeton');
+  await expect(region('Analyse').locator('.ticket.actif')).toHaveAttribute('data-id', '41');
+  await expect(region('Analyse').locator('.jauge')).toHaveCount(0);
+  await expect(page.locator('.avis')).toHaveCount(1);
+  await expect(page.locator('.avis')).toContainText('#41 te pose une question.');
+  await expect(lignes(43)).toHaveText([
+    'Livraison',
+    '#43',
+    'Livre tout ce qui est au-dessus.',
+    'Attend la fin des analyses et du développement.',
+  ]);
+  // 2 $ faits et 1,20 $ en cours, le reste de #38, puis les quatre demandes de « Analyse ».
+  const prevu = page.locator('.chiffres > div').first().locator('small');
+  await expect(prevu).toHaveText('environ 12,67 $ à la livraison');
+
+  // Tout tient, les six colonnes en entier, chaque titre sur une ligne.
+  expect(await fenetre(page)).toEqual(tient(1));
+  expect(await chiffresCoupes(page)).toEqual([]);
+  await verifierPied(page);
+  expect(await page.locator('.tableau-k').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+  const titresCoupes = await page.locator('.col-k h2').evaluateAll((titresLus) =>
+    titresLus
+      .filter((h2) => {
+        const nom = document.createRange();
+        nom.selectNodeContents(h2.firstChild);
+        const lus = [...nom.getClientRects()];
+        const nombre = h2.querySelector('small').getBoundingClientRect();
+        return lus.length !== 1 || nombre.top >= lus[0].bottom || h2.scrollWidth > h2.clientWidth;
+      })
+      .map((h2) => h2.textContent),
+  );
+  expect(titresCoupes).toEqual([]);
+
+  // La règle : deux lignes, à côté de « Nouveau ticket ».
+  const regle = page.locator('.outils .petit');
+  await expect(regle).toHaveText(
+    "Un ticket mis dans « Prêt » démarre seul. Chaque demande est d'abord analysée, pendant qu'un autre ticket peut être en développement. Un développement qui échoue met en pause.",
+  );
+  const place = await regle.evaluate((e) => {
+    const lui = e.getBoundingClientRect();
+    const voisin = e.previousElementSibling.getBoundingClientRect();
+    return {
+      lignes: Math.round(lui.height / Number.parseFloat(getComputedStyle(e).lineHeight)),
+      aDroite: lui.left >= voisin.right,
+      enFace: lui.top < voisin.bottom && lui.bottom > voisin.top,
+    };
+  });
+  expect(place).toEqual({ lignes: 2, aDroite: true, enFace: true });
+
+  // « Analyse » ne se glisse pas et rien ne s'y dépose.
+  await expect(region('Analyse').locator('.ticket[draggable]')).toHaveCount(0);
+  const envois = [];
+  page.on('request', (r) => r.url().includes('/api/') && envois.push(r.url()));
+  await numero(44).dragTo(region('Analyse'));
+  await region('À trier').locator('.ticket.modele').first().dragTo(region('Analyse'));
+  await expect(panneau(page)).toHaveCount(0);
+  await expect(region('Analyse').locator('.ticket')).toHaveCount(4);
+  expect(envois).toEqual([]);
+
+  await page.locator('.avis').getByRole('button', { name: 'Répondre' }).click();
+  await expect(panneau(page)).toContainText('Ticket #41 · Convertir les mesures');
+  await cliquer(page, 'Fermer');
+  await numero(43).click();
+  await expect(panneau(page)).toContainText(
+    /Importer une recette\s*en cours[\s\S]*Copier la liste de courses\s*en analyse[\s\S]*Noter une recette\s*en analyse/,
+  );
+  await cliquer(page, 'Fermer');
+
+  // Sans livraison : le prévu compte « Analyse » et « Prêt », et personne n'attend.
+  const demande = ticket(45, 'Classer par saison', 'prêt');
+  ecrireKanban([developpe, ...analyses, demande]);
+  await expect(prevu).toHaveText('environ 14,67 $ avec « Analyse » et « Prêt »');
+  await expect(lignes(45)).toHaveText(['Classer par saison', '#45']);
+
+  // En tête de « Prêt », elle attend tant qu'une des deux colonnes a un ticket.
+  const attente = page.getByText('Attend la fin des analyses et du développement.');
+  const revue = { ...ticket(46, 'Revue', 'prêt'), type: 'revue', perimetre: 'tout' };
+  const sansCout = { ...developpe, analyse: analyse('terminée') };
+  ecrireKanban([sansCout, revue]);
+  await expect(region('Analyse').locator('.liste > p')).toHaveText('Rien à analyser.');
+  await expect(numero(46)).toContainText('Attend la fin des analyses et du développement.');
+  // Un coût inconnu n'est pas écrit.
+  await expect(numero(38)).not.toContainText('Analyse :');
+  ecrireKanban([finie, livraison]);
+  await expect(region('Développement').locator('.ticket[data-id]')).toHaveCount(0);
+  await expect(numero(43)).toContainText('Attend la fin des analyses et du développement.');
+  ecrireKanban([livraison]);
+  await expect(region('Analyse').locator('.ticket')).toHaveCount(0);
+  await expect(numero(43)).toBeVisible();
+  await expect(attente).toHaveCount(0);
 });

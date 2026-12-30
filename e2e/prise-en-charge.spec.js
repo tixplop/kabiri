@@ -243,7 +243,7 @@ test('REQ040_AC7_AC8 REQ042_AC8 : les avis de la prise en charge, sa question et
   await expect(avis).toHaveCount(0);
   kabiri.kanban(['soumettre', 'prêt'], 'Copier la liste');
   await expect(avis).toHaveText(
-    "Projet pas encore pris en charge. Les tickets de «\u00a0Prêt\u00a0» attendent que tu la lances dans l'Atelier.Ouvrir l'Atelier",
+    "Projet pas encore pris en charge. Les tickets attendent que tu la lances dans l'Atelier.Ouvrir l'Atelier",
   );
   await onglet(page, 'En cours').click();
   await expect(avis).toHaveCount(0);
@@ -256,7 +256,7 @@ test('REQ040_AC7_AC8 REQ042_AC8 : les avis de la prise en charge, sa question et
   await kabiri.attendreSession(1);
   await onglet(page, 'Kanban').click();
   await expect(avis).toHaveText(
-    'Prise en charge en cours. Les tickets de «\u00a0Prêt\u00a0» attendent sa fin.',
+    'Prise en charge en cours. Les tickets attendent sa fin.',
   );
   await expect(avis.getByRole('button')).toHaveCount(0);
 

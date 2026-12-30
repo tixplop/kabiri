@@ -248,13 +248,17 @@ export async function lancerTraitement(context, ...titres) {
   return kabiri;
 }
 
-// Une analyse qui dure occupe la seule place : les tickets mis ensuite dans « Prêt », `titre`
-// compris, y restent.
-export async function garderDansPret(kabiri, titre) {
+// Fait durer l'analyse que `mettre` déclenche : elle occupe la seule place.
+export async function occuperLAnalyse(kabiri, mettre) {
   const analyses = join(kabiri.dossier, '.kabiri/faux-analyses');
   mkdirSync(analyses);
-  kabiri.kanban(['soumettre', 'prêt'], 'Préparer le menu');
+  mettre();
   await expect.poll(() => existsSync(join(analyses, '1/pid'))).toBe(true);
+}
+
+// Les tickets mis ensuite dans « Prêt », `titre` compris, y restent.
+export async function garderDansPret(kabiri, titre) {
+  await occuperLAnalyse(kabiri, () => kabiri.kanban(['soumettre', 'prêt'], 'Préparer le menu'));
   if (titre) kabiri.kanban(['soumettre', 'prêt'], titre);
 }
 

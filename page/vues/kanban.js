@@ -1,4 +1,4 @@
-// V-004 — le kanban : « Nouveau ticket », chiffres et cinq colonnes, avec le glisser-déposer.
+// V-004 — le kanban : « Nouveau ticket », chiffres et six colonnes, avec le glisser-déposer.
 import {
   demandesFaites,
   derniereVersion,
@@ -26,6 +26,7 @@ import {
   nombre,
   pluriel,
   pourcentage,
+  sansPoint,
 } from '../format.js';
 import { VERDICTS, compte } from './revues.js';
 import { questionsDe } from './question.js';
@@ -48,7 +49,7 @@ import {
 } from './ticket.js';
 
 const REGLE =
-  'Kabiri traite «\u00a0Prêt\u00a0» de haut en bas, un ticket à la fois. Un ticket mis dans «\u00a0Prêt\u00a0» démarre seul\u00a0; un échec met en pause.';
+  "Un ticket mis dans «\u00a0Prêt\u00a0» démarre seul. Chaque demande est d'abord analysée, pendant qu'un autre ticket peut être en développement. Un développement qui échoue met en pause.";
 const MODELES = [
   ['revue', 'Revue', 'Qualité, stabilité, sécurité'],
   ['audit', 'Audit de sécurité', 'Failles du code et des bibliothèques'],
@@ -146,12 +147,29 @@ const cliquer = (action) => ({
   },
 });
 
+const coutDAnalyse = ({ analyse }) =>
+  analyse?.cout != null ? `Analyse\u00a0: ${montant(analyse.cout)}` : null;
+
+// Ce que montre un ticket de « Analyse », d'après l'état de son analyse.
+const ANALYSES = {
+  'en-cours': () => [pastille('Analyse en cours', { variante: 'information' })],
+  terminée: (t) => [pastille('Analyse terminée', { variante: 'fait' }), coutDAnalyse(t)],
+  échouée: (t) => [
+    pastille('Analyse échouée', { variante: 'erreur' }),
+    `${sansPoint(t.analyse.cause)}. Il sera développé quand même.`,
+    coutDAnalyse(t),
+  ],
+  interrompue: () => [jeton('Analyse interrompue'), 'Elle recommencera en premier.'],
+};
+
 // Un ticket du kanban ; `suite` s'écrit sous ses détails.
 function carteTicket(etat, t, redessiner, ...suite) {
   const mobile = t.statut === 'à-trier' || t.statut === 'prêt';
   const { on, ...attributs } = mobile ? glissable(etat, { id: t.id }, redessiner) : {};
   const enCours = t.statut === 'en-cours';
-  const classes = [t.type === 'livraison' ? 'livraison' : '', enCours ? 'actif' : ''];
+  const analyse = t.statut === 'analyse' ? t.analyse.etat : null;
+  const actif = enCours || analyse === 'en-cours';
+  const classes = [t.type === 'livraison' ? 'livraison' : '', actif ? 'actif' : ''];
   return ticket({
     cle: `t${t.id}`,
     classe: classes.join(' ').trim(),
@@ -160,6 +178,7 @@ function carteTicket(etat, t, redessiner, ...suite) {
     numero: t.id,
     alerte: t.cause && !enCours ? `Non réalisé : ${t.cause}` : null,
     details: [
+      analyse ? ANALYSES[analyse](t) : null,
       questionsDe(etat, t).length ? jeton('Attend ta réponse') : null,
       t.cause && enCours ? [jeton('Interrompu'), t.cause] : null,
       t.constat
@@ -195,6 +214,7 @@ function carteEnCours(etat, t, redessiner) {
     t,
     redessiner,
     ...(avance ? avancement(etat) : ['Kabiri le reprendra en premier.']),
+    coutDAnalyse(t),
   );
 }
 
@@ -264,7 +284,9 @@ function lesChiffres(etat) {
   const pret = colonneDe(etat, 'prêt');
   const livraison = pret.findIndex((t) => t.type === 'livraison');
   const avant = livraison < 0 ? pret : pret.slice(0, livraison);
-  const demandes = avant.filter((t) => t.type === 'demande').length;
+  const demandes = [...colonneDe(etat, 'analyse'), ...avant].filter(
+    (t) => t.type === 'demande',
+  ).length;
   const reste =
     cours?.progression >= 10 ? (enCoursUsd * 100) / cours.progression - enCoursUsd : 0;
   const prevu = montant(depense + reste + demandes * usdMedian);
@@ -277,7 +299,7 @@ function lesChiffres(etat) {
         `Coût depuis ${derniereVersion(commandesDe(etat)) || 'le début'}`,
         montant(depense),
         demandes || cours
-          ? `environ ${prevu}${livraison < 0 ? ' avec tout «\u00a0Prêt\u00a0»' : ' à la livraison'}`
+          ? `environ ${prevu}${livraison < 0 ? ' avec «\u00a0Analyse\u00a0» et «\u00a0Prêt\u00a0»' : ' à la livraison'}`
           : 'pas encore livré',
       ],
       faites.length
@@ -341,6 +363,12 @@ function colonnePret(etat, redessiner) {
     t.type === 'livraison'
       ? `Livre tout ce qui est au-dessus.${t.local ? ' Sans pousser.' : ''}`
       : null;
+  // Une livraison, une revue ou un audit n'avance que « Analyse » et « Développement » vides.
+  const occupe = colonneDe(etat, 'analyse').length || colonneDe(etat, 'en-cours').length;
+  const attend = (t, rang) =>
+    !rang && occupe && t.type !== 'demande'
+      ? 'Attend la fin des analyses et du développement.'
+      : null;
   return colonne(
     {
       cle: 'prêt',
@@ -352,7 +380,20 @@ function colonnePret(etat, redessiner) {
           : "Pris dans l'ordre, de haut en bas.",
       cibles: cibles(etat, 'prêt', redessiner),
     },
-    tickets.map((t) => carteTicket(etat, t, redessiner, livre(t))),
+    tickets.map((t, rang) => carteTicket(etat, t, redessiner, livre(t), attend(t, rang))),
+  );
+}
+
+function colonneAnalyse(etat, redessiner) {
+  const tickets = colonneDe(etat, 'analyse');
+  return colonne(
+    {
+      cle: 'analyse',
+      titre: 'Analyse',
+      nombre: tickets.length,
+      sous: tickets.length ? 'Kabiri prépare chaque demande.' : 'Rien à analyser.',
+    },
+    tickets.map((t) => carteTicket(etat, t, redessiner)),
   );
 }
 
@@ -435,6 +476,7 @@ export function vueKanban(etat, redessiner) {
       { class: 'tableau-k' },
       colonneATrier(etat, redessiner),
       colonnePret(etat, redessiner),
+      colonneAnalyse(etat, redessiner),
       colonneEnCours(etat, redessiner),
       colonneFait(etat, redessiner),
       colonneLivre(etat),

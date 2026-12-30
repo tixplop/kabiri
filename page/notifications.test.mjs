@@ -42,12 +42,12 @@ test('REQ010_AC2 : un ticket fait et une mise en pause donnent chacun une notifi
   assert.deepEqual(aAnnoncer(lu(), lu([ticket('fait')])), []);
 });
 
-test('REQ010_AC2 : chaque colonne est annoncée, « Livré » comprise', () => {
-  const colonnes = ['à-trier', 'prêt', 'en-cours', 'fait'];
+test('REQ010_AC2_AC9 : chaque colonne est annoncée, « Analyse » et « Livré » comprises', () => {
+  const colonnes = ['à-trier', 'prêt', 'analyse', 'en-cours', 'fait'];
   const suite = colonnes.map((statut) => lu([ticket(statut)]));
   assert.deepEqual(
-    [1, 2, 3, 0].flatMap((i) => titres(aAnnoncer(suite[(i + 3) % 4], suite[i]))),
-    ['#8 est prêt', '#8 est en cours', '#8 est fait', '#8 est à trier'],
+    [1, 2, 3, 4, 0].flatMap((i) => titres(aAnnoncer(suite[(i + 4) % 5], suite[i]))),
+    ['#8 est prêt', '#8 est en analyse', '#8 est en cours', '#8 est fait', '#8 est à trier'],
   );
   const faite = ticket('fait', { commande: 'c1' });
   const avant = lu([faite], [], null, [commande(null)]);
@@ -68,6 +68,25 @@ test('REQ010_AC2 : le retour d’un échec est tu, la pause l’annonce ; une li
   // Reportée par une revue : aucune pause ne viendra le dire.
   const reportee = { ...echoue, cause: 'Revue : à corriger avant livraison' };
   assert.deepEqual(titres(aAnnoncer(lu([ticket('prêt')]), lu([reportee]))), ['#8 est à trier']);
+});
+
+test('REQ010_AC30 : un arrêt depuis « Analyse » s’annonce ailleurs, sans pause', () => {
+  const retour = (cause) => ticket('à-trier', { id: 39, bloque: '2026-12-30T10:00:00Z', cause });
+  const avant = lu([ticket('analyse', { id: 39 })]);
+  const arrete = lu([retour('arrêté à ta demande')]);
+  assert.deepEqual(aAnnoncer(avant, arrete), [
+    { titre: '#39 est à trier', texte: 'Copier la liste' },
+  ]);
+  // Rien sur la page qui a demandé l'arrêt.
+  assert.deepEqual(aAnnoncer(avant, arrete, (id) => id === 39), []);
+  // Un échec avant sa session met en pause : la pause seule.
+  const pause = { ticket: 39, genre: 'echec', cause: 'git en échec' };
+  assert.deepEqual(titres(aAnnoncer(avant, lu([retour(pause.cause)], [], pause))), ['En pause']);
+});
+
+test('REQ010_AC9 : la question d’une analyse dit le numéro de son ticket', () => {
+  const question = { id: 'a', analyse: 41, outil: 'Bash', entree: {} };
+  assert.deepEqual(titres(aAnnoncer(lu(), lu([], [question]))), ['#41 demande une autorisation']);
 });
 
 test('REQ010_AC7 : ni ce qui est fait ici, ni ce qui était là, ni un import', () => {

@@ -24,6 +24,7 @@ const texteDe = (question) =>
 const COLONNES = {
   'à-trier': 'est à trier',
   prêt: 'est prêt',
+  analyse: 'est en analyse',
   'en-cours': 'est en cours',
   fait: 'est fait',
   livré: 'est livré',
@@ -43,9 +44,10 @@ function colonnesChangees(avant, apres, tu) {
     if (!ancien || tu(t.id)) return [];
     const colonne = colonneAffichee(apres, t);
     if (colonne === colonneAffichee(avant, ancien)) return [];
-    // Le retour d'un échec : la pause l'annonce.
+    // Le retour d'un échec : la pause l'annonce. Une analyse arrêtée ne met pas en pause.
     const echec = colonne === 'à-trier' && t.bloque && t.bloque !== ancien.bloque;
-    if (echec && !reportee(t)) return [];
+    const analyseArretee = ancien.statut === 'analyse' && t.cause === 'arrêté à ta demande';
+    if (echec && !reportee(t) && !analyseArretee) return [];
     return [{ titre: `#${t.id} ${COLONNES[colonne]}`, texte: nomTicket(t) }];
   });
 }

@@ -12,6 +12,7 @@ import {
   garderDansPret,
   lancerKabiri,
   lancerTraitement,
+  occuperLAnalyse,
 } from './aides.js';
 
 let kabiri;
@@ -83,7 +84,7 @@ test('REQ014_AC5 : en pause, l’avis cite le ticket et sa cause, puis « Contin
   );
 });
 
-test('REQ015_AC4 : les avis d’attente des tickets et leurs débuts', async ({ page, context }) => {
+test('REQ015_AC4_AC9_AC10 : les avis d’attente des tickets et leurs débuts', async ({ page, context }) => {
   kabiri = await lancerKabiri();
   await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
@@ -117,19 +118,53 @@ test('REQ015_AC4 : les avis d’attente des tickets et leurs débuts', async ({ 
   await expect(evolution).toHaveCount(0);
   await expect(colonne(page, 'Développement')).toContainText('Lancé sans ticket');
   await expect(avis(page, 'Atelier en cours.')).toHaveCount(0);
+
+  // « Prêt » vide : une analyse en cours, seule, n'affiche rien ; finie ou coupée, son ticket
+  // attend.
+  suivi('ideate', 'terminé');
+  const aAnalyser = {
+    id: 1,
+    type: 'demande',
+    titre: 'Noter les plats',
+    texte: 'Noter les plats',
+    statut: 'prêt',
+    version: null,
+    local: false,
+    cree: '2026-01-02T10:00:00Z',
+    pret: '2026-01-02T11:00:00Z',
+  };
+  await occuperLAnalyse(kabiri, () =>
+    kabiri.ecrire('factory/suivis/kanban.json', contenuKanban([aAnalyser])),
+  );
+  suivi('ideate', 'en-cours');
+  await expect(colonne(page, 'Développement')).toContainText('Lancé sans ticket');
+  await expect(colonne(page, 'Analyse')).toContainText('Analyse en cours');
+  await expect(avis(page, 'Atelier en cours.')).toHaveCount(0);
+  for (const etat of ['terminée', 'interrompue']) {
+    const analyse = { etat, cause: null, cout: null };
+    kabiri.ecrire(
+      'factory/suivis/kanban.json',
+      contenuKanban([{ ...aAnalyser, statut: 'analyse', analyse }]),
+    );
+    await expect(texte(avis(page, 'Atelier en cours.'))).toHaveText(
+      'Atelier en cours. Les tickets attendent sa fin ou son arrêt.',
+    );
+    kabiri.ecrire('factory/suivis/kanban.json', contenuKanban());
+    await expect(avis(page, 'Atelier en cours.')).toHaveCount(0);
+  }
   kabiri.kanban(['soumettre', 'prêt'], 'Copier la liste');
   await expect(texte(avis(page, 'Atelier en cours.'))).toHaveText(
-    'Atelier en cours. Les tickets de « Prêt » attendent sa fin ou son arrêt.',
+    'Atelier en cours. Les tickets attendent sa fin ou son arrêt.',
   );
   suivi('build', 'en-cours');
   await expect(texte(avis(page, 'Construction en cours.'))).toHaveText(
-    'Construction en cours. Les tickets de « Prêt » attendent sa fin.',
+    'Construction en cours. Les tickets attendent sa fin.',
   );
 
   suivi('review', 'en-cours');
   const commande = avis(page, 'Commande en cours.');
   await expect(texte(commande)).toHaveText(
-    /^Commande en cours\. «\sRevue\s» a été lancée hors du kanban, 2 janvier à \d{2}:00\. Les tickets de «\sPrêt\s» attendent sa fin\.$/,
+    /^Commande en cours\. «\sRevue\s» a été lancée hors du kanban, 2 janvier à \d{2}:00\. Les tickets attendent sa fin\.$/,
   );
   await expect(commande.getByRole('button')).toHaveCount(0);
 

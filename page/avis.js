@@ -3,7 +3,7 @@
 import { avis, bouton, chargement, h } from './composants.js';
 import { agir } from './donnees.js';
 import { abreger, COMMANDES, quand, sansPoint } from './format.js';
-import { DEMANDER, ouvrirQuestion, quandEnvoyable, resume } from './vues/question.js';
+import { DEMANDER, ouvrirQuestion, quandEnvoyable, resume, ticketDe } from './vues/question.js';
 import { colonneDe } from './vues/ticket.js';
 
 const PRET = '«\u00a0Prêt\u00a0»';
@@ -41,7 +41,9 @@ function duTraitement(etat, texte, action, redessiner) {
 }
 
 // « #7 te pose une question », sans son point.
-export function annonce({ ticket, activite, outil }) {
+export function annonce(question) {
+  const { activite, outil } = question;
+  const ticket = ticketDe(question);
   const de = ticket ? `#${ticket}` : DE[activite];
   return `${de} ${outil === DEMANDER ? 'te pose une question' : 'demande une autorisation'}`;
 }
@@ -109,37 +111,40 @@ function avisAttente(etat, attente, redessiner) {
     return avis({ debut: 'Aucun ticket ne démarre.', texte: attente.cause, echec: true });
   }
   // Les autres attentes ne se disent que si un ticket attend.
-  if (!colonneDe(etat, 'prêt').length) return null;
+  const unTicketAttend =
+    colonneDe(etat, 'prêt').length ||
+    colonneDe(etat, 'analyse').some((t) => t.analyse.etat !== 'en-cours');
+  if (!unTicketAttend) return null;
   if (attente.genre === 'atelier') {
     return avis({
       debut: 'Atelier en cours.',
-      texte: `Les tickets de ${PRET} attendent sa fin ou son arrêt.`,
+      texte: 'Les tickets attendent sa fin ou son arrêt.',
     });
   }
   if (attente.genre === 'a-prendre-en-charge') {
     return avis({
       debut: 'Projet pas encore pris en charge.',
-      texte: `Les tickets de ${PRET} attendent que tu la lances dans l'Atelier.`,
+      texte: "Les tickets attendent que tu la lances dans l'Atelier.",
       action: versAtelier(),
     });
   }
   if (attente.genre === 'prise-en-charge') {
     return avis({
       debut: 'Prise en charge en cours.',
-      texte: `Les tickets de ${PRET} attendent sa fin.`,
+      texte: 'Les tickets attendent sa fin.',
     });
   }
   if (attente.genre === 'construction') {
     return avis({
       debut: 'Construction en cours.',
-      texte: `Les tickets de ${PRET} attendent sa fin.`,
+      texte: 'Les tickets attendent sa fin.',
     });
   }
   if (attente.genre === 'commande') {
     const nom = COMMANDES[attente.commande] ?? attente.commande;
     return avis({
       debut: 'Commande en cours.',
-      texte: `«\u00a0${nom}\u00a0» a été lancée hors du kanban, ${quand(attente.debut)}. Les tickets de ${PRET} attendent sa fin.`,
+      texte: `«\u00a0${nom}\u00a0» a été lancée hors du kanban, ${quand(attente.debut)}. Les tickets attendent sa fin.`,
     });
   }
   return avis({

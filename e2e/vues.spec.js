@@ -1,6 +1,6 @@
 // Les vues Revues, Statistiques, Versions, En cours et Durée des tests, comparées à la page de
 // simple-factory 0.38.0 (e2e/reference/projet.html) avec la même mémoire.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
@@ -303,7 +303,7 @@ const REMPLACEMENTS = [
   [/project\/(reviews|factory)/g, '.kabiri/$1'],
   [
     /\/factory:kanban traite «\s*Prêt\s*» [\s\S]*? en pause\./g,
-    'Kabiri traite « Prêt » de haut en bas, un ticket à la fois. Un ticket mis dans « Prêt » démarre seul ; un échec met en pause.',
+    "Un ticket mis dans « Prêt » démarre seul. Chaque demande est d'abord analysée, pendant qu'un autre ticket peut être en développement. Un développement qui échoue met en pause.",
   ],
   [/(\d+)\s*min \d\d s/g, '$1 min'],
   [
@@ -421,14 +421,17 @@ test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-fa
     await expect(reference.locator('.col-k .ticket', { hasText: 'Lire le rapport' })).toBeVisible();
     await pareil(
       () => lireKanban(page),
-      // La colonne renommée (AC-009-22) : le seul écart voulu entre les deux kanbans.
+      // La colonne renommée et « Analyse » (AC-009-22) : les seuls écarts voulus entre les deux
+      // kanbans, avec le prévu qui nomme cette colonne.
       async () => {
         const lu = await lireKanban(reference);
         const colonnes = lu.colonnes.map((c) => ({
           ...c,
           titre: c.titre.replace(/^Encours/, 'Développement'),
         }));
-        return { ...lu, colonnes };
+        colonnes.splice(2, 0, { titre: 'Analyse0Rienàanalyser.', cartes: [] });
+        const chiffres = lu.chiffres.replace('avectout«Prêt»', 'avec«Analyse»et«Prêt»');
+        return { chiffres, colonnes };
       },
     );
     const regle = reference.locator('.outils .petit');
@@ -636,10 +639,17 @@ test('REQ009_AC3_AC8_AC23 : tickets des constats, des revues et des audits', asy
   await expect(panneau).toHaveCount(0);
   expect(tickets().slice(3).map((t) => t.type)).toEqual(['revue', 'audit']);
 
-  // Le statut d'un ticket pris porte le nom de sa colonne ; sa session reste ouverte.
+  // Le statut d'un ticket pris porte le nom de sa colonne ; ses sessions restent ouvertes.
   await page.goto(`${kabiri.adresse}/#/revues/revue.md`);
   kabiri.ecrire('faux/garder', '');
+  mkdirSync(join(kabiri.dossier, '.kabiri/faux-analyses'));
   const [pris, ...autres] = tickets();
+  const analyse = { etat: 'interrompue', cause: null, cout: null };
+  kabiri.ecrire(
+    'factory/suivis/kanban.json',
+    contenuKanban([{ ...pris, statut: 'analyse', analyse }, ...autres]),
+  );
+  await expect(constat('C-003').getByRole('link')).toHaveText(/^Ticket #1\s*Analyse$/);
   kabiri.ecrire(
     'factory/suivis/kanban.json',
     contenuKanban([{ ...pris, statut: 'en-cours' }, ...autres]),

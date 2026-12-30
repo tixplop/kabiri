@@ -445,6 +445,7 @@ function ceQuiPart(etat, fin) {
       .filter((c) => !c.produit && !c.rienALivrer)
       .map((c) => [nomCommande(etat, c), 'fait']),
     ...demandes('en-cours').map(nom('en cours')),
+    ...demandes('analyse').map(nom('en analyse')),
     ...pret.filter((t) => t.type === 'demande').map(nom('prêt')),
   ];
 }
