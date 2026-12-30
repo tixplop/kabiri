@@ -4,10 +4,11 @@
 mod commun;
 
 use std::fs;
+use std::path::Path;
 
 use commun::{
-    FICHIER_KANBAN, Projet, attendre_que, git, kanban, page, poster_gros, refusee,
-    refuser_sans_type, reussie, suivi, suivi_sh, texte, ticket,
+    FICHIER_KANBAN, KABIRI, Projet, attendre_que, depot, ecrire, git, kanban, page, poster_gros,
+    refusee, refuser_sans_type, reussie, suivi, suivi_sh, texte, ticket,
 };
 use serde_json::{Value, json};
 
@@ -567,4 +568,51 @@ fn REQ030_AC14_l_erreur_du_perimetre_est_notee_dans_le_suivi_en_cours() {
         ticket(&projet, 1)["statut"] == "à-trier"
     });
     assert_eq!(erreurs(), 2);
+}
+
+#[test]
+fn REQ013_AC3_kanban_fait_depuis_la_copie_attend_le_retour() {
+    let projet = depot::projet();
+    ecrire(&projet, ".kabiri/factory/plan.md", "Produit: demo\n");
+    reussie(projet.kanban(&["soumettre", "prêt"], "trier"));
+    let copie = depot::copie(&projet);
+    drop(copie.occuper(1, true, None).expect("préparation"));
+    let code = copie.code();
+    let principal = projet.dossier.to_str().expect("chemin");
+    let etat = depot::etat(&projet);
+    let reglages = [
+        ("KABIRI_PROJET", principal),
+        ("XDG_STATE_HOME", etat.to_str().expect("chemin")),
+    ];
+    let dans_la_copie = |args: &[&str]| {
+        let mut commande = projet.interne(&[KABIRI, "kanban"], &reglages, args);
+        commande.current_dir(&code).output().expect("kabiri")
+    };
+    let suivi_de = |racine: &Path| {
+        fs::read_to_string(racine.join(".kabiri/factory/suivis/suivi.json")).unwrap_or_default()
+    };
+
+    reussie(dans_la_copie(&["prendre", "1"]));
+    assert_eq!(ticket(&projet, 1)["statut"], "en-cours");
+    assert_eq!(ticket(&projet, 1)["travail"], "en-cours");
+    assert!(suivi_de(&code).contains("improve"));
+    assert_eq!(suivi_de(&projet.dossier), "");
+
+    depot::poser(code.join("neuf.rs"), "neuf");
+    let refus = refusee(dans_la_copie(&["fait", "1"]));
+    assert!(refus.contains("non commitées"), "{refus}");
+    depot::sortie(&code, &["add", "neuf.rs"]);
+    depot::committer_en_session(&code, "neuf");
+
+    assert_eq!(
+        reussie(dans_la_copie(&["fait", "1"])),
+        "TICKET: #1 · fait\n"
+    );
+    let fini = ticket(&projet, 1);
+    assert_eq!(
+        (&fini["statut"], &fini["travail"], &fini["fini"]),
+        (&json!("en-cours"), &json!("fini"), &Value::Null)
+    );
+    assert!(suivi_de(&code).contains("terminé"));
+    assert!(!code.join(".kabiri/factory/suivis/kanban.json").exists());
 }

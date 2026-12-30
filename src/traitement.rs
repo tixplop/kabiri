@@ -211,7 +211,7 @@ impl Etat {
 
     /// Renvoie le ticket arrêté dans « À trier », puis met en pause.
     fn arreter(&self, memoire: &Memoire, id: u64) -> Result<(), Erreur> {
-        tickets::arreter(memoire, id)?;
+        tickets::arreter(memoire, memoire, id)?;
         self.suspendre(memoire, id, Arret::Demande, tickets::ARRETE);
         Ok(())
     }
@@ -801,7 +801,8 @@ impl Traitement {
         let kabiri = self.claude.kabiri().to_path_buf();
         hors_des_requetes(move || {
             oublier_l_ancienne_analyse(&memoire, id)?;
-            let (kanban, _) = tickets::prendre(&memoire, &scripts, &kabiri, id, Some(&session))?;
+            let (kanban, _) =
+                tickets::prendre(&memoire, &memoire, &scripts, &kabiri, id, Some(&session))?;
             let ticket = kanban.trouver(id)?;
             let texte = tickets::demande_de_session(ticket, &scripts, &kabiri, memoire.projet())?;
             // Un fichier absent ou illisible : le ticket est développé sans analyse.

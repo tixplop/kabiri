@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use crate::claude::SESSION_DE_TICKET;
+use crate::copie;
 use crate::factory;
 use crate::memoire::{self, Memoire};
 use crate::projet;
@@ -25,7 +26,10 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
             "pas de .kabiri/ ici : lance depuis la racine du projet",
         ));
     }
-    let memoire = Memoire::ouvrir(&dossier)?;
+    // Lancée dans la copie d'un ticket : le kanban est celui du projet, le plan et le suivi ceux
+    // de la copie. Ailleurs, les deux mémoires n'en font qu'une.
+    let locale = Memoire::ouvrir(&dossier)?;
+    let memoire = copie::memoire_principale(&dossier);
     let (commande, suite) = arguments
         .split_first()
         .ok_or_else(|| Erreur::refus(USAGE))?;
@@ -54,14 +58,15 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
             let session = Some(argument(1)).filter(|s| !s.is_empty());
             let kabiri = std::env::current_exe()
                 .map_err(|e| Erreur::Panne(format!("Impossible de trouver kabiri : {e}")))?;
-            let (kanban, suivi) = tickets::prendre(&memoire, &scripts()?, &kabiri, id, session)?;
+            let (kanban, suivi) =
+                tickets::prendre(&memoire, &locale, &scripts()?, &kabiri, id, session)?;
             decrire(&kanban, kanban.trouver(id)?, "en cours");
             print!("{suivi}");
         }
         "rapport" => rapport(&memoire, argument(0))?,
         "fait" => {
             let id = numero()?;
-            tickets::faire(&memoire, id)?;
+            tickets::faire(&memoire, &locale, id)?;
             println!("TICKET: #{id} · fait");
         }
         "bloqué" | "bloque" => {
@@ -70,7 +75,7 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
                 return Err(Erreur::refus("usage : kanban.sh bloqué <n> \"<cause>\""));
             }
             let id = numero()?;
-            tickets::bloquer(&memoire, id, cause)?;
+            tickets::bloquer(&memoire, &locale, id, cause)?;
             println!("TICKET: #{id} · à-trier · bloqué : {cause}");
         }
         _ => return Err(Erreur::refus(USAGE)),

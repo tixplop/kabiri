@@ -180,6 +180,20 @@ pub struct Constat {
     pub bloquant: bool,
 }
 
+/// Où en est le travail d'une demande développée dans la copie.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum EtatTravail {
+    /// En cours de développement.
+    #[serde(rename = "en-cours")]
+    EnCours,
+    /// Mis de côté, à reprendre.
+    #[serde(rename = "gardé")]
+    Garde,
+    /// Fini, pas encore dans le projet.
+    #[serde(rename = "fini")]
+    Fini,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ticket {
     pub id: u64,
@@ -224,6 +238,9 @@ pub struct Ticket {
     /// L'humain a corrigé la liste.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub depend_corrige: bool,
+    /// Absent : développée dans le dossier principal, ou aucun travail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub travail: Option<EtatTravail>,
 }
 
 impl Ticket {
@@ -236,6 +253,12 @@ impl Ticket {
     /// Dans « Analyse », avec une analyse dans cet état.
     pub(crate) fn en_analyse(&self, etat: EtatAnalyse) -> bool {
         self.statut == Statut::Analyse && self.analyse.as_ref().is_some_and(|a| a.etat == etat)
+    }
+
+    fn terminer(&mut self) {
+        self.statut = Statut::Fait;
+        self.fini = Some(maintenant());
+        self.travail = None;
     }
 
     /// Au retour dans « À trier », seule une analyse terminée vaut encore.
@@ -527,6 +550,7 @@ impl Kanban {
             analyse: None,
             depend_de: None,
             depend_corrige: false,
+            travail: None,
         };
         if let Some(source) = saisie
             .constat
@@ -811,6 +835,41 @@ impl Kanban {
         Ok(Some(recue.into_iter().collect()))
     }
 
+    /// Abandonne le travail gardé d'un ticket de « À trier » : la saisie est enregistrée comme
+    /// par `modifier`, et il revient dans « Prêt » comme un ticket neuf.
+    pub fn repartir(&mut self, id: u64, saisie: &Saisie, projet: &Path) -> Result<u64, Erreur> {
+        let ticket = self.trouver(id)?;
+        if ticket.statut != Statut::ATrier {
+            return Err(Erreur::refus(format!(
+                "Le ticket #{id} n'est plus dans « À trier » : rien n'a changé. Ferme ce panneau \
+                 pour voir où il en est."
+            )));
+        }
+        if ticket.travail.is_none() {
+            return Err(Erreur::refus(format!(
+                "Le ticket #{id} n'a plus de travail gardé : rien n'a changé. Clique sur « Mettre \
+                 dans Prêt » pour le développer."
+            )));
+        }
+        self.modifier(id, saisie, projet)?;
+        self.placer(id, Statut::Pret.nom(), None)?;
+        let ticket = self.trouver_mut(id)?;
+        ticket.travail = None;
+        ticket.analyse = None;
+        Ok(id)
+    }
+
+    /// Passe dans « Fait » le ticket en cours dont le travail fini vient d'entrer dans le projet.
+    pub fn ranger_le_ramene(&mut self, id: u64) -> Result<u64, Erreur> {
+        if self.en_cours(id)?.travail != Some(EtatTravail::Fini) {
+            return Err(Erreur::refus(format!(
+                "le ticket #{id} n'a pas de travail fini à ranger"
+            )));
+        }
+        self.trouver_mut(id)?.terminer();
+        Ok(id)
+    }
+
     pub fn deplacer(&mut self, id: u64, saisie: &Saisie) -> Result<u64, Erreur> {
         self.libre(id)?;
         let statut = saisie.statut.as_deref().unwrap_or_default();
@@ -855,39 +914,51 @@ impl Kanban {
         Ok(())
     }
 
+    /// La tête de « Prêt ». Une demande au travail gardé qui attend encore est passée : elle ne
+    /// retient pas celle qu'elle attend.
+    fn tete_de_pret(&self) -> Option<&Ticket> {
+        self.tickets.iter().find(|t| {
+            t.statut == Statut::Pret && (t.travail.is_none() || self.attend(t).is_empty())
+        })
+    }
+
     /// Ni ticket en développement ni ticket dans « Analyse », et la tête de « Prêt » n'attend
     /// rien : elle se développe sans analyse. Sinon, une demande s'y analyse.
     fn depart_direct(&self) -> bool {
         self.premier(Statut::EnCours).is_none()
             && self.premier(Statut::Analyse).is_none()
             && self
-                .premier(Statut::Pret)
+                .tete_de_pret()
                 .is_none_or(|t| self.attend(t).is_empty())
     }
 
     /// Le ticket à développer : celui en cours, sinon le premier de « Analyse » dont l'analyse
-    /// est finie et qui n'attend rien, sinon la tête de « Prêt » si elle part directement.
+    /// est finie et qui n'attend rien, sinon la tête de « Prêt » si elle part directement ou
+    /// reprend son travail.
     pub(crate) fn a_developper(&self) -> Option<&Ticket> {
         let analyse = || {
             self.tickets.iter().find(|t| {
                 t.statut == Statut::Analyse && t.est_analyse() && self.attend(t).is_empty()
             })
         };
-        self.premier(Statut::EnCours)
-            .or_else(analyse)
-            .or_else(|| self.premier(Statut::Pret).filter(|_| self.depart_direct()))
+        let tete = || {
+            self.tete_de_pret()
+                .filter(|t| t.travail.is_some() || self.depart_direct())
+        };
+        self.premier(Statut::EnCours).or_else(analyse).or_else(tete)
     }
 
     /// La demande à analyser : d'abord une analyse interrompue, sinon la tête de « Prêt » mise
-    /// là avant `seuil`, si elle ne part pas directement.
+    /// là avant `seuil`, si elle ne part pas directement et n'a pas de travail gardé.
     pub(crate) fn a_analyser(&self, seuil: &str) -> Option<&Ticket> {
         let interrompue = self
             .tickets
             .iter()
             .find(|t| t.en_analyse(EtatAnalyse::Interrompue));
         interrompue.or_else(|| {
-            self.premier(Statut::Pret).filter(|t| {
+            self.tete_de_pret().filter(|t| {
                 t.genre == Genre::Demande
+                    && t.travail.is_none()
                     && !self.depart_direct()
                     && t.pret.as_deref().is_none_or(|pret| pret <= seuil)
             })
@@ -921,6 +992,10 @@ impl Kanban {
         ticket.bloque = Some(maintenant());
         ticket.pris = None;
         ticket.commande = None;
+        // Fini, il le reste : seul son retour dans le projet sera retenté.
+        if ticket.travail == Some(EtatTravail::EnCours) {
+            ticket.travail = Some(EtatTravail::Garde);
+        }
         ticket.oublier_l_analyse_inaboutie();
         Ok(())
     }
@@ -1315,16 +1390,22 @@ pub(crate) fn suivi(memoire: &Memoire) -> Value {
 
 /// Passe un ticket dans « Développement » et démarre le suivi de sa commande, au compte de `session`.
 /// Rend le kanban à jour et ce que le suivi a écrit.
+///
+/// Comme pour `faire`, `bloquer` et `arreter`, `principale` tient le kanban et `memoire`, celle du
+/// ticket, son plan et son suivi : deux mémoires différentes pour une demande développée dans la
+/// copie, la même deux fois sinon.
 pub fn prendre(
+    principale: &Memoire,
     memoire: &Memoire,
     scripts: &Path,
     kabiri: &Path,
     id: u64,
     session: Option<&str>,
 ) -> Result<(Kanban, String), Erreur> {
-    let projet = memoire.projet();
-    let arguments = arguments(lire(memoire)?.trouver(id)?, scripts, kabiri, projet)?;
-    let genre = modifier(memoire, |kanban| {
+    let projet = principale.projet();
+    let arguments = arguments(lire(principale)?.trouver(id)?, scripts, kabiri, projet)?;
+    let dans_la_copie = memoire.chemin("") != principale.chemin("");
+    let genre = modifier(principale, |kanban| {
         kanban.trouver(id)?;
         if let Some(autre) = kanban.premier(Statut::EnCours).filter(|t| t.id != id) {
             return Err(Erreur::refus(format!(
@@ -1349,6 +1430,9 @@ pub fn prendre(
             }
         }
         ticket.cause = None;
+        if dans_la_copie && ticket.travail != Some(EtatTravail::Fini) {
+            ticket.travail = Some(EtatTravail::EnCours);
+        }
         ticket.session = session.map(String::from);
         if ticket.genre.rend_un_rapport() {
             ticket.rapport = None;
@@ -1357,11 +1441,11 @@ pub fn prendre(
     })?;
     let texte = ouvrir_commande(memoire, genre.commande(), &arguments, session)?;
     let debut = suivi(memoire)["debut"].as_str().map(String::from);
-    modifier(memoire, |kanban| {
+    modifier(principale, |kanban| {
         kanban.trouver_mut(id)?.commande = debut;
         Ok(())
     })?;
-    Ok((lire(memoire)?, texte))
+    Ok((lire(principale)?, texte))
 }
 
 /// Démarre, ou reprend s'il est ouvert, le suivi d'une commande au compte de `session` ; rend ce
@@ -1605,15 +1689,15 @@ fn lire_l_etat(projet: &Path, nouveaux: &str, prudent: bool) -> Result<Vec<Strin
         .collect())
 }
 
-/// Passe le ticket en cours dans « Fait ».
-pub fn faire(memoire: &Memoire, id: u64) -> Result<(), Erreur> {
-    let projet = memoire.projet();
-    if !non_commites(projet)?.is_empty() {
+/// Passe le ticket en cours dans « Fait ». Développé dans la copie, il est seulement noté fini et
+/// reste en cours : `ranger_le_ramene` le range une fois son travail dans le projet.
+pub fn faire(principale: &Memoire, memoire: &Memoire, id: u64) -> Result<(), Erreur> {
+    if !non_commites(memoire.projet())?.is_empty() {
         return Err(Erreur::refus(format!(
             "le code a des modifications non commitées : le ticket #{id} n'est pas fait"
         )));
     }
-    modifier(memoire, |kanban| {
+    modifier(principale, |kanban| {
         let ticket = kanban.en_cours(id)?;
         if ticket.genre.rend_un_rapport() && ticket.rapport.is_none() {
             return Err(Erreur::refus(format!(
@@ -1622,30 +1706,41 @@ pub fn faire(memoire: &Memoire, id: u64) -> Result<(), Erreur> {
         }
         fermer(memoire, ticket, "terminé")?;
         let ticket = kanban.trouver_mut(id)?;
-        ticket.statut = Statut::Fait;
-        ticket.fini = Some(maintenant());
+        match ticket.travail {
+            Some(EtatTravail::EnCours | EtatTravail::Fini) => {
+                ticket.travail = Some(EtatTravail::Fini);
+            }
+            _ => ticket.terminer(),
+        }
         Ok(())
     })
 }
 
 /// Remet le ticket en cours en tête de « À trier », avec la cause.
-pub fn bloquer(memoire: &Memoire, id: u64, cause: &str) -> Result<(), Erreur> {
-    modifier(memoire, |kanban| {
+pub fn bloquer(
+    principale: &Memoire,
+    memoire: &Memoire,
+    id: u64,
+    cause: &str,
+) -> Result<(), Erreur> {
+    modifier(principale, |kanban| {
         fermer(memoire, kanban.en_cours(id)?, "échec")?;
         kanban.renvoyer(id, cause)
     })
 }
 
-/// Arrête le ticket en cours à la demande de l'humain : les tâches que sa demande laissait à
-/// faire sont abandonnées, son suivi est fermé, et il revient en tête de « À trier ».
-pub(crate) fn arreter(memoire: &Memoire, id: u64) -> Result<(), Erreur> {
-    modifier(memoire, |kanban| {
-        kanban.en_cours(id)?;
-        // Avant la fermeture du suivi, qui relit le plan.
-        let plan = memoire.lire(PLAN)?.unwrap_or_default();
-        let cause = format!("ticket #{id} {ARRETE}");
-        if let Some(plan) = bloquer_les_taches(&plan, &cause) {
-            memoire.ecrire(PLAN, &plan, 0o644)?;
+/// Arrête le ticket en cours à la demande de l'humain : son suivi est fermé et il revient en tête
+/// de « À trier ». Sans travail gardé, les tâches que sa demande laissait à faire sont
+/// abandonnées.
+pub(crate) fn arreter(principale: &Memoire, memoire: &Memoire, id: u64) -> Result<(), Erreur> {
+    modifier(principale, |kanban| {
+        if kanban.en_cours(id)?.travail.is_none() {
+            // Avant la fermeture du suivi, qui relit le plan.
+            let plan = memoire.lire(PLAN)?.unwrap_or_default();
+            let cause = format!("ticket #{id} {ARRETE}");
+            if let Some(plan) = bloquer_les_taches(&plan, &cause) {
+                memoire.ecrire(PLAN, &plan, 0o644)?;
+            }
         }
         fermer(memoire, kanban.en_cours(id)?, "arrêté")?;
         kanban.renvoyer(id, ARRETE)
@@ -2397,7 +2492,7 @@ mod tests {
         en_analyse(&memoire, &projet);
         let absent = Path::new("/nulle/part");
         for id in [3, 4] {
-            let refus = prendre(&memoire, absent, absent, id, None).expect_err("refus");
+            let refus = prendre(&memoire, &memoire, absent, absent, id, None).expect_err("refus");
             assert_eq!(
                 refus.to_string(),
                 format!("le ticket #{id} n'est pas dans « Prêt »")
@@ -2406,13 +2501,13 @@ mod tests {
         for id in [1, 2] {
             let avant = lire(&memoire).expect("kanban");
             let avant = &avant.trouver(id).expect("ticket").analyse;
-            let (kanban, _) = prendre(&memoire, absent, absent, id, None).expect("pris");
+            let (kanban, _) = prendre(&memoire, &memoire, absent, absent, id, None).expect("pris");
             let ticket = kanban.trouver(id).expect("ticket");
             assert_eq!(ticket.statut, Statut::EnCours);
             assert!(ticket.pris.is_some());
             assert!(avant.is_some());
             assert_eq!(&ticket.analyse, avant);
-            bloquer(&memoire, id, "cause").expect("bloqué");
+            bloquer(&memoire, &memoire, id, "cause").expect("bloqué");
         }
         std::fs::remove_dir_all(&projet).expect("ménage");
     }
@@ -2509,18 +2604,18 @@ mod tests {
             modifier(&memoire, |k| k.creer(&saisie, &projet)).expect("ticket");
         }
         let absent = Path::new("/nulle/part");
-        let (_, texte) = prendre(&memoire, absent, absent, 1, Some("s-2")).expect("pris");
+        let (_, texte) = prendre(&memoire, &memoire, absent, absent, 1, Some("s-2")).expect("pris");
         assert_eq!(texte, "SUIVI: en-cours · 0 %\n");
         assert_eq!(suivi(&memoire)["arguments"], "trier");
-        bloquer(&memoire, 1, "cause").expect("bloqué");
+        bloquer(&memoire, &memoire, 1, "cause").expect("bloqué");
         assert_eq!(statut(), "échec");
 
         // Le suivi qui ne se ferme pas n'empêche pas le verdict.
-        prendre(&memoire, absent, absent, 2, None).expect("pris");
+        prendre(&memoire, &memoire, absent, absent, 2, None).expect("pris");
         let verrou = memoire.chemin(&format!("{DOSSIER}/.lock"));
         std::fs::remove_file(&verrou).expect("verrou");
         std::fs::create_dir(&verrou).expect("verrou impossible");
-        bloquer(&memoire, 2, "cause").expect("verdict");
+        bloquer(&memoire, &memoire, 2, "cause").expect("verdict");
         assert_eq!(statut(), "en-cours");
         let refus = ouvrir_commande(&memoire, "build", &[], None).expect_err("refus");
         assert!(
@@ -2530,5 +2625,347 @@ mod tests {
             "{refus}"
         );
         std::fs::remove_dir_all(&projet).expect("ménage");
+    }
+
+    /// Les demandes avec leur travail, `None` pour celles qui n'en ont pas.
+    fn avec_travail(
+        tickets: &[(Statut, Option<&[u64]>)],
+        travaux: &[(u64, EtatTravail)],
+    ) -> Kanban {
+        let mut kanban = demandes(tickets);
+        for &(id, travail) in travaux {
+            kanban.trouver_mut(id).expect("ticket").travail = Some(travail);
+        }
+        kanban
+    }
+
+    #[test]
+    fn REQ077_AC22_une_demande_au_travail_garde_reprend_sans_analyse() {
+        use Statut::{Analyse as Ana, EnCours, Pret};
+        for travail in [EtatTravail::Garde, EtatTravail::Fini] {
+            let choix = |tickets: &[(Statut, Option<&[u64]>)], id| {
+                let kanban = avec_travail(tickets, &[(id, travail)]);
+                (a_developper(&kanban), a_analyser(&kanban))
+            };
+            // Seule, ou devant une autre : elle reprend, sans analyse.
+            assert_eq!(choix(&[(Pret, None), (Pret, None)], 1), (Some(1), None));
+            // Un développement en cours : elle attend, les suivantes aussi.
+            assert_eq!(
+                choix(&[(EnCours, None), (Pret, None), (Pret, None)], 2),
+                (Some(1), None)
+            );
+            // Une demande de « Analyse » prête passe avant ; les suivantes attendent.
+            assert_eq!(
+                choix(&[(Ana, None), (Pret, None), (Pret, None)], 2),
+                (Some(1), None)
+            );
+            // Elle dépend d'une demande placée derrière : passée, celle-ci avance.
+            assert_eq!(
+                choix(&[(Pret, Some(&[2])), (Pret, None)], 1),
+                (Some(2), None)
+            );
+            // Elle attend, et un développement tourne : la suivante est analysée.
+            assert_eq!(
+                choix(&[(EnCours, None), (Pret, Some(&[3])), (Pret, None)], 2),
+                (Some(1), Some(3))
+            );
+            // Une demande de « Analyse » qui dépend d'elle ne la bloque pas.
+            assert_eq!(
+                choix(&[(Ana, Some(&[2])), (Pret, None)], 2),
+                (Some(2), None)
+            );
+        }
+        // Une analyse en cours, donc pas prête, ne la retient pas.
+        let mut kanban = avec_travail(&[(Ana, None), (Pret, None)], &[(2, EtatTravail::Garde)]);
+        kanban.tickets[0].analyse = Some(analyse_a(EtatAnalyse::EnCours));
+        assert_eq!(
+            (a_developper(&kanban), a_analyser(&kanban)),
+            (Some(2), None)
+        );
+        // Revenue dans « À trier » puis remise dans « Prêt », elle garde son analyse.
+        kanban.tickets[1].analyse = Some(analyse_a(EtatAnalyse::Terminee));
+        kanban.renvoyer(2, "cause").expect("renvoyé");
+        kanban.placer(2, "prêt", None).expect("prêt");
+        let ticket = kanban.trouver(2).expect("ticket");
+        assert_eq!(ticket.analyse, Some(analyse_a(EtatAnalyse::Terminee)));
+    }
+
+    /// Une mémoire principale, celle d'une copie à côté, et la demande #1 dans « Prêt ».
+    fn avec_copie(nom: &str) -> (std::path::PathBuf, Memoire, Memoire) {
+        let (projet, memoire) = memoire_a_part(nom);
+        let copie = Memoire::ouvrir(&projet.join("copie")).expect("mémoire de la copie");
+        let saisie = Saisie {
+            texte: Some("trier".to_string()),
+            statut: Some("prêt".to_string()),
+            ..Saisie::default()
+        };
+        modifier(&memoire, |k| k.creer(&saisie, &projet)).expect("ticket");
+        for memoire in [&memoire, &copie] {
+            std::fs::create_dir_all(memoire.chemin(DOSSIER)).expect("dossier");
+            memoire.ecrire(PLAN, PLAN_A_FAIRE, 0o644).expect("plan");
+        }
+        (projet, memoire, copie)
+    }
+
+    const PLAN_A_FAIRE: &str = "### T-001 — Trier\nStatut: à-faire\n";
+
+    fn pris(memoire: &Memoire, copie: &Memoire) -> Ticket {
+        let absent = Path::new("/nulle/part");
+        let (kanban, _) = prendre(memoire, copie, absent, absent, 1, None).expect("pris");
+        kanban.tickets[0].clone()
+    }
+
+    fn le_ticket(memoire: &Memoire) -> Ticket {
+        lire(memoire).expect("kanban").tickets[0].clone()
+    }
+
+    fn ranger(memoire: &Memoire) -> Result<u64, Erreur> {
+        modifier(memoire, |k| k.ranger_le_ramene(1))
+    }
+
+    #[test]
+    fn REQ013_AC3_une_demande_de_la_copie_n_est_faite_qu_une_fois_ramenee() {
+        let (projet, memoire, copie) = avec_copie("faire");
+        let ticket = pris(&memoire, &copie);
+        assert_eq!(ticket.travail, Some(EtatTravail::EnCours));
+        assert_eq!(suivi(&copie)["statut"], "en-cours");
+        assert_eq!(suivi(&memoire), Value::Null);
+        assert_eq!(ticket.commande.as_deref(), suivi(&copie)["debut"].as_str());
+
+        // Le travail n'est pas fini : rien à ranger.
+        ranger(&memoire).expect_err("pas fini");
+
+        // Les fichiers contrôlés sont ceux de la copie.
+        let code = copie.projet();
+        git_reussi(code, &["init", "--quiet"]).expect("dépôt");
+        std::fs::write(code.join("oublie.rs"), "x").expect("fichier");
+        let refus = faire(&memoire, &copie, 1).expect_err("refus");
+        assert!(refus.to_string().contains("non commitées"), "{refus}");
+        std::fs::remove_file(code.join("oublie.rs")).expect("ménage");
+
+        // Une seconde fois : rien ne change.
+        for _ in 0..2 {
+            faire(&memoire, &copie, 1).expect("fini");
+            let ticket = le_ticket(&memoire);
+            assert_eq!(
+                (ticket.statut, ticket.travail, ticket.fini),
+                (Statut::EnCours, Some(EtatTravail::Fini), None)
+            );
+            assert_eq!(suivi(&copie)["statut"], "terminé");
+        }
+
+        ranger(&memoire).expect("rangé");
+        let ticket = le_ticket(&memoire);
+        assert_eq!((ticket.statut, ticket.travail), (Statut::Fait, None));
+        assert!(ticket.fini.is_some());
+        ranger(&memoire).expect_err("déjà rangé");
+        std::fs::remove_dir_all(&projet).expect("ménage");
+    }
+
+    #[test]
+    fn REQ087_AC3_un_ticket_fini_pas_ramene_garde_son_travail() {
+        let (projet, memoire, copie) = avec_copie("ramener");
+        pris(&memoire, &copie);
+        faire(&memoire, &copie, 1).expect("fini");
+        // Le retour bloqué le renvoie dans « À trier ».
+        bloquer(&memoire, &copie, 1, "branche avancée").expect("bloqué");
+        let ticket = le_ticket(&memoire);
+        assert_eq!(
+            (ticket.statut, ticket.travail, ticket.cause.as_deref()),
+            (
+                Statut::ATrier,
+                Some(EtatTravail::Fini),
+                Some("branche avancée")
+            )
+        );
+        // Remis dans « Prêt » et repris, il reste fini : seul le retour est à retenter.
+        modifier(&memoire, |k| k.placer(1, "prêt", None)).expect("prêt");
+        assert_eq!(pris(&memoire, &copie).travail, Some(EtatTravail::Fini));
+        arreter(&memoire, &copie, 1).expect("arrêté");
+        assert_eq!(le_ticket(&memoire).travail, Some(EtatTravail::Fini));
+        std::fs::remove_dir_all(&projet).expect("ménage");
+    }
+
+    #[test]
+    fn REQ014_AC9_l_arret_d_une_demande_de_la_copie_garde_son_plan() {
+        for arret in [true, false] {
+            let (projet, memoire, copie) = avec_copie("arret");
+            pris(&memoire, &copie);
+            if arret {
+                arreter(&memoire, &copie, 1).expect("arrêté");
+            } else {
+                bloquer(&memoire, &copie, 1, "cause").expect("bloqué");
+            }
+            let ticket = le_ticket(&memoire);
+            assert_eq!(
+                (ticket.statut, ticket.travail),
+                (Statut::ATrier, Some(EtatTravail::Garde))
+            );
+            for memoire in [&memoire, &copie] {
+                let plan = memoire.lire(PLAN).expect("lecture");
+                assert_eq!(plan.as_deref(), Some(PLAN_A_FAIRE), "{arret}");
+            }
+            let fin = if arret { "arrêté" } else { "échec" };
+            assert_eq!(suivi(&copie)["statut"], fin);
+            std::fs::remove_dir_all(&projet).expect("ménage");
+        }
+    }
+
+    #[test]
+    fn REQ088_AC2_remise_dans_pret_elle_reprend_son_travail() {
+        let (projet, memoire, copie) = avec_copie("reprise");
+        pris(&memoire, &copie);
+        bloquer(&memoire, &copie, 1, "cause").expect("bloqué");
+        modifier(&memoire, |k| {
+            k.deplacer(
+                1,
+                &Saisie {
+                    statut: Some("prêt".to_string()),
+                    ..Saisie::default()
+                },
+            )
+        })
+        .expect("prêt");
+        let kanban = lire(&memoire).expect("kanban");
+        assert_eq!(kanban.tickets[0].travail, Some(EtatTravail::Garde));
+        assert_eq!(a_developper(&kanban), Some(1));
+        assert_eq!(pris(&memoire, &copie).travail, Some(EtatTravail::EnCours));
+
+        // Dans le dossier principal, aucun travail n'est noté.
+        bloquer(&memoire, &copie, 1, "cause").expect("bloqué");
+        modifier(&memoire, |k| {
+            k.trouver_mut(1)?.travail = None;
+            k.placer(1, "prêt", None)
+        })
+        .expect("prêt");
+        assert_eq!(pris(&memoire, &memoire).travail, None);
+        std::fs::remove_dir_all(&projet).expect("ménage");
+    }
+
+    #[test]
+    fn REQ088_AC2_le_travail_se_lit_et_s_ecrit_et_reste_facultatif() {
+        let sans = fichier(&ligne("prêt", ""));
+        let kanban: Kanban = serde_json::from_str(&sans).expect("kanban");
+        assert_eq!(kanban.tickets[0].travail, None);
+        assert_eq!(kanban.ecrit().expect("écrit"), sans);
+        let schema = schema_du_ticket();
+        for (nom, etat) in [
+            ("en-cours", EtatTravail::EnCours),
+            ("gardé", EtatTravail::Garde),
+            ("fini", EtatTravail::Fini),
+        ] {
+            let avec = fichier(&ligne("prêt", &format!(r#","travail":"{nom}""#)));
+            let kanban: Kanban = serde_json::from_str(&avec).expect("kanban");
+            assert_eq!(kanban.tickets[0].travail, Some(etat));
+            assert_eq!(kanban.ecrit().expect("écrit"), avec);
+            let admis = schema["properties"]["travail"]["enum"].as_array();
+            assert!(admis.is_some_and(|a| a.contains(&nom.into())), "{nom}");
+        }
+    }
+
+    /// Une demande revenue dans « À trier » avec sa cause, son analyse et ce travail.
+    fn a_refaire(travail: EtatTravail) -> Kanban {
+        let mut kanban = avec_travail(
+            &[
+                (Statut::Pret, None),
+                (Statut::ATrier, None),
+                (Statut::Pret, None),
+            ],
+            &[(2, travail)],
+        );
+        let ticket = &mut kanban.tickets[1];
+        ticket.cause = Some("cause".to_string());
+        ticket.bloque = Some("hier".to_string());
+        ticket.analyse = Some(analyse_a(EtatAnalyse::Terminee));
+        kanban
+    }
+
+    fn en_json(kanban: &Kanban) -> String {
+        serde_json::to_string(kanban).expect("json")
+    }
+
+    #[test]
+    fn REQ088_AC4_AC12_repartir_de_zero_enregistre_la_saisie_et_met_dans_pret() {
+        for travail in [EtatTravail::Garde, EtatTravail::Fini] {
+            let mut kanban = a_refaire(travail);
+            let saisie = Saisie {
+                titre: Some("Nouveau titre".to_string()),
+                texte: Some("nouveau texte".to_string()),
+                depend_de: Some(vec![1]),
+                ..Saisie::default()
+            };
+            assert_eq!(
+                kanban.repartir(2, &saisie, Path::new(".")).expect("refait"),
+                2
+            );
+            let ticket = kanban.tickets.last().expect("à la fin");
+            assert_eq!(ticket.id, 2);
+            assert_eq!(ticket.statut, Statut::Pret);
+            assert!(ticket.pret.is_some());
+            assert_eq!(
+                (ticket.titre.as_deref(), ticket.texte.as_str()),
+                (Some("Nouveau titre"), "nouveau texte")
+            );
+            assert_eq!(ticket.depend_de, Some(vec![1]));
+            assert_eq!(ticket.travail, None);
+            assert_eq!(
+                (&ticket.cause, &ticket.bloque, &ticket.analyse),
+                (&None, &None, &None)
+            );
+        }
+    }
+
+    #[test]
+    fn REQ088_AC4_AC12_AC13_repartir_de_zero_refuse_ne_change_rien() {
+        let parti = "Le ticket #2 n'est plus dans « À trier » : rien n'a changé. Ferme ce \
+                     panneau pour voir où il en est.";
+        let sans = "Le ticket #2 n'a plus de travail gardé : rien n'a changé. Clique sur \
+                    « Mettre dans Prêt » pour le développer.";
+        let saisie = |texte: &str, liste: &[u64]| correction(liste, Some(texte));
+        let refus = |mut kanban: Kanban, saisie: &Saisie, message: &str| {
+            let avant = en_json(&kanban);
+            let refus = kanban
+                .repartir(2, saisie, Path::new("."))
+                .expect_err("refus");
+            assert_eq!(refus.to_string(), message);
+            assert_eq!(en_json(&kanban), avant);
+        };
+        for statut in [Statut::Pret, Statut::Analyse, Statut::EnCours, Statut::Fait] {
+            let mut kanban = a_refaire(EtatTravail::Garde);
+            kanban.tickets[1].statut = statut;
+            refus(kanban, &saisie("après", &[]), parti);
+        }
+        let mut kanban = a_refaire(EtatTravail::Garde);
+        kanban.tickets[1].travail = None;
+        refus(kanban, &saisie("après", &[]), sans);
+        refus(
+            a_refaire(EtatTravail::Garde),
+            &saisie("  ", &[]),
+            "écris ta demande avant de créer le ticket",
+        );
+        refus(
+            a_refaire(EtatTravail::Fini),
+            &saisie("après", &[9]),
+            "Le ticket #9 n'existe pas. Rien n'a été enregistré. Décoche #9, puis réessaie.",
+        );
+    }
+
+    #[test]
+    fn REQ012_AC2_un_ticket_au_travail_en_developpement_ne_bouge_pas() {
+        for travail in [EtatTravail::EnCours, EtatTravail::Fini] {
+            let mut kanban = avec_travail(&[(Statut::EnCours, None)], &[(1, travail)]);
+            let avant = en_json(&kanban);
+            let saisie = Saisie {
+                texte: Some("après".to_string()),
+                statut: Some("prêt".to_string()),
+                ..Saisie::default()
+            };
+            let projet = Path::new(".");
+            kanban.modifier(1, &saisie, projet).expect_err("modifier");
+            kanban.deplacer(1, &saisie).expect_err("déplacer");
+            kanban.supprimer(1).expect_err("supprimer");
+            kanban.repartir(1, &saisie, projet).expect_err("repartir");
+            assert_eq!(en_json(&kanban), avant);
+        }
     }
 }
