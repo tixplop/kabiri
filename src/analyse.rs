@@ -49,6 +49,12 @@ pub fn lire(memoire: &Memoire, id: u64) -> Result<Option<(Option<String>, String
     Ok(Some((commit, texte.to_string())))
 }
 
+/// Vrai si le texte d'une analyse finit par la ligne qui dit qu'il n'y a rien à développer.
+pub(crate) fn conclut_a_rien(texte: &str) -> bool {
+    let derniere = texte.lines().rev().find(|ligne| !ligne.trim().is_empty());
+    derniere == Some("VERDICT: rien-a-developper")
+}
+
 pub fn effacer(memoire: &Memoire, id: u64) -> Result<(), Erreur> {
     memoire.supprimer(&fichier(id))?;
     Ok(())

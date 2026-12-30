@@ -156,6 +156,37 @@ pub(crate) fn recommandees(entree: &Value) -> Option<HashMap<String, String>> {
         .collect()
 }
 
+/// Vrai si ce libellé est « Rien à développer », recommandé ou non.
+fn est_rien_a_developper(libelle: &str) -> bool {
+    let mut libelle = libelle.to_lowercase();
+    for mention in RECOMMANDE {
+        libelle = libelle.replace(mention, "");
+    }
+    libelle.trim() == "rien à développer"
+}
+
+/// Les textes des questions de cet envoi qui proposent « Rien à développer ».
+pub(crate) fn proposant_rien_a_developper(entree: &Value) -> Vec<&str> {
+    let questions = entree["questions"].as_array().into_iter().flatten();
+    questions
+        .filter(|q| {
+            let mut options = q["options"].as_array().into_iter().flatten();
+            options.any(|o| o["label"].as_str().is_some_and(est_rien_a_developper))
+        })
+        .filter_map(|q| q["question"].as_str())
+        .collect()
+}
+
+/// Ce que cet envoi répond à « Rien à développer » ; `None` si aucune question ne le propose.
+fn confirmation(entree: &Value, reponses: &HashMap<String, String>) -> Option<bool> {
+    let reponse = reponses.get(proposant_rien_a_developper(entree).pop()?)?;
+    // La page joint ainsi une précision au choix.
+    let choix = reponse.split_once(". Précisions\u{a0}:");
+    Some(est_rien_a_developper(
+        choix.map_or(reponse, |(choix, _)| choix),
+    ))
+}
+
 /// Pose une question sur la page, et rend son identifiant.
 pub fn poser(
     memoire: &Memoire,
@@ -218,7 +249,14 @@ pub fn repondre(
     }
     let texte = serde_json::to_string(&retenue).map_err(|e| Erreur::Panne(e.to_string()))?;
     memoire.ecrire(&fichier_reponse(&question.id), &texte, 0o600)?;
+    let confirme = confirmation(&question.entree, &retenue.reponses);
     let sujet = questions.remove(position).sujet;
+    // Seule la réponse venue de la page passe ici : une recommandation acceptée ne confirme pas.
+    if let (Sujet::Analyse(id), Some(confirme)) = (sujet, confirme)
+        && let Some(analyse) = &mut kanban.trouver_mut(id)?.analyse
+    {
+        analyse.rien_a_developper = confirme;
+    }
     Ok(match sujet {
         Sujet::Ticket(id) | Sujet::Analyse(id) => Some(id),
         Sujet::Activite(_) => None,
@@ -285,6 +323,59 @@ mod tests {
     fn question(texte: &str, libelles: &[&str]) -> Value {
         let options: Vec<Value> = libelles.iter().map(|l| json!({"label": l})).collect();
         json!({"question": texte, "options": options})
+    }
+
+    #[test]
+    fn REQ082_AC4_seul_le_choix_rien_a_developper_confirme() {
+        let close = question("Clore ?", &["Rien à développer", "Développer quand même"]);
+        let marquee = question("Clore ?", &["Rien à développer (Recommandé)", "Développer"]);
+        let dit = |questions: &[&Value], reponses: &[(&str, &str)]| {
+            let reponses = reponses
+                .iter()
+                .map(|(q, r)| (q.to_string(), r.to_string()))
+                .collect();
+            confirmation(&json!({"questions": questions}), &reponses)
+        };
+        for (posee, reponse) in [
+            (&close, "Rien à développer"),
+            (&close, "Rien à développer. Précisions\u{a0}: déjà corrigé"),
+            (&marquee, "Rien à développer (Recommandé)"),
+            (
+                &marquee,
+                "Rien à développer (Recommandé). Précisions\u{a0}: vu",
+            ),
+        ] {
+            assert_eq!(
+                dit(&[posee], &[("Clore ?", reponse)]),
+                Some(true),
+                "{reponse}"
+            );
+        }
+        for reponse in [
+            "Développer quand même",
+            "Rien à développer, sauf les tests",
+            "Rien à développer. Mais corrige le titre",
+            "Rien à développer, Développer quand même",
+            "Développer quand même. Précisions\u{a0}: Rien à développer",
+        ] {
+            assert_eq!(
+                dit(&[&close], &[("Clore ?", reponse)]),
+                Some(false),
+                "{reponse}"
+            );
+        }
+        // Posée deux fois dans un envoi : la dernière compte.
+        let encore = question("Sûr ?", &["Rien à développer", "Développer quand même"]);
+        for (premiere, derniere, attendu) in [
+            ("Rien à développer", "Développer quand même", false),
+            ("Développer quand même", "Rien à développer", true),
+        ] {
+            let reponses = [("Clore ?", premiere), ("Sûr ?", derniere)];
+            assert_eq!(dit(&[&close, &encore], &reponses), Some(attendu));
+        }
+        // Une question sans cette option ne dit rien, même répondue par ce texte.
+        let autre = question("Titre ?", &["Court", "Long"]);
+        assert_eq!(dit(&[&autre], &[("Titre ?", "Rien à développer")]), None);
     }
 
     #[test]

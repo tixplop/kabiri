@@ -194,9 +194,13 @@ fn decider(memoire: &Memoire, sujet: Sujet, discussion: &str, parametres: &Value
     }
     // Réglage relu à chaque question ; une demande d'autorisation est toujours posée, et la
     // discussion attend toujours l'humain.
-    let automatiques = (sujet != DISCUSSION && outil == DEMANDER && reglages::accepter(memoire))
-        .then(|| questions::recommandees(&entree))
-        .flatten();
+    // Clore un ticket sans développement demande toujours l'accord de l'humain.
+    let cloture = matches!(sujet, Sujet::Analyse(_))
+        && !questions::proposant_rien_a_developper(&entree).is_empty();
+    let automatiques =
+        (sujet != DISCUSSION && !cloture && outil == DEMANDER && reglages::accepter(memoire))
+            .then(|| questions::recommandees(&entree))
+            .flatten();
     let recue = match automatiques {
         Some(reponses) => Ok(Reponse {
             reponses,

@@ -519,10 +519,15 @@ impl Traitement {
             if !ticket.en_analyse(EtatAnalyse::EnCours) {
                 return Ok(());
             }
+            let confirmee = ticket.analyse.as_ref().is_some_and(|a| a.rien_a_developper);
+            let mut close = false;
             let (etat, cause, cout) = match replique {
                 Replique::Reponse { texte, cout, .. } => {
                     match analyse::ecrire(&self.memoire, id, commit, &texte) {
-                        Ok(()) => (EtatAnalyse::Terminee, None, cout),
+                        Ok(()) => {
+                            close = confirmee && analyse::conclut_a_rien(&texte);
+                            (EtatAnalyse::Terminee, None, cout)
+                        }
                         Err(e) => (EtatAnalyse::Echouee, Some(non_enregistre(&e)), cout),
                     }
                 }
@@ -535,7 +540,15 @@ impl Traitement {
                 cause,
                 cout,
                 debut: None,
+                rien_a_developper: close,
             });
+            // Dans la même écriture : le développement ne le voit jamais à prendre.
+            if close {
+                ticket.statut = Statut::Fait;
+                ticket.fini = Some(tickets::maintenant());
+                ticket.pris = None;
+                ticket.commande = None;
+            }
             Ok(())
         });
         if let Err(e) = note {

@@ -97,7 +97,8 @@ const POUR_ANALYSE: &str = "Tu analyses une demande avant son développement. Ka
   3. un brouillon des REQ et des critères, sans numéros définitifs ;
   4. un découpage en tâches, avec fichiers, tests et pièges ;
   5. les effets sur l'interface, et la stack ou les données à trancher ;
-  6. les questions posées et leurs réponses.";
+  6. les questions posées et leurs réponses.
+- S'il n'y a rien à développer (déjà fait, déjà corrigé, sans objet), demande-le à l'humain dans une question seule, à choix unique, avec les options « Rien à développer » et « Développer quand même », sans en marquer une comme recommandée. S'il choisit « Rien à développer », ta réponse finale dit pourquoi, ce qu'il lui reste à faire lui-même, puis les questions et les réponses. Elle finit par cette ligne exacte, seule : `VERDICT: rien-a-developper`. N'écris jamais cette ligne dans un autre cas.";
 /// La garde de la discussion : sa fin, en code 2, refuse l'outil.
 const GARDE: &str =
     "echo \"Ce MCP n'est pas utilisable dans cette discussion : continue sans lui.\" >&2; exit 2";

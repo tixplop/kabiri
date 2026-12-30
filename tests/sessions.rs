@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use commun::{
-    Appel, CHOIX_MCP, MCP_ILLISIBLE, Projet, Relais, analyse, attendre_que, ecrire, kanban, page,
-    poster, projet_avec_analyses, reussie, session, texte, ticket, vit,
+    Appel, CHOIX_MCP, MCP_ILLISIBLE, Projet, Relais, accepter_les_recommandations, analyse,
+    attendre_que, ecrire, kanban, page, projet_avec_analyses, reussie, session, texte, ticket, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -456,8 +456,7 @@ async fn REQ050_AC2_AC4_AC5_AC6_REQ007_AC1_les_recommandations_sont_acceptees_sa
 
     // Activé en cours de session : la suivante reçoit sa réponse sans entrer dans le kanban, et
     // la question déjà affichée attend toujours.
-    let active = r#"{"accepterRecommandations": true}"#;
-    assert_eq!(poster(&projet, "/api/reglages", active).0, 200);
+    accepter_les_recommandations(&projet);
     let avant = texte(&projet);
     relais.appeler(2, "AskUserQuestion", recommandee.clone());
     assert_eq!(relais.decision(2), automatique);
@@ -1000,6 +999,13 @@ async fn REQ078_AC1_AC2_AC3_AC7_AC8_l_analyse_est_lancee_en_lecture_seule_avec_s
         "un découpage en tâches, avec fichiers, tests et pièges",
         "les effets sur l'interface, et la stack ou les données à trancher",
         "les questions posées et leurs réponses",
+        "S'il n'y a rien à développer (déjà fait, déjà corrigé, sans objet)",
+        "dans une question seule, à choix unique",
+        "les options « Rien à développer » et « Développer quand même »",
+        "sans en marquer une comme recommandée",
+        "dit pourquoi, ce qu'il lui reste à faire lui-même, puis les questions et les réponses",
+        "`VERDICT: rien-a-developper`",
+        "N'écris jamais cette ligne dans un autre cas",
     ] {
         let suite = reste.split_once(attendu);
         reste = suite.unwrap_or_else(|| panic!("{attendu} : {consigne}")).1;
@@ -1131,8 +1137,7 @@ async fn REQ078_AC3_AC5_une_analyse_pose_ses_questions_sans_jamais_demander_d_au
     );
 
     // Les recommandations acceptées par le réglage valent pour elle.
-    let active = r#"{"accepterRecommandations": true}"#;
-    assert_eq!(poster(&projet, "/api/reglages", active).0, 200);
+    accepter_les_recommandations(&projet);
     let mut recommandee = une_question();
     recommandee["questions"][0]["options"][0]["label"] = json!("SQLite (Recommandé)");
     analyse.appeler(5, "AskUserQuestion", recommandee);

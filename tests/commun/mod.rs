@@ -1225,6 +1225,12 @@ pub fn poster_gros(projet: &Projet, chemin: &str, corps: &str) -> Reponse {
     projet.requete_retenue(chemin, &args)
 }
 
+/// Active « Accepter automatiquement les recommandations ».
+pub fn accepter_les_recommandations(projet: &Projet) {
+    let active = r#"{"accepterRecommandations":true}"#;
+    assert_eq!(poster(projet, "/api/reglages", active).0, 200);
+}
+
 /// Un envoi de la page à `chemin` : statut et réponse.
 pub fn poster(projet: &Projet, chemin: &str, corps: &str) -> (u16, Value) {
     let origine = origine(projet);

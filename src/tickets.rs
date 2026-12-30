@@ -165,6 +165,10 @@ pub struct Analyse {
     /// Le départ de l'analyse, tant qu'elle est en cours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub debut: Option<String>,
+    /// Pendant l'analyse, l'humain a choisi « Rien à développer » ; sur un ticket fait, il est
+    /// clos par elle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rien_a_developper: bool,
 }
 
 /// Le constat d'un rapport dont une demande est née.
@@ -754,6 +758,7 @@ impl Kanban {
             cause: None,
             cout: None,
             debut: Some(maintenant()),
+            rien_a_developper: false,
         });
         Ok(())
     }
@@ -1623,7 +1628,8 @@ mod tests {
                         etat,
                         cause,
                         cout,
-                        debut: None
+                        debut: None,
+                        rien_a_developper: false,
                     })
                 );
                 assert_eq!(kanban.ecrit().expect("texte"), texte);
@@ -1696,6 +1702,7 @@ mod tests {
                     cause: None,
                     cout: None,
                     debut: None,
+                    rien_a_developper: false,
                 });
             }
             Ok(())
@@ -1750,6 +1757,7 @@ mod tests {
                 cause: None,
                 cout: None,
                 debut: None,
+                rien_a_developper: false,
             });
             let kanban = Kanban {
                 tickets: vec![modele.tickets[0].clone(), autre],
