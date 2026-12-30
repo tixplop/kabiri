@@ -706,23 +706,27 @@ impl Kanban {
         Ok(())
     }
 
+    /// Ni ticket en développement ni ticket dans « Analyse » : la tête de « Prêt » se développe
+    /// sans analyse. Sinon, une demande s'y analyse.
+    fn depart_direct(&self) -> bool {
+        self.premier(Statut::EnCours).is_none() && self.premier(Statut::Analyse).is_none()
+    }
+
     /// Le ticket à développer : celui en cours, sinon le premier de « Analyse » dont l'analyse
-    /// est finie, sinon la tête de « Prêt » qui n'a pas d'analyse à attendre.
+    /// est finie, sinon la tête de « Prêt » si « Analyse » est vide.
     pub(crate) fn a_developper(&self) -> Option<&Ticket> {
         let analyse = || {
             self.tickets
                 .iter()
                 .find(|t| t.statut == Statut::Analyse && t.est_analyse())
         };
-        self.premier(Statut::EnCours).or_else(analyse).or_else(|| {
-            let sans_analyse = self.premier(Statut::Analyse).is_none();
-            self.premier(Statut::Pret)
-                .filter(|t| t.genre != Genre::Demande && sans_analyse)
-        })
+        self.premier(Statut::EnCours)
+            .or_else(analyse)
+            .or_else(|| self.premier(Statut::Pret).filter(|_| self.depart_direct()))
     }
 
     /// La demande à analyser : d'abord une analyse interrompue, sinon la tête de « Prêt » mise
-    /// là avant `seuil`.
+    /// là avant `seuil`, si elle ne part pas directement.
     pub(crate) fn a_analyser(&self, seuil: &str) -> Option<&Ticket> {
         let interrompue = self
             .tickets
@@ -730,7 +734,9 @@ impl Kanban {
             .find(|t| t.en_analyse(EtatAnalyse::Interrompue));
         interrompue.or_else(|| {
             self.premier(Statut::Pret).filter(|t| {
-                t.genre == Genre::Demande && t.pret.as_deref().is_none_or(|pret| pret <= seuil)
+                t.genre == Genre::Demande
+                    && !self.depart_direct()
+                    && t.pret.as_deref().is_none_or(|pret| pret <= seuil)
             })
         })
     }
@@ -1723,6 +1729,48 @@ mod tests {
             kanban.tickets.rotate_left(2);
         }
         std::fs::remove_dir_all(&projet).expect("ménage");
+    }
+
+    #[test]
+    fn REQ077_AC1_AC5_AC19_une_demande_se_developpe_ou_s_analyse_jamais_les_deux() {
+        let mut modele = Kanban::default();
+        let saisie = Saisie {
+            texte: Some("trier".to_string()),
+            ..Saisie::default()
+        };
+        modele.creer(&saisie, Path::new(".")).expect("ticket");
+        modele.tickets[0].statut = Statut::Pret;
+        // La demande #1 en tête de « Prêt », à côté d'un ticket #2 dans cet état.
+        let choix = |statut, etat: Option<EtatAnalyse>| {
+            let mut autre = modele.tickets[0].clone();
+            autre.id = 2;
+            autre.statut = statut;
+            autre.analyse = etat.map(|etat| Analyse {
+                etat,
+                cause: None,
+                cout: None,
+                debut: None,
+            });
+            let kanban = Kanban {
+                tickets: vec![modele.tickets[0].clone(), autre],
+                ..Kanban::default()
+            };
+            let developpe = kanban.a_developper().map(|t| t.id);
+            (developpe, kanban.a_analyser("z").map(|t| t.id))
+        };
+        for statut in [Statut::ATrier, Statut::Pret, Statut::Fait] {
+            assert_eq!(choix(statut, None), (Some(1), None), "{statut:?}");
+        }
+        assert_eq!(choix(Statut::EnCours, None), (Some(2), Some(1)));
+        let en_analyse = [
+            (EtatAnalyse::EnCours, (None, Some(1))),
+            (EtatAnalyse::Terminee, (Some(2), Some(1))),
+            (EtatAnalyse::Echouee, (Some(2), Some(1))),
+            (EtatAnalyse::Interrompue, (None, Some(2))),
+        ];
+        for (etat, attendu) in en_analyse {
+            assert_eq!(choix(Statut::Analyse, Some(etat)), attendu, "{etat:?}");
+        }
     }
 
     #[test]

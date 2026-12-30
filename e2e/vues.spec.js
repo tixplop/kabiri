@@ -303,7 +303,7 @@ const REMPLACEMENTS = [
   [/project\/(reviews|factory)/g, '.kabiri/$1'],
   [
     /\/factory:kanban traite «\s*Prêt\s*» [\s\S]*? en pause\./g,
-    "Un ticket mis dans « Prêt » démarre seul. Chaque demande est d'abord analysée, pendant qu'un autre ticket peut être en développement. Un développement qui échoue met en pause.",
+    "Un ticket mis dans « Prêt » démarre seul. Pendant qu'un ticket est en développement, les demandes suivantes sont analysées. Un développement qui échoue met en pause.",
   ],
   [/(\d+)\s*min \d\d s/g, '$1 min'],
   [

@@ -38,6 +38,8 @@ test('REQ014_AC5 : en pause, l’avis cite le ticket et sa cause, puis « Contin
   await page.goto(kabiri.adresse);
 
   await kabiri.attendreSession(1);
+  // Le suivant s'analyse pendant ce temps ; en pause, il n'est pas développé.
+  await expect.poll(() => kabiri.ticket(2).analyse?.etat).toBe('terminée');
   kabiri.kanban(['bloqué', '1', "tests rouges sur l'impression."]);
   kabiri.finir(1, '{"is_error": false, "result": "bloqué"}');
 
@@ -45,8 +47,7 @@ test('REQ014_AC5 : en pause, l’avis cite le ticket et sa cause, puis « Contin
   await expect(texte(pause)).toHaveText(`En pause. ${PAUSE}`);
   const retour = colonne(page, 'À trier').locator('.ticket', { hasText: 'Copier la liste' });
   await expect(retour).toContainText("Non réalisé : tests rouges sur l'impression");
-  // Le suivant, une demande, s'analyse sans être développé.
-  await expect.poll(() => kabiri.ticket(2).statut).toBe('analyse');
+  expect(kabiri.ticket(2).statut).toBe('analyse');
   expect(existsSync(kabiri.session(2, 'pid'))).toBe(false);
 
   await pause.getByRole('button', { name: 'Continuer' }).click();
@@ -127,11 +128,12 @@ test('REQ015_AC4_AC9_AC10 : les avis d’attente des tickets et leurs débuts', 
     type: 'demande',
     titre: 'Noter les plats',
     texte: 'Noter les plats',
-    statut: 'prêt',
+    statut: 'analyse',
     version: null,
     local: false,
     cree: '2026-01-02T10:00:00Z',
-    pret: '2026-01-02T11:00:00Z',
+    pret: null,
+    analyse: { etat: 'interrompue', cause: null, cout: null },
   };
   await occuperLAnalyse(kabiri, () =>
     kabiri.ecrire('factory/suivis/kanban.json', contenuKanban([aAnalyser])),
@@ -144,7 +146,7 @@ test('REQ015_AC4_AC9_AC10 : les avis d’attente des tickets et leurs débuts', 
     const analyse = { etat, cause: null, cout: null };
     kabiri.ecrire(
       'factory/suivis/kanban.json',
-      contenuKanban([{ ...aAnalyser, statut: 'analyse', analyse }]),
+      contenuKanban([{ ...aAnalyser, analyse }]),
     );
     await expect(texte(avis(page, 'Atelier en cours.'))).toHaveText(
       'Atelier en cours. Les tickets attendent sa fin ou son arrêt.',

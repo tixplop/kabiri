@@ -1,4 +1,4 @@
-//! Les analyses des demandes, menées à côté du développement.
+//! Les analyses des demandes, menées à côté du développement, et le départ sans analyse.
 #![allow(non_snake_case)]
 
 mod commun;
@@ -72,8 +72,15 @@ fn pause(projet: &Projet) -> Value {
     donnees(projet, "traitement")["pause"].clone()
 }
 
+/// #1 est développé sans analyse : les demandes suivantes s'analysent.
+fn occuper_le_developpement(projet: &Projet) -> Appel {
+    demande(projet, "accueil");
+    session(projet, 1)
+}
+
 #[test]
-fn REQ013_AC1_REQ077_AC1_AC3_AC4_AC5_AC6_les_demandes_s_analysent_pendant_un_developpement() {
+fn REQ013_AC1_REQ077_AC1_AC3_AC4_AC5_AC6_AC19_AC20_AC21_la_premiere_part_sans_analyse_les_autres_s_analysent()
+ {
     let projet = projet_avec_analyses();
     let _kabiri = lancer(&projet, "2");
     for texte in ["export", "tri", "filtre", "couleurs"] {
@@ -81,93 +88,96 @@ fn REQ013_AC1_REQ077_AC1_AC3_AC4_AC5_AC6_les_demandes_s_analysent_pendant_un_dev
     }
     // Le délai : rien ne part tout de suite.
     sleep(Duration::from_millis(300));
+    commun::pas_de_session(&projet, 1);
     assert!(!dossier_d_analyse(&projet, 1).exists(), "sans délai");
 
-    // La tête de « Prêt » seule entre dans « Analyse », sans rien en développement.
-    let premiere = analyse(&projet, 1);
-    assert!(premiere.lire("entree").ends_with("\nexport"));
-    assert_eq!(statut(&projet, 1), "analyse");
-    assert_eq!(etat(&projet, 1), "en-cours");
-    assert_eq!(colonne(&projet, "prêt"), [2, 3, 4]);
-    rien_de_plus(&projet, 0, 1);
-    // La page lit le même état.
-    let lus = donnees(&projet, "kanban")["tickets"].clone();
-    let lu = lus.as_array().and_then(|t| t.iter().find(|t| t["id"] == 1));
-    assert_eq!(lu.expect("ticket")["analyse"]["etat"], "en-cours");
-
-    // Finie, elle est développée, et la suivante s'analyse en même temps.
-    finir(&premiere, "Texte un");
+    // Rien en développement : la tête de « Prêt » est développée, sans analyse.
     let developpement = session(&projet, 1);
     assert_eq!(developpement.lire("entree"), "/factory:improve export");
+    // La suivante, seule, s'analyse pendant ce temps.
+    let premiere = analyse(&projet, 1);
+    assert!(premiere.lire("entree").ends_with("\ntri"));
+    assert_eq!(statut(&projet, 1), "en-cours");
+    assert_eq!(ticket(&projet, 1)["analyse"], Value::Null);
+    assert_eq!(statut(&projet, 2), "analyse");
+    assert_eq!(etat(&projet, 2), "en-cours");
+    assert_eq!(colonne(&projet, "prêt"), [3, 4]);
+    // La page lit le même état.
+    let lus = donnees(&projet, "kanban")["tickets"].clone();
+    let lu = lus.as_array().and_then(|t| t.iter().find(|t| t["id"] == 2));
+    assert_eq!(lu.expect("ticket")["analyse"]["etat"], "en-cours");
+
+    // Développement fini : l'analyse va à son terme, et rien ne part directement de « Prêt ».
+    verdict(&projet, &developpement, &["fait", "1"]);
+    attendre_statut(&projet, 1, "fait");
+    rien_de_plus(&projet, 1, 1);
+    assert!(premiere.processus().iter().all(|p| vit(p)));
+    assert_eq!(colonne(&projet, "prêt"), [3, 4]);
+
+    // Finie, elle est développée, et la suivante s'analyse en même temps.
+    finir(&premiere, "Texte deux");
+    let developpement = session(&projet, 2);
+    assert_eq!(developpement.lire("entree"), "/factory:improve tri");
     let deuxieme = analyse(&projet, 2);
-    assert!(deuxieme.lire("entree").ends_with("\ntri"));
+    assert!(deuxieme.lire("entree").ends_with("\nfiltre"));
     assert_ne!(
         deuxieme.option("--session-id"),
         premiere.option("--session-id")
     );
-    assert_eq!(statut(&projet, 1), "en-cours");
+    assert_eq!(statut(&projet, 2), "en-cours");
     assert_eq!(
-        ticket(&projet, 1)["analyse"],
+        ticket(&projet, 2)["analyse"],
         json!({"etat": "terminée", "cause": null, "cout": 0.25})
     );
-    let ecrit = fs::read_to_string(fichier(&projet, 1)).expect("analyse");
-    assert_eq!(ecrit, "Commit: aucun\n\nTexte un");
-    assert_eq!(
-        (statut(&projet, 2), etat(&projet, 2)),
-        ("analyse".into(), json!("en-cours"))
-    );
-    rien_de_plus(&projet, 1, 2);
+    let ecrit = fs::read_to_string(fichier(&projet, 2)).expect("analyse");
+    assert_eq!(ecrit, "Commit: aucun\n\nTexte deux");
+    rien_de_plus(&projet, 2, 2);
 
-    // Développement libre : l'analyse pas finie n'est pas prise, ni « Prêt » sauté.
-    verdict(&projet, &developpement, &["fait", "1"]);
-    attendre_statut(&projet, 1, "fait");
-    rien_de_plus(&projet, 1, 2);
-
-    // Échouée, elle se développe aussitôt, et l'analyse suivante démarre.
+    // Échouée ou réussie, la suivante démarre sans attendre le développement : elles s'accumulent.
     deuxieme.finir(ERREUR);
-    let developpement = session(&projet, 2);
-    assert_eq!(developpement.lire("entree"), "/factory:improve tri");
-    assert_eq!(etat(&projet, 2), "échouée");
-    finir(&analyse(&projet, 3), "Texte trois");
-    // Sans attendre le développement : les analyses finies s'accumulent.
-    finir(&analyse(&projet, 4), "Texte quatre");
+    finir(&analyse(&projet, 3), "Texte quatre");
     attendre_etat(&projet, 4, "terminée");
     assert_eq!(statut(&projet, 2), "en-cours");
     assert_eq!(colonne(&projet, "analyse"), [3, 4]);
-    assert_eq!(etat(&projet, 3), "terminée");
-    rien_de_plus(&projet, 2, 4);
+    assert_eq!(etat(&projet, 3), "échouée");
+    rien_de_plus(&projet, 2, 3);
 
-    // De haut en bas.
+    // De haut en bas, l'échouée comprise.
     verdict(&projet, &developpement, &["fait", "2"]);
     assert_eq!(
         session(&projet, 3).lire("entree"),
         "/factory:improve filtre"
     );
+    assert_eq!(colonne(&projet, "analyse"), [4]);
 }
 
 #[test]
 fn REQ077_AC2_une_livraison_attend_qu_analyse_et_developpement_soient_vides() {
     let projet = projet_avec_analyses();
     let _kabiri = lancer(&projet, "0");
+    let developpement = occuper_le_developpement(&projet);
     demande(&projet, "tri");
     pret(&projet, json!({"type": "livraison"}));
     demande(&projet, "filtre");
 
+    // Développement fini, l'analyse tourne : la livraison n'est ni analysée, ni développée, et
+    // rien sous elle n'avance.
     let premiere = analyse(&projet, 1);
-    // Ni analysée, ni développée ; rien sous elle n'avance.
-    rien_de_plus(&projet, 0, 1);
-    assert_eq!(colonne(&projet, "prêt"), [2, 3]);
+    verdict(&projet, &developpement, &["fait", "1"]);
+    attendre_statut(&projet, 1, "fait");
+    rien_de_plus(&projet, 1, 1);
+    assert_eq!(colonne(&projet, "prêt"), [3, 4]);
 
     finir(&premiere, "Texte");
-    let developpement = session(&projet, 1);
+    let developpement = session(&projet, 2);
     assert_eq!(developpement.lire("entree"), "/factory:improve tri");
-    rien_de_plus(&projet, 1, 1);
-    assert_eq!(colonne(&projet, "prêt"), [2, 3]);
+    rien_de_plus(&projet, 2, 1);
+    assert_eq!(colonne(&projet, "prêt"), [3, 4]);
 
-    verdict(&projet, &developpement, &["fait", "1"]);
-    assert_eq!(session(&projet, 2).lire("entree"), "/factory:release");
-    assert_eq!(statut(&projet, 2), "en-cours");
-    assert_eq!(ticket(&projet, 2)["analyse"], Value::Null);
+    verdict(&projet, &developpement, &["fait", "2"]);
+    assert_eq!(session(&projet, 3).lire("entree"), "/factory:release");
+    assert_eq!(statut(&projet, 3), "en-cours");
+    assert_eq!(ticket(&projet, 3)["analyse"], Value::Null);
     // La demande placée dessous avance à son tour.
     assert!(analyse(&projet, 2).lire("entree").ends_with("\nfiltre"));
 }
@@ -176,6 +186,7 @@ fn REQ077_AC2_une_livraison_attend_qu_analyse_et_developpement_soient_vides() {
 fn REQ077_AC7_REQ078_AC6_une_analyse_qui_echoue_dit_pourquoi_sans_pause() {
     let projet = projet_avec_analyses();
     let _kabiri = lancer(&projet, "0");
+    let developpement = occuper_le_developpement(&projet);
     for texte in ["export", "tri", "filtre", "couleurs", "police"] {
         demande(&projet, texte);
     }
@@ -186,33 +197,35 @@ fn REQ077_AC7_REQ078_AC6_une_analyse_qui_echoue_dit_pourquoi_sans_pause() {
         assert!(tue.expect("kill").success());
     }
     // Le ticket se développe comme les autres.
+    attendre_etat(&projet, 2, "échouée");
+    verdict(&projet, &developpement, &["fait", "1"]);
     assert_eq!(
-        session(&projet, 1).lire("entree"),
+        session(&projet, 2).lire("entree"),
         "/factory:improve export"
     );
     assert_eq!(
-        ticket(&projet, 1)["analyse"],
+        ticket(&projet, 2)["analyse"],
         json!({"etat": "échouée", "cause": "La session s'est coupée", "cout": null})
     );
-    assert!(!fichier(&projet, 1).exists());
+    assert!(!fichier(&projet, 2).exists());
 
     analyse(&projet, 2).finir(r#"{"is_error": false, "result": " \n", "total_cost_usd": 0.5}"#);
     analyse(&projet, 3).finir(ERREUR);
     let quatrieme = analyse(&projet, 4);
-    fs::create_dir_all(fichier(&projet, 4)).expect("dossier à la place du fichier");
+    fs::create_dir_all(fichier(&projet, 5)).expect("dossier à la place du fichier");
     finir(&quatrieme, "Texte");
     analyse(&projet, 5);
 
     let echec = |cause: &str, cout: Value| json!({"etat": "échouée", "cause": cause, "cout": cout});
     let attendus = [
-        (2, echec("La session s'est terminée sans texte", json!(0.5))),
-        (3, echec("limite d'usage atteinte", Value::Null)),
+        (3, echec("La session s'est terminée sans texte", json!(0.5))),
+        (4, echec("limite d'usage atteinte", Value::Null)),
     ];
     for (id, attendu) in attendus {
         assert_eq!(ticket(&projet, id)["analyse"], attendu, "#{id}");
         assert!(!fichier(&projet, id).exists(), "#{id}");
     }
-    let quatrieme = ticket(&projet, 4)["analyse"].clone();
+    let quatrieme = ticket(&projet, 5)["analyse"].clone();
     assert_eq!(quatrieme["etat"], "échouée");
     assert_eq!(quatrieme["cout"], 0.25);
     let cause = quatrieme["cause"].as_str().expect("cause");
@@ -221,9 +234,9 @@ fn REQ077_AC7_REQ078_AC6_une_analyse_qui_echoue_dit_pourquoi_sans_pause() {
         cause.starts_with(debut) && cause.len() > debut.len(),
         "{cause}"
     );
-    assert!(!fichier(&projet, 4).is_file());
+    assert!(!fichier(&projet, 5).is_file());
     // Chacun reste à sa place, sans pause.
-    assert_eq!(colonne(&projet, "analyse"), [2, 3, 4, 5]);
+    assert_eq!(colonne(&projet, "analyse"), [3, 4, 5, 6]);
     assert_eq!(pause(&projet), Value::Null);
 }
 
@@ -272,7 +285,6 @@ fn REQ077_AC8_REQ078_AC4_AC5_AC6_l_analyse_tourne_a_cote_du_ticket_en_developpem
     );
     let _kabiri = lancer(&projet, "0");
     demande(&projet, "export");
-    finir(&analyse(&projet, 1), "Texte un");
     let developpement = session(&projet, 1);
 
     // Son plan inachevé et ses fichiers non commités n'empêchent rien.
@@ -294,7 +306,7 @@ fn REQ077_AC8_REQ078_AC4_AC5_AC6_l_analyse_tourne_a_cote_du_ticket_en_developpem
     };
     let avant = intacts();
     demande(&projet, "tri");
-    let analyse_tri = analyse(&projet, 2);
+    let analyse_tri = analyse(&projet, 1);
     // Le commit du départ, pas celui de la fin.
     git(
         &projet,
@@ -331,9 +343,9 @@ fn REQ077_AC8_REQ078_AC4_AC5_AC6_l_analyse_tourne_a_cote_du_ticket_en_developpem
     assert_eq!(intacts(), avant);
 }
 
-#[test]
-fn REQ015_AC1_REQ077_AC9_sans_ticket_en_developpement_ce_qui_retient_les_tickets_retient_l_analyse()
-{
+/// Sans ticket en développement, retient #1 pour chaque raison, puis le laisse partir. Il est dans
+/// « Prêt », ou dans « Analyse » avec une analyse `interrompue`.
+fn retenir_le_premier(interrompue: bool) -> (Projet, commun::Kabiri) {
     let projet = projet_avec_analyses();
     git(&projet, &["init", "--quiet"]);
     git(
@@ -351,13 +363,25 @@ fn REQ015_AC1_REQ077_AC9_sans_ticket_en_developpement_ce_qui_retient_les_tickets
         );
     };
     hors_kanban("ideate", "en-attente");
-    let _kabiri = lancer(&projet, "0");
-    demande(&projet, "export");
+    reussie(projet.kanban(&["soumettre", "prêt"], "export"));
+    let colonne_du_premier = if interrompue { "analyse" } else { "prêt" };
+    if interrompue {
+        let mut ecrit = kanban(&projet);
+        ecrit["tickets"][0]["statut"] = json!("analyse");
+        ecrit["tickets"][0]["analyse"] =
+            json!({"etat": "interrompue", "cause": null, "cout": null});
+        let chemin = ".kabiri/factory/suivis/kanban.json";
+        ecrire(&projet, chemin, &ecrit.to_string());
+    }
+    let kabiri = lancer(&projet, "0");
+    demande(&projet, "tri");
 
     let retenue = |genre: &str| {
         attendre_que(genre, || attente(&projet)["genre"] == genre);
         assert!(!dossier_d_analyse(&projet, 1).exists(), "{genre}");
-        assert_eq!(statut(&projet, 1), "prêt");
+        commun::pas_de_session(&projet, 1);
+        assert_eq!(statut(&projet, 1), colonne_du_premier);
+        assert_eq!(statut(&projet, 2), "prêt");
         assert_eq!(pause(&projet), Value::Null);
     };
     retenue("atelier");
@@ -383,32 +407,50 @@ fn REQ015_AC1_REQ077_AC9_sans_ticket_en_developpement_ce_qui_retient_les_tickets
     retenue("fichiers");
 
     fs::remove_file(projet.dossier.join("neuf.txt")).expect("fichier");
+    (projet, kabiri)
+}
+
+#[test]
+fn REQ015_AC1_REQ077_AC9_AC12_ce_qui_retient_les_tickets_retient_une_analyse_interrompue() {
+    let (projet, _kabiri) = retenir_le_premier(true);
     assert!(analyse(&projet, 1).lire("entree").ends_with("\nexport"));
+    // « Analyse » n'est pas vide : la demande de « Prêt » ne part pas directement.
+    rien_de_plus(&projet, 0, 1);
+    assert_eq!(colonne(&projet, "prêt"), [2]);
+}
+
+#[test]
+fn REQ015_AC1_REQ077_AC9_ce_qui_retient_les_tickets_retient_un_depart_sans_analyse() {
+    let (projet, _kabiri) = retenir_le_premier(false);
+    let developpement = session(&projet, 1);
+    assert_eq!(developpement.lire("entree"), "/factory:improve export");
+    assert!(analyse(&projet, 1).lire("entree").ends_with("\ntri"));
 }
 
 #[test]
 fn REQ015_AC1_REQ077_AC9_AC10_un_atelier_commence_pendant_une_analyse_et_retient_la_suivante() {
     let projet = projet_avec_analyses();
     let _kabiri = lancer(&projet, "0");
+    let developpement = occuper_le_developpement(&projet);
     demande(&projet, "export");
     demande(&projet, "tri");
     let en_cours = analyse(&projet, 1);
 
-    agir(
-        &projet,
-        json!({"action": "commencer-atelier", "idee": "carnet"}),
-    );
-    let atelier = session(&projet, 1);
+    verdict(&projet, &developpement, &["fait", "1"]);
+    let commencer = json!({"action": "commencer-atelier", "idee": "carnet"}).to_string();
+    // La session du ticket finie, l'atelier peut commencer.
+    attendre_que("atelier", || page(&projet, &commencer).0 == 200);
+    let atelier = session(&projet, 2);
     assert!(atelier.lire("entree").starts_with("/factory:ideate"));
     // L'analyse continue pendant l'atelier, et garde son résultat.
     assert!(en_cours.processus().iter().all(|p| vit(p)));
     finir(&en_cours, "Texte");
-    attendre_etat(&projet, 1, "terminée");
+    attendre_etat(&projet, 2, "terminée");
     // Ni analyse ni développement de plus ; la page dit pourquoi.
     assert_eq!(attente(&projet), json!({"genre": "atelier"}));
-    rien_de_plus(&projet, 1, 1);
-    assert_eq!(colonne(&projet, "analyse"), [1]);
-    assert_eq!(colonne(&projet, "prêt"), [2]);
+    rien_de_plus(&projet, 2, 1);
+    assert_eq!(colonne(&projet, "analyse"), [2]);
+    assert_eq!(colonne(&projet, "prêt"), [3]);
 }
 
 #[test]
@@ -418,9 +460,8 @@ fn REQ077_AC11_en_pause_aucune_analyse_ne_demarre() {
     for texte in ["export", "tri", "filtre"] {
         demande(&projet, texte);
     }
-    finir(&analyse(&projet, 1), "Texte");
     let developpement = session(&projet, 1);
-    let en_cours = analyse(&projet, 2);
+    let en_cours = analyse(&projet, 1);
     reussie(projet.kanban(&["bloqué", "1", "test rouge"], ""));
     developpement.finir(REUSSIE);
     attendre_que("pause", || pause(&projet).is_object());
@@ -429,11 +470,11 @@ fn REQ077_AC11_en_pause_aucune_analyse_ne_demarre() {
     finir(&en_cours, "Texte deux");
     attendre_etat(&projet, 2, "terminée");
     assert!(fichier(&projet, 2).is_file());
-    rien_de_plus(&projet, 1, 2);
+    rien_de_plus(&projet, 1, 1);
     assert_eq!(colonne(&projet, "prêt"), [3]);
 
     assert_eq!(continuer(&projet).0, 200);
-    assert!(analyse(&projet, 3).lire("entree").ends_with("\nfiltre"));
+    assert!(analyse(&projet, 2).lire("entree").ends_with("\nfiltre"));
     assert_eq!(session(&projet, 2).lire("entree"), "/factory:improve tri");
 }
 
@@ -444,11 +485,10 @@ fn REQ077_AC12_REQ078_AC6_une_analyse_coupee_recommence_avant_toute_autre() {
     for texte in ["export", "tri", "filtre", "couleurs", "police"] {
         demande(&projet, texte);
     }
-    finir(&analyse(&projet, 1), "Texte un");
     session(&projet, 1);
-    analyse(&projet, 2).finir(ERREUR);
-    finir(&analyse(&projet, 3), "Texte trois");
-    let coupee = analyse(&projet, 4);
+    analyse(&projet, 1).finir(ERREUR);
+    finir(&analyse(&projet, 2), "Texte trois");
+    let coupee = analyse(&projet, 3);
     let ancienne = coupee.option("--session-id");
     assert_eq!(etat(&projet, 4), "en-cours");
 
@@ -459,7 +499,7 @@ fn REQ077_AC12_REQ078_AC6_une_analyse_coupee_recommence_avant_toute_autre() {
     let mut kabiri = lancer(&projet, "0");
     // Dès l'adresse annoncée, il ne se dit plus en cours.
     assert_eq!(etat(&projet, 4), "interrompue");
-    rien_de_plus(&projet, 1, 4);
+    rien_de_plus(&projet, 1, 3);
     let gardees = [(2, "échouée"), (3, "terminée")];
     for (id, attendu) in gardees {
         assert_eq!(etat(&projet, id), attendu, "#{id}");
@@ -467,7 +507,7 @@ fn REQ077_AC12_REQ078_AC6_une_analyse_coupee_recommence_avant_toute_autre() {
 
     fs::remove_file(projet.dossier.join(CHOIX_MCP)).expect("choix");
     // Avant « police », et dans une session neuve.
-    let reprise = analyse(&projet, 5);
+    let reprise = analyse(&projet, 4);
     assert!(reprise.lire("entree").ends_with("\ncouleurs"));
     assert_ne!(reprise.option("--session-id"), ancienne);
     assert_eq!(etat(&projet, 4), "en-cours");
@@ -479,7 +519,7 @@ fn REQ077_AC12_REQ078_AC6_une_analyse_coupee_recommence_avant_toute_autre() {
     kabiri.arreter_par("KILL");
     assert!(processus.iter().all(|p| vit(p)), "{processus:?}");
     let _kabiri = lancer(&projet, "0");
-    let reprise = analyse(&projet, 6);
+    let reprise = analyse(&projet, 5);
     assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
     assert!(reprise.lire("entree").ends_with("\ncouleurs"));
     assert_eq!(etat(&projet, 2), "échouée");
@@ -492,72 +532,98 @@ fn REQ077_AC18_l_heure_de_depart_n_est_gardee_que_pendant_l_analyse() {
     const SECONDE: &str = "2026-01-01T11:00:00Z";
     let projet = projet_avec_analyses();
     let mut kabiri = lancer_et(&projet, "0", &[("SUIVI_MAINTENANT", PREMIERE)]);
+    occuper_le_developpement(&projet);
     demande(&projet, "export");
     demande(&projet, "tri");
     demande(&projet, "filtre");
 
     let premiere = analyse(&projet, 1);
-    assert_eq!(ticket(&projet, 1)["analyse"]["debut"], PREMIERE);
+    assert_eq!(ticket(&projet, 2)["analyse"]["debut"], PREMIERE);
     // La page la lit avec le kanban.
     let lus = donnees(&projet, "kanban");
     let lu = lus["tickets"]
         .as_array()
-        .and_then(|t| t.iter().find(|t| t["id"] == 1));
+        .and_then(|t| t.iter().find(|t| t["id"] == 2));
     assert_eq!(lu.expect("ticket")["analyse"]["debut"], PREMIERE);
 
     // Finie, réussie ou échouée : le ticket ne l'a plus.
     finir(&premiere, "Texte");
-    attendre_etat(&projet, 1, "terminée");
+    attendre_etat(&projet, 2, "terminée");
     assert_eq!(
-        ticket(&projet, 1)["analyse"],
+        ticket(&projet, 2)["analyse"],
         json!({"etat": "terminée", "cause": null, "cout": 0.25})
     );
     analyse(&projet, 2).finir(ERREUR);
-    attendre_etat(&projet, 2, "échouée");
-    assert_eq!(ticket(&projet, 2)["analyse"].get("debut"), None);
+    attendre_etat(&projet, 3, "échouée");
+    assert_eq!(ticket(&projet, 3)["analyse"].get("debut"), None);
 
     // Interrompue non plus ; des choix de MCP illisibles retiennent la reprise.
     analyse(&projet, 3);
-    assert_eq!(ticket(&projet, 3)["analyse"]["debut"], PREMIERE);
+    assert_eq!(ticket(&projet, 4)["analyse"]["debut"], PREMIERE);
     assert_eq!(kabiri.arreter_par("TERM"), Some(0));
     ecrire(&projet, CHOIX_MCP, "{");
     let _kabiri = lancer_et(&projet, "0", &[("SUIVI_MAINTENANT", SECONDE)]);
-    assert_eq!(etat(&projet, 3), "interrompue");
-    assert_eq!(ticket(&projet, 3)["analyse"].get("debut"), None);
+    assert_eq!(etat(&projet, 4), "interrompue");
+    assert_eq!(ticket(&projet, 4)["analyse"].get("debut"), None);
 
     // Recommencée, elle a une nouvelle heure.
     fs::remove_file(projet.dossier.join(CHOIX_MCP)).expect("choix");
     analyse(&projet, 4);
-    assert_eq!(ticket(&projet, 3)["analyse"]["debut"], SECONDE);
+    assert_eq!(ticket(&projet, 4)["analyse"]["debut"], SECONDE);
 }
 
 #[test]
-fn REQ077_AC13_un_ticket_remis_dans_pret_est_analyse_de_nouveau() {
+fn REQ077_AC13_un_ticket_remis_dans_pret_ne_reutilise_pas_son_ancienne_analyse() {
     let projet = projet_avec_analyses();
     let _kabiri = lancer(&projet, "0");
+    let accueil = occuper_le_developpement(&projet);
     demande(&projet, "export");
     finir(&analyse(&projet, 1), "Ancien texte");
-    let developpement = session(&projet, 1);
-    reussie(projet.kanban(&["bloqué", "1", "test rouge"], ""));
-    developpement.finir(REUSSIE);
-    // La pause posée, un ticket mis ensuite dans « Prêt » la lève.
-    attendre_que("pause", || pause(&projet).is_object());
-    assert!(fichier(&projet, 1).is_file(), "{}", texte(&projet));
+    attendre_etat(&projet, 2, "terminée");
+    verdict(&projet, &accueil, &["fait", "1"]);
+    // Bloqué, il garde son analyse dans « À trier ».
+    let bloquer = |developpement: Appel| {
+        assert_eq!(developpement.lire("entree"), "/factory:improve export");
+        reussie(projet.kanban(&["bloqué", "2", "test rouge"], ""));
+        developpement.finir(REUSSIE);
+        attendre_que("pause", || pause(&projet).is_object());
+        assert_eq!(etat(&projet, 2), "terminée");
+        assert!(fichier(&projet, 2).is_file(), "{}", texte(&projet));
+    };
+    let remettre = || {
+        let action = json!({"action": "deplacer", "id": 2, "statut": "prêt"});
+        agir(&projet, action);
+    };
+    bloquer(session(&projet, 2));
 
-    agir(
-        &projet,
-        json!({"action": "deplacer", "id": 1, "statut": "prêt"}),
-    );
+    // La pause posée, un ticket mis ensuite dans « Prêt » la lève. À côté d'un développement, le
+    // ticket est analysé de nouveau.
+    demande(&projet, "tri");
+    let tri = session(&projet, 3);
+    remettre();
     let nouvelle = analyse(&projet, 2);
-    assert_eq!(etat(&projet, 1), "en-cours");
+    assert_eq!(etat(&projet, 2), "en-cours");
     assert!(
-        !fichier(&projet, 1).exists(),
+        !fichier(&projet, 2).exists(),
         "l'ancienne est effacée au départ"
     );
     finir(&nouvelle, "Nouveau texte");
-    session(&projet, 2);
-    let ecrit = fs::read_to_string(fichier(&projet, 1)).expect("analyse");
+    attendre_etat(&projet, 2, "terminée");
+    verdict(&projet, &tri, &["fait", "3"]);
+    let developpement = session(&projet, 4);
+    let ecrit = fs::read_to_string(fichier(&projet, 2)).expect("analyse");
     assert_eq!(ecrit, "Commit: aucun\n\nNouveau texte");
+    bloquer(developpement);
+
+    // Rien en développement : il part directement, et l'ancienne analyse n'est ni lue ni proposée.
+    remettre();
+    let consigne = consigne_de(&session(&projet, 5), "export");
+    assert!(!consigne.contains("analys"), "{consigne}");
+    assert_eq!(statut(&projet, 2), "en-cours");
+    assert_eq!(ticket(&projet, 2)["analyse"], Value::Null);
+    assert!(!fichier(&projet, 2).exists());
+    assert_eq!(lire_l_analyse(&projet, "ticket=2"), introuvable(2));
+    assert!(!dossier_d_analyse(&projet, 3).exists());
 }
 
 /// La consigne d'une session de développement, qui reçoit le texte du ticket tel quel.
@@ -568,26 +634,32 @@ fn consigne_de(session: &Appel, texte: &str) -> String {
 
 #[test]
 fn REQ080_AC1_AC2_le_developpement_recoit_le_chemin_d_une_analyse_terminee() {
-    const CHEMIN: &str = "Cette demande a déjà été analysée : .kabiri/analyses/1.md.";
+    const CHEMIN: &str = "Cette demande a déjà été analysée : .kabiri/analyses/2.md.";
     let projet = projet_avec_analyses();
     let _kabiri = lancer(&projet, "0");
+    // Partie sans analyse : rien n'en est dit.
+    let directe = occuper_le_developpement(&projet);
+    let consigne = consigne_de(&directe, "accueil");
+    assert!(!consigne.contains("analys"), "{consigne}");
     demande(&projet, "export");
     finir(&analyse(&projet, 1), "Voie directe");
-    let premiere = session(&projet, 1);
+    attendre_etat(&projet, 2, "terminée");
+    verdict(&projet, &directe, &["fait", "1"]);
+    let premiere = session(&projet, 2);
     let consigne = consigne_de(&premiere, "export");
     assert!(consigne.contains(CHEMIN), "{consigne}");
     assert!(consigne.contains("jamais une approbation"), "{consigne}");
 
     // Relancée sans verdict, puis reprise dans une session neuve : le chemin y est encore.
     premiere.finir(REUSSIE);
-    let relancee = session(&projet, 2);
+    let relancee = session(&projet, 3);
     assert_eq!(relancee.option("--resume"), premiere.option("--session-id"));
     let consigne = relancee.option("--append-system-prompt");
     assert!(consigne.contains(CHEMIN), "{consigne}");
     relancee.finir(ERREUR);
     attendre_que("pause", || pause(&projet).is_object());
     continuer(&projet);
-    let reprise = session(&projet, 3);
+    let reprise = session(&projet, 4);
     let consigne = consigne_de(&reprise, "export");
     assert!(consigne.contains(CHEMIN), "{consigne}");
     assert!(consigne.contains("s'est interrompue"), "{consigne}");
@@ -597,21 +669,21 @@ fn REQ080_AC1_AC2_le_developpement_recoit_le_chemin_d_une_analyse_terminee() {
     analyse(&projet, 2).finir(ERREUR);
     demande(&projet, "filtre");
     finir(&analyse(&projet, 3), "Voie directe");
-    attendre_etat(&projet, 3, "terminée");
-    fs::remove_file(fichier(&projet, 3)).expect("analyse");
-    verdict(&projet, &reprise, &["fait", "1"]);
-    let sans_analyse = session(&projet, 4);
+    attendre_etat(&projet, 4, "terminée");
+    fs::remove_file(fichier(&projet, 4)).expect("analyse");
+    verdict(&projet, &reprise, &["fait", "2"]);
+    let sans_analyse = session(&projet, 5);
     let consigne = consigne_de(&sans_analyse, "tri");
     assert!(!consigne.contains("analys"), "{consigne}");
-    verdict(&projet, &sans_analyse, &["fait", "2"]);
-    let sans_fichier = session(&projet, 5);
+    verdict(&projet, &sans_analyse, &["fait", "3"]);
+    let sans_fichier = session(&projet, 6);
     let consigne = consigne_de(&sans_fichier, "filtre");
     assert!(!consigne.contains("analys"), "{consigne}");
-    verdict(&projet, &sans_fichier, &["fait", "3"]);
+    verdict(&projet, &sans_fichier, &["fait", "4"]);
 
     // Une livraison n'a pas d'analyse.
     pret(&projet, json!({"type": "livraison"}));
-    let livraison = session(&projet, 6);
+    let livraison = session(&projet, 7);
     assert_eq!(livraison.lire("entree"), "/factory:release");
     let consigne = livraison.option("--append-system-prompt");
     assert!(!consigne.contains("analys"), "{consigne}");
@@ -626,20 +698,23 @@ fn REQ014_AC1_un_ticket_analyse_qui_echoue_avant_sa_session_revient_dans_a_trier
         &["commit", "--quiet", "--allow-empty", "-m", "socle"],
     );
     let _kabiri = lancer(&projet, "0");
+    let developpement = occuper_le_developpement(&projet);
     demande(&projet, "export");
     let premiere = analyse(&projet, 1);
+    verdict(&projet, &developpement, &["fait", "1"]);
+    attendre_statut(&projet, 1, "fait");
     // Git ne peut plus dire ce qui retient les tickets.
     ecrire(&projet, ".git/index", "abîmé");
     finir(&premiere, "Texte");
 
-    attendre_statut(&projet, 1, "à-trier");
-    let renvoye = ticket(&projet, 1);
+    attendre_statut(&projet, 2, "à-trier");
+    let renvoye = ticket(&projet, 2);
     assert!(renvoye["cause"].is_string(), "{renvoye}");
     assert_eq!(renvoye["analyse"]["etat"], "terminée");
     // Git réparé, la page relit le traitement.
     fs::remove_file(projet.dossier.join(".git/index")).expect("index");
     assert_eq!(pause(&projet)["genre"], "echec");
-    commun::pas_de_session(&projet, 1);
+    commun::pas_de_session(&projet, 2);
 }
 
 /// L'analyse d'un ticket, comme la page la lit.
@@ -665,42 +740,45 @@ fn REQ079_AC1_AC2_AC3_une_analyse_terminee_se_lit_dans_chaque_colonne() {
     );
     let commit = tete(&projet);
     let _kabiri = lancer(&projet, "0");
+    let accueil = occuper_le_developpement(&projet);
     demande(&projet, "export");
     demande(&projet, "tri");
     let rendu = "## Voie\n\n<script>alert(1)</script> & <b>\n";
     finir(&analyse(&projet, 1), "Texte un");
-    let developpement = session(&projet, 1);
-    finir(&analyse(&projet, 2), rendu);
     attendre_etat(&projet, 2, "terminée");
+    verdict(&projet, &accueil, &["fait", "1"]);
+    let developpement = session(&projet, 2);
+    finir(&analyse(&projet, 2), rendu);
+    attendre_etat(&projet, 3, "terminée");
 
     // Le texte entier, tel quel, et le commit entier du départ.
     let lue = (200, json!({"commit": commit, "texte": rendu}));
-    let lire_2 = |colonne: &str| {
-        assert_eq!(statut(&projet, 2), colonne);
-        assert_eq!(lire_l_analyse(&projet, "ticket=2"), lue, "{colonne}");
+    let lire_3 = |colonne: &str| {
+        assert_eq!(statut(&projet, 3), colonne);
+        assert_eq!(lire_l_analyse(&projet, "ticket=3"), lue, "{colonne}");
     };
-    lire_2("analyse");
+    lire_3("analyse");
     // Le ticket en développement garde son coût.
-    assert_eq!(statut(&projet, 1), "en-cours");
-    assert_eq!(ticket(&projet, 1)["analyse"]["cout"], 0.25);
-    assert_eq!(lire_l_analyse(&projet, "ticket=1").1["texte"], "Texte un");
+    assert_eq!(statut(&projet, 2), "en-cours");
+    assert_eq!(ticket(&projet, 2)["analyse"]["cout"], 0.25);
+    assert_eq!(lire_l_analyse(&projet, "ticket=2").1["texte"], "Texte un");
 
-    verdict(&projet, &developpement, &["fait", "1"]);
-    let developpement = session(&projet, 2);
-    lire_2("en-cours");
-    assert_eq!(statut(&projet, 1), "fait");
-    assert_eq!(lire_l_analyse(&projet, "ticket=1").1["texte"], "Texte un");
-    reussie(projet.kanban(&["bloqué", "2", "test rouge"], ""));
+    verdict(&projet, &developpement, &["fait", "2"]);
+    let developpement = session(&projet, 3);
+    lire_3("en-cours");
+    assert_eq!(statut(&projet, 2), "fait");
+    assert_eq!(lire_l_analyse(&projet, "ticket=2").1["texte"], "Texte un");
+    reussie(projet.kanban(&["bloqué", "3", "test rouge"], ""));
     developpement.finir(REUSSIE);
     attendre_que("pause", || pause(&projet).is_object());
-    lire_2("à-trier");
+    lire_3("à-trier");
     // Des choix de MCP illisibles retiennent toute session : il reste dans « Prêt ».
     ecrire(&projet, CHOIX_MCP, "{");
     agir(
         &projet,
-        json!({"action": "deplacer", "id": 2, "statut": "prêt"}),
+        json!({"action": "deplacer", "id": 3, "statut": "prêt"}),
     );
-    lire_2("prêt");
+    lire_3("prêt");
 
     // Seule l'analyse d'un ticket existant, jamais un autre fichier.
     ecrire(&projet, ".kabiri/analyses/9.md", "Commit: aucun\n\nsecret");
@@ -721,10 +799,10 @@ fn REQ079_AC1_AC2_AC3_une_analyse_terminee_se_lit_dans_chaque_colonne() {
         );
     }
 
-    lire_exige_la_connexion(&projet, "/donnees/analyse.json?ticket=2");
+    lire_exige_la_connexion(&projet, "/donnees/analyse.json?ticket=3");
 
-    fs::remove_file(fichier(&projet, 2)).expect("analyse");
-    assert_eq!(lire_l_analyse(&projet, "ticket=2"), introuvable(2));
+    fs::remove_file(fichier(&projet, 3)).expect("analyse");
+    assert_eq!(lire_l_analyse(&projet, "ticket=3"), introuvable(3));
 }
 
 /// « Arrêter et remettre à trier » d'un ticket de « Analyse ».
@@ -754,9 +832,8 @@ fn REQ079_AC4_AC5_AC7_arreter_une_analyse_renvoie_le_ticket_sans_pause() {
     for texte in ["export", "tri", "filtre", "couleurs"] {
         demande(&projet, texte);
     }
-    finir(&analyse(&projet, 1), "Texte un");
     let developpement = session(&projet, 1);
-    let en_cours = analyse(&projet, 2);
+    let en_cours = analyse(&projet, 1);
     let mut relais = Relais::de_la_session(&projet, &en_cours);
     poser(&mut relais, "Quel ordre ?");
     question(&projet, "analyse", 3);
@@ -775,7 +852,7 @@ fn REQ079_AC4_AC5_AC7_arreter_une_analyse_renvoie_le_ticket_sans_pause() {
     // Le développement continue, et l'analyse suivante démarre.
     assert!(developpement.processus().iter().all(|p| vit(p)));
     assert_eq!(statut(&projet, 2), "en-cours");
-    let suivante = analyse(&projet, 3);
+    let suivante = analyse(&projet, 2);
     assert!(suivante.lire("entree").ends_with("\nfiltre"));
 
     // La fin d'une analyse, son état et son coût sont annoncés.
@@ -794,13 +871,13 @@ fn REQ079_AC4_AC5_AC7_arreter_une_analyse_renvoie_le_ticket_sans_pause() {
     );
 
     // Échouée.
-    analyse(&projet, 4).finir(ERREUR);
+    analyse(&projet, 3).finir(ERREUR);
     attendre_etat(&projet, 5, "échouée");
     assert_eq!(arrete(&projet, 5)["analyse"], Value::Null);
 
     // Aucun ne repart seul.
     assert_eq!(colonne(&projet, "à-trier"), [5, 4, 3, 1]);
-    rien_de_plus(&projet, 1, 4);
+    rien_de_plus(&projet, 1, 3);
     assert_eq!(pause(&projet), Value::Null);
 }
 
@@ -810,7 +887,6 @@ fn REQ079_AC6_REQ081_AC9_l_arret_d_un_ticket_sorti_d_analyse_est_refuse() {
     let _kabiri = lancer(&projet, "0");
     agir(&projet, json!({"action": "creer", "texte": "plus tard"}));
     demande(&projet, "export");
-    finir(&analyse(&projet, 1), "Texte");
     let developpement = session(&projet, 1);
     assert_eq!(statut(&projet, 2), "en-cours");
 

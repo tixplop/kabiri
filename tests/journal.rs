@@ -141,6 +141,10 @@ fn REQ045_AC4_AC5_AC7_la_suite_se_lit_sans_toucher_et_seul_le_ticket_en_cours_es
     };
     let sessions = || fs::read_dir(projet.memoire("sessions")).map(Iterator::count);
     attendre_que("suivi", || observes[3].is_file());
+    // L'analyse de #2, à côté, écrit dans le kanban : elle est finie avant la comparaison.
+    attendre_que("analyse finie", || {
+        ticket(&projet, 2)["analyse"]["etat"] == "terminée"
+    });
     let avant = (etat(), sessions().expect("sessions"));
     for parametres in ["ticket=1", "ticket=1&agent=a1", "ticket=1&depuis=3"] {
         journal(&projet, parametres);
@@ -189,9 +193,8 @@ fn REQ045_AC7_AC19_le_journal_d_une_analyse_se_lit_sans_celui_du_developpement()
     let _kabiri = lancer(&projet, "0");
     demande(&projet, "tri");
     demande(&projet, "filtre");
-    analyse(&projet, 1).finir(r#"{"is_error": false, "result": "Texte"}"#);
     let developpement = session(&projet, 1);
-    let en_cours = analyse(&projet, 2);
+    let en_cours = analyse(&projet, 1);
 
     // Pas encore de transcription.
     assert_eq!(journal(&projet, "ticket=2&analyse=true")["existe"], false);

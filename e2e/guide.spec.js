@@ -80,7 +80,7 @@ const DUREE =
 const PRET =
   'Kabiri traite « Prêt » de haut en bas. Un ticket mis dans « Prêt » démarre seul. Pendant un atelier ou une construction, il attend.';
 const ANALYSE = [
-  "Analyse. Kabiri analyse d'abord chaque demande, pendant qu'un autre ticket peut être en développement. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.",
+  "Analyse. Pendant qu'un ticket est en développement, Kabiri analyse les demandes suivantes, une à une. Si rien n'est en développement et qu'aucune analyse n'attend, la demande démarre sans analyse. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.",
   "Pour suivre une analyse, ouvre l'onglet « Analyse » : il montre le travail en cours. Une fois l'analyse terminée, clique sur le ticket, puis sur « Lire l'analyse ». « Arrêter et remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
   "Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse consomme le budget Claude en même temps que le développement.",
 ];

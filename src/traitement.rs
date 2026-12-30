@@ -1,5 +1,6 @@
 //! Le traitement de « Prêt » : un ticket à la fois, de haut en bas, chacun dans une session neuve.
-//! À côté, les demandes sont analysées une à une avant leur développement.
+//! Pendant un développement, les demandes suivantes sont analysées une à une. Sans rien en
+//! développement ni dans « Analyse », la demande part sans analyse.
 //! Un ticket qui n'aboutit pas met en pause, levée par « Continuer » ou par un ticket mis dans
 //! « Prêt ». La pause ne survit pas à l'arrêt de Kabiri. Une commande hors du kanban, une
 //! évolution inachevée ou des fichiers non commités font attendre les tickets. Un ticket en cours
@@ -600,8 +601,9 @@ impl Traitement {
             let Some(reservation) = reserver() else {
                 return sleep(PAS_ATTENTE).await;
             };
-            // Relu sous la réservation : plus aucune analyse ne commence à partir d'ici.
-            if de_pret && !self.analyse_vide() {
+            // Relu sous la réservation : plus aucune analyse ne commence à partir d'ici, et « Prêt »
+            // a pu changer d'ordre.
+            if de_pret && !self.toujours_a_developper(ticket.id) {
                 return;
             }
             let manquants = match ticket.genre {
@@ -768,6 +770,7 @@ impl Traitement {
         let scripts = self.claude.scripts();
         let kabiri = self.claude.kabiri().to_path_buf();
         hors_des_requetes(move || {
+            oublier_l_ancienne_analyse(&memoire, id)?;
             let (kanban, _) = tickets::prendre(&memoire, &scripts, &kabiri, id, Some(&session))?;
             let ticket = kanban.trouver(id)?;
             let texte = tickets::demande_de_session(ticket, &scripts, &kabiri, memoire.projet())?;
@@ -820,6 +823,10 @@ impl Traitement {
         interne.pause.is_some()
     }
 
+    fn toujours_a_developper(&self, id: u64) -> bool {
+        tickets::lire(&self.memoire).is_ok_and(|k| k.a_developper().is_some_and(|t| t.id == id))
+    }
+
     fn analyse_vide(&self) -> bool {
         tickets::lire(&self.memoire).is_ok_and(|k| k.premier(Statut::Analyse).is_none())
     }
@@ -828,6 +835,21 @@ impl Traitement {
         let kanban = tickets::lire(&self.memoire).ok()?;
         kanban.trouver(id).ok().map(|t| t.statut)
     }
+}
+
+/// Un ticket de « Prêt » part sans analyse : celle d'un passage précédent est effacée. Un ticket
+/// venu de « Analyse », ou repris, garde la sienne.
+fn oublier_l_ancienne_analyse(memoire: &Memoire, id: u64) -> Result<(), Erreur> {
+    tickets::modifier(memoire, |kanban| {
+        let ticket = kanban.trouver_mut(id)?;
+        if ticket.statut == Statut::Pret && ticket.analyse.take().is_some() {
+            // Un fichier resté là ne retient pas le ticket : sa session ne le reçoit pas.
+            if let Err(e) = analyse::effacer(memoire, id) {
+                eprintln!("Impossible d'effacer l'ancienne analyse du ticket #{id} : {e}");
+            }
+        }
+        Ok(())
+    })
 }
 
 /// La cause d'une analyse dont le texte n'a pas de fichier.

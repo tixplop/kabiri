@@ -49,7 +49,7 @@ import {
 } from './ticket.js';
 
 const REGLE =
-  "Un ticket mis dans «\u00a0Prêt\u00a0» démarre seul. Chaque demande est d'abord analysée, pendant qu'un autre ticket peut être en développement. Un développement qui échoue met en pause.";
+  "Un ticket mis dans «\u00a0Prêt\u00a0» démarre seul. Pendant qu'un ticket est en développement, les demandes suivantes sont analysées. Un développement qui échoue met en pause.";
 const MODELES = [
   ['revue', 'Revue', 'Qualité, stabilité, sécurité'],
   ['audit', 'Audit de sécurité', 'Failles du code et des bibliothèques'],
@@ -391,7 +391,7 @@ function colonneAnalyse(etat, redessiner) {
       cle: 'analyse',
       titre: 'Analyse',
       nombre: tickets.length,
-      sous: tickets.length ? 'Kabiri prépare chaque demande.' : 'Rien à analyser.',
+      sous: tickets.length ? 'Kabiri prépare la suite.' : 'Rien à analyser.',
     },
     tickets.map((t) => carteTicket(etat, t, redessiner)),
   );

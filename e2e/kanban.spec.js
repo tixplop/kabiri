@@ -710,7 +710,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17
     'Fait 1',
     'Livré 1',
   ]);
-  await expect(region('Analyse').locator('.liste > p')).toHaveText('Kabiri prépare chaque demande.');
+  await expect(region('Analyse').locator('.liste > p')).toHaveText('Kabiri prépare la suite.');
   await expect(lignes(39)).toHaveText([
     'Copier la liste de courses',
     '#39',
@@ -783,7 +783,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17
   // La règle : deux lignes, à côté de « Nouveau ticket ».
   const regle = page.locator('.outils .petit');
   await expect(regle).toHaveText(
-    "Un ticket mis dans « Prêt » démarre seul. Chaque demande est d'abord analysée, pendant qu'un autre ticket peut être en développement. Un développement qui échoue met en pause.",
+    "Un ticket mis dans « Prêt » démarre seul. Pendant qu'un ticket est en développement, les demandes suivantes sont analysées. Un développement qui échoue met en pause.",
   );
   const place = await regle.evaluate((e) => {
     const lui = e.getBoundingClientRect();
