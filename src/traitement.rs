@@ -614,9 +614,9 @@ impl Traitement {
             let Some(reservation) = reserver() else {
                 return sleep(PAS_ATTENTE).await;
             };
-            // Relu sous la réservation : plus aucune analyse ne commence à partir d'ici, et « Prêt »
-            // a pu changer d'ordre.
-            if de_pret && !self.toujours_a_developper(ticket.id) {
+            // Relu sous la réservation : plus aucune analyse ne commence à partir d'ici, « Prêt »
+            // a pu changer d'ordre et une liste de dépendances être corrigée.
+            if !self.toujours_a_developper(ticket.id) {
                 return;
             }
             let manquants = match ticket.genre {

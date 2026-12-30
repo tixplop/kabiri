@@ -1,7 +1,7 @@
 //! Les tickets du projet, dans `.kabiri/factory/suivis/kanban.json` et son double `kanban.js`.
 //! L'ordre des tickets dans le fichier est leur ordre dans chaque colonne.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::env;
 use std::ffi::OsString;
 use std::fmt;
@@ -217,6 +217,13 @@ pub struct Ticket {
     /// Absente tant que la demande n'a pas été analysée.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub analyse: Option<Analyse>,
+    /// Les demandes dont celle-ci dépend, par numéros croissants : absente, jamais établie ;
+    /// vide, elle ne dépend de rien.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depend_de: Option<Vec<u64>>,
+    /// L'humain a corrigé la liste.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub depend_corrige: bool,
 }
 
 impl Ticket {
@@ -433,6 +440,34 @@ impl Kanban {
         self.tickets.iter().find(|t| t.statut == statut)
     }
 
+    /// Ce que ce ticket attend encore : les tickets de sa liste présents et pas faits.
+    pub fn attend(&self, ticket: &Ticket) -> Vec<u64> {
+        let pas_fait = |id: &u64| self.trouver(*id).is_ok_and(|t| t.statut != Statut::Fait);
+        let liste = ticket.depend_de.iter().flatten().copied();
+        liste.filter(pas_fait).collect()
+    }
+
+    /// Le plus court chemin de dépendances de `de` à `vers`, extrémités comprises.
+    pub fn chaine(&self, de: u64, vers: u64) -> Option<Vec<u64>> {
+        let mut vus = BTreeSet::from([de]);
+        let mut chemins = VecDeque::from([vec![de]]);
+        while let Some(chemin) = chemins.pop_front() {
+            let dernier = *chemin.last()?;
+            if dernier == vers {
+                return Some(chemin);
+            }
+            let ticket = self.trouver(dernier).ok();
+            let liste = ticket.and_then(|t| t.depend_de.as_deref());
+            // Un numéro déjà vu n'est pas suivi : une boucle écrite à la main s'arrête là.
+            for &suivant in liste.unwrap_or_default() {
+                if vus.insert(suivant) {
+                    chemins.push_back([chemin.as_slice(), &[suivant]].concat());
+                }
+            }
+        }
+        None
+    }
+
     /// Crée un ticket et rend son numéro.
     pub fn creer(&mut self, saisie: &Saisie, projet: &Path) -> Result<u64, Erreur> {
         let id = self.tete.suivant;
@@ -459,6 +494,8 @@ impl Kanban {
             spec: None,
             discussion: None,
             analyse: None,
+            depend_de: None,
+            depend_corrige: false,
         };
         if let Some(source) = saisie
             .constat
@@ -680,6 +717,10 @@ impl Kanban {
     pub fn supprimer(&mut self, id: u64) -> Result<u64, Erreur> {
         let position = self.libre(id)?;
         self.tickets.remove(position);
+        let listes = self.tickets.iter_mut().filter_map(|t| t.depend_de.as_mut());
+        for liste in listes {
+            liste.retain(|&autre| autre != id);
+        }
         Ok(id)
     }
 
@@ -710,19 +751,23 @@ impl Kanban {
         Ok(())
     }
 
-    /// Ni ticket en développement ni ticket dans « Analyse » : la tête de « Prêt » se développe
-    /// sans analyse. Sinon, une demande s'y analyse.
+    /// Ni ticket en développement ni ticket dans « Analyse », et la tête de « Prêt » n'attend
+    /// rien : elle se développe sans analyse. Sinon, une demande s'y analyse.
     fn depart_direct(&self) -> bool {
-        self.premier(Statut::EnCours).is_none() && self.premier(Statut::Analyse).is_none()
+        self.premier(Statut::EnCours).is_none()
+            && self.premier(Statut::Analyse).is_none()
+            && self
+                .premier(Statut::Pret)
+                .is_none_or(|t| self.attend(t).is_empty())
     }
 
     /// Le ticket à développer : celui en cours, sinon le premier de « Analyse » dont l'analyse
-    /// est finie, sinon la tête de « Prêt » si « Analyse » est vide.
+    /// est finie et qui n'attend rien, sinon la tête de « Prêt » si elle part directement.
     pub(crate) fn a_developper(&self) -> Option<&Ticket> {
         let analyse = || {
-            self.tickets
-                .iter()
-                .find(|t| t.statut == Statut::Analyse && t.est_analyse())
+            self.tickets.iter().find(|t| {
+                t.statut == Statut::Analyse && t.est_analyse() && self.attend(t).is_empty()
+            })
         };
         self.premier(Statut::EnCours)
             .or_else(analyse)
@@ -1524,6 +1569,201 @@ mod tests {
         assert_eq!(kanban.tickets[0].titre, None);
     }
 
+    /// La ligne d'un ticket #1 telle que `kanban.json` l'écrit, suivie de ces champs facultatifs.
+    fn ligne(statut: &str, suite: &str) -> String {
+        format!(
+            r#"{{"id":1,"type":"demande","titre":"T","titre_auto":false,"texte":"t","statut":"{statut}","version":null,"local":false,"cree":"c","pret":null,"pris":null,"fini":null,"commande":null,"session":null,"cause":null,"bloque":null{suite}}}"#
+        )
+    }
+
+    /// Un `kanban.json` de ce seul ticket.
+    fn fichier(ligne: &str) -> String {
+        format!(
+            "{{\n  \"$schema\": \"s\",\n  \"format\": 1,\n  \"suivant\": 2,\n  \"tickets\": [\n    {ligne}\n  ]\n}}\n"
+        )
+    }
+
+    fn schema_du_ticket() -> serde_json::Value {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../factory/schemas/kanban.schema.json"))
+                .expect("schéma");
+        schema["properties"]["tickets"]["items"].clone()
+    }
+
+    fn analyse_a(etat: EtatAnalyse) -> Analyse {
+        Analyse {
+            etat,
+            cause: None,
+            cout: None,
+            debut: None,
+            rien_a_developper: false,
+        }
+    }
+
+    /// Les demandes #1, #2…, chacune dans sa colonne avec sa liste ; dans « Analyse », analysée.
+    fn demandes(tickets: &[(Statut, Option<&[u64]>)]) -> Kanban {
+        let mut kanban = Kanban::default();
+        let saisie = Saisie {
+            texte: Some("trier".to_string()),
+            ..Saisie::default()
+        };
+        for &(statut, liste) in tickets {
+            let id = kanban.creer(&saisie, Path::new(".")).expect("ticket");
+            let ticket = kanban.trouver_mut(id).expect("ticket");
+            ticket.statut = statut;
+            ticket.depend_de = liste.map(<[u64]>::to_vec);
+            ticket.analyse = (statut == Statut::Analyse).then(|| analyse_a(EtatAnalyse::Terminee));
+        }
+        kanban
+    }
+
+    fn a_developper(kanban: &Kanban) -> Option<u64> {
+        kanban.a_developper().map(|t| t.id)
+    }
+
+    fn a_analyser(kanban: &Kanban) -> Option<u64> {
+        kanban.a_analyser("z").map(|t| t.id)
+    }
+
+    fn attend(kanban: &Kanban, id: u64) -> Vec<u64> {
+        kanban.attend(kanban.trouver(id).expect("ticket"))
+    }
+
+    #[test]
+    fn REQ083_AC8_la_liste_est_facultative_et_vide_se_distingue_d_absente() {
+        for (champs, liste, corrige) in [
+            ("", None, false),
+            (r#","depend_de":[]"#, Some(vec![]), false),
+            (
+                r#","depend_de":[1,4],"depend_corrige":true"#,
+                Some(vec![1, 4]),
+                true,
+            ),
+        ] {
+            let texte = fichier(&ligne("prêt", champs));
+            let kanban: Kanban = serde_json::from_str(&texte).expect("kanban");
+            assert_eq!(kanban.tickets[0].depend_de, liste);
+            assert_eq!(kanban.tickets[0].depend_corrige, corrige);
+            assert_eq!(kanban.ecrit().expect("texte"), texte);
+        }
+        // Un ticket sans liste n'attend personne.
+        let sans = demandes(&[(Statut::ATrier, None), (Statut::Pret, None)]);
+        assert!(attend(&sans, 2).is_empty());
+        assert_eq!(a_developper(&sans), Some(2));
+
+        let ticket = schema_du_ticket();
+        let liste = &ticket["properties"]["depend_de"];
+        assert_eq!(liste["type"], "array");
+        assert_eq!(liste["items"]["type"], "integer");
+        assert_eq!(ticket["properties"]["depend_corrige"]["type"], "boolean");
+        let requis = ticket["required"].as_array().expect("requis");
+        assert!(
+            requis
+                .iter()
+                .all(|c| c != "depend_de" && c != "depend_corrige")
+        );
+    }
+
+    #[test]
+    fn REQ084_AC1_une_demande_attend_les_tickets_de_sa_liste_pas_faits() {
+        // #2, analysée, dépend de #1 et d'un numéro qui n'existe plus.
+        for (statut, attendus, developpe) in [
+            (Statut::ATrier, vec![1], None),
+            (Statut::Pret, vec![1], None),
+            (Statut::Analyse, vec![1], None),
+            (Statut::EnCours, vec![1], Some(1)),
+            (Statut::Fait, vec![], Some(2)),
+        ] {
+            let mut kanban = demandes(&[(statut, None), (Statut::Analyse, Some(&[1, 9]))]);
+            kanban.tickets[0].analyse = Some(analyse_a(EtatAnalyse::EnCours));
+            assert_eq!(attend(&kanban, 2), attendus, "{statut:?}");
+            assert_eq!(a_developper(&kanban), developpe, "{statut:?}");
+        }
+        // Une correction compte aussitôt.
+        let mut kanban = demandes(&[(Statut::ATrier, None), (Statut::Analyse, Some(&[]))]);
+        assert_eq!(a_developper(&kanban), Some(2));
+        kanban.tickets[1].depend_de = Some(vec![1]);
+        assert_eq!(a_developper(&kanban), None);
+    }
+
+    #[test]
+    fn REQ084_AC3_REQ077_AC1_une_tete_de_pret_qui_attend_est_analysee_apres_son_delai() {
+        let mut kanban = demandes(&[
+            (Statut::Pret, Some(&[2])),
+            (Statut::ATrier, None),
+            (Statut::Pret, None),
+        ]);
+        kanban.tickets[0].pret = Some("b".to_string());
+        assert_eq!(a_developper(&kanban), None);
+        assert!(kanban.a_analyser("a").is_none(), "avant son délai");
+        assert_eq!(a_analyser(&kanban), Some(1));
+        kanban.commencer_l_analyse(1).expect("analyse");
+        assert_eq!(a_analyser(&kanban), Some(3));
+
+        // Rien à attendre : elle part directement.
+        for liste in [vec![], vec![2]] {
+            let mut kanban = demandes(&[(Statut::Pret, None), (Statut::Fait, None)]);
+            kanban.tickets[0].depend_de = Some(liste);
+            assert_eq!(a_developper(&kanban), Some(1));
+            assert_eq!(a_analyser(&kanban), None);
+        }
+    }
+
+    #[test]
+    fn REQ084_AC5_une_demande_supprimee_disparait_de_toutes_les_listes() {
+        let mut kanban = demandes(&[
+            (Statut::ATrier, None),
+            (Statut::Analyse, Some(&[1])),
+            (Statut::Pret, Some(&[1, 4])),
+            (Statut::ATrier, None),
+        ]);
+        assert_eq!(a_developper(&kanban), None);
+        kanban.supprimer(1).expect("suppression");
+        let listes: Vec<_> = kanban.tickets.iter().map(|t| t.depend_de.clone()).collect();
+        assert_eq!(listes, [Some(vec![]), Some(vec![4]), None]);
+        assert_eq!(a_developper(&kanban), Some(2));
+    }
+
+    #[test]
+    fn REQ077_AC5_le_developpement_prend_la_premiere_analysee_qui_n_attend_rien() {
+        let mut kanban = demandes(&[
+            (Statut::Analyse, None),
+            (Statut::Analyse, Some(&[5])),
+            (Statut::Analyse, None),
+            (Statut::Analyse, None),
+            (Statut::ATrier, None),
+            (Statut::Pret, None),
+        ]);
+        kanban.tickets[0].analyse = Some(analyse_a(EtatAnalyse::EnCours));
+        kanban.tickets[2].analyse = Some(analyse_a(EtatAnalyse::Echouee));
+        assert_eq!(a_developper(&kanban), Some(3));
+        kanban.tickets[4].statut = Statut::Fait;
+        assert_eq!(a_developper(&kanban), Some(2));
+        // Toutes attendent : la tête de « Prêt » n'est pas prise tant qu'« Analyse » n'est pas vide.
+        kanban.tickets[4].statut = Statut::ATrier;
+        for ticket in &mut kanban.tickets[1..4] {
+            ticket.depend_de = Some(vec![5]);
+        }
+        assert_eq!(a_developper(&kanban), None);
+        kanban.tickets.drain(..4);
+        assert_eq!(a_developper(&kanban), Some(6));
+    }
+
+    #[test]
+    fn la_chaine_des_dependances_se_nomme_et_se_termine_sur_une_boucle() {
+        // #1 et #2 forment une boucle, écrite à la main.
+        let kanban = demandes(&[
+            (Statut::ATrier, Some(&[2])),
+            (Statut::ATrier, Some(&[1, 3])),
+            (Statut::ATrier, None),
+            (Statut::ATrier, Some(&[1])),
+        ]);
+        assert_eq!(kanban.chaine(4, 3), Some(vec![4, 1, 2, 3]));
+        assert_eq!(kanban.chaine(1, 2), Some(vec![1, 2]));
+        assert_eq!(kanban.chaine(1, 4), None);
+        assert_eq!(kanban.chaine(3, 1), None);
+    }
+
     #[test]
     fn REQ012_AC2_AC7_un_ticket_en_analyse_en_developpement_ou_fait_ne_bouge_plus() {
         let projet = Path::new(".");
@@ -1575,16 +1815,6 @@ mod tests {
 
     #[test]
     fn REQ009_AC22_analyse_se_lit_et_s_ecrit_et_un_kanban_sans_elle_sans_conversion() {
-        let ligne = |statut: &str, analyse: &str| {
-            format!(
-                r#"{{"id":1,"type":"demande","titre":"T","titre_auto":false,"texte":"t","statut":"{statut}","version":null,"local":false,"cree":"c","pret":null,"pris":null,"fini":null,"commande":null,"session":null,"cause":null,"bloque":null{analyse}}}"#
-            )
-        };
-        let fichier = |ligne: &str| {
-            format!(
-                "{{\n  \"$schema\": \"s\",\n  \"format\": 1,\n  \"suivant\": 2,\n  \"tickets\": [\n    {ligne}\n  ]\n}}\n"
-            )
-        };
         let lu = |texte: &str| serde_json::from_str::<Kanban>(texte).expect("kanban");
 
         // Un kanban d'avant : mêmes noms, aucun champ de plus.
@@ -1640,29 +1870,21 @@ mod tests {
 
     #[test]
     fn REQ077_AC18_l_heure_de_depart_se_lit_et_s_ecrit_et_reste_facultative() {
-        let fichier = |analyse: &str| {
-            format!(
-                "{{\n  \"$schema\": \"s\",\n  \"format\": 1,\n  \"suivant\": 2,\n  \"tickets\": [\n    {{\"id\":1,\"type\":\"demande\",\"titre\":\"T\",\"titre_auto\":false,\"texte\":\"t\",\"statut\":\"analyse\",\"version\":null,\"local\":false,\"cree\":\"c\",\"pret\":null,\"pris\":null,\"fini\":null,\"commande\":null,\"session\":null,\"cause\":null,\"bloque\":null,\"analyse\":{analyse}}}\n  ]\n}}\n"
-            )
-        };
         let heure = "2026-01-01T10:00:00Z";
         for (champ, debut) in [
             (String::new(), None),
             (format!(r#","debut":"{heure}""#), Some(heure.to_string())),
         ] {
-            let texte = fichier(&format!(
-                r#"{{"etat":"en-cours","cause":null,"cout":null{champ}}}"#
-            ));
+            let analyse =
+                format!(r#","analyse":{{"etat":"en-cours","cause":null,"cout":null{champ}}}"#);
+            let texte = fichier(&ligne("analyse", &analyse));
             let kanban: Kanban = serde_json::from_str(&texte).expect("kanban");
             let lue = kanban.tickets[0].analyse.as_ref().expect("analyse");
             assert_eq!(lue.debut, debut);
             assert_eq!(kanban.ecrit().expect("texte"), texte);
         }
 
-        let schema: serde_json::Value =
-            serde_json::from_str(include_str!("../factory/schemas/kanban.schema.json"))
-                .expect("schéma");
-        let analyse = &schema["properties"]["tickets"]["items"]["properties"]["analyse"];
+        let analyse = &schema_du_ticket()["properties"]["analyse"];
         assert_eq!(analyse["properties"]["debut"]["$ref"], "#/$defs/date");
         assert_eq!(
             analyse["required"],
@@ -1697,13 +1919,7 @@ mod tests {
                 let id = kanban.creer(&saisie, projet)?;
                 let ticket = kanban.trouver_mut(id)?;
                 ticket.statut = Statut::Analyse;
-                ticket.analyse = Some(Analyse {
-                    etat,
-                    cause: None,
-                    cout: None,
-                    debut: None,
-                    rien_a_developper: false,
-                });
+                ticket.analyse = Some(analyse_a(etat));
             }
             Ok(())
         })
@@ -1752,13 +1968,7 @@ mod tests {
             let mut autre = modele.tickets[0].clone();
             autre.id = 2;
             autre.statut = statut;
-            autre.analyse = etat.map(|etat| Analyse {
-                etat,
-                cause: None,
-                cout: None,
-                debut: None,
-                rien_a_developper: false,
-            });
+            autre.analyse = etat.map(analyse_a);
             let kanban = Kanban {
                 tickets: vec![modele.tickets[0].clone(), autre],
                 ..Kanban::default()

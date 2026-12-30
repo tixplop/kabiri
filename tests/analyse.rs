@@ -61,6 +61,29 @@ fn fichier(projet: &Projet, id: u64) -> std::path::PathBuf {
     projet.memoire(&format!("analyses/{id}.md"))
 }
 
+/// Écrit à la main ce champ d'un ticket dans `kanban.json`.
+fn noter(projet: &Projet, id: u64, champ: &str, valeur: Value) {
+    let mut ecrit = kanban(projet);
+    let tickets = ecrit["tickets"].as_array_mut().expect("tickets");
+    let ticket = tickets.iter_mut().find(|t| t["id"] == id);
+    ticket.expect("ticket")[champ] = valeur;
+    let chemin = ".kabiri/factory/suivis/kanban.json";
+    ecrire(projet, chemin, &ecrit.to_string());
+}
+
+/// Des demandes dans ces colonnes avant le lancement, #1 en tête, et les listes de dépendances
+/// écrites à la main : aucune analyse ne les pose encore.
+fn demandes_qui_dependent(tickets: &[(&str, &str)], listes: &[(u64, &[u64])]) -> Projet {
+    let projet = projet_avec_analyses();
+    for (colonne, texte) in tickets {
+        reussie(projet.kanban(&["soumettre", colonne], texte));
+    }
+    for &(id, liste) in listes {
+        noter(&projet, id, "depend_de", json!(liste));
+    }
+    projet
+}
+
 /// Ni session de développement ni analyse de plus, après plusieurs relectures du kanban.
 fn rien_de_plus(projet: &Projet, sessions: usize, analyses: usize) {
     sleep(CALME);
@@ -378,12 +401,9 @@ fn retenir_le_premier(interrompue: bool) -> (Projet, commun::Kabiri) {
     reussie(projet.kanban(&["soumettre", "prêt"], "export"));
     let colonne_du_premier = if interrompue { "analyse" } else { "prêt" };
     if interrompue {
-        let mut ecrit = kanban(&projet);
-        ecrit["tickets"][0]["statut"] = json!("analyse");
-        ecrit["tickets"][0]["analyse"] =
-            json!({"etat": "interrompue", "cause": null, "cout": null});
-        let chemin = ".kabiri/factory/suivis/kanban.json";
-        ecrire(&projet, chemin, &ecrit.to_string());
+        noter(&projet, 1, "statut", json!("analyse"));
+        let analyse = json!({"etat": "interrompue", "cause": null, "cout": null});
+        noter(&projet, 1, "analyse", analyse);
     }
     let kabiri = lancer(&projet, "0");
     demande(&projet, "tri");
@@ -1162,4 +1182,130 @@ fn REQ082_AC1_un_constat_bloquant_clos_ne_retient_plus_une_livraison() {
     verdict(&projet, &developpement, &["fait", "1"]);
     assert_eq!(session(&projet, 2).lire("entree"), "/factory:release");
     assert_eq!(kanban(&projet)["questions"], Value::Null);
+}
+
+#[test]
+fn REQ013_AC1_REQ077_AC1_REQ084_AC1_AC2_AC4_AC9_une_demande_qui_attend_se_laisse_doubler() {
+    // #2 attend #1, revenu dans « À trier » ; #3 ne dépend de rien.
+    let projet = demandes_qui_dependent(
+        &[
+            ("à-trier", "champ"),
+            ("prêt", "affichage"),
+            ("prêt", "guide"),
+        ],
+        &[(2, &[1])],
+    );
+    let _kabiri = lancer(&projet, "0");
+
+    // Rien en développement, mais la tête attend : elle est analysée, sans partir.
+    let premiere = analyse(&projet, 1);
+    assert!(premiere.lire("entree").ends_with("\naffichage"));
+    commun::pas_de_session(&projet, 1);
+    assert_eq!(statut(&projet, 2), "analyse");
+    finir(&premiere, "Texte");
+    finir(&analyse(&projet, 2), "Texte");
+
+    // #3, derrière, est développé ; #2 reste dans « Analyse ».
+    let developpement = session(&projet, 1);
+    assert_eq!(developpement.lire("entree"), "/factory:improve guide");
+    assert_eq!(colonne(&projet, "analyse"), [2]);
+
+    // #1 remis dans « Prêt », derrière : un seul développement à la fois.
+    agir(
+        &projet,
+        json!({"action": "deplacer", "id": 1, "statut": "prêt"}),
+    );
+    finir(&analyse(&projet, 3), "Texte");
+    attendre_etat(&projet, 1, "terminée");
+    commun::pas_de_session(&projet, 2);
+    assert_eq!(colonne(&projet, "analyse"), [2, 1]);
+
+    // Il passe avant #2, qui ne part qu'une fois #1 fait.
+    verdict(&projet, &developpement, &["fait", "3"]);
+    let developpement = session(&projet, 2);
+    assert_eq!(developpement.lire("entree"), "/factory:improve champ");
+    assert_eq!(colonne(&projet, "analyse"), [2]);
+    verdict(&projet, &developpement, &["fait", "1"]);
+    assert_eq!(
+        session(&projet, 3).lire("entree"),
+        "/factory:improve affichage"
+    );
+}
+
+#[test]
+fn REQ077_AC2_REQ084_AC6_une_livraison_attend_aussi_une_demande_qui_attend() {
+    let projet =
+        demandes_qui_dependent(&[("à-trier", "champ"), ("prêt", "affichage")], &[(2, &[1])]);
+    let _kabiri = lancer(&projet, "0");
+    attendre_statut(&projet, 2, "analyse");
+    finir(&analyse(&projet, 1), "Texte");
+    attendre_etat(&projet, 2, "terminée");
+    pret(&projet, json!({"type": "livraison"}));
+    demande(&projet, "guide");
+
+    // « Analyse » n'a qu'une demande qui attend : la livraison attend, et retient la suite.
+    rien_de_plus(&projet, 0, 1);
+    assert_eq!(colonne(&projet, "analyse"), [2]);
+    assert_eq!(colonne(&projet, "prêt"), [3, 4]);
+
+    // #1 supprimé, #2 ne l'attend plus : elle est développée, puis la livraison.
+    agir(&projet, json!({"action": "supprimer", "id": 1}));
+    let developpement = session(&projet, 1);
+    assert_eq!(developpement.lire("entree"), "/factory:improve affichage");
+    assert_eq!(colonne(&projet, "prêt"), [3, 4]);
+    verdict(&projet, &developpement, &["fait", "2"]);
+    assert_eq!(session(&projet, 2).lire("entree"), "/factory:release");
+}
+
+#[test]
+fn REQ084_AC1_une_correction_faite_juste_avant_le_depart_compte() {
+    // #2 et #3 sont analysées, #2 en tête ; #1 reste dans « À trier ».
+    let projet = demandes_qui_dependent(
+        &[
+            ("à-trier", "champ"),
+            ("prêt", "affichage"),
+            ("prêt", "guide"),
+        ],
+        &[],
+    );
+    // Aucun titre à trouver : Kabiri n'écrit pas le kanban pendant la correction.
+    for id in [1, 2, 3] {
+        noter(&projet, id, "titre", json!("Titre"));
+    }
+    for id in [2, 3] {
+        noter(&projet, id, "statut", json!("analyse"));
+        let analyse = json!({"etat": "terminée", "cause": null, "cout": null});
+        noter(&projet, id, "analyse", analyse);
+    }
+    git(&projet, &["init", "--quiet"]);
+    git(
+        &projet,
+        &["commit", "--quiet", "--allow-empty", "-m", "socle"],
+    );
+    // Un « git » qui retient `status`, lu entre le choix du ticket et son départ.
+    let faux = projet.cache.join("git-retenu");
+    fs::create_dir_all(&faux).expect("dossier");
+    let script = "#!/bin/sh\ncase \" $* \" in *\" status \"*)\n  \
+        if [ -e \"$0.bloque\" ]; then touch \"$0.appele\"; fi\n  \
+        while [ -e \"$0.bloque\" ]; do sleep 0.02; done;;\nesac\n\
+        PATH=${PATH#*:}\nexec git \"$@\"\n";
+    fs::write(faux.join("git"), script).expect("git");
+    let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(faux.join("git"), executable).expect("droits");
+    fs::write(faux.join("git.bloque"), "").expect("retenue");
+    let chemin = format!(
+        "{}:{}/tests/faux-claude:{}",
+        faux.display(),
+        env!("CARGO_MANIFEST_DIR"),
+        std::env::var("PATH").expect("PATH du poste")
+    );
+    let _kabiri = lancer_et(&projet, "0", &[("PATH", &chemin)]);
+
+    // #2 est choisie ; la correction arrive avant qu'elle parte.
+    attendre_que("git status", || faux.join("git.appele").exists());
+    noter(&projet, 2, "depend_de", json!([1]));
+    fs::remove_file(faux.join("git.bloque")).expect("retenue levée");
+
+    assert_eq!(session(&projet, 1).lire("entree"), "/factory:improve guide");
+    assert_eq!(colonne(&projet, "analyse"), [2]);
 }
