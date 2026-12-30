@@ -44,6 +44,32 @@ pub(crate) const DOSSIERS: [&str; 4] = [
     "specs",
 ];
 
+/// Les journaux de test, que la copie ne reçoit pas mais rend.
+pub(crate) const JOURNAUX: [&str; 2] = ["factory/last-test.log", "factory/full-test.log"];
+
+/// Les noms que cette mémoire peut rendre au projet : ceux de `FICHIERS` et des journaux, là ou
+/// non, et les fichiers des `DOSSIERS`.
+pub(crate) fn rendus(racine: &Path) -> io::Result<Vec<String>> {
+    let mut noms: Vec<PathBuf> = FICHIERS
+        .iter()
+        .chain(&JOURNAUX)
+        .map(PathBuf::from)
+        .collect();
+    for dossier in DOSSIERS {
+        lister(racine, Path::new(dossier), &mut noms)?;
+    }
+    let noms = noms.iter().filter_map(|nom| nom.to_str());
+    Ok(noms.map(String::from).collect())
+}
+
+/// Le contenu de `racine/nom`, si c'est un fichier ordinaire atteint sans lien.
+pub(crate) fn lire(racine: &Path, nom: &str) -> io::Result<Option<Vec<u8>>> {
+    if !ordinaire(racine, nom.as_ref())? {
+        return Ok(None);
+    }
+    fs::read(racine.join(nom)).map(Some)
+}
+
 /// Le dossier des textes de départ, à côté de `depart.json`.
 const TEXTES: &str = "depart";
 

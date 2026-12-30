@@ -87,7 +87,7 @@ pub(super) fn ranger_si_absente(memoire: &Memoire, suivi: &mut Suivi) -> Result<
 
 /// `principal`, plus les commandes de `autre` qu'il n'a pas, d'après leur début ; de deux lignes de
 /// même début, la finie la plus tard reste.
-pub(super) fn fusionner(principal: &str, autre: &str) -> String {
+pub(crate) fn fusionner(principal: &str, autre: &str) -> String {
     if principal.is_empty() {
         return autre.to_string();
     }

@@ -24,8 +24,6 @@ const NOTE: &str = "retour.json";
 const ARRET: &str = "KABIRI_ARRET_DU_RETOUR";
 /// Le temps laissé à un git resté en marche avant de retirer ses verrous.
 const ATTENTE_DE_GIT: Duration = Duration::from_millis(1500);
-/// Les journaux de test, que la copie ne reçoit pas mais rend.
-const JOURNAUX: [&str; 2] = ["factory/last-test.log", "factory/full-test.log"];
 
 #[derive(Serialize, Deserialize)]
 struct Note {
@@ -209,21 +207,10 @@ fn memoire_a_ecrire(
         .filter(|nom| rendu(nom))
         .cloned()
         .collect();
-    let mut trouves: Vec<PathBuf> = copie::FICHIERS
-        .iter()
-        .chain(&JOURNAUX)
-        .map(PathBuf::from)
-        .collect();
-    for dossier in copie::DOSSIERS {
-        copie::lister(source, Path::new(dossier), &mut trouves)?;
-    }
-    noms.extend(trouves.iter().filter_map(|n| n.to_str()).map(String::from));
+    noms.extend(copie::rendus(source)?);
 
     let lire = |racine: &Path, nom: &str| -> io::Result<Option<String>> {
-        if !copie::ordinaire(racine, nom.as_ref())? {
-            return Ok(None);
-        }
-        Ok(Some(memoire::empreinte(&fs::read(racine.join(nom))?)))
+        Ok(copie::lire(racine, nom)?.map(|contenu| memoire::empreinte(&contenu)))
     };
     let (mut a_ecrire, mut conflits) = (Vec::new(), Vec::new());
     for nom in noms.into_iter().filter(|nom| !suivi::est_du_suivi(nom)) {
@@ -237,7 +224,7 @@ fn memoire_a_ecrire(
             // Les durées et les journaux ne bloquent jamais : ceux du ticket passent.
             let libre = nom.starts_with("factory/durees/")
                 || nom == "factory/suivis/tests.js"
-                || JOURNAUX.contains(&nom.as_str());
+                || copie::JOURNAUX.contains(&nom.as_str());
             if !libre {
                 conflits.push(nom);
             } else if du_ticket.is_some() {

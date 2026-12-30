@@ -19,6 +19,7 @@ mod reprise;
 
 use couts::{Appel, Cout, Modele};
 pub(crate) use couts::{lire_les_lignes, sous_agents, transcriptions};
+pub(crate) use historique::fusionner as fusionner_les_historiques;
 
 const FICHIER: &str = "suivi.json";
 const DOUBLE: &str = "suivi.js";

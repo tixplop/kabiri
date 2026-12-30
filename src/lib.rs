@@ -11,6 +11,7 @@ pub mod connus;
 pub mod copie;
 pub mod discussion;
 pub mod factory;
+pub mod fusion;
 pub mod import;
 mod journal;
 mod mcp;
