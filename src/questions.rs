@@ -23,6 +23,9 @@ pub enum Sujet {
     Ticket(u64),
     #[serde(rename = "activite")]
     Activite(Activite),
+    /// L'analyse de ce ticket.
+    #[serde(rename = "analyse")]
+    Analyse(u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,8 +41,8 @@ pub enum Activite {
 }
 
 impl Sujet {
-    /// L'argument de `kabiri mcp` : un numéro de ticket, « atelier », « construction »,
-    /// « evolution », « prise-en-charge » ou « discussion ».
+    /// L'argument de `kabiri mcp` : un numéro de ticket, « analyse-<numéro> », « atelier »,
+    /// « construction », « evolution », « prise-en-charge » ou « discussion ».
     pub fn lire(texte: &str) -> Option<Self> {
         match texte {
             "atelier" => Some(Self::Activite(Activite::Atelier)),
@@ -47,7 +50,10 @@ impl Sujet {
             "evolution" => Some(Self::Activite(Activite::Evolution)),
             "prise-en-charge" => Some(Self::Activite(Activite::PriseEnCharge)),
             "discussion" => Some(Self::Activite(Activite::Discussion)),
-            numero => numero.parse().ok().map(Self::Ticket),
+            autre => match autre.strip_prefix("analyse-") {
+                Some(numero) => numero.parse().ok().map(Self::Analyse),
+                None => autre.parse().ok().map(Self::Ticket),
+            },
         }
     }
 }
@@ -61,6 +67,7 @@ impl fmt::Display for Sujet {
             Self::Activite(Activite::Evolution) => f.write_str("evolution"),
             Self::Activite(Activite::PriseEnCharge) => f.write_str("prise-en-charge"),
             Self::Activite(Activite::Discussion) => f.write_str("discussion"),
+            Self::Analyse(id) => write!(f, "analyse-{id}"),
         }
     }
 }
@@ -213,7 +220,7 @@ pub fn repondre(
     memoire.ecrire(&fichier_reponse(&question.id), &texte, 0o600)?;
     let sujet = questions.remove(position).sujet;
     Ok(match sujet {
-        Sujet::Ticket(id) => Some(id),
+        Sujet::Ticket(id) | Sujet::Analyse(id) => Some(id),
         Sujet::Activite(_) => None,
     })
 }

@@ -12,7 +12,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/claude.rs, MCP de la discussion — liste relue avant la session, les non cochés retirés, garde, états lus au début de la session (REQ-073, REQ-054) — Claude::mcp_de_discussion(), McpDeDiscussion, EtatsMcp
 - src/claude.rs, réponse pendant l'écriture — sortie `stream-json` de la discussion lue ligne par ligne : texte provisoire gardé en mémoire, dernier `result` pour la fin (REQ-071) — lire_le_flux()
 - src/claude.rs, part du contexte — dernier appel de la conversation principale rapporté à la fenêtre donnée par `modelUsage` (REQ-072) — Mesure
-- src/claude.rs, sessions restées — notes `.kabiri/session` et `.kabiri/session-discussion`, arrêt au lancement de celles restées en vie — arreter_la_session_restee()
+- src/claude.rs, sessions restées — notes `.kabiri/session`, `session-discussion` et `session-analyse`, arrêt au lancement de celles restées en vie — arreter_la_session_restee()
+- src/claude.rs, analyse — session neuve en lecture seule, relais pour seul MCP, sa consigne, la réponse entière et son coût (REQ-078) — Claude::analyser()
 - src/claude.rs, sessions — commande d'une session, sa consigne, ses règles de refus et les choix de MCP du moment (REQ-046, REQ-047) — Claude::session()
 - src/budget.rs — REQ-026 : budget restant de Claude Code, lu au lancement puis toutes les 5 minutes, limites tirées du texte (sans celle de Fable), état en mémoire pour la page ; durées réglables par les tests, partagées avec le serveur — Budget::suivre(), vue(), duree_reglee()
 - src/traitement.rs — traitement automatique de « Prêt » : délai, attentes, confirmation d'une livraison, session, relance, pause, reprise, « Terminer », arrêt d'un ticket en cours, session du ticket mené (`session` de la vue) — Traitement::traiter(), Etat::vue(), session_de(), arreter_le_ticket()
@@ -21,9 +22,11 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/activites.rs — une seule activité à la fois (ticket, atelier, construction, évolution, prise en charge) ; session menée jusqu'à sa fin ou son arrêt ; atelier : commencer, arrêter, reprendre, phase et coût (`factory/suivis/atelier.json`) ; construction et prise en charge : lancement, fin, interruption (REQ-040, REQ-041, REQ-042) — Activites::reserver(), commencer(), vue(), mener(), livre()
 - src/activites.rs, réservations — refusées à l'atelier, à la construction et à la prise en charge si les choix de MCP sont illisibles (REQ-046)
 - src/activites.rs, construction — dépôt créé, session `build`, construction interrompue (`factory/suivis/construction`) — Activites::construire(), construction_interrompue()
+- src/analyse.rs — fichier d'une analyse, `.kabiri/analyses/<id>.md` : commit du départ puis texte entier (REQ-078) — commit_du_projet(), ecrire(), lire()
 - src/questions.rs — questions et autorisations des sessions, dans le kanban, et leurs réponses — poser(), repondre(), oublier()
 - src/questions.rs, recommandations (REQ-050) — réponses recommandées d'un envoi — recommandees()
 - src/relais.rs — commande interne `kabiri mcp`, serveur MCP d'une session (`--permission-prompt-tool`) ; répond seul par les recommandations si le réglage le demande (REQ-050) — executer()
+- src/relais.rs, analyse — `mcp analyse-<ticket>` : questions dans le kanban (champ `analyse`), réglage des recommandations suivi, toute autre demande refusée (REQ-078)
 - src/relais.rs, discussion — `mcp discussion <identifiant>` : questions posées dans le fil de cette discussion, sans réglage ni kanban ; toute autre demande refusée ; second outil `proposer`, refusé aux autres sujets (REQ-053, REQ-054, REQ-056)
 - src/discussion.rs, fils — REQ-053, REQ-055 : un fichier par discussion (`factory/suivis/discussion.json`, `discussions/<id>.json`), dates, écriture sous verrou (REQ-065) — chemin_du_fil(), enregistree(), lire(), modifier()
 - src/discussion.rs, liste — REQ-065 : une ligne par discussion enregistrée, sans réponse de l'agent, la plus récemment active d'abord, illisibles à la fin ; cache par signature de fichier — Discussion::liste(), signatures()

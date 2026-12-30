@@ -912,11 +912,18 @@ fn reussie(args: &[&str], sortie: Output) -> Result<Vec<u8>, Erreur> {
 /// Le dépôt du projet a au moins un commit ; un `git` en échec pour une autre raison est une
 /// erreur, avec son message.
 pub(crate) fn a_un_commit(projet: &Path) -> Result<bool, Erreur> {
+    Ok(dernier_commit(projet)?.is_some())
+}
+
+/// L'empreinte entière du dernier commit, s'il y en a un ; mêmes erreurs que `a_un_commit`.
+pub(crate) fn dernier_commit(projet: &Path) -> Result<Option<String>, Erreur> {
     let sortie = git(projet, &["rev-parse", "-q", "--verify", "HEAD"])?;
     // Avec `-q`, une référence absente sort en 1 sans rien écrire.
     match sortie.status.code() {
-        Some(0) => Ok(true),
-        Some(1) if sortie.stderr.is_empty() => Ok(false),
+        Some(0) => Ok(Some(
+            String::from_utf8_lossy(&sortie.stdout).trim().to_string(),
+        )),
+        Some(1) if sortie.stderr.is_empty() => Ok(None),
         _ => {
             let erreur = String::from_utf8_lossy(&sortie.stderr);
             Err(Erreur::Panne(erreur.trim().to_string()))

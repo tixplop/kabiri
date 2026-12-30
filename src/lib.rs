@@ -2,6 +2,7 @@
 
 pub mod acces;
 mod activites;
+pub mod analyse;
 mod budget;
 pub mod claude;
 pub mod cli;

@@ -1,4 +1,5 @@
-//! La commande interne `kabiri mcp <ticket | atelier | construction | prise-en-charge>`, ou
+//! La commande interne `kabiri mcp <ticket | analyse-<ticket> | atelier | construction |
+//! prise-en-charge>`, ou
 //! `kabiri mcp discussion <identifiant>` : le serveur MCP que Claude Code appelle
 //! (`--permission-prompt-tool`) pour les questions et les demandes d'autorisation d'une session.
 //! L'outil reçoit `{ tool_name, input }` et rend `{ behavior, … }`. La discussion a un second outil,
@@ -31,8 +32,8 @@ const DISCUSSION: Sujet = Sujet::Activite(Activite::Discussion);
 
 /// Sert la session du dossier courant, jusqu'à la fin de son entrée.
 pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
-    let usage = "usage : kabiri mcp <ticket | atelier | construction | prise-en-charge>, \
-                 ou kabiri mcp discussion <identifiant>";
+    let usage = "usage : kabiri mcp <ticket | analyse-<ticket> | atelier | construction | \
+                 prise-en-charge>, ou kabiri mcp discussion <identifiant>";
     // La discussion seule a un identifiant, vide pour les autres sujets.
     let lus = match arguments {
         [texte] => Sujet::lire(texte)
@@ -181,8 +182,14 @@ fn decider(memoire: &Memoire, sujet: Sujet, discussion: &str, parametres: &Value
     let outil = arguments["tool_name"].as_str().unwrap_or_default();
     let mut entree = arguments["input"].clone();
     let jeton = &parametres["_meta"]["progressToken"];
-    if sujet == DISCUSSION && outil != DEMANDER {
-        let message = "Cet outil n'est pas autorisé dans la discussion : continue sans lui.";
+    // La discussion et l'analyse ne font que lire : rien à autoriser.
+    let lecture_seule = match sujet {
+        DISCUSSION => Some("la discussion"),
+        Sujet::Analyse(_) => Some("une analyse"),
+        _ => None,
+    };
+    if let Some(ou) = lecture_seule.filter(|_| outil != DEMANDER) {
+        let message = format!("Cet outil n'est pas autorisé dans {ou} : continue sans lui.");
         return json!({"behavior": "deny", "message": message});
     }
     // Réglage relu à chaque question ; une demande d'autorisation est toujours posée, et la
