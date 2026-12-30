@@ -152,6 +152,28 @@ tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.
 Pour demander le cycle complet, écris `cycle complet` dans le ticket. Tu peux alors approuver les
 changements d'écran avant qu'ils soient faits.
 
+**Copie de travail.** Kabiri développe chaque demande dans une copie de ton projet, à part. Ton
+projet ne change qu'une fois la demande finie. Pendant ce temps, n'y fais pas de commit : la demande
+ne pourrait plus y entrer. Sans dépôt git, Kabiri travaille directement dans ton projet.
+
+Les fichiers ignorés par git, comme `.env`, ne sont pas dans la copie. Si les tests en ont besoin,
+écris leurs noms dans un fichier `.worktreeinclude`, à la racine du projet. Kabiri les copie quand il
+commence un ticket neuf.
+
+### Reprendre un travail arrêté
+
+Une demande arrêtée ou bloquée garde son travail. « Mettre dans Prêt » la reprend là où elle en
+était ; « Repartir de zéro » efface ce travail et la refait depuis le projet à jour.
+
+Si le projet a changé pendant le travail, la demande finie n'y entre pas : le ticket dit ce qui
+bloque. Pour des fichiers non commités, mets-les de côté avec `git stash -u`, clique sur « Mettre
+dans Prêt », puis reprends-les avec `git stash pop`. Pour un commit arrivé entre-temps, clique sur
+« Repartir de zéro ».
+
+La copie de travail est dans `~/.local/state/kabiri/copies/` (sous `$XDG_STATE_HOME` s'il est
+défini). Elle a ses propres dépendances et fichiers de compilation : elle prend de la place sur le
+disque.
+
 ### Un dossier que Kabiri ne connaît pas
 
 Si le dossier contient déjà un `.kabiri/` que Kabiri ne connaît pas sur ce poste, il demande ton

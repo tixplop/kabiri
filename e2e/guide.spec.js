@@ -68,8 +68,12 @@ const RECOMMANDATIONS = [
   'Suivre les recommandations. Dans « Configuration », coche « Accepter automatiquement les recommandations ». Kabiri choisit alors pour toi la réponse marquée « (Recommandé) », sans te montrer la question. Cela vaut aussi pour les choix techniques et les maquettes.',
   "Il te pose toujours les demandes d'autorisation, les questions sans recommandation claire, celles de la discussion et celle d'une analyse qui propose « Rien à développer ».",
 ];
-const ARRETER =
-  'Arrêter un ticket en cours. Ouvre-le dans « Kanban », clique sur « Arrêter et remettre à trier », puis confirme. Kabiri se met en pause et le ticket revient dans « À trier ». Les commits et les fichiers déjà modifiés restent, mais le ticket ne reprendra pas là où il en était.';
+// La fin de la partie 4 : le travail gardé (AC-034-54).
+const TRAVAIL = [
+  'Arrêter un ticket en cours. Ouvre-le dans « Kanban », clique sur « Arrêter et remettre à trier », puis confirme. Kabiri se met en pause et le ticket revient dans « À trier ». Une demande garde son travail, et rien n\'arrive dans ton projet.',
+  'Reprendre ou repartir de zéro. Une demande arrêtée ou bloquée garde son travail. Ouvre-la, puis clique sur « Mettre dans Prêt » : elle reprend là où elle en était. « Repartir de zéro » efface ce travail et la refait depuis le projet à jour.',
+  'Fini, pas encore dans le projet. Ton projet a changé pendant le travail. Ouvre le ticket : il dit ce qui bloque et quoi faire. Des fichiers ne sont pas commités : mets-les de côté avec git stash -u, clique sur « Mettre dans Prêt », puis reprends-les avec git stash pop. Un commit est arrivé entre-temps : clique sur « Repartir de zéro ».',
+];
 const BUDGET =
   'Budget Claude restant. En haut de chaque onglet, ce qui te reste pour chaque limite de ton abonnement Claude, comme la session ou la semaine. La jauge se vide avec le budget et devient rouge sous 20 %.';
 const JOURNAL =
@@ -96,12 +100,17 @@ const VOIE = [
   "Voie directe. Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul agent fait tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.",
   "Pour demander le cycle complet, écris cycle complet dans le ticket. Tu peux alors approuver les changements d'écran avant qu'ils soient faits.",
 ];
+// La copie de travail (AC-034-53), entre la voie directe et « Un ticket fini ».
+const COPIE = [
+  "Copie de travail. Kabiri développe chaque demande dans une copie de ton projet, à part. Ton projet ne change qu'une fois la demande finie. Pendant ce temps, n'y fais pas de commit : la demande ne pourrait plus y entrer. Sans dépôt git, Kabiri travaille directement dans ton projet.",
+  'Les fichiers ignorés par git, comme .env, ne sont pas dans la copie. Si les tests en ont besoin, écris leurs noms dans un fichier .worktreeinclude, à la racine du projet. Kabiri les copie quand il commence un ticket neuf.',
+];
 // Les débuts en gras de chaque partie, dans l'ordre.
 const GRAS = [
   ['Les MCP.', 'Un projet qui a déjà du code.'],
-  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Retrouver une discussion.', 'Analyse.', 'Voie directe.', 'Modèles de tickets.'],
+  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Retrouver une discussion.', 'Analyse.', 'Voie directe.', 'Copie de travail.', 'Modèles de tickets.'],
   ['Être prévenu.', 'Une question.', 'Une autorisation.', 'Suivre les recommandations.'],
-  ['Arrêter un ticket en cours.'],
+  ['Arrêter un ticket en cours.', 'Reprendre ou repartir de zéro.', 'Fini, pas encore dans le projet.'],
   [
     'Budget Claude restant.',
     'Revues.',
@@ -188,7 +197,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49_AC50_AC51 : le guide depuis les dix onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49_AC50_AC51_AC52_AC53_AC54 : le guide depuis les dix onglets (P-007)', async ({
   page,
   context,
   request,
@@ -303,13 +312,13 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   expect(lignes[1][demander.length]).toMatch(/^Dans « Kanban », clique sur « Nouveau ticket »/);
   expect(lignes[1].slice(-MODELES.length)).toEqual(MODELES);
   const traite = lignes[1].findIndex((l) => l.startsWith('Kabiri traite « Prêt » de haut en bas'));
-  const suite = [PRET, ...ANALYSE, ...VOIE];
+  const suite = [PRET, ...ANALYSE, ...VOIE, ...COPIE];
   expect(lignes[1].slice(traite, traite + suite.length)).toEqual(suite);
   expect(lignes[1][traite + suite.length]).toMatch(/^Un ticket fini passe dans « Fait »\./);
   expect(lignes[2][1]).toBe(PREVENU);
   expect(lignes[2][2]).toMatch(/^Une question\./);
   expect(lignes[2].slice(-RECOMMANDATIONS.length)).toEqual(RECOMMANDATIONS);
-  expect(lignes[3].at(-1)).toBe(ARRETER);
+  expect(lignes[3].slice(-TRAVAIL.length)).toEqual(TRAVAIL);
   expect(lignes[4][0]).toBe(BUDGET);
   expect(lignes[4].at(-4)).toBe(ONGLET_ANALYSE);
   expect(lignes[4].at(-3)).toMatch(/^Développement\./);
@@ -329,10 +338,14 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   // biome-ignore lint/suspicious/noTemplateCurlyInString: texte affiché tel quel (AC-034-33).
   await expect(panneau.locator('.texte-md code')).toHaveText([
     'cycle complet',
+    '.env',
+    '.worktreeinclude',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: texte affiché tel quel (AC-034-33).
     '${nom}',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: texte affiché tel quel (AC-034-33).
     'Traduis les recettes en ${langue}',
+    'git stash -u',
+    'git stash pop',
   ]);
   // Le « cycle complet » à écrire, pas celui qu'on demande.
   const avant = await panneau

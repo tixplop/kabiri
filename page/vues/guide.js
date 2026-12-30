@@ -118,6 +118,17 @@ const texte = () =>
       " dans le ticket. Tu peux alors approuver les changements d'écran avant qu'ils soient faits.",
     ),
     p(
+      gras('Copie de travail.'),
+      " Kabiri développe chaque demande dans une copie de ton projet, à part. Ton projet ne change qu'une fois la demande finie. Pendant ce temps, n'y fais pas de commit : la demande ne pourrait plus y entrer. Sans dépôt git, Kabiri travaille directement dans ton projet.",
+    ),
+    p(
+      'Les fichiers ignorés par git, comme ',
+      code('.env'),
+      ", ne sont pas dans la copie. Si les tests en ont besoin, écris leurs noms dans un fichier ",
+      code('.worktreeinclude'),
+      ', à la racine du projet. Kabiri les copie quand il commence un ticket neuf.',
+    ),
+    p(
       'Un ticket fini passe dans « Fait ». Pour livrer une version, glisse le modèle « Livraison » dans « Prêt ».',
     ),
     p(
@@ -172,7 +183,19 @@ const texte = () =>
     ),
     p(
       gras('Arrêter un ticket en cours.'),
-      ' Ouvre-le dans « Kanban », clique sur « Arrêter et remettre à trier », puis confirme. Kabiri se met en pause et le ticket revient dans « À trier ». Les commits et les fichiers déjà modifiés restent, mais le ticket ne reprendra pas là où il en était.',
+      " Ouvre-le dans « Kanban », clique sur « Arrêter et remettre à trier », puis confirme. Kabiri se met en pause et le ticket revient dans « À trier ». Une demande garde son travail, et rien n'arrive dans ton projet.",
+    ),
+    p(
+      gras('Reprendre ou repartir de zéro.'),
+      ' Une demande arrêtée ou bloquée garde son travail. Ouvre-la, puis clique sur « Mettre dans Prêt » : elle reprend là où elle en était. « Repartir de zéro » efface ce travail et la refait depuis le projet à jour.',
+    ),
+    p(
+      gras('Fini, pas encore dans le projet.'),
+      ' Ton projet a changé pendant le travail. Ouvre le ticket : il dit ce qui bloque et quoi faire. Des fichiers ne sont pas commités : mets-les de côté avec ',
+      code('git stash -u'),
+      ', clique sur « Mettre dans Prêt », puis reprends-les avec ',
+      code('git stash pop'),
+      '. Un commit est arrivé entre-temps : clique sur « Repartir de zéro ».',
     ),
     titre('5. Suivre le travail'),
     p(

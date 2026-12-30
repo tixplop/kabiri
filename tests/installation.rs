@@ -332,7 +332,8 @@ fn REQ022_AC6_le_readme_presente_le_guide_et_son_bouton() {
 }
 
 #[test]
-fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_AC51_le_readme_dit_comment_demander_un_changement() {
+fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_AC51_AC53_le_readme_dit_comment_demander_un_changement()
+ {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
     let blocs: Vec<String> = section(&readme, "Premier lancement")
         .split("\n\n")
@@ -380,13 +381,47 @@ fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_AC51_le_readme_dit_comment_demander
          agent fait tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.",
         "Pour demander le cycle complet, écris `cycle complet` dans le ticket. Tu peux alors \
          approuver les changements d'écran avant qu'ils soient faits.",
-        // La voie directe finit la section.
-        "### Un dossier que Kabiri ne connaît pas",
+        "**Copie de travail.** Kabiri développe chaque demande dans une copie de ton projet, à \
+         part. Ton projet ne change qu'une fois la demande finie. Pendant ce temps, n'y fais pas de \
+         commit : la demande ne pourrait plus y entrer. Sans dépôt git, Kabiri travaille \
+         directement dans ton projet.",
+        "Les fichiers ignorés par git, comme `.env`, ne sont pas dans la copie. Si les tests en ont \
+         besoin, écris leurs noms dans un fichier `.worktreeinclude`, à la racine du projet. Kabiri \
+         les copie quand il commence un ticket neuf.",
+        // La copie de travail finit la section.
+        "### Reprendre un travail arrêté",
     ];
     assert_eq!(
         blocs.get(guide + 1..guide + 1 + attendus.len()),
         Some(&attendus.map(String::from)[..])
     );
+}
+
+#[test]
+fn REQ022_AC12_le_readme_explique_le_travail_garde_et_ou_est_la_copie() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    let lancement = section(&readme, "Premier lancement");
+    let travail = une_ligne(
+        lancement
+            .split("\n### ")
+            .find_map(|bloc| bloc.strip_prefix("Reprendre un travail arrêté\n"))
+            .expect("la sous-section du travail gardé"),
+    );
+    for attendu in [
+        "Une demande arrêtée ou bloquée garde son travail.",
+        "« Mettre dans Prêt » la reprend là où elle en était",
+        "« Repartir de zéro » efface ce travail et la refait depuis le projet à jour.",
+        "Si le projet a changé pendant le travail, la demande finie n'y entre pas : le ticket dit \
+         ce qui bloque.",
+        "mets-les de côté avec `git stash -u`, clique sur « Mettre dans Prêt », puis reprends-les \
+         avec `git stash pop`.",
+        "Pour un commit arrivé entre-temps, clique sur « Repartir de zéro ».",
+        "`~/.local/state/kabiri/copies/`",
+        "ses propres dépendances et fichiers de compilation",
+        "prend de la place sur le disque",
+    ] {
+        assert!(travail.contains(attendu), "{attendu} : {travail}");
+    }
 }
 
 #[test]
