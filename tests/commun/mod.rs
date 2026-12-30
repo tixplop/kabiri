@@ -2,6 +2,8 @@
 // Chaque binaire de test n'utilise qu'une partie de ce module.
 #![allow(dead_code)]
 
+pub mod depot;
+
 use std::collections::BTreeMap;
 use std::env::{join_paths, split_paths};
 use std::fs;

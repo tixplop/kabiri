@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::ser::{Formatter, Serializer};
 
+use crate::copie;
 use crate::memoire::{self, Memoire};
 use crate::tickets::{self, Erreur, composer};
 
@@ -1065,6 +1066,44 @@ fn ecarter_l_usage(memoire: &Memoire, debut: &str) -> io::Result<()> {
         .map(|l| format!("{l}\n"))
         .collect();
     memoire.ecrire(&fichier, &gardees, 0o644)
+}
+
+/// Le suivi et l'historique, qu'un retour reporte à sa façon.
+pub(crate) fn est_du_suivi(memoire_nom: &str) -> bool {
+    [PRECEDENT, DOUBLE, FICHIER, historique::FICHIER]
+        .iter()
+        .any(|fichier| nom(fichier) == memoire_nom)
+}
+
+/// Porte dans la mémoire `principale` le suivi de `source`, sauf si le sien est plus récent, et
+/// les commandes de son historique.
+pub(crate) fn reporter(source: &Memoire, principale: &Memoire) -> io::Result<()> {
+    principale.preparer()?;
+    fs::create_dir_all(principale.chemin(tickets::DOSSIER))?;
+    let _verrou = principale.attendre_verrou(&nom(VERROU))?;
+    let (depuis, vers) = (source.chemin(""), principale.chemin(""));
+    let mise_a_jour = |memoire: &Memoire| {
+        let suivi = memoire.lire(&nom(FICHIER)).ok().flatten()?;
+        let suivi: serde_json::Value = serde_json::from_str(&suivi).ok()?;
+        Some(suivi.get("mise_a_jour")?.as_str()?.to_string())
+    };
+    let present = copie::ordinaire(&depuis, nom(FICHIER).as_ref())?;
+    if present && mise_a_jour(principale) <= mise_a_jour(source) {
+        // Le suivi en dernier : sa date fait refaire un report coupé.
+        for fichier in [PRECEDENT, DOUBLE, FICHIER] {
+            copie::copier(&depuis, &vers, nom(fichier).as_ref())?;
+        }
+    }
+    let historique = nom(historique::FICHIER);
+    if copie::ordinaire(&depuis, historique.as_ref())? {
+        let avant = principale.lire(&historique)?.unwrap_or_default();
+        let autre = source.lire(&historique)?.unwrap_or_default();
+        let apres = historique::fusionner(&avant, &autre);
+        if apres != avant {
+            principale.ecrire(&historique, &apres, 0o644)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn executer(arguments: &[String]) -> Result<(), Erreur> {

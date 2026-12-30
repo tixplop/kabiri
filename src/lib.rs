@@ -23,6 +23,7 @@ pub mod questions;
 pub mod rapports;
 mod reglages;
 pub mod relais;
+pub mod retour;
 pub mod serveur;
 pub mod suivi;
 pub mod tickets;

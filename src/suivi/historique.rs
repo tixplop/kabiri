@@ -85,6 +85,29 @@ pub(super) fn ranger_si_absente(memoire: &Memoire, suivi: &mut Suivi) -> Result<
     ranger(memoire, suivi)
 }
 
+/// `principal`, plus les commandes de `autre` qu'il n'a pas, d'après leur début ; de deux lignes de
+/// même début, la finie la plus tard reste.
+pub(super) fn fusionner(principal: &str, autre: &str) -> String {
+    if principal.is_empty() {
+        return autre.to_string();
+    }
+    let champ = |ligne: &str, avant: &str| -> Option<String> {
+        let (_, suite) = ligne.split_once(avant)?;
+        suite.split('"').next().map(String::from)
+    };
+    let debut = |ligne: &str| champ(ligne, "demande({\"debut\": \"");
+    let fin = |ligne: &str| champ(ligne, ", \"fin\": \"");
+    let mut lignes: Vec<&str> = principal.lines().collect();
+    for ligne in autre.lines().filter(|l| debut(l).is_some()) {
+        match lignes.iter_mut().find(|l| debut(l) == debut(ligne)) {
+            Some(la) if fin(ligne) > fin(la) => *la = ligne,
+            Some(_) => {}
+            None => lignes.push(ligne),
+        }
+    }
+    lignes.iter().map(|l| format!("{l}\n")).collect()
+}
+
 /// Le début de la ligne de la commande commencée à cette date.
 fn repere(debut: &str) -> String {
     format!("demande({{\"debut\": \"{debut}\",")

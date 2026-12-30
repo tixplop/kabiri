@@ -13,55 +13,16 @@ use std::thread;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use commun::{Projet, ecrire, git, reussie};
-use kabiri::copie::{Copie, possible};
+use commun::depot::{commiter, committer_en_session, copie, etat, lu, poser, projet, sortie};
+use commun::{Projet, ecrire, git};
+use kabiri::copie::possible;
 use serde_json::{Value, json};
-
-/// Un projet avec un premier commit sur `master`, et à côté le dossier d'état.
-fn projet() -> Projet {
-    let projet = Projet::nouveau_dans("code");
-    git(&projet, &["init", "--quiet", "--initial-branch=master"]);
-    ecrire(&projet, ".gitignore", "target/\n.env\nconf/\n*.secret\n");
-    ecrire(&projet, "main.rs", "fn main() {}\n");
-    commiter(&projet, "socle");
-    ecrire(&projet, ".kabiri/.gitignore", "*\n");
-    projet
-}
-
-fn commiter(projet: &Projet, message: &str) {
-    git(projet, &["add", "-A"]);
-    git(projet, &["commit", "--quiet", "-m", message]);
-}
-
-fn etat(projet: &Projet) -> PathBuf {
-    projet.dossier.with_file_name("etat")
-}
-
-fn copie(projet: &Projet) -> Copie {
-    Copie::de(&projet.dossier, &etat(projet))
-}
 
 /// Prépare la copie pour le ticket `id` et rend son dossier de code, verrou relâché.
 fn preparer(projet: &Projet, id: u64) -> PathBuf {
     let copie = copie(projet);
     copie.occuper(id, true, None).expect("préparation");
     copie.code()
-}
-
-/// La sortie de `git` dans ce dossier, qui doit réussir.
-fn sortie(dossier: &Path, args: &[&str]) -> String {
-    let mut git = Command::new("git");
-    let sortie = git.arg("-C").arg(dossier).args(args).output().expect("git");
-    reussie(sortie).trim().to_string()
-}
-
-fn lu(chemin: PathBuf) -> String {
-    fs::read_to_string(&chemin).unwrap_or_else(|e| panic!("{} : {e}", chemin.display()))
-}
-
-fn poser(chemin: PathBuf, contenu: &str) {
-    fs::create_dir_all(chemin.parent().expect("parent")).expect("dossier");
-    fs::write(chemin, contenu).expect("écriture");
 }
 
 /// Les noms des dossiers de copies.
@@ -498,14 +459,6 @@ fn travailler(projet: &Projet) -> PathBuf {
     committer_en_session(&code.join("plein"), "plein");
     poser(code.join(".kabiri/factory/spec.md"), "spec du ticket 1");
     code
-}
-
-fn committer_en_session(dossier: &Path, message: &str) {
-    let identite = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
-    sortie(
-        dossier,
-        &[&identite[..], &["commit", "-qm", message]].concat(),
-    );
 }
 
 /// Le travail de `travailler` est dans la copie, tel qu'il était : rien n'est commité.

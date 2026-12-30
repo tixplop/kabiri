@@ -10,7 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::memoire::{self, Memoire};
 use crate::tickets::{self, Erreur};
@@ -18,7 +18,7 @@ use crate::{analyse, proposition, rapports};
 
 /// Les seuls fichiers de la mémoire du projet que la copie reçoit, avec ceux de `DOSSIERS`,
 /// l'analyse du ticket et la note de discussion dont il est né. Tout autre reste dehors.
-const FICHIERS: [&str; 17] = [
+pub(crate) const FICHIERS: [&str; 17] = [
     "factory/spec.md",
     "factory/spec-archive.md",
     "factory/plan.md",
@@ -37,7 +37,7 @@ const FICHIERS: [&str; 17] = [
     "factory/suivis/historique.js",
     "factory/suivis/tests.js",
 ];
-const DOSSIERS: [&str; 4] = [
+pub(crate) const DOSSIERS: [&str; 4] = [
     "factory/maquettes",
     "factory/durees",
     rapports::DOSSIER,
@@ -45,12 +45,12 @@ const DOSSIERS: [&str; 4] = [
 ];
 
 /// L'état de départ d'un ticket, gardé à côté de la copie.
-#[derive(Serialize)]
-struct Depart {
-    branche: String,
-    commit: String,
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Depart {
+    pub(crate) branche: String,
+    pub(crate) commit: String,
     /// L'empreinte de chaque fichier de mémoire reçu, par son chemin dans `.kabiri/`.
-    memoire: BTreeMap<String, String>,
+    pub(crate) memoire: BTreeMap<String, String>,
 }
 
 /// Le projet se développe dans une copie : il a son dépôt, un commit et aucun sous-module.
@@ -124,6 +124,14 @@ impl Copie {
         let code = self.code();
         let ici = self.occupant().ok().flatten() == Some(id);
         (ici && code.join(memoire::DOSSIER).is_dir()).then(|| Memoire::de(&code))
+    }
+
+    /// L'état de départ du ticket.
+    pub(crate) fn depart(&self, id: u64) -> Result<Depart, Erreur> {
+        let note = format!("tickets/{id}/depart.json");
+        let depart = self.tenue().lire(&note)?;
+        let depart = depart.ok_or_else(|| Erreur::refus("son état de départ n'est plus là"))?;
+        Ok(serde_json::from_str(&depart).map_err(io::Error::from)?)
     }
 
     /// Efface la branche, la référence et le dossier de tout ticket absent de `gardes`. La copie
@@ -370,16 +378,11 @@ impl Copie {
         ];
         let ignores: BTreeSet<PathBuf> = noms(&tickets::git_reussi(&code, &ignores)?).collect();
         let forces: Vec<&PathBuf> = ajoutes.intersection(&ignores).collect();
-        let ajout = ["-c", "core.hooksPath=/dev/null", "add", "-f", "--"];
-        for lot in forces.chunks(500) {
-            let sortie = tickets::commande_git(&code, &ajout).args(lot).output()?;
-            tickets::reussie(&ajout, sortie)?;
-        }
-        Ok(())
+        sans_hooks_par_lots(&code, &["add", "-f"], &forces)
     }
 
     /// Le dossier des notes de la copie, à côté du code.
-    fn tenue(&self) -> Memoire {
+    pub(crate) fn tenue(&self) -> Memoire {
         Memoire::dans(self.dossier.clone())
     }
 
@@ -394,7 +397,7 @@ impl Copie {
     }
 
     /// Le commit que désigne cette référence du projet, si elle est là.
-    fn commit_de(&self, reference: &str) -> Result<Option<String>, Erreur> {
+    pub(crate) fn commit_de(&self, reference: &str) -> Result<Option<String>, Erreur> {
         let nom = format!("{reference}^{{commit}}");
         let sortie = tickets::git(&self.projet, &["rev-parse", "--verify", "--quiet", &nom])?;
         let commit = String::from_utf8_lossy(&sortie.stdout);
@@ -440,7 +443,7 @@ impl Copie {
     }
 
     /// La branche sur laquelle est le projet.
-    fn branche(&self) -> Result<String, Erreur> {
+    pub(crate) fn branche(&self) -> Result<String, Erreur> {
         let sortie = tickets::git(&self.projet, &["symbolic-ref", "-q", "HEAD"])?;
         let reference = String::from_utf8_lossy(&sortie.stdout);
         reference
@@ -487,7 +490,7 @@ impl Copie {
     /// qui n'est plus là est reprise, et son verrou rendu. Celle d'un projet encore là lui reste :
     /// un autre worktree du même dépôt n'y touche pas, et d'un projet recopié seule la note est
     /// retirée.
-    fn retrouver(&self) -> Result<Option<File>, Erreur> {
+    pub(crate) fn retrouver(&self) -> Result<Option<File>, Erreur> {
         let mut repris = None;
         let notes = match fs::read_dir(self.depot()?.join("worktrees")) {
             Ok(notes) => notes,
@@ -671,7 +674,7 @@ impl Copie {
     }
 }
 
-fn nom_de_branche(id: u64) -> String {
+pub(crate) fn nom_de_branche(id: u64) -> String {
     format!("kabiri/ticket-{id}")
 }
 
@@ -681,15 +684,30 @@ fn reference(id: u64) -> String {
 }
 
 /// Les chemins d'une sortie de git séparée par des zéros.
-fn noms(sortie: &[u8]) -> impl Iterator<Item = PathBuf> {
+pub(crate) fn noms(sortie: &[u8]) -> impl Iterator<Item = PathBuf> {
     let noms = sortie.split(|&octet| octet == 0);
     noms.filter(|nom| !nom.is_empty()).map(chemin)
 }
 
 /// `git` sans lancer les hooks du dépôt.
-fn sans_hooks(dossier: &Path, args: &[&str]) -> Result<Vec<u8>, Erreur> {
+pub(crate) fn sans_hooks(dossier: &Path, args: &[&str]) -> Result<Vec<u8>, Erreur> {
     let args = [&["-c", "core.hooksPath=/dev/null"], args].concat();
     tickets::git_reussi(dossier, &args)
+}
+
+/// Comme `sans_hooks`, sur ces chemins pris à la lettre, par lots ; sans aucun, rien n'est lancé.
+pub(crate) fn sans_hooks_par_lots(
+    dossier: &Path,
+    args: &[&str],
+    chemins: &[impl AsRef<OsStr>],
+) -> Result<(), Erreur> {
+    let tete = ["--literal-pathspecs", "-c", "core.hooksPath=/dev/null"];
+    let args = [&tete[..], args, &["--"]].concat();
+    for lot in chemins.chunks(500) {
+        let sortie = tickets::commande_git(dossier, &args).args(lot).output()?;
+        tickets::reussie(&args, sortie)?;
+    }
+    Ok(())
 }
 
 /// Le chemin réel, ou tel quel s'il n'existe pas.
@@ -715,7 +733,7 @@ fn lire_chemin(fichier: &Path, tete: &[u8], base: &Path) -> Option<PathBuf> {
 }
 
 /// Efface un dossier, un fichier ou un lien, sans suivre celui-ci ; absent, rien à faire.
-fn effacer(chemin: &Path) -> io::Result<()> {
+pub(crate) fn effacer(chemin: &Path) -> io::Result<()> {
     // Sans le `/` final, qui ferait suivre un lien.
     let chemin: PathBuf = chemin.components().collect();
     let resultat = match chemin.symlink_metadata() {
@@ -730,7 +748,7 @@ fn effacer(chemin: &Path) -> io::Result<()> {
 }
 
 /// Ajoute les fichiers ordinaires sous `racine/dossier`, sans traverser de lien.
-fn lister(racine: &Path, dossier: &Path, noms: &mut Vec<PathBuf>) -> io::Result<()> {
+pub(crate) fn lister(racine: &Path, dossier: &Path, noms: &mut Vec<PathBuf>) -> io::Result<()> {
     if !racine
         .join(dossier)
         .symlink_metadata()
@@ -750,21 +768,26 @@ fn lister(racine: &Path, dossier: &Path, noms: &mut Vec<PathBuf>) -> io::Result<
     Ok(())
 }
 
-/// Copie `nom` d'une racine à l'autre, si c'est un fichier ordinaire atteint sans lien et que sa
-/// place n'est pas derrière un lien. Dit s'il a été copié.
-fn copier(depuis: &Path, vers: &Path, nom: &Path) -> io::Result<bool> {
-    let mut source = depuis.to_path_buf();
+/// `racine/nom` est un fichier ordinaire, atteint sans lien.
+pub(crate) fn ordinaire(racine: &Path, nom: &Path) -> io::Result<bool> {
+    let mut chemin = racine.to_path_buf();
     let mut ordinaire = false;
     for partie in nom.components() {
-        source.push(partie);
-        match source.symlink_metadata() {
+        chemin.push(partie);
+        match chemin.symlink_metadata() {
             Ok(infos) if !infos.is_symlink() => ordinaire = infos.is_file(),
             Ok(_) => return Ok(false),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e),
         }
     }
-    if !ordinaire {
+    Ok(ordinaire)
+}
+
+/// Copie `nom` d'une racine à l'autre, si c'est un fichier ordinaire atteint sans lien et que sa
+/// place n'est pas derrière un lien. Dit s'il a été copié.
+pub(crate) fn copier(depuis: &Path, vers: &Path, nom: &Path) -> io::Result<bool> {
+    if !ordinaire(depuis, nom)? {
         return Ok(false);
     }
     let mut cible = vers.to_path_buf();
@@ -781,8 +804,13 @@ fn copier(depuis: &Path, vers: &Path, nom: &Path) -> io::Result<bool> {
     if cible.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Ok(false);
     }
+    // Posée d'un seul coup : une coupure ne laisse pas un fichier à moitié écrit.
+    let mut provisoire = cible.clone().into_os_string();
+    provisoire.push(".tmp-kabiri");
+    let provisoire = PathBuf::from(provisoire);
     // Un lien resté là serait suivi par la copie.
-    effacer(&cible)?;
-    fs::copy(source, cible)?;
+    effacer(&provisoire)?;
+    fs::copy(depuis.join(nom), &provisoire)?;
+    fs::rename(provisoire, cible)?;
     Ok(true)
 }
