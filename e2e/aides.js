@@ -295,6 +295,8 @@ export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } =
       ...process.env,
       // La suite peut être lancée depuis un ticket : le Kabiri testé et ses commandes n'en sont pas.
       KANBAN_TICKET: undefined,
+      // Ni le projet d'une session : ses commandes écriraient dans le vrai.
+      KABIRI_PROJET: undefined,
       PATH: `${join(RACINE, 'tests', 'faux-claude')}${delimiter}${process.env.PATH}`,
       XDG_CACHE_HOME: join(base, 'cache'),
       XDG_STATE_HOME: join(base, 'etat'),

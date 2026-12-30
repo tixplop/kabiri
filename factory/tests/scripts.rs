@@ -19,6 +19,8 @@ fn bloc(nom: &str) {
         // Ni la session ni les transcriptions de Claude Code de ce poste.
         .env("CLAUDE_CONFIG_DIR", tmp.join("claude"))
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        // Ni le projet d'une session qui lance la suite.
+        .env_remove("KABIRI_PROJET")
         // Le programme tout juste compilé ; le Kabiri d'une session, lui, ne doit pas servir.
         .env("KABIRI_TESTE", env!("CARGO_BIN_EXE_kabiri"))
         .env("KABIRI_PROGRAMME", "/nulle/part/kabiri")
@@ -228,6 +230,7 @@ fn REQ030_AC10_suivi_sh_relaie_vers_kabiri_suivi_depuis_un_sous_dossier() {
     let lancer = |programme: Option<&Path>, arguments: &[&str]| {
         let mut commande = Command::new(scripts.join("suivi.sh"));
         commande.args(arguments).current_dir(&sous_dossier);
+        commande.env_remove("KABIRI_PROJET");
         match programme {
             Some(programme) => commande.env("KABIRI_PROGRAMME", programme),
             None => commande.env_remove("KABIRI_PROGRAMME"),
@@ -307,6 +310,7 @@ fn etapes_du_suivi() -> Vec<String> {
         .current_dir(&projet)
         .env("CLAUDE_CONFIG_DIR", projet.join("claude"))
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("KABIRI_PROJET")
         .output()
         .expect("kabiri suivi");
     assert!(sortie.status.success(), "{sortie:?}");
@@ -1987,4 +1991,105 @@ fn REQ080_AC6_AC7_AC8_reponses_gardees_rien_d_approuve_numeros_du_script() {
             "Ce n'est jamais une approbation : la stack, les données de test et le design passent par les mêmes validations que sans elle",
         ],
     );
+}
+
+/// `numeros.sh …` lancé dans `dossier`, comme depuis une session dont `KABIRI_PROJET` vaut `projet`.
+fn numeros_sh(dossier: &Path, projet: &Path, etat: &Path, arguments: &[&str]) -> Command {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("factory/plugin/scripts/numeros.sh");
+    let mut commande = Command::new("bash");
+    commande
+        .arg(script)
+        .args(arguments)
+        .current_dir(dossier)
+        .env("KABIRI_PROGRAMME", env!("CARGO_BIN_EXE_kabiri"))
+        .env("KABIRI_PROJET", projet)
+        .env("XDG_STATE_HOME", etat)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    commande
+}
+
+fn sortie_reussie(processus: std::process::Child) -> String {
+    let sortie = processus.wait_with_output().expect("fin de numeros.sh");
+    assert!(sortie.status.success(), "{sortie:?}");
+    String::from_utf8(sortie.stdout).expect("texte")
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ089_AC2_le_compteur_est_commun_au_projet_et_a_sa_copie() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-data/scripts/numeros");
+    let _ = std::fs::remove_dir_all(&base);
+    let (projet, etat, ailleurs) = (
+        base.join("projet"),
+        base.join("etat"),
+        base.join("ailleurs"),
+    );
+    std::fs::create_dir_all(&projet).expect("projet");
+    let copie = kabiri::copie::Copie::de(&projet, &etat).code();
+    for dossier in [&projet, &copie, &ailleurs] {
+        let memoire = dossier.join(".kabiri/factory");
+        std::fs::create_dir_all(memoire).expect("mémoire");
+        std::fs::write(dossier.join(".kabiri/factory/plan.md"), "Produit: demo\n").expect("plan");
+    }
+    let sous_dossier = copie.join("src");
+    std::fs::create_dir_all(&sous_dossier).expect("sous-dossier");
+    let donne = |dossier: &Path, arguments: &[&str]| {
+        let commande = numeros_sh(dossier, &projet, &etat, arguments).spawn();
+        sortie_reussie(commande.expect("numeros.sh"))
+    };
+
+    assert_eq!(donne(&projet, &["réserver", "T=2"]), "TÂCHE: T-001 T-002\n");
+    assert_eq!(donne(&copie, &["réserver", "T=1"]), "TÂCHE: T-003\n");
+    assert_eq!(donne(&sous_dossier, &["réserver", "T=1"]), "TÂCHE: T-004\n");
+    assert_eq!(donne(&projet, &["réserver", "T=1"]), "TÂCHE: T-005\n");
+    assert!(!copie.join(".kabiri/factory/numeros.json").exists());
+    // Ailleurs que dans la copie, la variable est ignorée.
+    assert_eq!(donne(&ailleurs, &["réserver", "T=1"]), "TÂCHE: T-001\n");
+    assert!(ailleurs.join(".kabiri/factory/numeros.json").is_file());
+    assert_eq!(donne(&projet, &["réserver", "T=1"]), "TÂCHE: T-006\n");
+
+    let simultanees: Vec<_> = (0..12)
+        .map(|i| {
+            let dossier = if i % 2 == 0 { &projet } else { &copie };
+            numeros_sh(dossier, &projet, &etat, &["réserver", "T=5"])
+                .spawn()
+                .expect("numeros.sh")
+        })
+        .collect();
+    let mut donnes: Vec<u32> = simultanees
+        .into_iter()
+        .flat_map(|processus| {
+            let texte = sortie_reussie(processus);
+            let numeros = texte.split_whitespace().skip(1);
+            numeros
+                .map(|n| n.trim_start_matches("T-").parse().expect("numéro"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    donnes.sort_unstable();
+    assert_eq!(donnes, (7..67).collect::<Vec<u32>>());
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ089_AC5_les_consignes_demandent_de_reserver_avant_d_ecrire() {
+    const REGLE: &str = "réserve chaque numéro nouveau avant de l'écrire, avec la quantité";
+    for (nom, appel) in [
+        (
+            "agents/architect.md",
+            "numeros.sh réserver T=3 REQ=1 DEC=1 AC-014=2",
+        ),
+        (
+            "agents/ux-designer.md",
+            "numeros.sh réserver V=1 C=1 P=1 AC-014=2",
+        ),
+        ("agents/direct.md", "numeros.sh réserver T=1 REQ=1 AC-014=2"),
+        ("skills/build/SKILL.md", "numeros.sh réserver DEC=1"),
+    ] {
+        contient(&texte_de(nom), &[REGLE, appel]);
+    }
+    let architecte = texte_de("agents/architect.md");
+    // Avant les modes : la règle vaut pour tous.
+    assert!(architecte.find(REGLE) < architecte.find("\n## Mode build\n"));
 }

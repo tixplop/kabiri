@@ -16,6 +16,7 @@ mod journal;
 mod mcp;
 pub mod memoire;
 mod modeles;
+pub mod numeros;
 mod prise_en_charge;
 pub mod projet;
 pub mod proposition;

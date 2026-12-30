@@ -46,7 +46,7 @@ Les commandes `bash` se lancent depuis la racine du projet.
    ```bash
    cd .kabiri/factory && cp -p direct-avant/spec.md direct-avant/plan.md . && { if [ -f direct-avant/spec-archive.md ]; then cp -p direct-avant/spec-archive.md .; else rm -f spec-archive.md; fi; } && rm -rf direct-avant
    ```
-4. **Écrire la REQ et la tâche** : la REQ et ses AC dans `spec.md`, puis une seule tâche dans `plan.md`, au format actuel (`Statut: à-faire`). Numéros : point **Numéros** ; REQ nouvelle ou modifiée : point **Spec**.
+4. **Écrire la REQ et la tâche** : la REQ et ses AC dans `spec.md`, puis une seule tâche dans `plan.md`, au format actuel (`Statut: à-faire`). Numéros : point **Numéros** ; réserve chaque numéro nouveau avant de l'écrire, avec la quantité (`bash <Outils>/numeros.sh réserver T=1 REQ=1 AC-014=2`, seulement ce qui manque). REQ nouvelle ou modifiée : point **Spec**.
    - Un ticket qui ne change aucun comportement (texte ou documentation seuls) : tâche `REQ: aucune`, sans AC.
    - Interface : seulement des composants existants. La ligne `Design:` cite les V- et C- concernés.
 

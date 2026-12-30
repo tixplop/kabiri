@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::memoire::{self, Memoire};
 use crate::tickets::{self, Erreur};
-use crate::{analyse, proposition, rapports};
+use crate::{analyse, factory, proposition, rapports};
 
 /// Les seuls fichiers de la mémoire du projet que la copie reçoit, avec ceux de `DOSSIERS`,
 /// l'analyse du ticket et la note de discussion dont il est né. Tout autre reste dehors.
@@ -62,6 +62,26 @@ pub fn possible(projet: &Path) -> Result<bool, Erreur> {
     Ok(!arbre
         .split(|&octet| octet == 0)
         .any(|entree| entree.starts_with(b"160000 ")))
+}
+
+/// La mémoire principale d'une commande interne lancée dans `ici` : celle du projet nommé par
+/// `KABIRI_PROJET` si `ici` est dans sa copie, sinon la sienne. La variable, héritée ailleurs, ne
+/// fait ainsi écrire dans aucun autre projet.
+pub fn memoire_principale(ici: &Path) -> Memoire {
+    let etat = factory::dossier_xdg(
+        std::env::var_os("XDG_STATE_HOME"),
+        std::env::var_os("HOME"),
+        ".local/state",
+    );
+    let projet = std::env::var_os("KABIRI_PROJET").map(PathBuf::from);
+    match (projet, etat) {
+        (Some(projet), Some(etat))
+            if reel(ici).starts_with(reel(&Copie::de(&projet, &etat).code())) =>
+        {
+            Memoire::de(&projet)
+        }
+        _ => Memoire::de(ici),
+    }
 }
 
 /// La copie de travail d'un projet.

@@ -1,18 +1,8 @@
 #!/usr/bin/env bash
-# Prochains numéros libres, archives comprises : un numéro n'est jamais réutilisé.
-# Usage : numeros.sh [REQ-nnn…]    (avec des REQ : aussi le prochain AC de chacune)
-D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
-suivant() { # préfixe, largeur, fichiers…
-  pre=$1 w=$2; shift 2
-  m=$(cat "$@" 2>/dev/null | grep -oE "(^|[^A-Za-z])$pre-[0-9]+" | sed "s/^.*$pre-0*//" | sort -n | tail -1)
-  printf "%s-%0${w}d" "$pre" $((${m:-0} + 1))
-}
-echo "TÂCHE: $(suivant T 3 "$PLAN" $F/plan-archive.md)"
-echo "REQ: $(suivant REQ 3 "$SPEC" $F/spec-archive.md)"
-echo "DEC: $(suivant DEC 3 $F/decisions.md)"
-[ -f $F/design.md ] && echo "VUE: $(suivant V 3 $F/design.md $F/design-archive.md) · COMPOSANT: $(suivant C 3 $F/design-system.md $F/design.md $F/design-archive.md) · PARCOURS: $(suivant P 3 $F/design.md $F/design-archive.md)"
-for r in "$@"; do
-  q=${r#REQ-}
-  m=$(cat "$SPEC" $F/spec-archive.md 2>/dev/null | grep -oE "AC-$q-[0-9]+" | sed "s/^AC-$q-//" | sort -n | tail -1)
-  echo "$r: prochain AC AC-$q-$((${m:-0} + 1))"
-done
+# Numéros de la factory (tâches, REQ, DEC, AC, vues, composants, parcours), tenus par Kabiri (« kabiri numeros ») :
+# un numéro réservé ou utilisé n'est jamais redonné. Se lance depuis une session de Kabiri.
+# Usage : numeros.sh réserver T=3 REQ=1 DEC=1 AC-014=2 V=1 C=1 P=1   quantités au choix (AC-014 : les AC de REQ-014) ;
+#                                                                    une ligne par sorte, avec chaque numéro réservé
+#         numeros.sh [REQ-nnn…]                                      les prochains numéros, sans les réserver
+D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh" # remonte à la racine du projet
+exec "${KABIRI_PROGRAMME:?numeros.sh se lance depuis une session de Kabiri}" numeros "$@"

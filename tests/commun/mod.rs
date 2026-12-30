@@ -112,7 +112,9 @@ impl Projet {
         commande
             .env("PATH", chemins(&[]))
             .env("XDG_CACHE_HOME", &self.cache)
-            .env("XDG_STATE_HOME", &self.etat);
+            .env("XDG_STATE_HOME", &self.etat)
+            // La suite peut être lancée depuis une session : son projet n'est pas celui du test.
+            .env_remove("KABIRI_PROJET");
         commande
             .current_dir(&self.dossier)
             .env(PREMIER_PORT, self.base.to_string())
@@ -1038,6 +1040,7 @@ pub fn suivi_sh(projet: &Projet, arguments: &[&str], session: Option<&str>) {
     fs::create_dir_all(projet.memoire("factory")).expect("mémoire");
     let mut commande = Command::new("bash");
     commande
+        .env_remove("KABIRI_PROJET")
         .arg(SUIVI_SH)
         .args(arguments)
         .current_dir(&projet.dossier)

@@ -6,7 +6,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 ## Programme (Rust)
 - src/main.rs — commande `kabiri` : contrôles, accord si le projet est inconnu, puis lancement pour le dossier courant, mise à jour par le script d'installation inclus, messages du terminal — main(), lancer(), mettre_a_jour()
 - src/lib.rs — bibliothèque de Kabiri, dossier vide des tests unitaires — VERSION, dossier_de_test(), memoire_de_test()
-- src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`), numéros de port et modes d'autorisation — lire(), port()
+- src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`, commandes internes), numéros de port et modes d'autorisation — lire(), port()
 - src/claude.rs — seul endroit qui lance `claude` : présent et connecté, titres des tickets et des discussions (REQ-064), lecture du budget (`/usage`) et de la liste des MCP, sans démarrer les désactivés (REQ-046), arrêt des processus — verifier(), Claude::session(), Claude::arreter(), Claude::arreter_session()
 - src/claude.rs, discussion — une session par message, outils intégrés en lecture seule, sa consigne (quand et comment proposer des tickets comprise) et sa réplique (REQ-053, REQ-054, REQ-055, REQ-056) — Claude::discuter(), Replique
 - src/claude.rs, MCP de la discussion — liste relue avant la session, les non cochés retirés, garde, états lus au début de la session (REQ-073, REQ-054) — Claude::mcp_de_discussion(), McpDeDiscussion, EtatsMcp
@@ -44,7 +44,9 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - installer-kabiri.sh — installe la dernière version publiée sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
 - .github/workflows/livraison.yml — à chaque envoi, tests (Rust minimal de `Cargo.toml`) et programme (musl, sans dépendance, Rust fixé dans le fichier) ; seul un tag `v…` publie une release, marquée « Latest » (REQ-027) — tester, construire, publier
 - src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits, tickets remis dans « À trier », lien sortant du dossier parent du code refusé — proposition(), possible(), importer()
+- src/numeros.rs — `kabiri numeros` : numéros de la factory réservés ou montrés, compteur `factory/numeros.json` sous verrou dans la mémoire principale, relevé de ceux d'une autre mémoire (REQ-089) — executer(), relever()
 - src/copie.rs — copie de travail du projet (`git worktree`) dans le dossier d'état, sous verrou : ticket neuf (remise à neuf, mémoire permise, `.worktreeinclude`, copie retrouvée ou recréée, REQ-086) ; travail mis de côté, repris ou effacé (REQ-088), état de départ lu pour le retour ; pas encore appelée — possible(), Copie::occuper(), memoire_de(), nettoyer(), code()
+- src/copie.rs, commandes internes — mémoire principale d'une commande lancée dans la copie (`KABIRI_PROJET`, REQ-089) — memoire_principale()
 - src/retour.rs — travail fini ramené de la copie dans le projet : contrôles et causes de blocage, note `retour.json`, avance du code, mémoire, retour coupé repris au lancement (REQ-087), suivi et historique reportés (REQ-088) ; pas encore appelé — ramener(), reprendre_le_retour(), oublier(), reporter_le_suivi()
 - src/journal.rs — REQ-045 : journal d'un ticket en cours, lu des transcriptions de sa session et de ses sous-agents sans y toucher : liste, entrées, 200 dernières à l'ouverture, suite depuis une position — du_ticket()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, dossier en droits 700, verrou, empreinte SHA-256, signature d'un fichier (date et taille), notes d'un travail pas fini (construction, prise en charge) — Memoire
@@ -144,7 +146,8 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/composants.js, historique — liste des discussions (C-026) : signalements, mise à jour ligne par ligne sans perdre focus ni défilement, repli jusqu'à 800 px, aussi au clic ou au focus ailleurs (REQ-065, REQ-070) ; la ligne d'état de la saisie collée accepte un lien — historique(), saisieCollee()
 
 ## Factory jointe
-- factory/plugin/ — copie du plugin simple-factory 0.38.0, hors du lint : agents et skills adaptés à Kabiri (adopt, build, ideate, improve, release, review, security), plus l'agent `direct` (ticket simple, REQ-062) ; scripts bash : mémoire dans `.kabiri/`, code à la racine ; suivi.sh et kanban.sh relaient vers `kabiri suivi` et `kabiri kanban` — scripts/lib.sh, scripts/suivi.sh
+- factory/plugin/ — copie du plugin simple-factory 0.38.0, hors du lint : agents et skills adaptés à Kabiri (adopt, build, ideate, improve, release, review, security), plus l'agent `direct` (ticket simple, REQ-062) ; scripts bash : mémoire dans `.kabiri/`, code à la racine — scripts/lib.sh
+- factory/plugin/scripts/ — suivi.sh, kanban.sh et numeros.sh relaient vers `kabiri suivi`, `kabiri kanban` et `kabiri numeros` — scripts/suivi.sh, scripts/numeros.sh
 - factory/plugin/scripts/version.sh — seule écriture de la version des manifestes ; le numéro de build de pubspec.yaml n'est lu que comme un nombre, jamais évalué (REQ-076) — ecrire()
 - factory/plugin/scripts/suite.sh — suite complète puis lint, tracés dans `full-test.log` ; avec des lignes « test lot » dans plan.md : `préparer`, puis les lots, deux à la fois dès 4 cœurs (REQ-067) — lancer_lots(), travailler()
 - factory/plugin/scripts/adopt.sh — prise en charge d'un projet existant (REQ-036, REQ-037, REQ-038) : `etat` (arrêts au départ, première étape non finie), `tests` (installation puis suite une fois, exclusions), `version` et `tag` (version de départ), `verifier` (après verifier-plan.sh), `clore` ; faits dans `.kabiri/factory/prise-en-charge.tsv`
@@ -191,6 +194,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-083, REQ-084 attendre les demandes dont un ticket dépend → page/dependances.js, page/vues/kanban.js, src/serveur/page.rs, e2e/kanban.spec.js, e2e/onglet-analyse.spec.js, src/tickets.rs, src/traitement.rs, src/analyse.rs, src/claude.rs, factory/schemas/kanban.schema.json, tests/analyse.rs, tests/sessions.rs
 - REQ-085 corriger les dépendances d'une demande → src/tickets.rs, tests/tickets.rs, tests/analyse.rs, page/vues/ticket.js, page/dependances.js, page/composants.js (choixListe()), e2e/analyse.spec.js, e2e/composants.spec.js
 - REQ-082 clore sans développement une demande où il n'y a rien à développer → src/questions.rs, src/relais.rs, src/traitement.rs, src/analyse.rs, src/tickets.rs, src/claude.rs, factory/schemas/kanban.schema.json, tests/analyse.rs, tests/sessions.rs, page/vues/kanban.js, page/vues/ticket.js, e2e/analyse.spec.js
+- REQ-089 réserver les numéros → src/numeros.rs, factory/plugin/scripts/numeros.sh, src/copie.rs, factory/tests/scripts.rs
 - REQ-086 développer une demande dans une copie de travail → src/copie.rs, tests/copie.rs
 - REQ-087 ramener un ticket réussi dans le projet → src/retour.rs, src/copie.rs, tests/retour.rs
 - REQ-088 garder et reprendre un ticket en suspens → src/copie.rs, src/retour.rs, src/suivi.rs, tests/copie.rs, tests/retour.rs

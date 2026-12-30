@@ -348,7 +348,7 @@ fn variable(nom: &str) -> Option<String> {
 
 /// La racine du projet, comme la trouve la factory : depuis un sous-dossier, le premier dossier
 /// parent qui a un plan, sans passer un `.git` ou un `.kabiri/` sans plan.
-fn racine() -> io::Result<PathBuf> {
+pub(crate) fn racine() -> io::Result<PathBuf> {
     let ici = std::env::current_dir()?;
     for dossier in ici.ancestors().filter(|d| d.parent().is_some()) {
         let memoire = dossier.join(memoire::DOSSIER);

@@ -24,6 +24,8 @@ pub enum Demande {
     /// Après `kabiri --update`, une session ouverte garde ses anciens scripts mais appelle le
     /// nouveau programme : ces arguments peuvent être étendus, jamais changés ni retirés.
     Suivi(Vec<String>),
+    /// Commande interne sur les numéros de la factory, relayée par `numeros.sh`.
+    Numeros(Vec<String>),
     /// Commande interne lancée par Claude Code : le relais des questions d'une session.
     Mcp(Vec<String>),
 }
@@ -40,18 +42,18 @@ pub fn lire(arguments: impl Iterator<Item = OsString>) -> Result<Demande, String
     if arguments.as_slice() == ["--update"] {
         return Ok(Demande::MiseAJour);
     }
-    if let [premier, suite @ ..] = arguments.as_slice()
-        && (premier == "kanban" || premier == "mcp" || premier == "suivi")
-    {
-        let suite = suite.iter().map(|a| a.to_string_lossy().into_owned());
-        let interne = if premier == "mcp" {
-            Demande::Mcp
-        } else if premier == "suivi" {
-            Demande::Suivi
-        } else {
-            Demande::Kanban
+    if let [premier, suite @ ..] = arguments.as_slice() {
+        let interne: Option<fn(Vec<String>) -> Demande> = match premier.to_str() {
+            Some("kanban") => Some(Demande::Kanban),
+            Some("mcp") => Some(Demande::Mcp),
+            Some("suivi") => Some(Demande::Suivi),
+            Some("numeros") => Some(Demande::Numeros),
+            _ => None,
         };
-        return Ok(interne(suite.collect()));
+        if let Some(interne) = interne {
+            let suite = suite.iter().map(|a| a.to_string_lossy().into_owned());
+            return Ok(interne(suite.collect()));
+        }
     }
     let (mut port_demande, mut mode_demande) = (None, None);
     for paire in arguments.chunks(2) {

@@ -14,6 +14,7 @@ if [ -z "${KABIRI_TESTE:-}" ]; then
   KABIRI_TESTE=$R/../target/debug/kabiri
 fi
 export KABIRI_TESTE KABIRI_PROGRAMME="$KABIRI_TESTE"
+unset KABIRI_PROJET # celui d'une session qui lance les tests
 
 if [ $# = 0 ]; then
   S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
