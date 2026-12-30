@@ -23,7 +23,7 @@ const ATTENDUS: [&str; 3] = ["factory/plan.md", "factory/spec.md", PREPARATION];
 /// Le titre de ce ticket : il dit aussi qu'il est déjà créé.
 const TITRE: &str = "Préparer le projet";
 const ARRETEE_AVANT: &str =
-    "La commande s'est arrêtée avant la fin. Le détail est dans « En cours ».";
+    "La commande s'est arrêtée avant la fin. Le détail est dans « Développement ».";
 
 /// Pourquoi elle ne peut pas démarrer, ou reprendre, quand Kabiri est occupé.
 pub(crate) fn occupe(reprise: bool) -> String {

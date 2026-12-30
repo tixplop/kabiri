@@ -11,7 +11,7 @@ const ONGLETS = [
   'Revues',
   'Statistiques',
   'Versions',
-  'En cours',
+  'Développement',
   'Durée des tests',
   'Configuration',
 ];
@@ -28,7 +28,7 @@ const EXPLIQUE = [
   [/« Nouveau ticket »/, /« Mettre dans Prêt »/],
   [/« Envoyer la réponse »/, /« Autoriser » ou « Refuser »/],
   [/se met en pause/, /« Continuer »/],
-  [/Revues\./, /Statistiques\./, /Versions\./, /En cours\./, /Durée des tests\./],
+  [/Revues\./, /Statistiques\./, /Versions\./, /Développement\./, /Durée des tests\./],
 ];
 // La fin de la partie 1 : un projet qui a déjà du code, texte de `maquettes/V-011-v3.html`.
 const EXISTANT = [
@@ -99,7 +99,7 @@ const GRAS = [
     'Revues.',
     'Statistiques.',
     'Versions.',
-    'En cours.',
+    'Développement.',
     "Le journal d'un ticket.",
     'Durée des tests.',
   ],
@@ -302,7 +302,7 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   expect(lignes[2].slice(-RECOMMANDATIONS.length)).toEqual(RECOMMANDATIONS);
   expect(lignes[3].at(-1)).toBe(ARRETER);
   expect(lignes[4][0]).toBe(BUDGET);
-  expect(lignes[4].at(-3)).toMatch(/^En cours\./);
+  expect(lignes[4].at(-3)).toMatch(/^Développement\./);
   expect(lignes[4].slice(-2)).toEqual([JOURNAL, DUREE]);
   // Les paragraphes titrés de chaque partie ; la partie 5 nomme chaque écran comme son onglet.
   const titres = await panneau.locator('.texte-md').evaluate((bloc) => {

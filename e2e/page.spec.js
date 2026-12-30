@@ -9,7 +9,7 @@ const ONGLETS = [
   'Revues',
   'Statistiques',
   'Versions',
-  'En cours',
+  'Développement',
   'Durée des tests',
   'Configuration',
 ];
@@ -367,7 +367,7 @@ test('REQ032_AC1_AC2 : chaque changement paraît en moins de 2 secondes, et rien
   );
   ecrire('factory/suivis/suivi.json', SUIVI);
   await expect(page.getByRole('list', { name: 'Budget Claude restant' })).toContainText('41', vite);
-  await page.getByRole('link', { name: 'En cours', exact: true }).click();
+  await page.getByRole('link', { name: 'Développement', exact: true }).click();
   await expect(page.getByRole('progressbar', { name: 'Progression de la commande' })).toHaveAttribute(
     'aria-valuenow',
     '15',
@@ -415,8 +415,8 @@ test('REQ011_AC1_AC2_AC3 REQ032_AC3 : Kabiri arrêté puis relancé sur le même
   await expect(page.getByText('Quelle base ?')).toBeVisible();
   await expect(nouveau).toHaveAttribute('disabled', '');
   await expect(repondre).toHaveAttribute('disabled', '');
-  await page.getByRole('link', { name: 'En cours', exact: true }).click();
-  await ouvert(page, 'En cours');
+  await page.getByRole('link', { name: 'Développement', exact: true }).click();
+  await ouvert(page, 'Développement');
   await expect(page.getByRole('heading', { name: 'Construction · recettes' })).toBeVisible();
   await expect(arret).toBeVisible();
   await expect(repondre).toHaveAttribute('disabled', '');
@@ -429,7 +429,7 @@ test('REQ011_AC1_AC2_AC3 REQ032_AC3 : Kabiri arrêté puis relancé sur le même
   await kabiri.relancer();
   await expect(arret).toHaveCount(0);
   await expect(nouveau).toBeEnabled();
-  await page.getByRole('link', { name: 'En cours', exact: true }).click();
+  await page.getByRole('link', { name: 'Développement', exact: true }).click();
   await expect(
     page.getByRole('progressbar', { name: 'Progression de la commande' }),
   ).toHaveAttribute('aria-valuenow', '60');

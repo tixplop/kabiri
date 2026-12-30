@@ -349,7 +349,7 @@ test('REQ009_AC1_AC20_AC21 REQ034_AC9 C-006 en-tête : projet, neuf onglets au c
     'Revues',
     'Statistiques',
     'Versions',
-    'En cours',
+    'Développement',
     'Durée des tests',
     'Configuration',
   ]);
@@ -364,8 +364,8 @@ test('REQ009_AC1_AC20_AC21 REQ034_AC9 C-006 en-tête : projet, neuf onglets au c
     '#/tests',
     '#/configuration',
   ]);
-  const enCours = page.getByRole('link', { name: 'En cours', exact: true });
-  await expect(enCours).toHaveAttribute('href', '#/en-cours');
+  const developpement = page.getByRole('link', { name: 'Développement', exact: true });
+  await expect(developpement).toHaveAttribute('href', '#/en-cours');
   const actif = page.getByRole('link', { name: 'Kanban' });
   await expect(actif).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('[aria-current=page]')).toHaveCount(1);

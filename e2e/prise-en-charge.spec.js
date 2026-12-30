@@ -122,9 +122,10 @@ test('REQ039_AC1_AC3_AC4_AC5_AC8_AC9_AC11 REQ040_AC6 REQ041_AC6 REQ042_AC1_AC6_A
   await expect(fichiers).toHaveCount(0);
   await expect(prendre).not.toHaveAttribute('aria-describedby');
 
-  // Le clic lance `adopt`, puis l'onglet « En cours ».
+  // Le clic lance `adopt`, puis l'onglet « Développement ».
   await prendre.click();
   await expect(page).toHaveURL(/#\/en-cours$/);
+  await expect(onglet(page, 'Développement')).toHaveAttribute('aria-current', 'page');
   await kabiri.attendreSession(1);
   expect(readFileSync(kabiri.session(1, 'entree'), 'utf8').trim()).toBe('/factory:adopt');
   await onglet(page, 'Atelier').click();
@@ -139,6 +140,7 @@ test('REQ039_AC1_AC3_AC4_AC5_AC8_AC9_AC11 REQ040_AC6 REQ041_AC6 REQ042_AC1_AC6_A
   await expect(bouton(page, 'Construire')).toHaveCount(0);
   await bouton(page, "Voir l'avancement").click();
   await expect(page).toHaveURL(/#\/en-cours$/);
+  await expect(onglet(page, 'Développement')).toHaveAttribute('aria-current', 'page');
   await onglet(page, 'Atelier').click();
 
   // La session échoue : la cause, et de quoi reprendre.
@@ -168,6 +170,7 @@ test('REQ039_AC1_AC3_AC4_AC5_AC8_AC9_AC11 REQ040_AC6 REQ041_AC6 REQ042_AC1_AC6_A
 
   await reprendre.click();
   await expect(page).toHaveURL(/#\/en-cours$/);
+  await expect(onglet(page, 'Développement')).toHaveAttribute('aria-current', 'page');
   await kabiri.attendreSession(2);
   await onglet(page, 'Atelier').click();
 
@@ -245,7 +248,7 @@ test('REQ040_AC7_AC8 REQ042_AC8 : les avis de la prise en charge, sa question et
   await expect(avis).toHaveText(
     "Projet pas encore pris en charge. Les tickets attendent que tu la lances dans l'Atelier.Ouvrir l'Atelier",
   );
-  await onglet(page, 'En cours').click();
+  await onglet(page, 'Développement').click();
   await expect(avis).toHaveCount(0);
   await onglet(page, 'Kanban').click();
   await ouvrir.click();
@@ -281,14 +284,14 @@ test('REQ040_AC7_AC8 REQ042_AC8 : les avis de la prise en charge, sa question et
   await expect(page).toHaveURL(/#\/atelier$/);
   await panneau.getByRole('button', { name: 'Fermer', exact: true }).click();
 
-  // Interrompue, « Prêt » vide : le Kanban et « En cours » le disent, avec la cause.
+  // Interrompue, « Prêt » vide : le Kanban et « Développement » le disent, avec la cause.
   kabiri.finir(1, '{"is_error": true, "result": "limite d\'usage atteinte."}');
   await expect(titre(page, INTERROMPUE)).toBeVisible();
   await expect(avis).toHaveCount(0);
   kabiri.ecrire('factory/suivis/kanban.json', contenuKanban());
   const interrompue =
     "Prise en charge interrompue. La session s'est coupée\u00a0: limite d'usage atteinte. Rien ne reprend sans toi.Ouvrir l'Atelier";
-  for (const vue of ['Kanban', 'En cours']) {
+  for (const vue of ['Kanban', 'Développement']) {
     await onglet(page, vue).click();
     await expect(avis).toHaveText(interrompue);
     await expect(page.locator('.col-k[data-col="prêt"] .ticket')).toHaveCount(0);

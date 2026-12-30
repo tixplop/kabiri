@@ -50,7 +50,7 @@ test("REQ026_AC1_AC2_AC7_AC8 : les limites lues par Kabiri, sous l'en-tête des 
     'Revues',
     'Statistiques',
     'Versions',
-    'En cours',
+    'Développement',
     'Durée des tests',
     'Configuration',
   ]) {

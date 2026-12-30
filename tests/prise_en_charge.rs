@@ -18,7 +18,7 @@ const NON_COMMITES: &str = "La prise en charge n'a pas démarré : des fichiers 
 const PAS_FINIE: &str = "La prise en charge n'est pas finie. Reprends-la d'abord.";
 const PREPARATION: &str = "Écris CARTE.md, puis traite la duplication.";
 const ARRETEE_AVANT: &str =
-    "La commande s'est arrêtée avant la fin. Le détail est dans « En cours ».";
+    "La commande s'est arrêtée avant la fin. Le détail est dans « Développement ».";
 
 fn prendre(projet: &Projet) -> (u16, Value) {
     page(projet, r#"{"action":"prendre-en-charge"}"#)
@@ -237,7 +237,7 @@ fn REQ040_AC8_un_ticket_pret_attend_tant_que_la_prise_en_charge_est_proposee() {
 }
 
 #[test]
-fn REQ039_AC4_REQ040_AC1_AC2_AC3_AC4_REQ042_AC1_AC2_AC3_AC5_lancee_coupee_puis_reprise() {
+fn REQ039_AC4_REQ040_AC1_AC2_AC3_AC4_REQ042_AC1_AC2_AC3_AC5_AC9_lancee_coupee_puis_reprise() {
     let projet = projet();
     avec_du_code(&projet);
     ecrire(&projet, ".gitignore", "cible/\n");

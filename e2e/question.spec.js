@@ -11,7 +11,7 @@ const ONGLETS = [
   'Revues',
   'Statistiques',
   'Versions',
-  'En cours',
+  'Développement',
   'Durée des tests',
   'Configuration',
 ];

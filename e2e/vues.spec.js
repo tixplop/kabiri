@@ -1,4 +1,4 @@
-// Les vues Revues, Statistiques, Versions, En cours et Durée des tests, comparées à la page de
+// Les vues Revues, Statistiques, Versions, Développement et Durée des tests, comparées à la page de
 // simple-factory 0.38.0 (e2e/reference/projet.html) avec la même mémoire.
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -566,7 +566,7 @@ test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-fa
     ]);
   });
 
-  await test.step('En cours', async () => {
+  await test.step('Développement', async () => {
     await reference.goto('http://reference.test/#/en-cours');
     await page.goto(`${kabiri.adresse}/#/en-cours`);
     const sections = page.locator('.contenu > section');
@@ -680,7 +680,7 @@ test('REQ009 : vues vides, commande finie ou en échec, écran étroit', async (
   const fin = new Date().toISOString();
   kabiri.ecrire('factory/suivis/historique.js', historique([commande('01', 'build', { debut })]));
   kabiri.ecrire('factory/suivis/suivi.json', { ...SUIVI, statut: 'terminé', fin, progression: 100 });
-  await page.getByRole('link', { name: 'En cours', exact: true }).click();
+  await page.getByRole('link', { name: 'Développement', exact: true }).click();
   await expect(page.locator('.pastille')).toHaveText('Terminé');
   await expect(page.locator('.global')).toContainText('en 12 min · environ 1,90 $');
   await expect(page.locator('.barre.grande')).toHaveClass(/\bok\b/);

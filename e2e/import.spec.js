@@ -143,7 +143,7 @@ test('REQ008_AC2_AC7_AC10_AC13 REQ026_AC7 REQ034_AC1 importer : sans onglets, co
     ['Revues', 'Notes de la revue'],
     ['Statistiques', 'Trier par durée'],
     ['Versions', '0.38.0'],
-    ['En cours', 'Noter une recette'],
+    ['Développement', 'Noter une recette'],
   ]) {
     await vues(page).getByRole('link', { name: vue, exact: true }).click();
     await expect(page.getByText(texte).first(), vue).toBeVisible();
