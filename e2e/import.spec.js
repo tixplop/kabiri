@@ -1,5 +1,5 @@
 // V-002 — import d'un projet simple-factory, dont la mémoire est à côté du code, dans `../project/`.
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { bouton, commande, historique, lancerKabiri, verifierPied } from './aides.js';
@@ -72,7 +72,7 @@ const titre = (page, name) => page.getByRole('heading', { name });
 const vues = (page) => page.getByRole('navigation', { name: 'Vues' });
 const PROPOSITION = 'Importer ce projet de simple-factory\u00a0?';
 
-test('REQ008_AC2_AC7 REQ026_AC7 REQ034_AC1 importer : sans onglets, copie en cours, Kanban puis les cinq vues', async ({
+test('REQ008_AC2_AC7_AC10_AC13 REQ026_AC7 REQ034_AC1 importer : sans onglets, copie en cours, Kanban puis les cinq vues', async ({
   page,
 }) => {
   ecrireAncien(MEMOIRE);
@@ -102,6 +102,10 @@ test('REQ008_AC2_AC7 REQ026_AC7 REQ034_AC1 importer : sans onglets, copie en cou
   const copie =
     "Tout sera copié dans .kabiri/. Ton code et l'ancien dossier ne changent pas.";
   await expect(page.getByText(copie)).toBeVisible();
+  // Juste après, dans son propre paragraphe, ce que deviennent les tickets.
+  await expect(page.locator('.carte p', { hasText: copie }).locator('+ p')).toHaveText(
+    'Les tickets «\u00a0Prêt\u00a0» et «\u00a0En cours\u00a0» reviendront dans «\u00a0À trier\u00a0»\u00a0: rien ne démarre sans toi.',
+  );
 
   // Le guide s'ouvre et se ferme devant la proposition : rien n'est importé.
   await bouton(page, "Ouvrir l'aide").click();
@@ -146,12 +150,15 @@ test('REQ008_AC2_AC7 REQ026_AC7 REQ034_AC1 importer : sans onglets, copie en cou
   }
 });
 
-test('REQ008_AC7_AC8 REQ024_AC1_AC5 un import qui échoue le dit, puis « Pas maintenant » le remet', async ({
+test('REQ008_AC7_AC8_AC14 REQ024_AC1_AC5 un import qui échoue le dit, puis « Pas maintenant » le remet', async ({
   page,
 }) => {
   const { 'factory/suivis/historique.js': _, ...sansHistorique } = MEMOIRE;
   ecrireAncien(sansHistorique);
-  chmodSync(ancien('specs/produit.md'), 0o000);
+  // Un lien qui sort, au chemin de 120 caractères.
+  const lien = `specs/${'a'.repeat(100)}.md`;
+  expect(`../project/${lien}`).toHaveLength(120);
+  symlinkSync(join(kabiri.dossier, '../../../Cargo.toml'), ancien(lien));
   kabiri.ecrire('factory/spec.md', 'atelier');
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(kabiri.adresse);
@@ -171,11 +178,14 @@ test('REQ008_AC7_AC8 REQ024_AC1_AC5 un import qui échoue le dit, puis « Pas ma
 
   await bouton(page, 'Importer').click();
   await expect(page.getByRole('alert')).toHaveText(
-    /^L'import n'a pas abouti\u00a0: impossible de copier .*specs\/produit\.md .*\. Rien n'a été gardé\.$/,
+    `L'import n'a pas abouti\u00a0: le lien ../project/${lien} mène hors du dossier qui contient project/ et ton code. Remplace-le par le vrai fichier ou dossier, puis réessaie. Rien n'a été gardé.`,
   );
   await expect(bouton(page, 'Importer')).toBeEnabled();
   await expect(bouton(page, 'Pas maintenant')).toBeEnabled();
   await piedEnBas();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(page.getByRole('alert')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
   await bouton(page, 'Pas maintenant').click();
   await expect(titre(page, 'Import remis à plus tard')).toBeVisible();

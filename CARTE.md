@@ -38,7 +38,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - build.rs — inclut `factory/plugin/` dans le programme
 - installer-kabiri.sh — installe la dernière version publiée sur GitHub (WSL, Linux x86_64) ; publié avec lui et inclus dedans (`--update`) — installer()
 - .github/workflows/livraison.yml — à chaque envoi, tests (Rust minimal de `Cargo.toml`) et programme (musl, sans dépendance, Rust fixé dans le fichier) ; seul un tag `v…` publie une release, marquée « Latest » (REQ-027) — tester, construire, publier
-- src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits — proposition(), possible(), importer()
+- src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits, tickets remis dans « À trier », lien sortant du dossier parent du code refusé — proposition(), possible(), importer()
 - src/journal.rs — REQ-045 : journal d'un ticket en cours, lu des transcriptions de sa session et de ses sous-agents sans y toucher : liste, entrées, 200 dernières à l'ouverture, suite depuis une position — du_ticket()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, dossier en droits 700, verrou, signature d'un fichier (date et taille), notes d'un travail pas fini (construction, prise en charge) — Memoire
 - src/mcp.rs — REQ-046, REQ-047 : MCP du projet, choix de `.kabiri/mcp.json` (désactivés, donnés aux agents, cochés en discussion, REQ-073 ; lecture, contrôles, écriture sous verrou, message du fichier illisible) et liste avec ces choix, sans le MCP de Kabiri ; nom d'un MCP dans ceux de ses outils — lire(), choisir(), vue(), nom_d_outil()
@@ -170,7 +170,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - REQ-003 vérifier Claude Code au lancement → src/claude.rs, src/main.rs, tests/controles.rs
 - REQ-004 reconnaître le type de dossier → src/projet.rs, src/main.rs, src/tickets.rs, tests/controles.rs
 - REQ-005 mode d'autorisation des sessions → src/cli.rs, src/main.rs, src/claude.rs, tests/controles.rs, tests/sessions.rs
-- REQ-008 importer un projet simple-factory → src/import.rs, src/projet.rs, src/traitement.rs, src/serveur/api.rs, src/serveur/page.rs, page/vues/import.js, page/app.js, tests/import.rs, e2e/import.spec.js
+- REQ-008 importer un projet simple-factory → src/import.rs, src/projet.rs, src/traitement.rs, src/serveur/api.rs, src/serveur/page.rs, src/memoire.rs, src/tickets.rs, page/vues/import.js, page/app.js, tests/import.rs, e2e/import.spec.js
 - REQ-007 questions et autorisations des sessions → src/questions.rs, src/relais.rs, src/claude.rs, src/serveur/api.rs, tests/sessions.rs
 - REQ-007 sur la page → page/vues/question.js, page/avis.js, src/serveur/page.rs, tests/maquettes.rs, e2e/question.spec.js
 - REQ-009 les vues et les onglets → page/app.js, page/vues/, page/donnees.js, page/commandes.js, page/format.js, page/composants.js, page/styles/composants.css, src/serveur/page.rs, src/rapports.rs, e2e/page.spec.js, e2e/kanban.spec.js, e2e/vues.spec.js

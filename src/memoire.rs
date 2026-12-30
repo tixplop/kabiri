@@ -48,9 +48,12 @@ impl Memoire {
 
     /// La mémoire du projet, sans rien créer.
     pub(crate) fn de(projet: &Path) -> Self {
-        Self {
-            dossier: projet.join(DOSSIER),
-        }
+        Self::dans(projet.join(DOSSIER))
+    }
+
+    /// Une mémoire tenue dans ce dossier, qui n'est pas encore le `.kabiri/` du projet.
+    pub(crate) fn dans(dossier: PathBuf) -> Self {
+        Self { dossier }
     }
 
     /// Crée la mémoire au besoin, comme à son ouverture.

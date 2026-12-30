@@ -104,6 +104,11 @@ export function vueImport(propose, redessiner) {
       h('code', null, '.kabiri/'),
       ". Ton code et l'ancien dossier ne changent pas.",
     ),
+    h(
+      'p',
+      null,
+      'Les tickets «\u00a0Prêt\u00a0» et «\u00a0En cours\u00a0» reviendront dans «\u00a0À trier\u00a0»\u00a0: rien ne démarre sans toi.',
+    ),
     deCote ? aMettreDeCote(deCote) : null,
     longue
       ? h(

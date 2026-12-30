@@ -169,6 +169,9 @@ l'import si la ligne `Produit:` de `../project/factory/plan.md` est le nom de ce
 de tickets et de rapports.
 
 - « Importer » copie la mémoire dans `.kabiri/`. Le code et l'ancien `project/` ne changent pas.
+- Les tickets « Prêt » et « En cours » arrivent dans « À trier » : rien ne démarre sans toi.
+- Un lien de l'ancienne mémoire qui mène hors du dossier qui contient `project/` et le code fait
+  refuser l'import : remplace-le par le vrai fichier ou dossier.
 - « Pas maintenant » ne copie rien ; l'import est proposé de nouveau au lancement suivant.
 
 ## Accès depuis un téléphone

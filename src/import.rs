@@ -115,6 +115,34 @@ fn nom_de_cote(memoire: &Memoire) -> String {
     nom
 }
 
+/// Ce qu'aucun lien de l'ancienne mémoire ne doit quitter : le dossier parent du code, chemin
+/// réel, qui contient `project/` et le code.
+struct Limite<'a> {
+    code: &'a Path,
+    parent: PathBuf,
+}
+
+impl<'a> Limite<'a> {
+    fn du(code: &'a Path) -> std::io::Result<Self> {
+        let mut parent = fs::canonicalize(code)?;
+        parent.pop();
+        Ok(Self { code, parent })
+    }
+
+    /// Refuse un chemin qui mène hors de la limite, en le nommant depuis le code.
+    fn verifier(&self, chemin: &Path) -> Result<(), Erreur> {
+        if fs::canonicalize(chemin)?.starts_with(&self.parent) {
+            return Ok(());
+        }
+        let nom = chemin.strip_prefix(self.code).unwrap_or(chemin);
+        Err(Erreur::refus(format!(
+            "le lien {} mène hors du dossier qui contient project/ et ton code. Remplace-le par \
+             le vrai fichier ou dossier, puis réessaie",
+            nom.display()
+        )))
+    }
+}
+
 /// Copie l'ancienne mémoire dans `.kabiri/` ; une erreur n'y laisse rien.
 pub fn importer(memoire: &Memoire) -> Result<(), Erreur> {
     // Deux appareils peuvent le demander en même temps.
@@ -126,15 +154,21 @@ pub fn importer(memoire: &Memoire) -> Result<(), Erreur> {
     let fait = fs::create_dir(&provisoire)
         .map_err(|e| Erreur::Panne(e.to_string()))
         .and_then(|()| {
+            let limite = Limite::du(memoire.projet())?;
+            // `project/` peut être lui-même un lien.
+            limite.verifier(&ancienne)?;
             // Les dossiers en cours de copie, contre les liens qui y reviennent.
             let mut chaine = vec![fs::canonicalize(&ancienne)?];
             for nom in DOSSIERS {
                 let source = ancienne.join(nom);
                 if source.is_dir() {
-                    copier(&source, &provisoire.join(nom), &mut chaine)?;
+                    copier(&source, &provisoire.join(nom), &limite, &mut chaine)?;
                 }
             }
             verifier_le_kanban(&provisoire)?;
+            // Sur la copie, avant qu'elle prenne sa place : aucun ticket ne démarre seul.
+            tickets::tout_remettre_a_trier(&Memoire::dans(provisoire.clone()))
+                .map_err(Erreur::Panne)?;
             installer(&provisoire, memoire)
         });
     let _ = effacer(&provisoire);
@@ -203,10 +237,16 @@ fn ecarte(nom: &str) -> bool {
         || (nom.starts_with('.') && (nom.ends_with(".lock") || nom.ends_with(".lock.d")))
 }
 
-/// Copie un dossier ou un fichier, en suivant les liens : la copie n'en contient aucun, pour que
-/// Kabiri n'écrive jamais dans l'ancienne mémoire. Un lien qui ne mène à rien ou qui revient sur
-/// un dossier en cours de copie, et tout autre genre d'entrée (tube, socket), sont laissés.
-fn copier(source: &Path, copie: &Path, chaine: &mut Vec<PathBuf>) -> Result<(), Erreur> {
+/// Copie un dossier ou un fichier, en suivant les liens ; un lien qui sort de la limite est refusé.
+/// La copie n'en contient aucun, pour que Kabiri n'écrive jamais dans l'ancienne mémoire. Un lien
+/// qui ne mène à rien ou qui revient sur un dossier en cours de copie, et tout autre genre
+/// d'entrée (tube, socket), sont laissés.
+fn copier(
+    source: &Path,
+    copie: &Path,
+    limite: &Limite,
+    chaine: &mut Vec<PathBuf>,
+) -> Result<(), Erreur> {
     let echec = |e: std::io::Error| {
         Erreur::Panne(format!("impossible de copier {} ({e})", source.display()))
     };
@@ -215,6 +255,10 @@ fn copier(source: &Path, copie: &Path, chaine: &mut Vec<PathBuf>) -> Result<(), 
         Err(e) if e.kind() != ErrorKind::PermissionDenied && source.is_symlink() => return Ok(()),
         Err(e) => return Err(echec(e)),
     };
+    // Avant toute lecture.
+    if source.is_symlink() {
+        limite.verifier(source)?;
+    }
     if infos.is_dir() {
         let reel = fs::canonicalize(source).map_err(echec)?;
         if chaine.iter().any(|dossier| dossier.starts_with(&reel)) {
@@ -225,7 +269,7 @@ fn copier(source: &Path, copie: &Path, chaine: &mut Vec<PathBuf>) -> Result<(), 
         for entree in fs::read_dir(source).map_err(echec)? {
             let nom = entree.map_err(echec)?.file_name();
             if !ecarte(&nom.to_string_lossy()) {
-                copier(&source.join(&nom), &copie.join(&nom), chaine)?;
+                copier(&source.join(&nom), &copie.join(&nom), limite, chaine)?;
             }
         }
         chaine.pop();

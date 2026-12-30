@@ -318,7 +318,7 @@ fn REQ008_AC3_les_liens_sont_copies_par_leur_contenu_et_l_ancienne_memoire_reste
     symlink("../specs/produit.md", ancien(&projet, "reviews/lien.md")).expect("lien");
     // Des liens qui reviennent sur eux-mêmes, au-dessus d'eux, ou ne mènent à rien.
     symlink(".", ailleurs.join("boucle")).expect("lien");
-    symlink("../..", ailleurs.join("parent")).expect("lien");
+    symlink("..", ailleurs.join("parent")).expect("lien");
     symlink("soi", ailleurs.join("soi")).expect("lien");
     symlink("absent", ailleurs.join("vide")).expect("lien");
     let origine = || fs::read_to_string(ailleurs.join("suivis/kanban.json")).expect("origine");
@@ -336,6 +336,138 @@ fn REQ008_AC3_les_liens_sont_copies_par_leur_contenu_et_l_ancienne_memoire_reste
     assert_eq!(lu(&projet, "reviews/lien.md"), "# Produit\n");
     for nom in ["boucle", "parent", "soi", "vide"] {
         assert!(!projet.memoire("factory").join(nom).exists(), "{nom}");
+    }
+}
+
+#[test]
+fn REQ008_AC9_les_tickets_prets_et_en_cours_arrivent_a_trier_et_aucun_ne_demarre() {
+    let projet = projet_de("recettes");
+    fs::create_dir_all(projet.memoire("sessions")).expect("sessions");
+    let ticket_de = |id: u64, statut: &str| {
+        let parti = statut != "à-trier";
+        json!({"id": id, "type": "demande", "titre": "Trier", "titre_auto": false,
+            "texte": "Trier", "statut": statut, "version": null, "local": false,
+            "cree": "2026-01-01T00:00:00Z",
+            "pret": parti.then_some("2026-01-01T00:00:00Z"),
+            "pris": parti.then_some("2026-01-02T00:00:00Z"),
+            "fini": (statut == "fait").then_some("2026-01-03T00:00:00Z"),
+            "commande": parti.then_some("2026-01-02T00:00:00Z"),
+            "session": null, "cause": null, "bloque": null})
+    };
+    let anciens = [
+        ticket_de(2, "prêt"),
+        ticket_de(1, "à-trier"),
+        ticket_de(3, "en-cours"),
+        ticket_de(4, "fait"),
+        ticket_de(5, "prêt"),
+    ];
+    let contenu =
+        json!({"$schema": "kanban.schema.json", "format": 1, "suivant": 6, "tickets": anciens});
+    ecrire(
+        ancien(&projet, "factory/suivis/kanban.json"),
+        &contenu.to_string(),
+    );
+    let avant = fichiers(&ancien(&projet, ""));
+    let _kabiri = lancer(&projet, "0");
+
+    let (statut, corps) = page(&projet, IMPORTER);
+    assert_eq!(statut, 200, "{corps}");
+    aucune_session(&projet, 1);
+
+    let importes = kanban(&projet)["tickets"].clone();
+    let ordre: Vec<_> = importes
+        .as_array()
+        .expect("tickets")
+        .iter()
+        .map(|t| (t["id"].as_u64(), t["statut"].as_str()))
+        .collect();
+    assert_eq!(
+        ordre,
+        [
+            (Some(2), Some("à-trier")),
+            (Some(1), Some("à-trier")),
+            (Some(3), Some("à-trier")),
+            (Some(4), Some("fait")),
+            (Some(5), Some("à-trier")),
+        ]
+    );
+    // Les autres tickets ne changent pas.
+    assert_eq!(importes[1], anciens[1]);
+    assert_eq!(importes[3], anciens[3]);
+    assert!(!lu(&projet, "factory/suivis/kanban.js").contains("\"prêt\""));
+    assert_eq!(fichiers(&ancien(&projet, "")), avant);
+}
+
+/// L'import est refusé en nommant ce lien, rien n'est copié et il reste proposé.
+fn refuse_le_lien(projet: &Projet, nom: &str) {
+    let (statut, corps) = page(projet, IMPORTER);
+    assert_eq!(statut, 400, "{nom} {corps}");
+    assert_eq!(
+        corps["erreur"],
+        format!(
+            "le lien {nom} mène hors du dossier qui contient project/ et ton code. Remplace-le \
+             par le vrai fichier ou dossier, puis réessaie"
+        )
+    );
+    rien_de_copie(projet);
+    assert_eq!(proposition(projet), proposee(), "{nom}");
+}
+
+#[test]
+fn REQ008_AC11_un_lien_qui_sort_du_dossier_parent_du_code_fait_refuser_l_import() {
+    let dehors = Projet::nouveau();
+    let prive = dehors.dossier.join("prive");
+    ecrire(prive.join("secret.md"), "secret");
+    // Un fichier, un dossier, puis un des trois dossiers de la mémoire.
+    for (lien, cible) in [
+        ("factory/maquettes/logo.png", prive.join("secret.md")),
+        ("reviews/prive", prive.clone()),
+        ("specs", prive.clone()),
+    ] {
+        let projet = projet_de("recettes");
+        let place = ancien(&projet, lien);
+        if place.is_dir() {
+            fs::remove_dir_all(&place).expect("retrait");
+        }
+        symlink(cible, place).expect("lien");
+        let _kabiri = projet.lancer(&[]);
+        refuse_le_lien(&projet, &format!("../project/{lien}"));
+    }
+
+    // `project/` lui-même.
+    let projet = projet_de("recettes");
+    let ailleurs = dehors.dossier.join("project");
+    fs::rename(ancien(&projet, ""), &ailleurs).expect("déplacement");
+    symlink(&ailleurs, projet.dossier.join("../project")).expect("lien");
+    let _kabiri = projet.lancer(&[]);
+    refuse_le_lien(&projet, "../project");
+}
+
+#[test]
+fn REQ008_AC12_un_lien_qui_reste_dans_le_dossier_parent_du_code_est_copie_par_son_contenu() {
+    let projet = projet_de("recettes");
+    ecrire(projet.dossier.join("../partage/note.md"), "partagé");
+    ecrire(projet.dossier.join("LISEZ.md"), "du code");
+    for (lien, cible) in [
+        ("reviews/note.md", "../../partage/note.md"),
+        ("reviews/partage", "../../partage"),
+        ("reviews/code.md", "../../recettes/LISEZ.md"),
+    ] {
+        symlink(cible, ancien(&projet, lien)).expect("lien");
+    }
+    let _kabiri = projet.lancer(&[]);
+
+    let (statut, corps) = page(&projet, IMPORTER);
+    assert_eq!(statut, 200, "{corps}");
+    for (nom, contenu) in [
+        ("reviews/note.md", "partagé"),
+        ("reviews/partage/note.md", "partagé"),
+        ("reviews/code.md", "du code"),
+    ] {
+        assert_eq!(lu(&projet, nom), contenu, "{nom}");
+    }
+    for nom in ["reviews/note.md", "reviews/partage", "reviews/code.md"] {
+        assert!(!projet.memoire(nom).is_symlink(), "{nom}");
     }
 }
 
