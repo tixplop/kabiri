@@ -9,13 +9,11 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use commun::{
-    FICHIER_KANBAN, KANBAN_ILLISIBLE, MCP_ILLISIBLE, PLAN_FAIT, Projet, REUSSIE, agir,
-    attendre_que, attente, aucune_session, continuer, demande, donnees, ecrire, fichiers, git,
-    lancer, lire_traitement, page, pas_de_session, poster, projet, refus, reussie, session, suivi,
-    suivi_sh, texte, ticket, vit,
+    FICHIER_KANBAN, KANBAN_ILLISIBLE, MCP_ILLISIBLE, PLAN_A_FAIRE, PLAN_FAIT, Projet, REUSSIE,
+    agir, attendre_que, attente, aucune_session, continuer, demande, donnees, ecrire,
+    evolution_inachevee, fichiers, git, lancer, lire_traitement, page, pas_de_session, poster,
+    projet, refus, reussie, session, suivi, suivi_sh, texte, ticket, vit,
 };
-
-const PLAN: &str = "Produit: demo\n\n## Tâches\n\n### T-001 — socle\nStatut: fait\n\n### T-002 — tri par durée\nStatut: à-faire\n";
 
 /// Ce que la page lit du traitement.
 fn traitement(projet: &Projet) -> Value {
@@ -26,20 +24,8 @@ fn terminer(projet: &Projet) -> (u16, Value) {
     page(projet, r#"{"action":"terminer"}"#)
 }
 
-/// Un plan avec une tâche à faire, et l'évolution « Trier par durée » dans l'historique.
-fn evolution_inachevee(projet: &Projet) {
-    ecrire(projet, ".kabiri/factory/plan.md", PLAN);
-    ecrire(
-        projet,
-        ".kabiri/factory/suivis/historique.js",
-        "demande({\"commande\": \"improve\", \"arguments\": \"Noter les plats\"});\n\
-         demande({\"commande\": \"improve\", \"arguments\": \"Trier par durée\"});\n\
-         demande({\"commande\": \"review\", \"arguments\": \"dépôt entier\"});\n",
-    );
-}
-
 fn plan_fini(projet: &Projet) {
-    let plan = PLAN.replace("à-faire", "fait");
+    let plan = PLAN_A_FAIRE.replace("à-faire", "fait");
     ecrire(projet, ".kabiri/factory/plan.md", &plan);
 }
 
@@ -62,7 +48,7 @@ fn REQ015_AC2_une_evolution_inachevee_retient_les_tickets_jusqu_a_terminer() {
     );
 
     // Sans commande `improve` connue, la tâche à faire la nomme.
-    ecrire(&projet, ".kabiri/factory/plan.md", PLAN);
+    ecrire(&projet, ".kabiri/factory/plan.md", PLAN_A_FAIRE);
     assert_eq!(
         attente(&projet),
         json!({"genre": "evolution", "demande": "tri par durée"})

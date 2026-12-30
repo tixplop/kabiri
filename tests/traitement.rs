@@ -239,16 +239,14 @@ fn REQ014_AC1_AC2_un_echec_met_en_pause_jusqu_a_continuer_ou_un_ticket_mis_dans_
         (400, &json!("le kanban n'est pas en pause"))
     );
 
-    verdict(
-        &projet,
-        &session(&projet, 1),
-        &["bloqué", "2", "test rouge"],
-    );
+    let premiere = session(&projet, 1);
+    attendre_statut(&projet, 3, "analyse");
+    verdict(&projet, &premiere, &["bloqué", "2", "test rouge"]);
     attendre_statut(&projet, 2, "à-trier");
     assert_eq!(ordre(&projet, "à-trier"), [2, 1]);
     assert_eq!(ticket(&projet, 2)["cause"], "test rouge");
     pas_de_session(&projet, 2);
-    assert_eq!(ordre(&projet, "prêt"), [3]);
+    assert_eq!(ordre(&projet, "analyse"), [3]);
 
     // « Continuer » n'est accepté qu'en pause ; alors le suivant démarre.
     lever_la_pause(&projet);
@@ -478,6 +476,8 @@ fn REQ014_AC6_AC8_AC9_un_ticket_arrete_revient_dans_a_trier_et_ne_repart_pas() {
     let processus = appel.processus();
     // Écrit pendant la session, comme elle le fait.
     fs::write(projet.memoire("factory/plan.md"), PLAN).expect("plan");
+    // Le suivant, une demande, est analysé pendant ce temps.
+    attendre_statut(&projet, 3, "analyse");
     let mut relais = Relais::de_la_session(&projet, &appel);
     let question = json!({"questions": [{"question": "Quel format ?"}]});
     relais.appeler(1, "AskUserQuestion", question);
@@ -487,7 +487,7 @@ fn REQ014_AC6_AC8_AC9_un_ticket_arrete_revient_dans_a_trier_et_ne_repart_pas() {
     assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
     // Ni relance, ni ticket suivant.
     aucune_session(&projet, 2);
-    assert_eq!(ordre(&projet, "prêt"), [3]);
+    assert_eq!(ordre(&projet, "analyse"), [3]);
 
     assert_eq!(kabiri.arreter_par("TERM"), Some(0));
     let _kabiri = lancer(&projet, "0");

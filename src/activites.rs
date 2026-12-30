@@ -145,6 +145,12 @@ impl Activites {
         self.occupation().as_ref().map(|o| o.sujet)
     }
 
+    /// Fait `action` d'après l'activité menée : aucune ne commence ni ne finit pendant ce temps.
+    pub(crate) fn sous_verrou<T>(&self, action: impl FnOnce(Option<Sujet>) -> T) -> T {
+        let occupation = self.occupation();
+        action(occupation.as_ref().map(|o| o.sujet))
+    }
+
     /// Aucune activité n'est menée.
     pub fn libre(&self) -> bool {
         self.occupee().is_none()

@@ -1163,6 +1163,8 @@ pub fn refus((statut, corps): (u16, Value), message: &str) {
     assert_eq!((statut, &corps["erreur"]), (400, &json!(message)));
 }
 
+/// Un plan dont l'évolution a encore une tâche à faire.
+pub const PLAN_A_FAIRE: &str = "Produit: demo\n\n## Tâches\n\n### T-001 — socle\nStatut: fait\n\n### T-002 — tri par durée\nStatut: à-faire\n";
 pub const PLAN_FAIT: &str = "Produit: demo\n\n### T-001 — socle\nStatut: fait\n";
 
 /// Une version taguée.
@@ -1346,4 +1348,32 @@ pub fn pas_de_session(projet: &Projet, rang: usize) {
 pub fn aucune_session(projet: &Projet, rang: usize) {
     sleep(CALME);
     pas_de_session(projet, rang);
+}
+
+/// Un projet où le faux claude tient les analyses en cours, à part des sessions.
+pub fn projet_avec_analyses() -> Projet {
+    let projet = projet();
+    fs::create_dir_all(projet.memoire("faux-analyses")).expect("faux claude");
+    projet
+}
+
+pub fn dossier_d_analyse(projet: &Projet, rang: usize) -> PathBuf {
+    projet.memoire(&format!("faux-analyses/{rang}"))
+}
+
+/// L'analyse de ce rang, une fois en cours.
+pub fn analyse(projet: &Projet, rang: usize) -> Appel {
+    Appel::attendre(dossier_d_analyse(projet, rang))
+}
+
+/// Un plan avec une tâche à faire, et l'évolution « Trier par durée » dans l'historique.
+pub fn evolution_inachevee(projet: &Projet) {
+    ecrire(projet, ".kabiri/factory/plan.md", PLAN_A_FAIRE);
+    ecrire(
+        projet,
+        ".kabiri/factory/suivis/historique.js",
+        "demande({\"commande\": \"improve\", \"arguments\": \"Noter les plats\"});\n\
+         demande({\"commande\": \"improve\", \"arguments\": \"Trier par durée\"});\n\
+         demande({\"commande\": \"review\", \"arguments\": \"dépôt entier\"});\n",
+    );
 }

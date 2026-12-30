@@ -1,4 +1,5 @@
 //! Le traitement de « Prêt » : un ticket à la fois, de haut en bas, chacun dans une session neuve.
+//! À côté, les demandes sont analysées une à une avant leur développement.
 //! Un ticket qui n'aboutit pas met en pause, levée par « Continuer » ou par un ticket mis dans
 //! « Prêt ». La pause ne survit pas à l'arrêt de Kabiri. Une commande hors du kanban, une
 //! évolution inachevée ou des fichiers non commités font attendre les tickets. Un ticket en cours
@@ -11,17 +12,19 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 use tokio::time::sleep;
 
-use crate::activites::{Activites, Reservation, construction_interrompue};
-use crate::claude::{Claude, Session, Travail};
+use crate::activites::{self, Activites, Reservation, construction_interrompue};
+use crate::analyse;
+use crate::claude::{Claude, Replique, Session, Travail};
 use crate::commandes;
 use crate::import;
 use crate::mcp;
 use crate::memoire::{self, Memoire, PRISE_EN_CHARGE};
 use crate::prise_en_charge;
 use crate::questions::{self, Activite, DEMANDER, Sujet};
-use crate::tickets::{self, Erreur, Genre, Statut, Ticket};
+use crate::tickets::{self, Analyse, Erreur, EtatAnalyse, Genre, Statut, Ticket};
 
 /// Intervalle entre deux lectures du kanban.
 const PAS: Duration = Duration::from_millis(200);
@@ -109,6 +112,16 @@ enum Attente {
     },
 }
 
+/// L'analyse en cours : sa place est unique.
+#[expect(dead_code, reason = "lus par son journal et son arrêt (T-172)")]
+struct AnalyseEnCours {
+    ticket: u64,
+    /// L'identifiant de sa session.
+    session: String,
+    /// De quoi demander son arrêt.
+    arret: Arc<Notify>,
+}
+
 #[derive(Default)]
 struct Interne {
     pause: Option<Pause>,
@@ -116,6 +129,7 @@ struct Interne {
     terminer: bool,
     /// Le ticket mené et l'identifiant de sa session, dont le journal se lit.
     session: Option<(u64, String)>,
+    analyse: Option<AnalyseEnCours>,
 }
 
 /// L'état du traitement, partagé avec la page.
@@ -344,15 +358,144 @@ impl Traitement {
     }
 
     /// Traite « Prêt » jusqu'à l'arrêt de Kabiri.
-    pub async fn traiter(self) {
+    pub async fn traiter(&self) {
         while !self.claude.arrete() {
             self.avancer().await;
             sleep(PAS).await;
         }
     }
 
+    /// Analyse les demandes, une à la fois, jusqu'à l'arrêt de Kabiri.
+    pub async fn analyser_les_demandes(&self) {
+        while !self.claude.arrete() {
+            self.analyser_la_suivante().await;
+            sleep(PAS).await;
+        }
+    }
+
+    /// Hors pause, analyse la demande qui attend, si rien ne la retient.
+    async fn analyser_la_suivante(&self) {
+        // Un kanban illisible retient tout : la page le dit.
+        let Ok(kanban) = tickets::lire(&self.memoire) else {
+            return;
+        };
+        // Aucune session ne tourne ici : un résultat n'a pas pu être écrit.
+        if let Err(e) = tickets::interrompre_les_analyses(&self.memoire) {
+            eprintln!("Impossible de signaler l'analyse interrompue : {e}");
+        }
+        if import::possible(&self.memoire) || mcp::lire(&self.memoire).is_err() || self.en_pause() {
+            return;
+        }
+        let seuil = tickets::il_y_a(self.delai);
+        let Some(ticket) = kanban.a_analyser(&seuil) else {
+            return;
+        };
+        // Un ticket en développement laisse son plan inachevé et ses fichiers non commités.
+        if kanban.premier(Statut::EnCours).is_none() {
+            let memoire = self.memoire.clone();
+            let empeche = hors_des_requetes(move || empechement(&memoire)).await;
+            if !matches!(empeche, Ok(None)) {
+                return sleep(PAS_ATTENTE).await;
+            }
+        }
+        self.mener_l_analyse(ticket.id, &seuil).await;
+    }
+
+    /// Confie la demande à une session neuve, et garde son résultat si le ticket l'attend encore.
+    async fn mener_l_analyse(&self, id: u64, seuil: &str) {
+        let session = match memoire::uuid() {
+            Ok(session) => session,
+            Err(e) => return eprintln!("Impossible d'analyser le ticket #{id} : {e}"),
+        };
+        let arret = Arc::new(Notify::new());
+        let place = AnalyseEnCours {
+            ticket: id,
+            session: session.clone(),
+            arret: arret.clone(),
+        };
+        let Some((texte, efface)) = self.commencer_l_analyse(place, seuil) else {
+            return sleep(PAS_ATTENTE).await;
+        };
+        let depart = efface.and_then(|()| analyse::commit_du_projet(self.memoire.projet()));
+        let (replique, arretee, commit) = match depart {
+            Ok(commit) => {
+                let lancee = self.claude.analyser(id, &session, &texte);
+                let sujet = Sujet::Analyse(id);
+                let (replique, arretee) =
+                    activites::mener(&self.claude, sujet, &arret, lancee).await;
+                (replique, arretee, commit)
+            }
+            Err(e) => (Replique::sans_session(non_enregistre(&e)), false, None),
+        };
+        // Kabiri arrêté : l'analyse recommencera au lancement suivant.
+        if !arretee && !self.claude.arrete() {
+            self.finir_l_analyse(id, commit.as_deref(), replique);
+        }
+        self.etat.interne().analyse = None;
+    }
+
+    /// Si rien ne s'y oppose encore, efface l'ancien fichier, note l'analyse en cours et prend sa
+    /// place : la demande telle que le ticket la dit alors, et ce qu'a donné l'effacement.
+    fn commencer_l_analyse(
+        &self,
+        place: AnalyseEnCours,
+        seuil: &str,
+    ) -> Option<(String, Result<(), Erreur>)> {
+        let id = place.ticket;
+        self.activites.sous_verrou(|occupee| {
+            // À côté d'un développement seulement, jamais d'une autre activité.
+            let libre = match occupee {
+                None => true,
+                Some(Sujet::Ticket(mene)) => self.statut(mene) == Some(Statut::EnCours),
+                Some(_) => false,
+            };
+            if !libre || self.en_pause() {
+                return None;
+            }
+            let note = tickets::modifier(&self.memoire, |kanban| {
+                let texte = match kanban.a_analyser(seuil) {
+                    Some(ticket) if ticket.id == id => ticket.texte.clone(),
+                    _ => return Err(Erreur::refus(format!("le ticket #{id} a bougé"))),
+                };
+                let efface = analyse::effacer(&self.memoire, id);
+                kanban.commencer_l_analyse(id)?;
+                Ok((texte, efface))
+            });
+            // La place n'est prise qu'une fois le kanban écrit : sinon rien ne la rendrait.
+            note.inspect(|_| self.etat.interne().analyse = Some(place))
+                .inspect_err(|e| eprintln!("Analyse non commencée : {e}"))
+                .ok()
+        })
+    }
+
+    /// Écrit le fichier puis l'état, si le ticket est toujours en cours d'analyse.
+    fn finir_l_analyse(&self, id: u64, commit: Option<&str>, replique: Replique) {
+        let note = tickets::modifier(&self.memoire, |kanban| {
+            let ticket = kanban.trouver_mut(id)?;
+            if !ticket.en_analyse(EtatAnalyse::EnCours) {
+                return Ok(());
+            }
+            let (etat, cause, cout) = match replique {
+                Replique::Reponse { texte, cout, .. } => {
+                    match analyse::ecrire(&self.memoire, id, commit, &texte) {
+                        Ok(()) => (EtatAnalyse::Terminee, None, cout),
+                        Err(e) => (EtatAnalyse::Echouee, Some(non_enregistre(&e)), cout),
+                    }
+                }
+                Replique::Erreur { cause, cout, .. } => (EtatAnalyse::Echouee, Some(cause), cout),
+                // Une session neuve n'en reprend aucune.
+                Replique::SessionInconnue => (EtatAnalyse::Echouee, None, None),
+            };
+            ticket.analyse = Some(Analyse { etat, cause, cout });
+            Ok(())
+        });
+        if let Err(e) = note {
+            eprintln!("Impossible de noter l'analyse du ticket #{id} : {e}");
+        }
+    }
+
     /// Finit l'évolution si « Terminer » l'a demandé. Sinon, hors pause, mène le ticket en cours,
-    /// ou le premier de « Prêt » une fois son délai passé et si rien ne le retient.
+    /// ou le suivant de « Analyse » ou de « Prêt » si rien ne le retient.
     async fn avancer(&self) {
         // Tant que l'import est proposé, aucun ticket n'est traité.
         if import::possible(&self.memoire) {
@@ -378,10 +521,7 @@ impl Traitement {
         let Ok(kanban) = tickets::lire(&self.memoire) else {
             return;
         };
-        let premier = kanban
-            .premier(Statut::EnCours)
-            .or_else(|| kanban.premier(Statut::Pret));
-        let Some(ticket) = premier else {
+        let Some(ticket) = kanban.a_developper() else {
             return;
         };
         let repris = ticket.statut == Statut::EnCours;
@@ -397,8 +537,10 @@ impl Traitement {
             };
             reservation
         } else {
+            // Venu de « Analyse », il a déjà passé son délai.
+            let de_pret = ticket.statut == Statut::Pret;
             let seuil = tickets::il_y_a(self.delai);
-            if ticket.pret.as_ref().is_some_and(|pret| *pret > seuil) {
+            if de_pret && ticket.pret.as_ref().is_some_and(|pret| *pret > seuil) {
                 return;
             }
             let memoire = self.memoire.clone();
@@ -410,13 +552,18 @@ impl Traitement {
             let Some(reservation) = reserver() else {
                 return sleep(PAS_ATTENTE).await;
             };
+            // Relu sous la réservation : plus aucune analyse ne commence à partir d'ici.
+            if de_pret && !self.analyse_vide() {
+                return;
+            }
             let manquants = match ticket.genre {
                 Genre::Livraison => kanban.manquants(ticket),
                 _ => Vec::new(),
             };
             if !manquants.is_empty() {
                 match self.confirmer(ticket.id, &manquants).await {
-                    Ok(Accord::Donne) => {}
+                    Ok(Accord::Donne) if self.analyse_vide() => {}
+                    Ok(Accord::Donne) => return,
                     Ok(Accord::Refuse) => return self.suspendre(ticket.id, Arret::Refus, ""),
                     Ok(Accord::SansObjet) => return,
                     Err(e) => return self.interrompre(ticket.id, &e.to_string()).await,
@@ -473,7 +620,14 @@ impl Traitement {
         let (session, genre, texte) = match self.prendre(id).await {
             Ok(pris) => pris,
             // L'humain vient de le retirer de « Prêt ».
-            Err(_) if !matches!(self.statut(id), Some(Statut::Pret | Statut::EnCours)) => return,
+            Err(_)
+                if !matches!(
+                    self.statut(id),
+                    Some(Statut::Pret | Statut::Analyse | Statut::EnCours)
+                ) =>
+            {
+                return;
+            }
             Err(e) => return self.interrompre(id, &e.to_string()).await,
         };
         self.etat.interne().session = Some((id, session.clone()));
@@ -573,11 +727,11 @@ impl Traitement {
         .await
     }
 
-    /// Note sur le ticket pourquoi il s'est arrêté, puis met en pause. Encore dans « Prêt », il
-    /// revient dans « À trier » : resté en tête, il bloquerait la file.
+    /// Note sur le ticket pourquoi il s'est arrêté, puis met en pause. Encore dans « Prêt » ou
+    /// « Analyse », il revient dans « À trier » : resté en tête, il bloquerait la file.
     async fn interrompre(&self, id: u64, cause: &str) {
         let note = tickets::modifier(&self.memoire, |kanban| {
-            if kanban.trouver(id)?.statut == Statut::Pret {
+            if matches!(kanban.trouver(id)?.statut, Statut::Pret | Statut::Analyse) {
                 return kanban.renvoyer(id, cause);
             }
             kanban.trouver_mut(id)?.cause = Some(cause.to_string());
@@ -607,10 +761,19 @@ impl Traitement {
         interne.pause.is_some()
     }
 
+    fn analyse_vide(&self) -> bool {
+        tickets::lire(&self.memoire).is_ok_and(|k| k.premier(Statut::Analyse).is_none())
+    }
+
     fn statut(&self, id: u64) -> Option<Statut> {
         let kanban = tickets::lire(&self.memoire).ok()?;
         kanban.trouver(id).ok().map(|t| t.statut)
     }
+}
+
+/// La cause d'une analyse dont le texte n'a pas de fichier.
+fn non_enregistre(erreur: &Erreur) -> String {
+    format!("Le texte n'a pas pu être enregistré : {erreur}")
 }
 
 /// Git et les scripts bloquent : hors des fils qui servent les requêtes.

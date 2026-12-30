@@ -9,6 +9,7 @@ import {
   bouton,
   boutonsDe,
   contenuKanban,
+  garderDansPret,
   lancerKabiri,
   lancerTraitement,
 } from './aides.js';
@@ -43,7 +44,8 @@ test('REQ014_AC5 : en pause, l’avis cite le ticket et sa cause, puis « Contin
   await expect(texte(pause)).toHaveText(`En pause. ${PAUSE}`);
   const retour = colonne(page, 'À trier').locator('.ticket', { hasText: 'Copier la liste' });
   await expect(retour).toContainText("Non réalisé : tests rouges sur l'impression");
-  await expect(colonne(page, 'Prêt')).toContainText('Trier les notes');
+  // Le suivant, une demande, s'analyse sans être développé.
+  await expect.poll(() => kabiri.ticket(2).statut).toBe('analyse');
   expect(existsSync(kabiri.session(2, 'pid'))).toBe(false);
 
   await pause.getByRole('button', { name: 'Continuer' }).click();
@@ -337,7 +339,8 @@ test('REQ015_AC5_AC6_AC7_AC8 REQ046_AC23 : un kanban.json ou des choix de MCP il
   page,
   context,
 }) => {
-  kabiri = await lancerTraitement(context, 'Copier la liste', 'Trier les notes');
+  kabiri = await lancerTraitement(context, 'Copier la liste');
+  await garderDansPret(kabiri, 'Trier les notes');
   kabiri.kanban(['bloqué', '1', 'tests rouges.']);
   kabiri.finir(1, '{"is_error": false, "result": "bloqué"}');
   const pause = avis(page, 'En pause.');

@@ -8,7 +8,7 @@ use kabiri::connus::{self, Accueil, Inscription};
 use kabiri::memoire::Memoire;
 use kabiri::projet::{self, Instance};
 use kabiri::serveur::{self, tls};
-use kabiri::tickets::Erreur;
+use kabiri::tickets::{self, Erreur};
 use kabiri::{acces, claude, commandes, factory, relais, suivi};
 
 /// Premier port essayé quand le projet n'en retient pas.
@@ -176,6 +176,10 @@ async fn lancer(
     claude::arreter_la_session_restee(&memoire).await;
     // Celles d'un Kabiri précédent, avant que l'annonce n'en laisse poser d'autres.
     serveur::oublier_les_questions(&memoire);
+    // Aucune analyse ne tourne encore : la page ne doit pas en dire une « en cours ».
+    if let Err(e) = tickets::interrompre_les_analyses(&memoire) {
+        eprintln!("Impossible de signaler l'analyse interrompue : {e}");
+    }
     // Avant l'annonce : un arrêt demandé dès qu'elle paraît est entendu.
     let arret = serveur::demande_d_arret()
         .map_err(|e| format!("Impossible d'écouter les demandes d'arrêt : {e}"))?;

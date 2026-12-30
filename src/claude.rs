@@ -473,7 +473,7 @@ impl Claude {
         let lancee = self.lancer(commande, &entree, None, session, None).await;
         self.oublier_les_questions(sujet);
         match lancee {
-            Ok(sortie) => replique(&sortie, &Mesure::default(), None),
+            Ok(sortie) => replique_d_analyse(&sortie),
             Err(e) => Replique::sans_session(cause_de_lancement(e)),
         }
     }
@@ -970,6 +970,23 @@ fn replique(sortie: &Output, mesure: &Mesure, mcp: Option<EtatsMcp>) -> Replique
             mcp,
         },
     }
+}
+
+/// Comme `replique`, la cause d'un échec dite comme la carte du ticket l'écrit : la page la fait
+/// suivre d'un point.
+fn replique_d_analyse(sortie: &Output) -> Replique {
+    let mut replique = replique(sortie, &Mesure::default(), None);
+    if let Replique::Erreur { cause, .. } = &mut replique {
+        let resultat: Value = serde_json::from_slice(&sortie.stdout).unwrap_or_default();
+        if fin(sortie).reussie {
+            *cause = "La session s'est terminée sans texte".to_string();
+        } else if resultat["result"].as_str().is_none_or(str::is_empty) {
+            *cause = "La session s'est coupée".to_string();
+        } else {
+            cause.truncate(cause.trim_end_matches('.').len());
+        }
+    }
+    replique
 }
 
 fn cause_de_lancement(e: io::Error) -> String {

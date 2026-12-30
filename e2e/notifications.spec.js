@@ -1,7 +1,14 @@
 // REQ-010, REQ-033 — les notifications du navigateur, les toasts sans accord et le son.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { annonces, bouton, ecouterSons, espionner, lancerTraitement } from './aides.js';
+import {
+  annonces,
+  bouton,
+  ecouterSons,
+  espionner,
+  garderDansPret,
+  lancerTraitement,
+} from './aides.js';
 
 const TITRE = 'Importer une recette depuis un lien';
 const SUIVANT = 'Copier la liste de courses';
@@ -192,6 +199,9 @@ test('REQ010_AC1_AC5_AC7_AC10_AC12_AC16 REQ033_AC1_AC2_AC3_AC5 : être prévenu 
 }) => {
   await preparer(context);
   kabiri.kanban(['soumettre', 'prêt'], SUIVANT);
+  // Après l'analyse de #2 : les tickets mis ensuite dans « Prêt » y restent.
+  await expect.poll(() => kabiri.ticket(2).analyse?.etat).toBe('terminée');
+  await garderDansPret(kabiri);
   await context.grantPermissions(['notifications'], { origin: kabiri.adresse });
   await page.setViewportSize({ width: 1280, height: 400 });
   await page.addInitScript(espionner);

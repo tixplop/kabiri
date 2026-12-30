@@ -150,7 +150,9 @@ pub async fn servir(
         etat.clone(),
         activites.clone(),
     );
-    tokio::spawn(traitement.traiter());
+    tokio::spawn(
+        async move { tokio::join!(traitement.traiter(), traitement.analyser_les_demandes()) },
+    );
     tokio::pin!(arret);
     // « Pas maintenant » vaut jusqu'à l'arrêt.
     let remis = Arc::new(AtomicBool::new(false));

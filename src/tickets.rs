@@ -219,6 +219,11 @@ impl Ticket {
         matches!(etat, Some(EtatAnalyse::Terminee | EtatAnalyse::Echouee))
     }
 
+    /// Dans « Analyse », avec une analyse dans cet état.
+    pub(crate) fn en_analyse(&self, etat: EtatAnalyse) -> bool {
+        self.statut == Statut::Analyse && self.analyse.as_ref().is_some_and(|a| a.etat == etat)
+    }
+
     /// Au retour dans « À trier », seule une analyse terminée vaut encore.
     fn oublier_l_analyse_inaboutie(&mut self) {
         self.analyse.take_if(|a| a.etat != EtatAnalyse::Terminee);
@@ -319,6 +324,23 @@ pub(crate) fn tout_remettre_a_trier(memoire: &Memoire) -> Result<(), String> {
         Ok(())
     })
     .map_err(|e| format!("kanban.json ou kanban.js ne s'écrit pas ({e})"))
+}
+
+/// Aucune session ne tourne pour les analyses notées « en cours » : elles sont interrompues.
+pub fn interrompre_les_analyses(memoire: &Memoire) -> Result<(), Erreur> {
+    let coupee = |t: &Ticket| t.en_analyse(EtatAnalyse::EnCours);
+    // Sans analyse coupée, rien n'est écrit.
+    if !lire(memoire)?.tickets.iter().any(coupee) {
+        return Ok(());
+    }
+    modifier(memoire, |kanban| {
+        for ticket in kanban.tickets.iter_mut().filter(|t| coupee(t)) {
+            if let Some(analyse) = &mut ticket.analyse {
+                analyse.etat = EtatAnalyse::Interrompue;
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Lit, modifie et réécrit le kanban sous verrou ; une erreur de `action` n'écrit rien.
@@ -677,6 +699,51 @@ impl Kanban {
             ticket.bloque = None;
         }
         self.tickets.insert(place, ticket);
+        Ok(())
+    }
+
+    /// Le ticket à développer : celui en cours, sinon le premier de « Analyse » dont l'analyse
+    /// est finie, sinon la tête de « Prêt » qui n'a pas d'analyse à attendre.
+    pub(crate) fn a_developper(&self) -> Option<&Ticket> {
+        let analyse = || {
+            self.tickets
+                .iter()
+                .find(|t| t.statut == Statut::Analyse && t.est_analyse())
+        };
+        self.premier(Statut::EnCours).or_else(analyse).or_else(|| {
+            let sans_analyse = self.premier(Statut::Analyse).is_none();
+            self.premier(Statut::Pret)
+                .filter(|t| t.genre != Genre::Demande && sans_analyse)
+        })
+    }
+
+    /// La demande à analyser : d'abord une analyse interrompue, sinon la tête de « Prêt » mise
+    /// là avant `seuil`.
+    pub(crate) fn a_analyser(&self, seuil: &str) -> Option<&Ticket> {
+        let interrompue = self
+            .tickets
+            .iter()
+            .find(|t| t.en_analyse(EtatAnalyse::Interrompue));
+        interrompue.or_else(|| {
+            self.premier(Statut::Pret).filter(|t| {
+                t.genre == Genre::Demande && t.pret.as_deref().is_none_or(|pret| pret <= seuil)
+            })
+        })
+    }
+
+    /// Note l'analyse en cours ; venu de « Prêt », le ticket passe à la fin de « Analyse ».
+    pub(crate) fn commencer_l_analyse(&mut self, id: u64) -> Result<(), Erreur> {
+        let position = self.position(id)?;
+        if self.tickets[position].statut == Statut::Pret {
+            let mut ticket = self.tickets.remove(position);
+            ticket.statut = Statut::Analyse;
+            self.tickets.push(ticket);
+        }
+        self.trouver_mut(id)?.analyse = Some(Analyse {
+            etat: EtatAnalyse::EnCours,
+            cause: None,
+            cout: None,
+        });
         Ok(())
     }
 
@@ -1585,6 +1652,34 @@ mod tests {
             Ok(())
         })
         .expect("tickets");
+    }
+
+    #[test]
+    fn REQ077_AC2_AC5_le_developpement_saute_les_analyses_pas_finies_et_attend_analyse_vide() {
+        let (projet, memoire) = memoire_a_part("choix");
+        en_analyse(&memoire, &projet);
+        let mut kanban = lire(&memoire).expect("kanban");
+        // Les analyses en cours et interrompue en tête : la première finie passe.
+        kanban.tickets.rotate_left(2);
+        assert_eq!(kanban.a_developper().map(|t| t.id), Some(1));
+        let mut tete = kanban.tickets[0].clone();
+        tete.id = 5;
+        tete.statut = Statut::Pret;
+        tete.analyse = None;
+        for genre in [Genre::Livraison, Genre::Revue, Genre::Audit] {
+            tete.genre = genre;
+            // #3 et #4, pas finies, restent seules dans « Analyse ».
+            kanban.tickets.truncate(2);
+            kanban.tickets.push(tete.clone());
+            assert!(kanban.a_developper().is_none(), "{genre:?}");
+            assert_eq!(kanban.a_analyser("z").map(|t| t.id), Some(4), "{genre:?}");
+            kanban.tickets.drain(..2);
+            assert_eq!(kanban.a_developper().map(|t| t.id), Some(5), "{genre:?}");
+            assert!(kanban.a_analyser("z").is_none(), "{genre:?}");
+            kanban = lire(&memoire).expect("kanban");
+            kanban.tickets.rotate_left(2);
+        }
+        std::fs::remove_dir_all(&projet).expect("ménage");
     }
 
     #[test]

@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use commun::{
-    Appel, CHOIX_MCP, MCP_ILLISIBLE, Projet, Relais, attendre_que, ecrire, kanban, page, poster,
-    reussie, session, texte, ticket, vit,
+    Appel, CHOIX_MCP, MCP_ILLISIBLE, Projet, Relais, analyse, attendre_que, ecrire, kanban, page,
+    poster, projet_avec_analyses, reussie, session, texte, ticket, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -925,18 +925,6 @@ fn analyser(claude: &Arc<Claude>, texte: &'static str) -> JoinHandle<Replique> {
     tokio::spawn(async move { claude.analyser(39, ANALYSE, texte).await })
 }
 
-/// L'analyse en cours, la première notée par le faux claude.
-fn appel_d_analyse(projet: &Projet) -> Appel {
-    Appel::attendre(projet.memoire("faux-analyses/1"))
-}
-
-/// Un projet où le faux claude tient les analyses en cours, à part des sessions.
-fn projet_avec_analyses() -> Projet {
-    let projet = commun::projet();
-    fs::create_dir_all(projet.memoire("faux-analyses")).expect("faux claude");
-    projet
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn REQ078_AC1_AC2_AC3_AC7_AC8_l_analyse_est_lancee_en_lecture_seule_avec_sa_consigne() {
     let projet = projet_avec_analyses();
@@ -948,7 +936,7 @@ async fn REQ078_AC1_AC2_AC3_AC7_AC8_l_analyse_est_lancee_en_lecture_seule_avec_s
     fs::create_dir_all(&liste_des_mcp).expect("faux claude");
 
     let replique = analyser(&claude, "/usage\n- exporter");
-    let appel = appel_d_analyse(&projet);
+    let appel = analyse(&projet, 1);
     let arguments = appel.arguments();
     assert_eq!(
         appel.option("--tools"),
@@ -1042,7 +1030,7 @@ async fn REQ078_AC6_une_analyse_arretee_ou_echouee_ne_rend_pas_de_texte_ni_de_fi
     let ticket = demarrer(&claude, TICKET_7, false);
     let travail = session(&projet, 1);
     let replique = analyser(&claude, "Une demande");
-    let appel = appel_d_analyse(&projet);
+    let appel = analyse(&projet, 1);
     let processus = appel.processus();
     let attendue = format!("{} {ANALYSE}\n", processus[0]);
     attendre_que("note de l'analyse", || {

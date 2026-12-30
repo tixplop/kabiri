@@ -248,6 +248,16 @@ export async function lancerTraitement(context, ...titres) {
   return kabiri;
 }
 
+// Une analyse qui dure occupe la seule place : les tickets mis ensuite dans « Prêt », `titre`
+// compris, y restent.
+export async function garderDansPret(kabiri, titre) {
+  const analyses = join(kabiri.dossier, '.kabiri/faux-analyses');
+  mkdirSync(analyses);
+  kabiri.kanban(['soumettre', 'prêt'], 'Préparer le menu');
+  await expect.poll(() => existsSync(join(analyses, '1/pid'))).toBe(true);
+  if (titre) kabiri.kanban(['soumettre', 'prêt'], titre);
+}
+
 // Sans `motDePasse`, Kabiri est lancé sans saisie. `delai` : les secondes qu'un ticket passe dans
 // « Prêt » ; par défaut, il n'est pas traité pendant un test de la page. Avec `titre`, les demandes
 // de titre vont au faux claude, dans le dossier `titre` rendu (voir `tests/faux-claude/claude`).
@@ -459,6 +469,11 @@ export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } =
     dossier,
     titre: dossierTitre,
     ecrire,
+    // Le ticket `id`, tel que kanban.json le garde.
+    ticket: (id) => {
+      const fichier = join(dossier, '.kabiri/factory/suivis/kanban.json');
+      return JSON.parse(readFileSync(fichier, 'utf8')).tickets.find((t) => t.id === id);
+    },
     relire,
     changerMotDePasse,
     kanban,
