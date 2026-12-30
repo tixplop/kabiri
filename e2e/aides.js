@@ -435,15 +435,15 @@ export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } =
   // L'agent de la discussion propose ces tickets ; le résultat de l'outil.
   const proposer = (args) => appeler('discussion', 'proposer', args);
   // Ce que le faux claude a reçu de la session de ce rang ; il la note sous `.kabiri/sessions/`,
-  // que le test crée.
-  const session = (rang, nom) => join(dossier, '.kabiri/sessions', String(rang), nom);
-  const attendreSession = (rang) =>
+  // que le test crée. `sous` : `faux-analyses` pour une analyse (voir `occuperLAnalyse`).
+  const session = (rang, nom, sous = 'sessions') => join(dossier, '.kabiri', sous, String(rang), nom);
+  const attendreSession = (rang, sous) =>
     expect
-      .poll(() => existsSync(session(rang, 'pid')), { message: `session ${rang}` })
+      .poll(() => existsSync(session(rang, 'pid', sous)), { message: `session ${rang}` })
       .toBe(true);
-  const finir = (rang, sortie) => {
-    ecrire(`sessions/${rang}/fin.tmp`, sortie);
-    renameSync(session(rang, 'fin.tmp'), session(rang, 'fin'));
+  const finir = (rang, sortie, sous = 'sessions') => {
+    ecrire(`${sous}/${rang}/fin.tmp`, sortie);
+    renameSync(session(rang, 'fin.tmp', sous), session(rang, 'fin', sous));
   };
   // Ajoute au fichier `flux` de la session de ce rang les lignes d'un morceau de texte de l'agent,
   // lu avant sa fin ; `bloc` : il commence un nouveau bloc, comme après une recherche.
@@ -456,8 +456,8 @@ export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } =
   };
   // Ajoute des lignes à la transcription de la session de ce rang, ou à celle de son sous-agent
   // `agent`, que `meta` décrit.
-  const transcrire = (rang, lignes, { agent, meta } = {}) => {
-    const appel = readFileSync(session(rang, 'arguments'), 'utf8').split('\0');
+  const transcrire = (rang, lignes, { agent, meta, sous } = {}) => {
+    const appel = readFileSync(session(rang, 'arguments', sous), 'utf8').split('\0');
     const id = appel[appel.indexOf('--session-id') + 1];
     const suffixe = agent ? `/subagents/agent-${agent}` : '';
     const base = join(options.env.CLAUDE_CONFIG_DIR, 'projects/p', `${id}${suffixe}`);

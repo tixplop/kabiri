@@ -64,21 +64,30 @@ async function chercher(chemin, delai = DELAI) {
   return reponse;
 }
 
-// Le journal d'un ticket en cours (`ticket`, `agent`, `depuis`) ; `null` quand sa session ne
-// tourne plus. Un échec est une erreur.
-export async function lireJournal(parametres) {
+// Le JSON que rend `demande`. Un échec est une erreur : `perdue`, marquée `sansReponse`, quand
+// Kabiri n'a rien répondu, sinon la cause de son refus. Au statut `absent`, `null`.
+async function repondu(demande, { perdue = ARRET, absent } = {}) {
   let reponse;
   let recu;
   try {
-    reponse = await chercher(`journal.json?${new URLSearchParams(parametres)}`);
-    if (reponse.status === 404) return null;
+    reponse = await demande;
+    if (reponse.status === absent) return null;
     recu = await reponse.json();
   } catch {
-    throw new Error(ARRET);
+    throw Object.assign(new Error(perdue), { sansReponse: true });
   }
   if (!reponse.ok) throw new Error(recu.erreur);
   return recu;
 }
+
+// Le journal d'un ticket en cours (`ticket`, `agent`, `depuis`) ; `null` quand sa session ne
+// tourne plus.
+export const lireJournal = (parametres) =>
+  repondu(chercher(`journal.json?${new URLSearchParams(parametres)}`), { absent: 404 });
+
+// L'analyse d'un ticket : `{ commit, texte }`.
+export const lireAnalyse = (ticket) =>
+  repondu(chercher(`analyse.json?${new URLSearchParams({ ticket })}`), { perdue: SANS_REPONSE });
 
 // Les MCP du projet et leurs choix. Kabiri interroge Claude Code : jusqu'à 30 s, sans limite ici.
 // `perdue` quand Kabiri ne répond pas.
@@ -228,22 +237,16 @@ export async function agir(corps, options) {
 // Envoie une action et rend la réponse. Un refus est une erreur ; `sansReponse` la distingue quand
 // Kabiri n'a rien répondu.
 async function poster(chemin, corps, delai = DELAI_ENVOI) {
-  let reponse;
-  let recu;
-  try {
-    reponse = await fetch(chemin, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(corps),
-      signal: delai === null ? undefined : AbortSignal.timeout(delai),
-    });
+  const envoi = fetch(chemin, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(corps),
+    signal: delai === null ? undefined : AbortSignal.timeout(delai),
+  }).then((reponse) => {
     if (reponse.status === 401) location.reload();
-    recu = await reponse.json();
-  } catch {
-    throw Object.assign(new Error(ARRET), { sansReponse: true });
-  }
-  if (!reponse.ok) throw new Error(recu.erreur);
-  return recu;
+    return reponse;
+  });
+  return repondu(envoi);
 }
 
 // Le choix d'un MCP : `{ nom, sessions, agents, discussion }`, ses trois cases ensemble.

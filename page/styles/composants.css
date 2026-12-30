@@ -474,3 +474,11 @@ textarea.saisie.longue { min-height:240px; }
   .a-repondre + .collee .bouton:not(.fort) { grid-row:2; grid-column:1; }
   .a-repondre + .collee .aide { grid-row:2; grid-column:2 / 4; align-self:center; }
 }
+/* REQ-079 (C-016, variante analyse) : l'analyse d'un ticket, à déplier à la fin de son panneau. */
+.analyse { margin-top:var(--e-24); border-top:1px solid var(--trait); }
+.analyse > summary { min-height:var(--h-controle); padding:var(--e-12) 0; font-size:var(--t-m); font-weight:600; cursor:pointer; }
+.analyse > .aide { margin:0; }
+.analyse .texte-md h3 { font-size:var(--t-base); margin:var(--e-20) 0 var(--e-4); } .analyse .texte-md p { margin:var(--e-4) 0 0; }
+.analyse .texte-md ul, .analyse .texte-md ol { list-style:revert; margin:var(--e-4) 0 0; padding-left:var(--e-20); }
+.analyse .texte-md li { display:list-item; padding:var(--e-2) 0; border:0; }
+.analyse .texte-md pre { white-space:pre-wrap; } .analyse .texte-md td, .analyse .texte-md th { min-width:0; overflow-wrap:anywhere; }

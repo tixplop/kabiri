@@ -2,6 +2,7 @@
 // demande faite et contenu d'une version. Repris de simple-factory.
 import { ROLES, demandesFaites, derniereVersion, mediane, somme } from '../commandes.js';
 import {
+  analyseAPlier,
   avis,
   barre,
   bouton,
@@ -18,7 +19,7 @@ import {
   repartition,
   toastActif,
 } from '../composants.js';
-import { agir } from '../donnees.js';
+import { agir, lireAnalyse } from '../donnees.js';
 import {
   COMMANDES,
   duree,
@@ -28,6 +29,7 @@ import {
   nombre,
   pluriel,
   quand,
+  sansPoint,
 } from '../format.js';
 import { lireValeur, parNom, remplir } from '../modeles.js';
 import { ouvrirJournal } from './journal.js';
@@ -68,13 +70,17 @@ export function delai(etat, c) {
 
 // Un seul panneau à la fois : le suivant garde le bouton d'origine du précédent.
 let courant = null;
-export function montrer(contenu) {
+// `ticket` : celui du panneau ; son analyse terminée se déplie à la fin.
+export function montrer(contenu, ticket) {
   const origine = courant?.element.open ? courant.origine : undefined;
   // La pile des toasts sort de l'ancien panneau avant qu'il soit retiré.
   const actif = toastActif();
   placerPile(document.body);
   courant?.element.remove();
   courant = panneau(contenu);
+  if (ticket?.analyse?.etat === 'terminée') {
+    courant.element.append(analyseAPlier(() => lireAnalyse(ticket.id)));
+  }
   courant.ouvrir(origine);
   actif?.focus();
   return courant;
@@ -158,7 +164,7 @@ function ouLeMettre(etat, coche) {
       [
         ['trier', 'À trier', 'Tu décideras plus tard.'],
         ['bas', 'Prêt, en bas de la file', 'La factory le prendra à son tour.'],
-        ['tete', 'Prêt, en tête', 'Le prochain pris, après le ticket en cours.'],
+        ['tete', 'Prêt, en tête', 'Le prochain pris par Kabiri.'],
       ],
       coche,
     ),
@@ -565,7 +571,9 @@ function rangement(etat, t) {
 }
 
 function texteTicket(t) {
-  const titre = t.titre && t.titre !== t.texte && t.statut !== 'en-cours';
+  // Dans « Analyse » et « Développement », le titre est déjà celui du panneau.
+  const enTete = t.statut === 'analyse' || t.statut === 'en-cours';
+  const titre = t.titre && t.titre !== t.texte && !enTete;
   return [
     titre ? titre2(t.titre) : null,
     t.titre === t.texte ? null : h('p', { class: 'demande' }, t.texte || nomTicket(t)),
@@ -608,15 +616,17 @@ export function ouvrirTicket(etat, id) {
   } else if (t.statut === 'fait') {
     const commande = commandeDe(etat, t);
     if (commande) ouvrirBilan(etat, commande.id);
-    else montrer({ titre, sousTitre: 'Fait', contenu: texteTicket(t) });
+    else montrer({ titre, sousTitre: 'Fait', contenu: texteTicket(t) }, t);
   } else if (t.statut === 'en-cours') {
     ouvrirEnCours(etat, t);
+  } else if (t.statut === 'analyse') {
+    ouvrirEnAnalyse(etat, t);
   } else if (etat.arrete) {
     montrer({
       titre,
       sousTitre: t.statut === 'prêt' ? 'Prêt' : 'À trier',
       contenu: [texteTicket(t), t.cause ? h('p', { class: 'doux' }, `Bloqué : ${t.cause}`) : null],
-    });
+    }, t);
   } else if (t.type === 'livraison') {
     ouvrirLivraison(etat, t);
   } else if (REVUES[t.type]) {
@@ -641,35 +651,118 @@ function ouvrirDemande(etat, t) {
       rangement(etat, t),
     ],
     pied: t.cause ? session(t) : null,
-  });
+  }, t);
 }
 
-// Le travail ne reprend pas là où il en était : l'arrêt se confirme.
+// L'arrêt se confirme : le travail ne reprend pas là où il en était, et une analyse ne repart pas
+// seule.
 function arretDe(etat, t) {
-  const arreter = envoyer(() => agir({ action: 'arreter-le-ticket', id: t.id }), 'Arrêt en cours…');
-  const question = `Arrêter le ticket #${t.id} ? Il ira dans «\u00a0À trier\u00a0» et ne reprendra pas là où il en était. Les commits et les fichiers déjà modifiés restent.`;
+  const analyse = t.statut === 'analyse';
+  const action = analyse ? 'arreter-l-analyse' : 'arreter-le-ticket';
+  const arreter = envoyer(() => agir({ action, id: t.id }), 'Arrêt en cours…');
+  const suite = analyse
+    ? 'ne repartira pas seul. Kabiri continue avec les autres tickets.'
+    : 'ne reprendra pas là où il en était. Les commits et les fichiers déjà modifiés restent.';
+  const question = `Arrêter le ticket #${t.id} ? Il ira dans «\u00a0À trier\u00a0» et ${suite}`;
   return quandEnvoyable(
     etat,
     bouton('Arrêter et remettre à trier', { action: (e) => confirm(question) && arreter(e) }),
   );
 }
 
-// « Lire le journal » ne sert que pendant que la session du ticket tourne ; sinon sa raison, à
-// écrire sous les boutons.
+// « Lire le journal » ne sert que pendant que la session du ticket, ou de son analyse, tourne ;
+// sinon sa raison, à écrire sous les boutons.
 function journalDe(etat, t, ticketOuvert) {
+  const analyse = t.statut === 'analyse';
   const element = bouton('Lire le journal', {
-    action: () => ouvrirJournal(t.id, ticketOuvert()),
+    action: () => ouvrirJournal(t.id, ticketOuvert(), analyse),
   });
-  if (etat.traitement?.session === t.id) return { element: quandEnvoyable(etat, element) };
+  const tourne = analyse ? t.analyse.etat === 'en-cours' : etat.traitement?.session === t.id;
+  if (tourne) return { element: quandEnvoyable(etat, element) };
   const raison = 'Le journal se lit seulement pendant que la session tourne.';
   return { element, raison: indisponible(element, raison).lastChild };
+}
+
+// Un bouton par question qui attend sur ce ticket, la première en principal.
+const reponsesDe = (etat, t) =>
+  questionsDe(etat, t).map((q, i) =>
+    quandEnvoyable(
+      etat,
+      bouton(`Répondre : ${resume(q).slice(0, 60)}`, {
+        principal: i === 0,
+        action: () => ouvrirQuestion(etat, q),
+      }),
+    ),
+  );
+
+// Le panneau d'un ticket pris par Kabiri : son titre, ou son numéro si le titre est trop long, et
+// sa demande quand le panneau ne la dit pas déjà en entier.
+function enTeteDe(t) {
+  const long = nomTicket(t).length > 90;
+  return {
+    titre: long ? `Ticket #${t.id}` : nomTicket(t),
+    demande: t.titre || long ? texteTicket(t) : null,
+  };
+}
+
+const coutDe = ({ analyse }) =>
+  analyse.cout != null ? `Coût de l'analyse : ${montant(analyse.cout)}` : null;
+const etatDAnalyse = (texte, variante, t, suite) => [
+  h(
+    'div',
+    { class: 'rang' },
+    pastille(texte, { variante }),
+    h('span', { class: 'doux petit' }, coutDe(t)),
+  ),
+  note(suite),
+];
+
+// Ce que montre le panneau d'un ticket de « Analyse », d'après l'état de son analyse.
+const ANALYSES = {
+  'en-cours': (t) =>
+    etatDAnalyse(
+      'Analyse en cours',
+      'information',
+      t,
+      'Une session lit le code et prépare le développement, sans rien modifier.',
+    ),
+  terminée: (t) =>
+    etatDAnalyse('Analyse terminée', 'fait', t, 'Le ticket sera développé à son tour.'),
+  échouée: (t) => [
+    avis({
+      debut: 'Analyse échouée.',
+      texte: `${sansPoint(t.analyse.cause)}. Le ticket sera développé quand même.`,
+    }),
+    coutDe(t) ? note(coutDe(t)) : null,
+  ],
+  interrompue: () =>
+    avis({
+      debut: 'Analyse interrompue.',
+      texte: 'Elle recommencera en premier, dans une nouvelle session.',
+    }),
+};
+
+// Lecture seule : l'état de l'analyse et son arrêt.
+function ouvrirEnAnalyse(etat, t) {
+  const { titre, demande } = enTeteDe(t);
+  const lecture = t.analyse.etat === 'terminée' ? null : journalDe(etat, t, () => ouvert);
+  const ouvert = montrer(
+    {
+      titre,
+      sousTitre: `Ticket #${t.id} · Analyse`,
+      contenu: [demande, ANALYSES[t.analyse.etat](t)],
+      actions: [reponsesDe(etat, t), lecture?.element, arretDe(etat, t)],
+      pied: lecture?.raison,
+    },
+    t,
+  );
 }
 
 // Lecture seule : le suivi de sa commande, tant qu'elle avance.
 function ouvrirEnCours(etat, t) {
   const { suivi } = etat;
   const x = suivi && !suivi.fin && suivi.debut === t.commande ? suivi : null;
-  const long = nomTicket(t).length > 90;
+  const { titre, demande } = enTeteDe(t);
   const taches = (x?.taches ?? []).filter((q) => q.debut || q.statut !== 'fait');
   const statut = (q) =>
     q.statut === 'en-cours' && q.phase
@@ -702,24 +795,16 @@ function ouvrirEnCours(etat, t) {
     : h('p', { class: 'doux' }, 'Kabiri le reprendra en premier.');
   const lecture = journalDe(etat, t, () => ouvert);
   const ouvert = montrer({
-    titre: long ? `Ticket #${t.id}` : nomTicket(t),
+    titre,
     sousTitre: `Ticket #${t.id} · pris le ${quand(t.pris)}`,
     contenu: [
-      t.titre || long ? texteTicket(t) : null,
+      demande,
       avancement,
       bloque('Interrompu.', t.cause),
       session(t),
     ],
     actions: [
-      questionsDe(etat, t).map((q, i) =>
-        quandEnvoyable(
-          etat,
-          bouton(`Répondre : ${resume(q).slice(0, 60)}`, {
-            principal: i === 0,
-            action: () => ouvrirQuestion(etat, q),
-          }),
-        ),
-      ),
+      reponsesDe(etat, t),
       bouton('Voir la commande en cours', {
         action: () => {
           location.hash = '#/en-cours';
@@ -729,7 +814,7 @@ function ouvrirEnCours(etat, t) {
       arretDe(etat, t),
     ],
     pied: lecture.raison,
-  });
+  }, t);
 }
 
 export const DELAIS = [
@@ -804,7 +889,7 @@ export function ouvrirBilan(etat, id) {
         },
       }),
     ],
-  });
+  }, t);
 }
 
 export function ouvrirVersion(etat, version) {

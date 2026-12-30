@@ -70,7 +70,7 @@ const HISTORIQUE = [
   .map((c) => `demande(${JSON.stringify(c)});\n`)
   .join('');
 
-test("REQ009_AC3_AC4_AC9_AC22 : la vie d'un ticket, mise à jour pendant une saisie", async ({ page }) => {
+test("REQ009_AC3_AC4_AC9_AC22 REQ012_AC7 : la vie d'un ticket, mise à jour pendant une saisie", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 500 });
   kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
   await page.goto(kabiri.adresse);
@@ -93,6 +93,9 @@ test("REQ009_AC3_AC4_AC9_AC22 : la vie d'un ticket, mise à jour pendant une sai
   await cliquer(page, 'Créer le ticket');
   await expect(panneau(page).getByRole('alert')).toHaveText(
     'écris ta demande avant de créer le ticket',
+  );
+  await expect(panneau(page).getByRole('radio', { name: /^Prêt, en tête/ })).toHaveAccessibleName(
+    'Prêt, en tête Le prochain pris par Kabiri.',
   );
   await panneau(page).getByLabel('Que veux-tu ?').fill('Exporter en PDF');
   await cliquer(page, 'Créer le ticket');

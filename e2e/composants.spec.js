@@ -3349,3 +3349,92 @@ test('REQ073_AC12_AC13_AC14_AC15 C-024 MCP de la discussion : liste, états en m
   await expect(mcp).toBeVisible();
   await expect(lien).toBeVisible();
 });
+
+test("REQ079_AC2_AC9_AC10 C-016 variante analyse : clavier, lecture à chaque ouverture, échec, HTML non exécuté, 390 px", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  // Un panneau avec une saisie, puis le bloc ; chaque lecture attend que le test la finisse.
+  await page.evaluate(() => {
+    const { C } = window.galerie;
+    window.lectures = [];
+    const lire = () => new Promise((rendre, rejeter) => window.lectures.push({ rendre, rejeter }));
+    const saisie = C.champ({ libelle: 'Raison' });
+    C.panneau({ titre: 'Ticket', contenu: saisie.element, pied: C.analyseAPlier(lire) }).ouvrir();
+  });
+  const panneau = page.getByRole('dialog');
+  const bloc = panneau.locator('details.analyse');
+  const resume = bloc.locator('summary');
+  const corps = bloc.locator('.texte-md');
+  const rendre = (rang, analyse) =>
+    page.evaluate(([r, a]) => window.lectures[r].rendre(a), [rang, analyse]);
+  const lectures = (n) => expect.poll(() => page.evaluate(() => window.lectures.length)).toBe(n);
+  const basculer = async (touche, ouvert) => {
+    await page.keyboard.press(touche);
+    await expect(bloc).toHaveJSProperty('open', ouvert);
+  };
+
+  await expect(resume).toHaveText("Lire l'analyse");
+  await expect(bloc).toHaveJSProperty('open', false);
+  await lectures(0);
+  await panneau.getByLabel('Raison').fill('gardée');
+  await page.keyboard.press('Tab');
+  await expect(resume).toBeFocused();
+  await basculer('Enter', true);
+  await expect(panneau).toBeVisible();
+  await expect(panneau.getByLabel('Raison')).toHaveValue('gardée');
+  await expect(bloc.getByRole('status')).toHaveText("Lecture de l'analyse…");
+  await lectures(1);
+  const long = 'x'.repeat(200);
+  const texte = [
+    '## Voie',
+    '<img src=x onerror="window.injecte=1">',
+    `\`\`\`\n${long}\n\`\`\``,
+    `Et \`${long}\`.`,
+    `| a | b |\n|---|---|\n| ${long} | 1 |`,
+  ].join('\n\n');
+  await rendre(0, { commit: '3f9c2ab0123456789', texte });
+  await expect(bloc.locator('.aide')).toHaveText(
+    'Faite sur le commit 3f9c2ab. Le code a pu changer depuis.',
+  );
+  await expect(bloc.getByRole('heading', { name: 'Voie' })).toBeVisible();
+  await expect(corps).toContainText('<img src=x onerror="window.injecte=1">');
+  await expect(bloc.locator('img')).toHaveCount(0);
+  expect(await page.evaluate(() => window.injecte)).toBeUndefined();
+  await expect(bloc.getByRole('status')).toHaveCount(0);
+  // Rien ne défile de côté : ni la page, ni le panneau, ni un bloc de code ou une table.
+  for (const zone of [page.locator('html'), panneau, corps.locator('pre'), corps.locator('.defile')]) {
+    await expect(zone).toBeVisible();
+    expect(await zone.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+  }
+
+  // Fermé puis rouvert : relu. La réponse arrivée après la fermeture est jetée.
+  await basculer('Space', false);
+  await basculer('Enter', true);
+  await lectures(2);
+  await basculer('Space', false);
+  await rendre(1, { commit: null, texte: 'Périmé.' });
+  await expect(corps).toHaveCount(0);
+  await basculer('Enter', true);
+  await lectures(3);
+  await expect(bloc.getByRole('status')).toHaveText("Lecture de l'analyse…");
+  await rendre(2, { commit: null, texte: 'Neuf.' });
+  await expect(bloc.locator('.aide')).toHaveText('Faite sans aucun commit dans le projet.');
+  await expect(corps).toHaveText('Neuf.');
+
+  // Échec : dans le bloc, en alerte ; rouvrir réessaie.
+  await basculer('Space', false);
+  await basculer('Enter', true);
+  await lectures(4);
+  await page.evaluate(() => window.lectures[3].rejeter(new Error('Kabiri ne répond pas')));
+  await expect(bloc.getByRole('alert')).toHaveText(
+    "Impossible de lire l'analyse : Kabiri ne répond pas. Referme « Lire l'analyse », puis rouvre-la.",
+  );
+  await expect(corps).toHaveCount(0);
+  await basculer('Space', false);
+  await basculer('Space', true);
+  await lectures(5);
+  await rendre(4, { commit: null, texte: 'Relu.' });
+  await expect(corps).toHaveText('Relu.');
+  await expect(bloc.getByRole('alert')).toHaveCount(0);
+});

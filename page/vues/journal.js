@@ -10,17 +10,19 @@ const PERIODE = 1000;
 const finie = (id) => `La session du ticket #${id} est terminée : son journal ne se lit plus.`;
 
 // `ticketOuvert` : le panneau du ticket, qui reste ouvert si la première lecture échoue.
-export async function ouvrirJournal(id, ticketOuvert) {
+// `analyse` : le journal de la session d'analyse du ticket, pas celui de son développement.
+export async function ouvrirJournal(id, ticketOuvert, analyse) {
+  const cible = { ticket: id, ...(analyse && { analyse }) };
   const { element } = ticketOuvert;
   // Un second clic pendant la première lecture.
   if (element.dataset.lecture) return;
   element.dataset.lecture = 'oui';
   ticketOuvert.signaler('');
   try {
-    const lecture = await lireJournal({ ticket: id });
+    const lecture = await lireJournal(cible);
     // Fermé ou remplacé entre-temps : rien ne s'ouvre.
     if (!element.open || !element.isConnected) return;
-    if (lecture) afficher(id, lecture);
+    if (lecture) afficher(cible, lecture);
     else ticketOuvert.signaler(finie(id));
   } catch (erreur) {
     ticketOuvert.signaler(erreur.message);
@@ -29,7 +31,8 @@ export async function ouvrirJournal(id, ticketOuvert) {
   }
 }
 
-function afficher(id, premiere) {
+function afficher(cible, premiere) {
+  const { ticket: id, analyse } = cible;
   let journaux = premiere.journaux;
   // Le sous-agent choisi ; `null`, la session principale.
   let choisi = null;
@@ -47,7 +50,7 @@ function afficher(id, premiere) {
   const vue = journal({ surChoix: choisir, surSuite: voirLaSuite });
   const { zone } = vue;
   const panneau = montrer({
-    titre: `Journal du ticket #${id}`,
+    titre: analyse ? `Journal de l'analyse #${id}` : `Journal du ticket #${id}`,
     sousTitre: 'Lecture seule : la session continue sans être dérangée.',
     contenu: vue.element,
     ample: true,
@@ -116,7 +119,7 @@ function afficher(id, premiere) {
     let echec = false;
     try {
       lecture = await lireJournal({
-        ticket: id,
+        ...cible,
         depuis: position ?? 0,
         ...(choisi && { agent: choisi }),
       });

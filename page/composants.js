@@ -7,6 +7,7 @@ import {
   nombre,
   pluriel,
   TITRE_MAX,
+  sansPoint,
 } from './format.js';
 
 const poser = (element, attributs, enfants) => {
@@ -857,6 +858,38 @@ export function texteMisEnForme(texte, { liens = false } = {}) {
     }
   }
   return h('div', { class: 'texte-md' }, blocs);
+}
+
+// C-016, variante `analyse`. `lire` rend `{ commit, texte }`, à chaque ouverture du bloc.
+export function analyseAPlier(lire) {
+  const titre = h('summary', null, "Lire l'analyse");
+  const element = h('details', { class: 'analyse' }, titre);
+  // Compte les ouvertures et les fermetures : une réponse demandée avant la dernière est jetée.
+  let bascules = 0;
+  const montrer = (...contenu) => {
+    while (titre.nextSibling) titre.nextSibling.remove();
+    element.append(...contenu);
+  };
+  element.addEventListener('toggle', async () => {
+    bascules += 1;
+    const demande = bascules;
+    montrer();
+    if (!element.open) return;
+    montrer(attente("Lecture de l'analyse…"));
+    try {
+      const { commit, texte } = await lire();
+      if (demande !== bascules) return;
+      const depart = commit
+        ? ['Faite sur le commit ', h('code', null, commit.slice(0, 7)), '. Le code a pu changer depuis.']
+        : 'Faite sans aucun commit dans le projet.';
+      montrer(h('p', { class: 'aide' }, depart), texteMisEnForme(texte));
+    } catch (erreur) {
+      if (demande !== bascules) return;
+      const message = `Impossible de lire l'analyse : ${sansPoint(erreur.message)}. Referme « Lire l'analyse », puis rouvre-la.`;
+      montrer(h('p', { class: 'erreur', role: 'alert' }, message));
+    }
+  });
+  return element;
 }
 
 const heure = (date) => h('time', { datetime: date }, heureMessage(date));
