@@ -3033,7 +3033,7 @@ test('REQ071_AC10_AC12_AC14_AC15_AC16 C-024 réponse qui s’écrit : par étape
   const erreurs = [];
   page.on('pageerror', (e) => erreurs.push(e.message));
   const images = [];
-  page.on('request', (r) => r.resourceType() === 'image' && !r.url().startsWith(ORIGINE) && images.push(r.url()));
+  page.on('request', (r) => r.resourceType() === 'image' && !r.url().startsWith(`${ORIGINE}/`) && images.push(r.url()));
   await page.setViewportSize({ width: 1280, height: 720 });
   // Le jour de la réponse : son heure s'affiche seule.
   await page.clock.setFixedTime(new Date('2026-12-29T15:00:00'));

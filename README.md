@@ -263,5 +263,9 @@ arrête-le et relance-le pour la voir.
 - Un clic sur l'adresse à jeton dans le terminal peut la montrer un court instant
   aux autres comptes du poste, parmi les commandes en cours. En cas de doute,
   supprime `.kabiri/jeton` puis relance Kabiri : il en tire un nouveau.
+- Un autre service https ouvert à la même adresse que Kabiri, sur un autre port, peut recevoir la
+  preuve de connexion de ton navigateur, et donc agir dans Kabiri. N'ouvre à cette adresse que des
+  services de confiance. En cas de doute, change le mot de passe ; s'il n'y en a pas, supprime
+  `.kabiri/jeton` puis relance Kabiri.
 - À la construction, un projet sans tag git dont les manifestes portent une version plus haute
   (par exemple 2.3.0) est ramené à 0.1.0.

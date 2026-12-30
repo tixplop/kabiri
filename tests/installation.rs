@@ -675,3 +675,18 @@ fn REQ027_AC5_le_readme_dit_quelle_version_est_prise_et_ou_est_leur_liste() {
     }
     assert!(!readme.contains("dernier envoi"));
 }
+
+#[test]
+fn REQ022_AC11_les_limites_connues_disent_le_risque_des_autres_ports() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    let limites = une_ligne(section(&readme, "Limites connues"));
+    for attendue in [
+        "Un autre service https ouvert à la même adresse que Kabiri, sur un autre port, \
+         peut recevoir la preuve de connexion de ton navigateur, et donc agir dans Kabiri.",
+        "N'ouvre à cette adresse que des services de confiance.",
+        "En cas de doute, change le mot de passe ; s'il n'y en a pas, \
+         supprime `.kabiri/jeton` puis relance Kabiri.",
+    ] {
+        assert!(limites.contains(attendue), "{attendue:?}");
+    }
+}

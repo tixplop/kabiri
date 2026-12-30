@@ -2667,8 +2667,8 @@ fn REQ073_AC5_AC8_AC12_le_choix_vaut_au_message_suivant_et_le_fil_garde_les_etat
         donnees(&projet, "discussions").to_string(),
     ]
     .concat();
-    for secret in ["adresse-cachee", "commande-cachee", "jeton-secret"] {
-        assert!(!tout.contains(secret), "{secret} : {tout}");
+    for invente in ["adresse-cachee", "commande-cachee", "jeton-secret"] {
+        assert!(!tout.contains(invente), "{invente} : {tout}");
     }
 
     // Une discussion nouvelle a le même choix, et ses propres états.
