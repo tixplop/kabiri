@@ -46,7 +46,12 @@ ecrire() { # vX.Y.Z
         nom=$(awk '/^\[/ {s = ($0 ~ /^\[(package|project|tool\.poetry)\]/)} s && /^name *= *"/ {sub(/^name *= *"/, ""); sub(/".*/, ""); print; exit}' "$S/$f")
         [ -n "$nom" ] && verrou_toml "$dir" "$nom" "$v" ;;
       *pubspec.yaml)
-        case "$a" in *+*) nv="$v+$((${a##*+} + 1))" ;; *) nv=$v ;; esac
+        # Numéro de build : jamais évalué (un calcul bash exécute « x[$(…)] »), donc des chiffres seuls, en base 10.
+        nv=$v
+        case "$a" in *+*)
+          b=${a##*+}; case "$b" in *[!0-9]*) b= ;; esac
+          nv="$v+$((10#${b:-0} + 1))" ;;
+        esac
         remplacer "$f" "$nv" '!f && /^version: / {print "version: " v; f = 1; next} {print}' ;;
     esac
     git -C "$S" add "$f"; n=$((n + 1))

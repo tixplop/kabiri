@@ -843,6 +843,17 @@ if t version-avance; then projet va
   verifier "base = manifeste au tag, build +1" 'grep -q "^version: 1.14.1+21" pubspec.yaml && echo "$sortie" | grep -q "base 1.14.0"'
   "$X/suite.sh" >/dev/null; lancer "$X/release.sh" --simuler
   verifier "la release ne rebumpe pas une version déjà alignée" 'echo "$sortie" | grep -q "VERSION: v1.14.1" && ! echo "$sortie" | grep -q "À ALIGNER"'
+  # Le numéro de build est un nombre en base 10, jamais un texte évalué : « +texte, numéro attendu ».
+  i=0
+  for cas in '08 9' 'abc 1' '12abc 1' 'x[$(>temoin)] 1'; do
+    read -r build attendu <<<"$cas"; i=$((i + 1))
+    printf 'name: app\nversion: 1.0.0+%s\n' "$build" >pubspec.yaml
+    lancer "$X/version.sh" ecrire "v2.0.$i"
+    verifier "REQ076_AC1 REQ076_AC2 : +$build donne +$attendu, sans rien exécuter" '[ $code = 0 ] && [ ! -e temoin ] && grep -qxF "version: 2.0.$i+$attendu" pubspec.yaml'
+  done
+  printf 'name: app\nversion: 1.0.0\n' >pubspec.yaml
+  lancer "$X/version.sh" ecrire v3.0.0
+  verifier "sans numéro de build : la version reste sans +" '[ $code = 0 ] && grep -qxF "version: 3.0.0" pubspec.yaml'
 fi
 
 if t surveillance; then projet sv
