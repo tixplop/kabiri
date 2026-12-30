@@ -8,8 +8,10 @@ import {
   bouton,
   boutonsDe,
   colonne,
+  commande as commandePassee,
   contenuKanban,
   git,
+  historique,
   lancerKabiri,
   ticket,
 } from './aides.js';
@@ -22,7 +24,7 @@ const carte = (page, nom, id) => colonne(page, nom).locator(`.ticket[data-id="${
 const texte = (element) => element.locator('span').first();
 const PASTILLE = 'Fini, pas encore dans le projet';
 const GARDE =
-  'Son travail est gardé. « Mettre dans Prêt » le reprend là où il en était. Si le projet a reçu un commit depuis, ce travail ne pourra plus y entrer : choisis « Repartir de zéro ».';
+  'Son travail est gardé. « Mettre dans Prêt » le reprend là où il en était.';
 const FINI =
   'Le travail est fini et gardé. « Mettre dans Prêt » réessaie de l\'amener dans le projet, sans le refaire. Si tu changes la demande, « Repartir de zéro » la refait avec ton nouveau texte.';
 const REPARTIR = 'Repartir de zéro';
@@ -151,6 +153,8 @@ test('REQ087_AC8_AC9_AC10 REQ088_AC5_AC9 REQ090_AC3_AC5 REQ014_AC13 : travail ga
   writeFileSync(join(dossier, 'brouillon.txt'), 'x\n');
   kabiri.kanban(['fait', '1'], '', copie);
   kabiri.finir(3, '{"is_error": false, "result": "fait"}');
+  // L'avis du premier blocage peut rester affiché : le retour a échoué une fois le ticket revenu.
+  await expect.poll(() => kabiri.ticket(1).statut).toBe('à-trier');
   await expect(texte(pause)).toContainText(
     'des fichiers du projet ne sont pas commités : brouillon.txt. Commite-les, ou mets-les de côté avec git stash -u, puis remets le ticket dans « Prêt ».',
   );
@@ -315,55 +319,172 @@ test('REQ088_AC10_AC11_AC12_AC13_AC14_AC15 REQ088_AC9 REQ090_AC5 : « Repartir d
   await expect(repartir).toHaveCount(0);
 });
 
-test('REQ087_AC11 REQ014_AC5 : l’avis d’attente cite le travail menacé, la pause du retour aussi', async ({
+const FUSIONNE = 'Fusionné avec les changements du projet';
+const CHEMIN = `src/${'composants-de-la-liste-des-recettes/'.repeat(3)}liste.css`;
+const TESTS_ROUGES =
+  'des tests échouent encore après la fusion et deux corrections : trie par durée, importe une photo. Remets le ticket dans « Prêt » : Kabiri essaiera encore, deux fois au plus.';
+const COUT = { appels: 1, entree: 1, cache_ecriture: 1, cache_lecture: 1, sortie: 1, usd: 1 };
+
+test('REQ095_AC2_AC5_AC7_AC8 REQ015_AC3 REQ087_AC8_AC9 REQ093_AC9 REQ014_AC5 : la fusion sur la page, puis les tickets retenus (P-027)', async ({
   page,
   context,
 }) => {
-  const tickets = [demande(3, 'prêt'), demande(4, 'prêt', { travail: 'fini' })];
+  const faite = (id, jour, conflits, autres) => {
+    const passee = commandePassee(jour, 'improve', { arguments: `Demande ${id}`, ...autres });
+    const fusion = conflits && { conflits };
+    return {
+      passee,
+      ticket: demande(id, 'fait', { commande: passee.debut, fini: passee.fin, fusion }),
+    };
+  };
+  const faites = [
+    faite(1, '03', []),
+    faite(2, '04', ['src/liste.css', 'REQ-009'], { arguments: 'Trier les recettes' }),
+    faite(3, '05', [CHEMIN, 'b.js', 'c.js', 'd.js', 'e.js', 'REQ-009']),
+    faite(4, '06', null),
+    faite(5, '01', [], {
+      etapes: [{ id: 'fusion', usd: 1, actif: 60 }],
+      usd: 1,
+    }),
+  ];
+  faites[4].ticket.constat = {
+    rapport: 'revue.md',
+    id: 'C-1',
+    severite: 'majeure',
+    bloquant: false,
+  };
+  const tickets = faites.map((f) => f.ticket);
   kabiri = await lancerRetenu(context, tickets);
-  const fichiers = { genre: 'fichiers', fichiers: ['app.js', 'notes.md'] };
-  let traitement = { pause: null, attente: fichiers };
+  kabiri.ecrire(
+    'factory/suivis/historique.js',
+    historique([
+      ...faites.map((f) => f.passee),
+      commandePassee('02', 'release', { version: 'v0.2.0' }),
+    ]),
+  );
+  kabiri.ecrire(
+    'reviews/revue.md',
+    '# Revue — Tout\n\nVerdict : livrable avec réserves\n\n## Constats\n\n### Majeure\n\n| ID | Problème |\n| --- | --- |\n| C-1 | Lent |\n',
+  );
+  let traitement = { pause: null, attente: null };
   await page.route('**/donnees/traitement.json', (route) => route.fulfill({ json: traitement }));
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(kabiri.adresse);
+  const panneau = page.getByRole('dialog');
+  const fermer = () => bouton(panneau, 'Fermer').click();
+  const note = panneau.locator('.note', { hasText: FUSIONNE });
+  const hauteur = async (element) => (await element.boundingBox()).y;
+  const fait = (id) => colonne(page, 'Fait').locator('.ticket', { hasText: `Demande ${id}` });
+  await expect(colonne(page, 'Fait').locator('.ticket')).toHaveCount(4);
+
+  // Le ticket fait dit sa fusion, avec ou sans conflit ; sans fusion, rien.
+  await fait(1).click();
+  await expect(note).toHaveText(`${FUSIONNE}, sans conflit.`);
+  await fermer();
+  await fait(2).click();
+  await expect(note).toHaveText(`${FUSIONNE}. Conflit résolu : src/liste.css, REQ-009.`);
+  expect(await hauteur(note)).toBeGreaterThan(await hauteur(panneau.locator('.demande')));
+  expect(await hauteur(note)).toBeLessThan(await hauteur(panneau.locator('.chiffres')));
+  await fermer();
+  await fait(3).click();
+  await expect(note).toHaveText(
+    `${FUSIONNE}. Conflit résolu : ${CHEMIN}, b.js, c.js, d.js, e.js et 1 autre.`,
+  );
+  expect(await sansDefilement(panneau)).toBe(0);
+  expect(await sansDefilement(page.locator('html'))).toBe(0);
+  await fermer();
+  await fait(4).click();
+  await expect(panneau.locator('.chiffres')).toBeVisible();
+  await expect(panneau).not.toContainText('Fusionné');
+  await fermer();
+
+  // Livré : le même panneau, ouvert depuis le constat de son ticket.
+  await page.goto(`${kabiri.adresse}/#/revues/revue.md`);
+  await page.getByRole('article').getByRole('link', { name: /Ticket #5/ }).click();
+  await expect(panneau).toContainText('livré dans la v0.2.0');
+  await expect(note).toHaveText(`${FUSIONNE}, sans conflit.`);
+  await fermer();
+
+  // Le détail de la demande : le coût de l'étape s'appelle « Fusion ».
+  await page.goto(`${kabiri.adresse}/#/d/${faites[4].passee.debut}`);
+  await expect(
+    page.locator('h2:text-is("Où passe le coût") + .carte .rep > span:not([class])'),
+  ).toHaveText(['Fusion']);
+
+  // « Développement » : l'étape, son détail à chaque moment, son coût.
+  const suivre = (statut, detail) =>
+    kabiri.ecrire('factory/suivis/suivi.json', {
+      commande: 'improve',
+      arguments: 'Demande 6',
+      statut: 'en-cours',
+      debut: '2026-12-10T10:00:00Z',
+      mise_a_jour: '2026-12-10T10:00:00Z',
+      fin: null,
+      progression: 90,
+      etape_courante: 'fusion',
+      activite: null,
+      compteurs: { info: 0, alerte: 0, erreur: 0 },
+      cout: COUT,
+      etapes: [{ id: 'fusion', titre: 'Fusion', statut, detail, cout: COUT }],
+      taches: [],
+      modeles: [],
+      messages: [],
+    });
+  suivre('en-cours', 'Conflit résolu : src/liste.css, REQ-009 · suite complète en cours');
+  await page.goto(`${kabiri.adresse}/#/en-cours`);
+  const etape = page.locator('.etape', { has: page.locator('.titre', { hasText: /^Fusion$/ }) });
+  for (const [statut, detail] of [
+    ['en-cours', 'Conflit résolu : src/liste.css, REQ-009 · suite complète en cours'],
+    ['en-cours', 'Sans conflit · correction 1 sur 2'],
+    ['fait', 'Conflit résolu : src/liste.css, REQ-009'],
+    ['fait', 'Sans conflit'],
+    ['ignorée', "Le projet n'a pas changé"],
+    ['échec', 'Pas encore dans le projet'],
+  ]) {
+    suivre(statut, detail);
+    await expect(etape.locator('.detail')).toHaveText(detail);
+    await expect(etape).toHaveClass(`etape ${statut}`);
+  }
+  await expect(page.locator('td', { hasText: /^Fusion$/ })).toHaveCount(1);
+
+  // Fichiers non commités : le même avis, qu'un travail soit gardé ou non.
+  await page.goto(`${kabiri.adresse}/#/kanban`);
   const attente = avis(page, 'Fichiers non commités.');
-  const menace = (id) =>
-    `Fichiers non commités. Mets-les de côté avec git stash -u, sans les commiter : sinon, le travail de #${id} ne pourra plus entrer dans le projet. Les tickets repartiront seuls.app.jsnotes.md`;
-  await expect(texte(attente)).toHaveText(menace(4));
-  await expect(attente.locator('code', { hasText: 'git stash -u' })).toBeVisible();
+  traitement = {
+    pause: null,
+    attente: { genre: 'fichiers', fichiers: ['app.js', 'notes.md'] },
+  };
+  for (const [id, travail] of [
+    [7, 'gardé'],
+    [8, 'fini'],
+  ]) {
+    kabiri.ecrire(
+      'factory/suivis/kanban.json',
+      contenuKanban([demande(id, 'prêt', { travail })]),
+    );
+    await expect(carte(page, 'Prêt', id)).toBeVisible();
+    await expect(texte(attente)).toHaveText(
+      'Fichiers non commités. Commite-les : le prochain ticket démarrera seul.app.jsnotes.md',
+    );
+    await expect(attente).not.toContainText('stash');
+  }
 
-  // « Prêt » vide : le travail du ticket de « Développement » est menacé aussi.
+  // Des tests encore rouges après la fusion : la pastille, la pause et le panneau le disent.
+  traitement = { pause: { ticket: 9, genre: 'retour', cause: TESTS_ROUGES }, attente: null };
   kabiri.ecrire(
     'factory/suivis/kanban.json',
-    contenuKanban([demande(5, 'en-cours', { travail: 'en-cours', pris: '2026-12-29T12:00:00Z' })]),
+    contenuKanban([demande(9, 'à-trier', { travail: 'fini', cause: TESTS_ROUGES })]),
   );
-  await expect(carte(page, 'Développement', 5)).toBeVisible();
-  await expect(texte(attente)).toHaveText(menace(5));
-  // Les autres attentes ne regardent que « Prêt » et « Analyse ».
-  traitement = { pause: null, attente: { genre: 'atelier' } };
-  // La page relit au changement du kanban : la copie, sans fichier, cache ceux que touche `relire`.
-  kabiri.ecrire(
-    'factory/suivis/kanban.json',
-    contenuKanban([demande(6, 'en-cours', { travail: 'en-cours', pris: '2026-12-29T12:00:00Z' })]),
+  const pause = avis(page, 'En pause.');
+  await expect(texte(pause)).toHaveText(
+    `En pause. #9 est fini, mais pas encore dans le projet : ${TESTS_ROUGES} ${REPRISE}`,
   );
-  await expect(carte(page, 'Développement', 6)).toBeVisible();
-  await expect(attente).toHaveCount(0);
-  await expect(avis(page, 'Atelier en cours.')).toHaveCount(0);
-
-  traitement = { pause: null, attente: fichiers };
-  kabiri.ecrire('factory/suivis/kanban.json', contenuKanban([demande(3, 'prêt')]));
-  await expect(texte(attente)).toHaveText(
-    'Fichiers non commités. Commite-les : le prochain ticket démarrera seul.app.jsnotes.md',
+  await expect(pause.getByRole('button', { name: 'Continuer' })).toBeVisible();
+  await expect(carte(page, 'À trier', 9).locator('.jeton')).toHaveText(PASTILLE);
+  await expect(carte(page, 'À trier', 9)).not.toContainText('Non réalisé');
+  await carte(page, 'À trier', 9).click();
+  await expect(panneau.locator('.avis, .note').first()).toHaveText(
+    `Pas encore dans le projet : ${TESTS_ROUGES}`,
   );
-
-  kabiri.ecrire(
-    'factory/suivis/kanban.json',
-    contenuKanban([demande(8, 'à-trier', { travail: 'fini', cause: 'le projet a bougé.' })]),
-  );
-  traitement = { pause: { ticket: 8, genre: 'retour', cause: 'le projet a bougé.' }, attente: null };
-  kabiri.relire();
-  await expect(texte(avis(page, 'En pause.'))).toHaveText(
-    `En pause. #8 est fini, mais pas encore dans le projet : le projet a bougé. ${REPRISE}`,
-  );
-  await expect(carte(page, 'À trier', 8).locator('.jeton')).toHaveText(PASTILLE);
-  await expect(carte(page, 'À trier', 8)).not.toContainText('Non réalisé');
+  await expect(panneau.locator('.note', { hasText: 'Le travail est fini' })).toHaveText(FINI);
 });

@@ -38,6 +38,7 @@ const ETAPES = {
   plan: 'Plan des tâches',
   boucle: 'Réalisation des tâches',
   validation: 'Version et suite complète',
+  fusion: 'Fusion',
   controles: 'Contrôles',
   suite: 'Suite complète',
   livraison: 'Tag et push',

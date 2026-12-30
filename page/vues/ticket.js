@@ -25,6 +25,7 @@ import { agir, lireAnalyse } from '../donnees.js';
 import {
   COMMANDES,
   STATUTS,
+  abreger,
   duree,
   dureeActive,
   jour,
@@ -566,7 +567,7 @@ const TRAVAUX = {
   gardé: [
     'Bloqué.',
     'Son travail est gardé.',
-    ' «\u00a0Mettre dans Prêt\u00a0» le reprend là où il en était. Si le projet a reçu un commit depuis, ce travail ne pourra plus y entrer\u00a0: choisis «\u00a0Repartir de zéro\u00a0».',
+    ' «\u00a0Mettre dans Prêt\u00a0» le reprend là où il en était.',
   ],
   fini: [
     'Pas encore dans le projet\u00a0:',
@@ -975,6 +976,17 @@ export const DELAIS = [
   ['Tes réponses et pauses', 'reste'],
 ];
 
+// Ce qu'un ticket fait dit de sa fusion avec le projet qui avait avancé ; rien sans fusion.
+function fusionDe({ conflits }) {
+  if (!conflits.length) return note('Fusionné avec les changements du projet, sans conflit.');
+  const nommes = abreger(conflits);
+  // « et N autres » suit le dernier nom sans virgule.
+  const autres = nommes === conflits ? '' : ` ${nommes.pop()}`;
+  return note(
+    `Fusionné avec les changements du projet. Conflit résolu\u00a0: ${nommes.join(', ')}${autres}.`,
+  );
+}
+
 export function ouvrirBilan(etat, id) {
   const c = commandesDe(etat).find((x) => x.id === id);
   if (!c) return;
@@ -997,6 +1009,7 @@ export function ouvrirBilan(etat, id) {
       nom !== texteCommande(c) || nom.length > 90
         ? h('p', { class: 'demande' }, texteCommande(c))
         : null,
+      t?.fusion ? fusionDe(t.fusion) : null,
       chiffres([
         ['Coût', prix(c), rapport(c.usd, (x) => x.usd)],
         ['Travail', dureeActive(c.actif), rapport(c.actif, (x) => x.actif)],
