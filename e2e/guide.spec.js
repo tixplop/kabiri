@@ -72,7 +72,7 @@ const RECOMMANDATIONS = [
 const TRAVAIL = [
   'Arrêter un ticket en cours. Ouvre-le dans « Kanban », clique sur « Arrêter et remettre à trier », puis confirme. Kabiri se met en pause et le ticket revient dans « À trier ». Une demande garde son travail, et rien n\'arrive dans ton projet.',
   'Reprendre ou repartir de zéro. Une demande arrêtée ou bloquée garde son travail. Ouvre-la, puis clique sur « Mettre dans Prêt » : elle reprend là où elle en était. « Repartir de zéro » efface ce travail et la refait depuis le projet à jour.',
-  'Fini, pas encore dans le projet. Ton projet a changé pendant le travail. Ouvre le ticket : il dit ce qui bloque et quoi faire. Des fichiers ne sont pas commités : mets-les de côté avec git stash -u, clique sur « Mettre dans Prêt », puis reprends-les avec git stash pop. Un commit est arrivé entre-temps : clique sur « Repartir de zéro ».',
+  'Fini, pas encore dans le projet. Ouvre le ticket : il dit ce qui bloque et quoi faire. Si des fichiers ne sont pas commités, commite-les, ou mets-les de côté avec git stash -u et reprends-les plus tard avec git stash pop. Si des tests échouent encore après la fusion, Kabiri peut réessayer. Dans les deux cas, clique ensuite sur « Mettre dans Prêt ».',
 ];
 const BUDGET =
   'Budget Claude restant. En haut de chaque onglet, ce qui te reste pour chaque limite de ton abonnement Claude, comme la session ou la semaine. La jauge se vide avec le budget et devient rouge sous 20 %.';
@@ -100,15 +100,16 @@ const VOIE = [
   "Voie directe. Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul agent fait tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.",
   "Pour demander le cycle complet, écris cycle complet dans le ticket. Tu peux alors approuver les changements d'écran avant qu'ils soient faits.",
 ];
-// La copie de travail (AC-034-53), entre la voie directe et « Un ticket fini ».
+// La copie de travail et la fusion (AC-034-53), entre la voie directe et « Un ticket fini ».
 const COPIE = [
-  "Copie de travail. Kabiri développe chaque demande dans une copie de ton projet, à part. Ton projet ne change qu'une fois la demande finie. Pendant ce temps, n'y fais pas de commit : la demande ne pourrait plus y entrer. Sans dépôt git, Kabiri travaille directement dans ton projet.",
+  "Copie de travail. Kabiri développe chaque demande dans une copie de ton projet, à part. Ton projet ne change qu'une fois la demande finie. Sans dépôt git, Kabiri travaille directement dans ton projet.",
   'Les fichiers ignorés par git, comme .env, ne sont pas dans la copie. Si les tests en ont besoin, écris leurs noms dans un fichier .worktreeinclude, à la racine du projet. Kabiri les copie quand il commence un ticket neuf.',
+  "Fusion. Si ton projet a reçu un commit pendant le travail, Kabiri réunit les deux et relance tous les tests, avant de toucher à ton projet. Si deux demandes se contredisent, il te pose la question. Ensuite, le ticket dit s'il y a eu un conflit, et où.",
 ];
 // Les débuts en gras de chaque partie, dans l'ordre.
 const GRAS = [
   ['Les MCP.', 'Un projet qui a déjà du code.'],
-  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Retrouver une discussion.', 'Analyse.', 'Voie directe.', 'Copie de travail.', 'Modèles de tickets.'],
+  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Retrouver une discussion.', 'Analyse.', 'Voie directe.', 'Copie de travail.', 'Fusion.', 'Modèles de tickets.'],
   ['Être prévenu.', 'Une question.', 'Une autorisation.', 'Suivre les recommandations.'],
   ['Arrêter un ticket en cours.', 'Reprendre ou repartir de zéro.', 'Fini, pas encore dans le projet.'],
   [

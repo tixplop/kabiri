@@ -119,7 +119,7 @@ const texte = () =>
     ),
     p(
       gras('Copie de travail.'),
-      " Kabiri développe chaque demande dans une copie de ton projet, à part. Ton projet ne change qu'une fois la demande finie. Pendant ce temps, n'y fais pas de commit : la demande ne pourrait plus y entrer. Sans dépôt git, Kabiri travaille directement dans ton projet.",
+      " Kabiri développe chaque demande dans une copie de ton projet, à part. Ton projet ne change qu'une fois la demande finie. Sans dépôt git, Kabiri travaille directement dans ton projet.",
     ),
     p(
       'Les fichiers ignorés par git, comme ',
@@ -127,6 +127,10 @@ const texte = () =>
       ", ne sont pas dans la copie. Si les tests en ont besoin, écris leurs noms dans un fichier ",
       code('.worktreeinclude'),
       ', à la racine du projet. Kabiri les copie quand il commence un ticket neuf.',
+    ),
+    p(
+      gras('Fusion.'),
+      " Si ton projet a reçu un commit pendant le travail, Kabiri réunit les deux et relance tous les tests, avant de toucher à ton projet. Si deux demandes se contredisent, il te pose la question. Ensuite, le ticket dit s'il y a eu un conflit, et où.",
     ),
     p(
       'Un ticket fini passe dans « Fait ». Pour livrer une version, glisse le modèle « Livraison » dans « Prêt ».',
@@ -191,11 +195,11 @@ const texte = () =>
     ),
     p(
       gras('Fini, pas encore dans le projet.'),
-      ' Ton projet a changé pendant le travail. Ouvre le ticket : il dit ce qui bloque et quoi faire. Des fichiers ne sont pas commités : mets-les de côté avec ',
+      ' Ouvre le ticket : il dit ce qui bloque et quoi faire. Si des fichiers ne sont pas commités, commite-les, ou mets-les de côté avec ',
       code('git stash -u'),
-      ', clique sur « Mettre dans Prêt », puis reprends-les avec ',
+      ' et reprends-les plus tard avec ',
       code('git stash pop'),
-      '. Un commit est arrivé entre-temps : clique sur « Repartir de zéro ».',
+      '. Si des tests échouent encore après la fusion, Kabiri peut réessayer. Dans les deux cas, clique ensuite sur « Mettre dans Prêt ».',
     ),
     titre('5. Suivre le travail'),
     p(

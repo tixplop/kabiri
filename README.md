@@ -153,22 +153,26 @@ Pour demander le cycle complet, écris `cycle complet` dans le ticket. Tu peux a
 changements d'écran avant qu'ils soient faits.
 
 **Copie de travail.** Kabiri développe chaque demande dans une copie de ton projet, à part. Ton
-projet ne change qu'une fois la demande finie. Pendant ce temps, n'y fais pas de commit : la demande
-ne pourrait plus y entrer. Sans dépôt git, Kabiri travaille directement dans ton projet.
+projet ne change qu'une fois la demande finie. Sans dépôt git, Kabiri travaille directement dans ton
+projet.
 
 Les fichiers ignorés par git, comme `.env`, ne sont pas dans la copie. Si les tests en ont besoin,
 écris leurs noms dans un fichier `.worktreeinclude`, à la racine du projet. Kabiri les copie quand il
 commence un ticket neuf.
+
+**Fusion.** Si ton projet a reçu un commit pendant le travail, Kabiri réunit les deux et relance tous
+les tests, avant de toucher à ton projet. Si deux demandes se contredisent, il te pose la question.
+Ensuite, le ticket dit s'il y a eu un conflit, et où.
 
 ### Reprendre un travail arrêté
 
 Une demande arrêtée ou bloquée garde son travail. « Mettre dans Prêt » la reprend là où elle en
 était ; « Repartir de zéro » efface ce travail et la refait depuis le projet à jour.
 
-Si le projet a changé pendant le travail, la demande finie n'y entre pas : le ticket dit ce qui
-bloque. Pour des fichiers non commités, mets-les de côté avec `git stash -u`, clique sur « Mettre
-dans Prêt », puis reprends-les avec `git stash pop`. Pour un commit arrivé entre-temps, clique sur
-« Repartir de zéro ».
+Un ticket fini peut ne pas entrer dans le projet : il dit alors ce qui bloque. Si des fichiers ne
+sont pas commités, commite-les, ou mets-les de côté avec `git stash -u` et reprends-les plus tard
+avec `git stash pop`. Si des tests échouent encore après la fusion, Kabiri peut réessayer. Dans les
+deux cas, clique ensuite sur « Mettre dans Prêt ».
 
 La copie de travail est dans `~/.local/state/kabiri/copies/` (sous `$XDG_STATE_HOME` s'il est
 défini). Elle a ses propres dépendances et fichiers de compilation : elle prend de la place sur le
