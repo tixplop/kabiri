@@ -3,12 +3,12 @@
 
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions, Permissions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use crate::memoire::{DOSSIER, Memoire};
+use crate::memoire::{self, DOSSIER, Memoire};
 use crate::serveur::tls;
 use crate::{acces, factory, tickets};
 
@@ -25,6 +25,8 @@ Si tu l'ouvres :
 Kabiri ne te le demandera plus pour ce projet.
 
 Ouvrir ce projet ? (oui/non) : ";
+/// La marque d'un projet connu, dans `.kabiri/` ; la liste la retient.
+const MARQUE: &str = "marque";
 const REFUS: &str =
     "Projet non ouvert. Rien n'a changé. Pour l'ouvrir, relance kabiri et réponds « oui ».";
 const SANS_TERMINAL: &str = "Kabiri ne connaît pas le .kabiri/ de ce dossier et doit te demander \
@@ -43,23 +45,22 @@ pub enum Accueil {
 /// La place d'un projet dans la liste.
 pub struct Inscription {
     liste: PathBuf,
-    /// Le chemin réel du projet, suivi d'un octet nul : un nom peut contenir un retour à la ligne.
-    entree: Vec<u8>,
+    /// Le chemin réel du projet.
+    chemin: Vec<u8>,
     dossier: PathBuf,
 }
 
 impl Inscription {
     pub fn de(dossier: &Path) -> Result<Self, String> {
         let (xdg, maison) = (std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"));
-        let mut entree = dossier
+        let chemin = dossier
             .canonicalize()
             .map_err(|e| format!("Impossible de lire ce dossier : {e}"))?
             .into_os_string()
             .into_vec();
-        entree.push(0);
         Ok(Self {
             liste: liste(xdg, maison)?,
-            entree,
+            chemin,
             dossier: dossier.to_path_buf(),
         })
     }
@@ -73,24 +74,51 @@ impl Inscription {
             Err(e) => return Err(format!("Impossible de lire .kabiri/ : {e}")),
         };
         let connu = self.connu()?;
-        Ok(match (connu, present) {
-            (true, _) => Accueil::Connu,
-            (false, true) => Accueil::Inconnu,
-            (false, false) => Accueil::Nouveau,
+        Ok(match (present, connu) {
+            (false, _) => Accueil::Nouveau,
+            (true, true) => Accueil::Connu,
+            (true, false) => Accueil::Inconnu,
         })
     }
 
+    /// La liste d'abord, la marque ensuite : elle est posée avant son entrée.
     fn connu(&self) -> Result<bool, String> {
-        match fs::read(&self.liste) {
-            Ok(contenu) => Ok(contient(&contenu, &self.entree)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(format!("{} est illisible ({e})", self.liste.display())),
-        }
+        let liste = match fs::read(&self.liste) {
+            Ok(contenu) => contenu,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(format!("{} est illisible ({e})", self.liste.display())),
+        };
+        let marque = lire_marque(&self.dossier.join(DOSSIER).join(MARQUE));
+        Ok(reconnait(&liste, &self.chemin, marque.as_deref()))
     }
 
-    /// Ajoute le projet en une seule écriture en fin de fichier : deux lancements simultanés
-    /// ne se perdent pas.
+    /// Retient le projet sans marque : avant que Kabiri crée son `.kabiri/`.
     pub fn ajouter(&self) -> Result<(), String> {
+        self.inscrire(&[&self.chemin[..], b"\0"].concat())
+    }
+
+    /// Instance prise : pose une nouvelle marque, sauf si la liste retient déjà celle du projet.
+    /// Le fichier d'abord, la liste ensuite.
+    pub fn marquer(&self, memoire: &Memoire) -> Result<(), String> {
+        let marque = lire_marque(&memoire.chemin(MARQUE));
+        let liste = fs::read(&self.liste).unwrap_or_default();
+        if marque.is_some_and(|m| contient(&liste, &entree_marquee(&self.chemin, &m))) {
+            return Ok(());
+        }
+        self.poser_la_marque(memoire)
+    }
+
+    fn poser_la_marque(&self, memoire: &Memoire) -> Result<(), String> {
+        let marque = memoire::alea().map_err(|e| format!("aucune marque n'est tirée ({e})"))?;
+        memoire
+            .ecrire(MARQUE, &format!("{marque}\n"), 0o600)
+            .map_err(|e| format!(".kabiri/{MARQUE} ne s'écrit pas ({e})"))?;
+        self.inscrire(&entree_marquee(&self.chemin, marque.as_bytes()))
+    }
+
+    /// Ajoute une entrée en une seule écriture en fin de fichier : deux lancements simultanés
+    /// ne se perdent pas.
+    fn inscrire(&self, entree: &[u8]) -> Result<(), String> {
         let ecrire = || -> io::Result<()> {
             if let Some(parent) = self.liste.parent() {
                 fs::create_dir_all(parent)?;
@@ -101,7 +129,7 @@ impl Inscription {
                 .mode(0o600)
                 .open(&self.liste)?;
             fichier.set_permissions(Permissions::from_mode(0o600))?;
-            fichier.write_all(&self.entree)
+            fichier.write_all(entree)
         };
         ecrire().map_err(|e| format!("{} ne s'écrit pas ({e})", self.liste.display()))
     }
@@ -119,7 +147,7 @@ impl Inscription {
             acces::retirer(memoire).map_err(|e| format!("acces ne se retire pas ({e})"))?;
             acces::retirer_jeton(memoire).map_err(|e| format!("jeton ne se retire pas ({e})"))?;
             tls::retirer(memoire)?;
-            self.ajouter()
+            self.poser_la_marque(memoire)
         };
         nettoyer().map_err(|cause| {
             format!(
@@ -140,6 +168,40 @@ fn liste(xdg: Option<OsString>, maison: Option<OsString>) -> Result<PathBuf, Str
 /// Le chemin entier, et terminé : une écriture coupée ne fait rien connaître.
 fn contient(liste: &[u8], entree: &[u8]) -> bool {
     liste.split_inclusive(|&o| o == 0).any(|e| e == entree)
+}
+
+/// Dès que le chemin a une entrée avec marque, ses entrées simples ne valent plus rien.
+fn reconnait(liste: &[u8], chemin: &[u8], marque: Option<&[u8]>) -> bool {
+    let marquees = [chemin, b"//"].concat();
+    if liste
+        .split_inclusive(|&o| o == 0)
+        .any(|e| e.starts_with(&marquees))
+    {
+        marque.is_some_and(|m| contient(liste, &entree_marquee(chemin, m)))
+    } else {
+        contient(liste, &[chemin, b"\0"].concat())
+    }
+}
+
+/// Un chemin réel ne contient jamais `//` : aucune confusion avec une entrée simple.
+fn entree_marquee(chemin: &[u8], marque: &[u8]) -> Vec<u8> {
+    [chemin, b"//", marque, b"\0"].concat()
+}
+
+/// La marque lue dans `fichier`. Elle vient peut-être d'ailleurs : ce qui n'est pas un fichier
+/// ordinaire (tube, lien, dossier) n'est pas ouvert, et un fichier énorme n'est pas lu en entier.
+fn lire_marque(fichier: &Path) -> Option<Vec<u8>> {
+    if !fichier.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut marque = Vec::new();
+    // Bien plus que les 64 caractères d'une marque.
+    let lu = fs::File::open(fichier).ok()?;
+    lu.take(128).read_to_end(&mut marque).ok()?;
+    if marque.ends_with(b"\n") {
+        marque.pop();
+    }
+    Some(marque)
 }
 
 /// Pose la question dans le terminal, jamais par l'entrée standard : un tube ne répond pas.
@@ -205,6 +267,28 @@ mod tests {
             );
         }
         assert!(liste(None, None).is_err());
+    }
+
+    #[test]
+    fn REQ028_AC15_une_entree_avec_marque_annule_les_entrees_simples() {
+        let simple = b"/a\0";
+        let marquee = b"/a\0/a//m1\0/a//m2\0/b\0/a/c//m3\0";
+        // Sans entrée avec marque, l'entrée simple vaut « connu ».
+        for marque in [None, Some(&b"m1"[..])] {
+            assert!(reconnait(simple, b"/a", marque), "{marque:?}");
+            assert!(!reconnait(simple, b"/b", marque), "{marque:?}");
+        }
+        // Avec, seule une marque retenue pour ce chemin compte.
+        for marque in [&b"m1"[..], b"m2"] {
+            assert!(reconnait(marquee, b"/a", Some(marque)), "{marque:?}");
+        }
+        for marque in [None, Some(&b"m3"[..]), Some(b"m"), Some(b""), Some(b"m1\0")] {
+            assert!(!reconnait(marquee, b"/a", marque), "{marque:?}");
+        }
+        // Les marques d'un autre chemin ne changent rien à une entrée simple.
+        assert!(reconnait(marquee, b"/b", None));
+        // Une écriture coupée ne fait rien connaître.
+        assert!(!reconnait(b"/a//m1", b"/a", Some(b"m1")));
     }
 
     #[test]

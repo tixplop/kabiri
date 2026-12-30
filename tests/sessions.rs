@@ -37,15 +37,17 @@ const DISCUSSION: &str = "5f1d2c7a-9b34-4e18-a0c6-83d4f5b21e97";
 /// La discussion visée par ses messages.
 const FIL_VISE: &str = "premiere";
 /// Ce qu'aucune session, discussion comprise, n'a le droit de toucher.
-const REFUS: [&str; 9] = [
+const REFUS: [&str; 11] = [
     "Edit(.kabiri/factory/suivis/**)",
     "Edit(.kabiri/mcp.json)",
     "Edit(.kabiri/modeles.json)",
     "Edit(.kabiri/reglages.json)",
     "Edit(.kabiri/acces)",
     "Edit(.kabiri/jeton)",
+    "Edit(.kabiri/marque)",
     "Read(.kabiri/acces)",
     "Read(.kabiri/jeton)",
+    "Read(.kabiri/marque)",
     "Read(.kabiri/cle.pem)",
 ];
 
@@ -231,7 +233,7 @@ async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn REQ007_AC10_REQ046_AC8_REQ048_AC10_REQ050_AC7_la_session_ne_peut_ni_toucher_aux_reponses_ni_aux_secrets()
+async fn REQ028_AC18_REQ007_AC10_REQ046_AC8_REQ048_AC10_REQ050_AC7_la_session_ne_peut_ni_toucher_aux_reponses_ni_aux_secrets()
  {
     // Les trois modes d'autorisation.
     for (travail, reprise, mode) in [

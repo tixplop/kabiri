@@ -5,7 +5,8 @@ mod commun;
 
 use std::fs;
 use std::net::{Ipv4Addr, TcpStream};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::process::Command;
 
 use commun::{
     DEMARRE, FICHIER_KANBAN, Projet, acces, convient, demande, ecrire, est_libre, fichiers, kanban,
@@ -72,6 +73,50 @@ fn demarrage(projet: &Projet) -> String {
 
 fn lu(projet: &Projet, nom: &str) -> Vec<u8> {
     fs::read(projet.memoire(nom)).expect(nom)
+}
+
+/// La marque du projet : 32 octets en hexadécimal, réservés à l'utilisateur.
+fn marque(projet: &Projet) -> String {
+    let fichier = projet.memoire("marque");
+    let droits = fs::metadata(&fichier).expect("marque").permissions();
+    assert_eq!(droits.mode() & 0o777, 0o600);
+    let marque = String::from_utf8(lu(projet, "marque")).expect("marque lisible");
+    let marque = marque.trim_end().to_string();
+    assert_eq!(marque.len(), 64, "{marque}");
+    assert!(marque.bytes().all(|o| o.is_ascii_hexdigit()), "{marque}");
+    marque
+}
+
+/// L'entrée de la liste qui retient ce projet avec cette marque.
+fn entree_marquee(projet: &Projet, marque: &str) -> Vec<u8> {
+    let mut entree = projet.inscription();
+    assert_eq!(entree.pop(), Some(0));
+    [&entree[..], b"//", marque.as_bytes(), b"\0"].concat()
+}
+
+fn liste(projet: &Projet) -> Vec<u8> {
+    fs::read(projet.liste()).expect("liste")
+}
+
+/// Un lancement qui sert la page sans rien demander.
+fn lancement_sans_question(projet: &Projet) {
+    let mut terminal = projet.terminal(&[]);
+    terminal.attendre(DEMARRE);
+    let montre = terminal.texte();
+    assert!(montre.starts_with("Kabiri tourne : "), "{montre}");
+}
+
+/// La question est posée, aucun port n'est ouvert ; la réponse « non » ne retient rien.
+fn question_refusee(projet: &Projet) {
+    let avant = liste(projet);
+    let mut terminal = projet.terminal(&[]);
+    terminal.attendre("(oui/non) : ");
+    assert_eq!(terminal.texte(), QUESTION);
+    assert!(est_libre(projet.base));
+    terminal.taper(b"non\n");
+    let (code, montre) = terminal.fin();
+    assert_eq!(code, Some(1), "{montre}");
+    assert_eq!(liste(projet), avant);
 }
 
 #[test]
@@ -175,7 +220,9 @@ fn REQ028_AC3_AC4_AC5_AC6_l_accord_nettoie_une_fois_puis_le_projet_est_connu() {
     // La liste, hors du projet, réservée à l'utilisateur.
     let liste = projet.liste();
     assert!(!liste.starts_with(&projet.dossier));
-    assert_eq!(fs::read(&liste).expect("liste"), projet.inscription());
+    let premiere = marque(&projet);
+    let retenue = entree_marquee(&projet, &premiere);
+    assert_eq!(fs::read(&liste).expect("liste"), retenue);
     let droits = fs::metadata(&liste).expect("liste").permissions();
     assert_eq!(droits.mode() & 0o777, 0o600);
 
@@ -195,6 +242,8 @@ fn REQ028_AC3_AC4_AC5_AC6_l_accord_nettoie_une_fois_puis_le_projet_est_connu() {
     assert_eq!(lu(&projet, "certificat.pem"), certificat);
     assert_eq!(projet.jeton(), jeton);
     assert_eq!(texte(&projet), avant);
+    assert_eq!(marque(&projet), premiere);
+    assert_eq!(fs::read(&liste).expect("liste"), retenue);
     drop(terminal);
 
     // Avec `--mot-de-passe`, le mot de passe saisi après l'accord est gardé.
@@ -207,21 +256,31 @@ fn REQ028_AC3_AC4_AC5_AC6_l_accord_nettoie_une_fois_puis_le_projet_est_connu() {
     assert!(convient("un mot de passe", &acces(&projet).0));
     assert_ne!(lu(&projet, "certificat.pem"), certificat);
     assert_eq!(ticket(&projet, 2)["statut"], "à-trier");
-    assert_eq!(fs::read(&liste).expect("liste"), projet.inscription());
+    let seconde = marque(&projet);
+    assert_ne!(seconde, premiere);
+    assert_eq!(
+        fs::read(&liste).expect("liste"),
+        entree_marquee(&projet, &seconde)
+    );
 }
 
 #[test]
 fn REQ028_AC5_un_dossier_neuf_est_connu_sans_question() {
     let projet = Projet::nouveau();
     projet.oublier();
+    let mut retenue = Vec::new();
     for _ in 0..2 {
         let mut terminal = projet.terminal(&[]);
         terminal.attendre(DEMARRE);
         assert_eq!(terminal.texte(), demarrage(&projet));
-        assert_eq!(
-            fs::read(projet.liste()).expect("liste"),
-            projet.inscription()
-        );
+        let entree = entree_marquee(&projet, &marque(&projet));
+        let attendue = [projet.inscription(), entree].concat();
+        if retenue.is_empty() {
+            retenue = attendue.clone();
+        }
+        // La marque posée au premier lancement reste au second.
+        assert_eq!(attendue, retenue);
+        assert_eq!(liste(&projet), retenue);
     }
 }
 
@@ -233,9 +292,13 @@ fn REQ028_AC7_AC12_un_nettoyage_impossible_arrete_kabiri_et_le_projet_reste_inco
     fs::remove_file(bloque.memoire("acces")).expect("accès");
     fs::create_dir(bloque.memoire("acces")).expect("accès qui ne se retire pas");
 
+    let sans_marque = recu(&[]);
+    fs::create_dir(sans_marque.memoire("marque")).expect("marque qui ne se pose pas");
+
     for (projet, cause) in [
         (&illisible, "kanban.json est illisible"),
         (&bloque, "acces ne se retire pas ("),
+        (&sans_marque, ".kabiri/marque ne s'écrit pas ("),
     ] {
         let erreurs = projet.cache.join("erreurs");
         fs::create_dir_all(&projet.cache).expect("cache");
@@ -253,6 +316,9 @@ fn REQ028_AC7_AC12_un_nettoyage_impossible_arrete_kabiri_et_le_projet_reste_inco
         assert!(erreur.ends_with(fin), "{erreur}");
         assert!(est_libre(projet.base));
         assert!(!projet.liste().exists());
+        assert!(!projet.memoire("marque").is_file());
+    }
+    for projet in [&illisible, &bloque] {
         assert_eq!(lu(projet, "certificat.pem"), b"d'un tiers\n");
     }
     // Un kanban illisible : rien n'est retiré.
@@ -269,12 +335,14 @@ fn REQ028_AC14_un_kabiri_qui_tourne_deja_le_nettoyage_attend_son_arret() {
     ecrire(&projet, ".kabiri/acces", "gardé\ngardé\n");
     let certificat = lu(&projet, "certificat.pem");
     let cle = lu(&projet, "cle.pem");
+    let posee = marque(&projet);
     projet.oublier();
     let rien_n_est_nettoye = || {
         assert_eq!(ticket(&projet, 1)["statut"], "prêt");
         assert_eq!(lu(&projet, "certificat.pem"), certificat);
         assert_eq!(lu(&projet, "cle.pem"), cle);
         assert!(!projet.liste().exists(), "le projet reste inconnu");
+        assert_eq!(marque(&projet), posee);
     };
 
     let mut terminal = projet.terminal(&[]);
@@ -305,8 +373,128 @@ fn REQ028_AC14_un_kabiri_qui_tourne_deja_le_nettoyage_attend_son_arret() {
     assert_eq!(ticket(&projet, 1)["statut"], "à-trier");
     assert!(!projet.memoire("acces").exists());
     assert_ne!(lu(&projet, "certificat.pem"), certificat);
+    let nouvelle = marque(&projet);
+    assert_ne!(nouvelle, posee);
+    assert_eq!(liste(&projet), entree_marquee(&projet, &nouvelle));
+}
+
+#[test]
+fn REQ028_AC5_AC15_un_kabiri_sans_la_marque_retenue_est_inconnu() {
+    let projet = Projet::nouveau();
+    projet.oublier();
+    lancement_sans_question(&projet);
+    let premiere = marque(&projet);
+
+    // `.kabiri/` supprimé : Kabiri le recrée sans question, avec une autre marque.
+    fs::remove_dir_all(projet.memoire("")).expect("mémoire supprimée");
+    lancement_sans_question(&projet);
+    let seconde = marque(&projet);
+    assert_ne!(seconde, premiere);
+    let retenue = liste(&projet);
+    assert!(retenue.ends_with(&entree_marquee(&projet, &seconde)));
+
+    // Une sauvegarde remise en place garde sa marque et reste connue.
+    let fichier = projet.memoire("marque");
+    fs::write(&fichier, format!("{premiere}\n")).expect("sauvegarde");
+    lancement_sans_question(&projet);
+    assert_eq!(marque(&projet), premiere);
+    assert_eq!(liste(&projet), retenue);
+
+    // Marque absente, différente, ou qui n'est pas un fichier ordinaire : inconnu, sans blocage.
+    fs::remove_file(&fichier).expect("marque");
+    question_refusee(&projet);
+    fs::write(&fichier, format!("{}\n", "0".repeat(64))).expect("autre marque");
+    question_refusee(&projet);
+    fs::remove_file(&fichier).expect("marque");
+    fs::create_dir(&fichier).expect("dossier");
+    question_refusee(&projet);
+    fs::remove_dir(&fichier).expect("dossier");
+    let tube = Command::new("mkfifo").arg(&fichier).status();
+    assert!(tube.expect("mkfifo").success());
+    question_refusee(&projet);
+    fs::remove_file(&fichier).expect("tube");
+    let ailleurs = projet.cache.join("marque");
+    fs::write(&ailleurs, format!("{seconde}\n")).expect("marque ailleurs");
+    symlink(&ailleurs, &fichier).expect("lien");
+    question_refusee(&projet);
+    fs::remove_file(&fichier).expect("lien");
+
+    // Un autre `.kabiri/` au même chemin : la question, puis le nettoyage de l'accord.
+    fs::remove_dir_all(projet.memoire("")).expect("mémoire supprimée");
+    for nom in ["acces", "jeton", "cle.pem", "certificat.pem", "marque"] {
+        ecrire(&projet, &format!(".kabiri/{nom}"), "d'un tiers\n");
+    }
+    ecrire_kanban(&projet, &[un_ticket(1, "prêt"), un_ticket(2, "en-cours")]);
+    question_refusee(&projet);
+    let mut terminal = projet.terminal(&[]);
+    terminal.repondre(b"oui");
+    terminal.attendre(DEMARRE);
+    assert!(!projet.memoire("acces").exists());
+    for nom in ["jeton", "cle.pem", "certificat.pem"] {
+        assert_ne!(lu(&projet, nom), b"d'un tiers\n", "{nom}");
+    }
+    assert_eq!(ticket(&projet, 1)["statut"], "à-trier");
+    assert_eq!(ticket(&projet, 2)["statut"], "à-trier");
+    let nouvelle = marque(&projet);
+    assert!(nouvelle != premiere && nouvelle != seconde);
     assert_eq!(
-        fs::read(projet.liste()).expect("liste"),
-        projet.inscription()
+        liste(&projet),
+        [retenue, entree_marquee(&projet, &nouvelle)].concat()
     );
+}
+
+#[test]
+fn REQ028_AC16_un_projet_connu_avant_recoit_la_marque_sans_question() {
+    // Inscrit d'avance, sans marque : un projet d'avant cette version.
+    let projet = Projet::nouveau();
+    ecrire(&projet, ".kabiri/acces", "gardé\ngardé\n");
+    let mut en_attente = un_ticket(2, "prêt");
+    en_attente["pret"] = json!("2999-01-01T00:00:00Z");
+    ecrire_kanban(&projet, &[en_attente]);
+    let kanban_avant = texte(&projet);
+
+    lancement_sans_question(&projet);
+    let posee = marque(&projet);
+    let retenue = [projet.inscription(), entree_marquee(&projet, &posee)].concat();
+    assert_eq!(liste(&projet), retenue);
+    assert_eq!(lu(&projet, "acces"), "gardé\ngardé\n".as_bytes());
+    assert_eq!(texte(&projet), kanban_avant);
+
+    // Ensuite l'entrée sans marque ne vaut plus rien.
+    fs::remove_file(projet.memoire("marque")).expect("marque");
+    question_refusee(&projet);
+
+    // Seule l'instance qui sert la page pose la marque.
+    fs::write(projet.liste(), projet.inscription()).expect("liste d'avant");
+    let premier = lancer(&projet, "3600");
+    fs::write(projet.liste(), projet.inscription()).expect("liste d'avant");
+    fs::remove_file(projet.memoire("marque")).expect("marque");
+    let (code, montre) = projet.terminal(&[]).fin();
+    assert_eq!(code, Some(0), "{montre}");
+    assert!(montre.contains("Kabiri tourne déjà : "), "{montre}");
+    assert!(!projet.memoire("marque").exists());
+    assert_eq!(liste(&projet), projet.inscription());
+    drop(premier);
+}
+
+#[test]
+fn REQ028_AC17_deux_premiers_lancements_simultanes_sans_question() {
+    let projet = Projet::nouveau();
+    projet.oublier();
+
+    let mut terminaux = [projet.terminal(&[]), projet.terminal(&[])];
+    for terminal in &mut terminaux {
+        // « Kabiri tourne : » pour l'un, « Kabiri tourne déjà : » pour l'autre.
+        terminal.attendre("Kabiri tourne");
+        let montre = terminal.texte();
+        assert!(!montre.contains("(oui/non)"), "{montre}");
+    }
+
+    let entree = entree_marquee(&projet, &marque(&projet));
+    let retenue = liste(&projet);
+    let avec_marque: Vec<_> = retenue
+        .split_inclusive(|&o| o == 0)
+        .filter(|e| e.windows(2).any(|paire| paire == b"//"))
+        .collect();
+    assert_eq!(avec_marque, [&entree[..]]);
 }

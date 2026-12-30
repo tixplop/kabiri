@@ -107,16 +107,19 @@ async fn lancer(
     let mot_de_passe = saisie.then(acces::saisir).transpose()?;
     // Avant la création de `.kabiri/` : un lancement simultané ne demande alors rien.
     if accueil == Accueil::Nouveau {
-        inscription
-            .ajouter()
-            .map_err(|cause| format!("Impossible de retenir ce projet : {cause}."))?;
+        inscription.ajouter().map_err(retenir_impossible)?;
     }
     let memoire =
         Memoire::ouvrir(&dossier).map_err(|e| format!("Impossible de préparer .kabiri/ : {e}"))?;
     let instance = projet::prendre_instance(&memoire)?;
     // Une instance qui tourne se sert de ce qui serait retiré : le nettoyage attend son arrêt.
-    if accueil == Accueil::Inconnu && matches!(instance, Instance::Seule(_)) {
-        inscription.preparer(&memoire)?;
+    // Seule, l'instance nettoie ou pose la marque avant d'ouvrir le port.
+    if matches!(instance, Instance::Seule(_)) {
+        if accueil == Accueil::Inconnu {
+            inscription.preparer(&memoire)?;
+        } else {
+            inscription.marquer(&memoire).map_err(retenir_impossible)?;
+        }
     }
     // Après le nettoyage, qui l'effacerait.
     if let Some(mot_de_passe) = &mot_de_passe {
@@ -188,6 +191,10 @@ async fn lancer(
     serveur::servir(memoire, Arc::new(claude), arret, port, reseau, ecoutes, tls)
         .await
         .map_err(|e| format!("Le serveur s'est arrêté : {e}"))
+}
+
+fn retenir_impossible(cause: String) -> String {
+    format!("Impossible de retenir ce projet : {cause}.")
 }
 
 /// Les lignes du démarrage. `poste` et `empreinte` ne sont donnés que si le réseau est ouvert ;
