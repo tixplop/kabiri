@@ -660,7 +660,7 @@ impl Traitement {
 
     /// Prend le ticket et le confie à une session neuve, jusqu'à son issue ou son arrêt.
     async fn mener(&self, reservation: &Reservation, id: u64, repris: bool) {
-        let (session, genre, texte) = match self.prendre(id).await {
+        let (session, travail, texte) = match self.prendre(id, repris).await {
             Ok(pris) => pris,
             // L'humain vient de le retirer de « Prêt ».
             Err(_)
@@ -676,7 +676,7 @@ impl Traitement {
         self.etat.interne().session = Some((id, session.clone()));
         let lancer = |texte, reprise| {
             self.claude.session(Session {
-                travail: Travail::Ticket { id, genre, repris },
+                travail,
                 id: &session,
                 reprise,
                 texte,
@@ -755,8 +755,9 @@ impl Traitement {
         }
     }
 
-    /// Passe le ticket dans « Développement » : l'identifiant de sa session, son genre et sa demande.
-    async fn prendre(&self, id: u64) -> Result<(String, Genre, String), Erreur> {
+    /// Passe le ticket dans « Développement » : l'identifiant de sa session, son travail et sa
+    /// demande.
+    async fn prendre(&self, id: u64, repris: bool) -> Result<(String, Travail, String), Erreur> {
         let session = memoire::uuid().map_err(|e| Erreur::Panne(e.to_string()))?;
         let memoire = self.memoire.clone();
         let scripts = self.claude.scripts();
@@ -765,7 +766,17 @@ impl Traitement {
             let (kanban, _) = tickets::prendre(&memoire, &scripts, &kabiri, id, Some(&session))?;
             let ticket = kanban.trouver(id)?;
             let texte = tickets::demande_de_session(ticket, &scripts, &kabiri, memoire.projet())?;
-            Ok((session, ticket.genre, texte))
+            // Un fichier absent ou illisible : le ticket est développé sans analyse.
+            let terminee = |a: &Analyse| a.etat == EtatAnalyse::Terminee;
+            let analyse = ticket.analyse.as_ref().is_some_and(terminee)
+                && matches!(analyse::lire(&memoire, id), Ok(Some(_)));
+            let travail = Travail::Ticket {
+                id,
+                genre: ticket.genre,
+                repris,
+                analyse,
+            };
+            Ok((session, travail, texte))
         })
         .await
     }

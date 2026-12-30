@@ -515,6 +515,63 @@ fn REQ077_AC13_un_ticket_remis_dans_pret_est_analyse_de_nouveau() {
     assert_eq!(ecrit, "Commit: aucun\n\nNouveau texte");
 }
 
+/// La consigne d'une session de développement, qui reçoit le texte du ticket tel quel.
+fn consigne_de(session: &Appel, texte: &str) -> String {
+    assert_eq!(session.lire("entree"), format!("/factory:improve {texte}"));
+    session.option("--append-system-prompt")
+}
+
+#[test]
+fn REQ080_AC1_AC2_le_developpement_recoit_le_chemin_d_une_analyse_terminee() {
+    const CHEMIN: &str = "Cette demande a déjà été analysée : .kabiri/analyses/1.md.";
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    demande(&projet, "export");
+    finir(&analyse(&projet, 1), "Voie directe");
+    let premiere = session(&projet, 1);
+    let consigne = consigne_de(&premiere, "export");
+    assert!(consigne.contains(CHEMIN), "{consigne}");
+    assert!(consigne.contains("jamais une approbation"), "{consigne}");
+
+    // Relancée sans verdict, puis reprise dans une session neuve : le chemin y est encore.
+    premiere.finir(REUSSIE);
+    let relancee = session(&projet, 2);
+    assert_eq!(relancee.option("--resume"), premiere.option("--session-id"));
+    let consigne = relancee.option("--append-system-prompt");
+    assert!(consigne.contains(CHEMIN), "{consigne}");
+    relancee.finir(ERREUR);
+    attendre_que("pause", || pause(&projet).is_object());
+    continuer(&projet);
+    let reprise = session(&projet, 3);
+    let consigne = consigne_de(&reprise, "export");
+    assert!(consigne.contains(CHEMIN), "{consigne}");
+    assert!(consigne.contains("s'est interrompue"), "{consigne}");
+
+    // Analyse échouée, puis analyse terminée dont le fichier a disparu : rien n'en est dit.
+    demande(&projet, "tri");
+    analyse(&projet, 2).finir(ERREUR);
+    demande(&projet, "filtre");
+    finir(&analyse(&projet, 3), "Voie directe");
+    attendre_etat(&projet, 3, "terminée");
+    fs::remove_file(fichier(&projet, 3)).expect("analyse");
+    verdict(&projet, &reprise, &["fait", "1"]);
+    let sans_analyse = session(&projet, 4);
+    let consigne = consigne_de(&sans_analyse, "tri");
+    assert!(!consigne.contains("analys"), "{consigne}");
+    verdict(&projet, &sans_analyse, &["fait", "2"]);
+    let sans_fichier = session(&projet, 5);
+    let consigne = consigne_de(&sans_fichier, "filtre");
+    assert!(!consigne.contains("analys"), "{consigne}");
+    verdict(&projet, &sans_fichier, &["fait", "3"]);
+
+    // Une livraison n'a pas d'analyse.
+    pret(&projet, json!({"type": "livraison"}));
+    let livraison = session(&projet, 6);
+    assert_eq!(livraison.lire("entree"), "/factory:release");
+    let consigne = livraison.option("--append-system-prompt");
+    assert!(!consigne.contains("analys"), "{consigne}");
+}
+
 #[test]
 fn REQ014_AC1_un_ticket_analyse_qui_echoue_avant_sa_session_revient_dans_a_trier() {
     let projet = projet_avec_analyses();

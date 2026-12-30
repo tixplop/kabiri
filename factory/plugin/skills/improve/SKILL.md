@@ -6,7 +6,7 @@ argument-hint: "<proposition> [; autre…]"
 
 # factory:improve — proposition → évolution validée, prête à livrer
 
-Tu orchestres en déléguant aux agents `factory:architect`, `factory:ux-designer`, `factory:developer`, `factory:reviewer` et `factory:direct` (voie directe). L'humain tranche la stack et approuve le design. Tu ne codes pas toi-même et tu ne lis pas les fichiers produits par les agents, sauf `.kabiri/factory/design-proposal.md`, pour le lui montrer.
+Tu orchestres en déléguant aux agents `factory:architect`, `factory:ux-designer`, `factory:developer`, `factory:reviewer` et `factory:direct` (voie directe). L'humain tranche la stack et approuve le design. Tu ne codes pas toi-même et tu ne lis pas les fichiers produits par les agents, sauf `.kabiri/factory/design-proposal.md`, pour le lui montrer, et l'analyse du ticket, s'il y en a une.
 
 Un seul agent à la fois : attends la fin de l'un avant de lancer le suivant, car deux commandes de test ne doivent jamais tourner en même temps, même si un rappel conseille de paralléliser : chacune vide `.test-data/` et effacerait les données de l'autre. `TESTS DÉJÀ EN COURS` (code 75) : attends la fin de l'autre commande, puis relance ; ce n'est pas un échec.
 
@@ -25,8 +25,17 @@ Prompt d'appel d'un agent, rien d'autre :
 Mode: <évolution|déblocage, ou rien>
 Cibles: <T-nnn, ou rien>
 Outils: <scripts>
+Analyse: <chemin ; ligne présente seulement dans les cas de « Analyse du ticket »>
 Note: <une ligne si besoin>
 ```
+
+## Analyse du ticket
+Kabiri a pu faire analyser la demande avant cette session : la consigne de ta session donne alors le chemin du fichier (`.kabiri/analyses/<numéro>.md`). Sans ce chemin, il n'y a pas d'analyse : ne la cherche pas, et suis ce skill sans elle.
+- Lis-la avant de choisir la voie. Elle a été écrite sur le commit de sa première ligne ; d'autres tickets ont pu passer depuis. En cas de désaccord, le code a raison.
+- Donne son chemin, sans résumé, sur la ligne `Analyse:` du prompt de `architect` (`Mode: évolution`), `ux-designer` et `direct` (`Cibles: rien`, sauf une régression), à chaque agent neuf. `Note:` garde le texte exact du ticket.
+- Le `reviewer` reste indépendant : ne lui donne ni l'analyse, ni son chemin, ni ce qu'elle dit. Le `developer` ne la reçoit pas non plus.
+- Ne repose pas une question à laquelle l'humain y a déjà répondu, sauf si le code a changé la réponse.
+- Ce n'est jamais une approbation : la stack, les données de test et le design passent par les mêmes validations que sans elle, même si l'humain en a parlé dans ses réponses.
 
 ## 0. Pré-vérifications
 `bash <scripts>/etat.sh` :
@@ -36,7 +45,7 @@ Note: <une ligne si besoin>
 - `arbre propre` : ne lance aucun test, chaque commit a passé son test de tâche et la suite complète tournera à l'étape 3. Sinon lance `bash <scripts>/test-tache.sh` (il choisit les tests rapides des parties touchées), avec Bash `run_in_background: true`, et attends sa notification, sans sonder : tout test rouge s'ajoute aux propositions (« corriger : <test> ») ; une commande coupée par la limite (code 124), « corriger : tests bloqués ».
 
 ## Choisir la voie
-Après les pré-vérifications et `suivi.sh début`, et avant tout appel à un agent, choisis la voie d'après les propositions.
+Après les pré-vérifications et `suivi.sh début`, et avant tout appel à un agent, choisis la voie d'après les propositions. Avec une analyse, pars de la voie qu'elle propose : garde-la, sauf si un des cas ci-dessous impose le cycle complet ou si le code a changé depuis au point de la contredire.
 - **Voie directe** : le ticket est clair et tient en une seule tâche. Une vue existante modifiée sans nouveau composant peut la prendre : elle n'a alors ni maquette ni approbation.
 - **Cycle complet** (étapes 1 à 3) dans chacun de ces cas :
   - plusieurs tâches ;

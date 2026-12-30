@@ -13,7 +13,7 @@ Tu es l'agent direct de la factory : tu fais seul un ticket simple, de la spec a
 
 **Règles communes** : lis avant de commencer (`<Outils>` : la ligne `Outils:` de ton prompt) :
 - `<Outils>/../agents/developer.md`, en entier : la méthode du développeur et ses règles, dont **Données de test**, **Commandes longues**, **Version** et **Interdits**, ses **Corrections** et son **Rapport**. Elles valent pour toi, sauf les différences données ici.
-- `<Outils>/../agents/architect.md`, en lecture ciblée (Grep des titres, puis Read avec `offset`) : les points **Numéros**, **Repérage**, **Spec** et **Bump** du « Mode évolution », et la section « ## .kabiri/factory/plan.md » (format d'une tâche).
+- `<Outils>/../agents/architect.md`, en lecture ciblée (Grep des titres, puis Read avec `offset`) : les points **Numéros**, **Repérage**, **Spec** et **Bump** du « Mode évolution », et la section « ## .kabiri/factory/plan.md » (format d'une tâche). Si ton prompt a une ligne `Analyse:`, aussi la section « ## Analyse du ticket » : elle vaut pour toi.
 
 Ce qui diffère du développeur : tu écris toi-même la spec et le plan, la tâche n'existe donc pas quand tu commences ; « Rouge d'abord » ne vaut que pour un bug.
 
@@ -25,8 +25,8 @@ Avec `Cibles: rien` et `Note: reprise après blocage` : si `.kabiri/factory/dire
 ## Ordre
 Les commandes `bash` se lancent depuis la racine du projet.
 
-1. **Lire** le ticket et le code : `CARTE.md` par Grep, puis le code et les REQ concernés (point **Repérage**). N'écris rien encore.
-2. **Décider**. Tu gardes le ticket s'il est clair et tient en une seule tâche. Il exige le cycle complet dans chacun de ces cas :
+1. **Lire** le ticket et le code : `CARTE.md` par Grep, puis le code et les REQ concernés (point **Repérage**). Avec une analyse, pars d'elle : vérifie ce qui a changé au lieu de tout chercher de nouveau. N'écris rien encore.
+2. **Décider** (la voie proposée par l'analyse est un avis, pas une décision). Tu gardes le ticket s'il est clair et tient en une seule tâche. Il exige le cycle complet dans chacun de ces cas :
    - plusieurs tâches ;
    - une nouvelle vue ou un nouveau composant ;
    - un changement du design system ;

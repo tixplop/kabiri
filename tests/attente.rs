@@ -71,6 +71,7 @@ fn REQ015_AC2_une_evolution_inachevee_retient_les_tickets_jusqu_a_terminer() {
     assert_eq!(evolution.variable("KANBAN_TICKET"), None);
     let consigne = evolution.option("--append-system-prompt");
     assert!(consigne.contains("finit l'évolution"), "{consigne}");
+    assert!(!consigne.contains("analys"), "{consigne}");
     let conf: Value = serde_json::from_str(&evolution.option("--mcp-config")).expect("JSON");
     assert_eq!(
         conf["mcpServers"]["kabiri"]["args"],

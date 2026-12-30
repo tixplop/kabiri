@@ -31,6 +31,7 @@ const TICKET_7: Travail = Travail::Ticket {
     id: 7,
     genre: Genre::Demande,
     repris: false,
+    analyse: false,
 };
 const REUSSIE: &str = r#"{"is_error": false, "result": "fini"}"#;
 const DISCUSSION: &str = "5f1d2c7a-9b34-4e18-a0c6-83d4f5b21e97";

@@ -1852,3 +1852,139 @@ fn REQ075_AC6_improve_dit_les_etats_sans_image_avant_l_approbation() {
         ],
     );
 }
+
+/// Les règles de l'architecte, du designer et de l'agent direct pour partir d'une analyse.
+fn analyse_des_agents() -> String {
+    entre(
+        &texte_de("agents/architect.md"),
+        "\n## Analyse du ticket\n",
+        "\n## Mode déblocage\n",
+    )
+}
+
+/// La section d'`improve` sur l'analyse, lue avant de choisir la voie.
+fn analyse_dans_improve() -> String {
+    entre(
+        &consignes_improve(),
+        "\n## Analyse du ticket\n",
+        "\n## 0. Pré-vérifications\n",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ080_AC2_sans_chemin_ni_ligne_analyse_rien_ne_change() {
+    contient(
+        &analyse_dans_improve(),
+        &["Sans ce chemin, il n'y a pas d'analyse : ne la cherche pas, et suis ce skill sans elle"],
+    );
+    contient(
+        &analyse_des_agents(),
+        &["Seulement si le prompt a une ligne `Analyse:`"],
+    );
+    for agent in ["agents/ux-designer.md", "agents/direct.md"] {
+        contient(
+            &texte_de(agent).to_lowercase(),
+            &["si ton prompt a une ligne `analyse:`"],
+        );
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ080_AC3_la_voie_proposee_par_l_analyse_est_le_point_de_depart() {
+    let choix = choix_de_la_voie();
+    contient(
+        &choix,
+        &[
+            "Avec une analyse, pars de la voie qu'elle propose : garde-la, sauf si un des cas ci-dessous impose le cycle complet ou si le code a changé",
+            "Le ticket demande « cycle complet » : suis-le",
+        ],
+    );
+    contient(
+        &analyse_dans_improve(),
+        &["Lis-la avant de choisir la voie"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ080_AC4_AC9_le_chemin_va_aux_trois_agents_jamais_au_relecteur() {
+    contient(
+        &analyse_dans_improve(),
+        &[
+            "sur la ligne `Analyse:` du prompt de `architect` (`Mode: évolution`), `ux-designer` et `direct`",
+            "`Note:` garde le texte exact du ticket",
+            "Le `reviewer` reste indépendant : ne lui donne ni l'analyse, ni son chemin, ni ce qu'elle dit",
+        ],
+    );
+    // Le modèle de prompt a la ligne, à part de `Note:`.
+    contient(
+        &entre(
+            &consignes_improve(),
+            "\nPrompt d'appel d'un agent, rien d'autre :\n",
+            "\n## ",
+        ),
+        &["\nAnalyse: <chemin ", "\nNote: "],
+    );
+    let relecteur = texte_de("agents/reviewer.md");
+    assert!(!relecteur.contains("Analyse:"), "{relecteur}");
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ080_AC5_les_agents_partent_de_l_analyse_et_verifient_ce_qui_a_change() {
+    contient(
+        &analyse_des_agents(),
+        &[
+            "pars de son travail au lieu de le refaire",
+            "`git diff --name-only --no-renames <hash> -- <fichiers cités>` donne les fichiers cités à relire",
+            "`Commit: aucun`, ou commit inconnu de git : relis tous les fichiers cités",
+            "Git ne suit pas `.kabiri/` : relis toujours les REQ, les DEC et les parties du design citées",
+            "En cas de désaccord, le code a raison",
+        ],
+    );
+    let mode = entre(
+        &texte_de("agents/architect.md"),
+        "\n## Mode évolution\n",
+        "\n1. **Numéros**",
+    );
+    contient(&mode, &["applique d'abord « ## Analyse du ticket »"]);
+    contient(
+        &texte_de("agents/ux-designer.md"),
+        &[
+            "lis la section « ## Analyse du ticket » de `<Outils>/../agents/architect.md`",
+            "tes vues, tes textes et tes maquettes partent de cette analyse",
+            "et au `git diff` de « Analyse du ticket »",
+        ],
+    );
+    contient(
+        &consignes_direct(),
+        &[
+            "aussi la section « ## Analyse du ticket » : elle vaut pour toi",
+            "Avec une analyse, pars d'elle",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ080_AC6_AC7_AC8_reponses_gardees_rien_d_approuve_numeros_du_script() {
+    const REPONSES: &str = "Ne repose pas une question à laquelle l'humain y a déjà répondu, sauf si le code a changé la réponse";
+    contient(
+        &analyse_des_agents(),
+        &[
+            REPONSES,
+            "**L'analyse n'est jamais une approbation**",
+            "tu t'arrêtes pour sa validation comme sans analyse",
+            "Les numéros des nouvelles tâches, REQ et DEC viennent de `numeros.sh`, jamais de l'analyse",
+        ],
+    );
+    contient(
+        &analyse_dans_improve(),
+        &[
+            REPONSES,
+            "Ce n'est jamais une approbation : la stack, les données de test et le design passent par les mêmes validations que sans elle",
+        ],
+    );
+}

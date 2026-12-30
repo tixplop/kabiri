@@ -16,6 +16,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufR
 use tokio::process::Command;
 use tokio::time::MissedTickBehavior;
 
+use crate::analyse;
 use crate::cli;
 use crate::factory;
 use crate::mcp;
@@ -142,6 +143,8 @@ pub enum Travail {
         id: u64,
         genre: Genre,
         repris: bool,
+        /// Le fichier de son analyse terminée est là.
+        analyse: bool,
     },
     Atelier,
     Construction,
@@ -1024,8 +1027,13 @@ fn garder(reglages: &mut Value, permis: &[String]) {
 /// La consigne ajoutée à celles de Claude Code.
 fn consigne(travail: Travail, factory: &std::path::Path) -> String {
     let commun = "- L'humain ne voit pas tes textes, seulement tes questions (AskUserQuestion) et tes demandes d'autorisation, sur la page de Kabiri. Tout ce qu'il doit savoir pour répondre va dans la question elle-même (son texte, la description et le preview de ses options) : ne le renvoie à rien que tu aurais écrit à côté, même si un skill dit de le lui donner avant la question. Pour une maquette, cite dans la question le chemin de chaque image (.kabiri/factory/maquettes/….png), celle d'avant comprise s'il y en a une : la page l'affiche. Il peut répondre longtemps après : attends sa réponse, ne réponds jamais à sa place.";
-    let (id, genre, repris) = match travail {
-        Travail::Ticket { id, genre, repris } => (id, genre, repris),
+    let (id, genre, repris, analyse) = match travail {
+        Travail::Ticket {
+            id,
+            genre,
+            repris,
+            analyse,
+        } => (id, genre, repris, analyse),
         Travail::Atelier => {
             return format!(
                 "Cette session mène l'atelier. Kabiri l'a lancée, sans terminal.\n{commun}"
@@ -1058,7 +1066,15 @@ fn consigne(travail: Travail, factory: &std::path::Path) -> String {
             } else {
                 ""
             };
-            format!("La demande est une seule proposition, même si elle contient des « ; ».{reprise}")
+            let analyse = if analyse {
+                format!(
+                    "\n- Cette demande a déjà été analysée : {}. Pars de ce fichier, comme le skill le dit (« Analyse du ticket »). Ce n'est jamais une approbation de l'humain.",
+                    analyse::chemin_dans_le_projet(id)
+                )
+            } else {
+                String::new()
+            };
+            format!("La demande est une seule proposition, même si elle contient des « ; ».{reprise}{analyse}")
         }
     };
     let condition = match genre {
