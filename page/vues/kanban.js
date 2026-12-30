@@ -32,6 +32,7 @@ import { VERDICTS, compte } from './revues.js';
 import { questionsDe } from './question.js';
 import {
   REVUES,
+  closSansDeveloppement,
   colonneDe,
   commandeDe,
   commandesDe,
@@ -181,7 +182,8 @@ export function carteTicket(etat, t, redessiner, ...suite) {
       analyse ? ANALYSES[analyse](t) : null,
       questionsDe(etat, t).length ? jeton('Attend ta réponse') : null,
       t.cause && enCours ? [jeton('Interrompu'), t.cause] : null,
-      t.constat
+      // Clos sans développement, un constat n'est plus « à corriger ».
+      t.constat && !closSansDeveloppement(t)
         ? `${t.constat.bloquant ? 'À corriger avant livraison · ' : ''}constat ${t.constat.id}`
         : null,
       ...suite,
@@ -416,15 +418,24 @@ function colonneEnCours(etat, redessiner) {
 function colonneFait(etat, redessiner) {
   const commandes = commandesDe(etat);
   const faits = colonneDe(etat, 'fait');
-  const sansLigne = faits.filter((t) => t.type === 'demande' && !commandeDe(etat, t));
+  const sansLigne = faits.filter(
+    (t) => t.type === 'demande' && !closSansDeveloppement(t) && !commandeDe(etat, t),
+  );
   const demandes = demandesFaites(commandes)
     .filter((c) => !c.produit)
     .map((c) => ({ fin: c.fin, carte: () => carteDemande(etat, c) }));
-  // Une revue quitte « Fait » avec la version livrée après elle.
-  const revues = faits
-    .filter((t) => REVUES[t.type] && !commandes.some((c) => c.version && c.fin >= t.fini))
-    .map((t) => ({ fin: t.fini, carte: () => carteRevue(etat, t) }));
-  const datees = [...demandes, ...revues].sort((a, b) => String(b.fin).localeCompare(a.fin));
+  // Une revue, ou un ticket clos par son analyse, quitte « Fait » avec la version livrée après.
+  const sansCommande = faits
+    .filter((t) => REVUES[t.type] || closSansDeveloppement(t))
+    .filter((t) => !commandes.some((c) => c.version && c.fin >= t.fini))
+    .map((t) => ({
+      fin: t.fini,
+      carte: () =>
+        REVUES[t.type]
+          ? carteRevue(etat, t)
+          : carteTicket(etat, t, redessiner, 'Rien à développer', coutDAnalyse(t)),
+    }));
+  const datees = [...demandes, ...sansCommande].sort((a, b) => String(b.fin).localeCompare(a.fin));
   return colonne(
     {
       cle: 'fait',

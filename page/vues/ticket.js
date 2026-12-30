@@ -45,6 +45,11 @@ export function nomTicket(t) {
   return t.titre || t.texte;
 }
 
+// Un ticket clos par son analyse, jamais développé (REQ-082). La marque existe déjà avant, pendant
+// l'analyse, dès la réponse de l'humain.
+export const closSansDeveloppement = (t) =>
+  t.statut === 'fait' && t.analyse?.rien_a_developper === true;
+
 // La livraison qu'un rapport a renvoyée dans « À trier », sans échec ni pause.
 export const reportee = (t) => /à corriger avant livraison/.test(t?.cause);
 export const ticketsDe = (etat) => etat.kanban?.tickets ?? [];
@@ -82,12 +87,20 @@ export function montrer(contenu, ticket) {
   courant?.element.remove();
   courant = panneau(contenu);
   if (ticket?.analyse?.etat === 'terminée') {
-    courant.element.append(analyseAPlier(() => lireAnalyse(ticket.id)));
+    const lire = () => lireAnalyse(ticket.id);
+    courant.element.append(
+      analyseAPlier(closSansDeveloppement(ticket) ? () => lire().then(sansVerdict) : lire),
+    );
   }
   courant.ouvrir(origine);
   actif?.focus();
   return courant;
 }
+// La ligne finale qui a clos le ticket ne se montre pas ; ailleurs dans le texte, elle reste.
+const sansVerdict = ({ commit, texte }) => ({
+  commit,
+  texte: texte.replace(/(^|\n)VERDICT: rien-a-developper\s*$/, '$1'),
+});
 export const fermerPanneau = () => courant?.element.open && courant.fermer();
 
 // Un envoi à la fois ; l'erreur s'affiche dans le panneau, qui reste ouvert. `attente` : le texte
@@ -574,8 +587,9 @@ function rangement(etat, t) {
 }
 
 function texteTicket(t) {
-  // Dans « Analyse » et « Développement », le titre est déjà celui du panneau.
-  const enTete = t.statut === 'analyse' || t.statut === 'en-cours';
+  // Dans « Analyse », « Développement » et une fois clos par son analyse, le titre est déjà celui
+  // du panneau.
+  const enTete = t.statut === 'analyse' || t.statut === 'en-cours' || closSansDeveloppement(t);
   const titre = t.titre && t.titre !== t.texte && !enTete;
   return [
     titre ? titre2(t.titre) : null,
@@ -616,6 +630,8 @@ export function ouvrirTicket(etat, id) {
   const titre = `Ticket #${t.id}`;
   if (t.statut === 'fait' && REVUES[t.type]) {
     ouvrirRapport(etat, t);
+  } else if (closSansDeveloppement(t)) {
+    ouvrirClos(t);
   } else if (t.statut === 'fait') {
     const commande = commandeDe(etat, t);
     if (commande) ouvrirBilan(etat, commande.id);
@@ -757,6 +773,16 @@ const ANALYSES = {
       texte: 'Elle recommencera en premier, dans une nouvelle session.',
     }),
 };
+
+// Lecture seule : la demande, et où lire pourquoi il n'y a rien à développer.
+function ouvrirClos(t) {
+  const { titre, demande } = enTeteDe(t);
+  const suite = note("L'analyse dit pourquoi, et s'il te reste quelque chose à faire.");
+  montrer(
+    { titre, sousTitre: `Ticket #${t.id} · Rien à développer`, contenu: [demande, suite] },
+    t,
+  );
+}
 
 // Lecture seule : l'état de l'analyse et son arrêt.
 function ouvrirEnAnalyse(etat, t) {

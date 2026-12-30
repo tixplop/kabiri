@@ -1,5 +1,5 @@
 // Le panneau d'un ticket dans « Analyse », la lecture de l'analyse et son arrêt (V-010, V-013), de
-// la page au serveur avec le faux claude (P-023).
+// la page au serveur avec le faux claude (P-023), et le ticket clos par son analyse (P-025).
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -7,6 +7,7 @@ import {
   ANALYSES,
   bouton,
   boutonsDe,
+  commande,
   confirmationDArret,
   contenuKanban,
   lancerTraitement,
@@ -384,4 +385,166 @@ test('REQ079_AC6_AC11_AC13 : arrêt refusé une fois en développement, analyse 
   await carte(page, 'Développement', 2).click();
   await l.resume.click();
   await expect(alerte).toHaveText(illisible('Kabiri ne répond pas'));
+});
+
+test("REQ082_AC9_AC10_AC11_AC12_AC13_REQ069_AC6_REQ079_AC3 : une demande close par son analyse, de la question à la version livrée (P-025)", async ({
+  page,
+  context,
+}) => {
+  const TITRE = "Corriger l'alerte de sécurité";
+  const DEMANDE = 'GitHub signale une faille.';
+  const PHRASE = "L'analyse dit pourquoi, et s'il te reste quelque chose à faire.";
+  const VERDICT = 'VERDICT: rien-a-developper';
+  const analyse = `## Ce qu'il te reste à faire\n\nFermer l'alerte.\n\n${VERDICT}\n`;
+  kabiri = await lancerTraitement(context, 'Importer une recette');
+  kabiri.ecrire('reglages.json', { accepterRecommandations: true });
+  await occuperLAnalyse(kabiri, () =>
+    kabiri.kanban(['soumettre', 'prêt', 'titre'], `${TITRE}\n${DEMANDE}`),
+  );
+  await page.goto(kabiri.adresse);
+  const l = lieux(page);
+  const { panneau, fermer } = l;
+  const lignesDe = (nom, id) => carte(page, nom, id).locator(':scope > *');
+  const nombre = (nom) => colonne(page, nom).locator('h2 small');
+  const titres = (nom) => colonne(page, nom).locator('.ticket:not(.modele) .t');
+
+  // La question arrive malgré le réglage ; répondue sur la page, l'analyse clôt le ticket.
+  const reponse = kabiri.demander('analyse-2', 'AskUserQuestion', {
+    questions: [
+      {
+        question: 'Que faire de ce ticket ?',
+        options: [{ label: 'Rien à développer' }, { label: 'Développer quand même' }],
+      },
+    ],
+  });
+  await expect(carte(page, 'Analyse', 2)).toContainText('Attend ta réponse');
+  await carte(page, 'Analyse', 2).click();
+  await bouton(panneau, 'Répondre : Que faire de ce ticket ?').click();
+  await panneau.getByRole('radio', { name: 'Rien à développer' }).check();
+  await bouton(panneau, 'Envoyer la réponse').click();
+  await expect(panneau).toHaveCount(0);
+  await reponse;
+  kabiri.finir(1, rendu(analyse, { total_cost_usd: 0.35 }), ANALYSES);
+  await expect(lignesDe('Fait', 2)).toHaveText([
+    TITRE,
+    '#2',
+    'Rien à développer',
+    'Analyse : 0,35 $',
+  ]);
+  // #1 finit, développé sans commit : la seule carte à « Rien à livrer ».
+  kabiri.kanban(['fait', '1']);
+  kabiri.finir(1, '{"is_error": false, "result": "fait"}');
+  const developpee = colonne(page, 'Fait').locator('.ticket', { hasText: 'Importer une recette' });
+  await expect(developpee).toContainText('Rien à livrer');
+  await expect(developpee).not.toContainText('Rien à développer');
+  await expect(carte(page, 'Fait', 2)).not.toContainText('Rien à livrer');
+
+  // Écrits à la main : #3, clos sans coût connu et né d'un constat bloquant, plus récent que #2 ;
+  // #4, revenu dans « À trier » avec la même analyse, et #5, fait sans commande, sans la marque.
+  const kanban = JSON.parse(
+    readFileSync(join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json'), 'utf8'),
+  );
+  const clos = kanban.tickets.find((t) => t.id === 2);
+  for (const id of [3, 4, 5]) kabiri.ecrire(`analyses/${id}.md`, `Commit: aucun\n\n${analyse}`);
+  kabiri.ecrire(
+    'factory/suivis/kanban.json',
+    contenuKanban([
+      ...kanban.tickets,
+      {
+        ...clos,
+        id: 3,
+        titre: 'Ranger les photos',
+        texte: 'Ranger les photos',
+        fini: '2050-01-01T10:00:00Z',
+        constat: { rapport: 'revue.json', id: 'C-1', severite: 'majeure', bloquant: true },
+        analyse: { ...clos.analyse, cout: null },
+      },
+      {
+        ...clos,
+        id: 4,
+        statut: 'à-trier',
+        fini: null,
+        analyse: { etat: 'terminée', cause: null, cout: null },
+      },
+      {
+        ...clos,
+        id: 5,
+        titre: 'Ticket 5',
+        texte: 'Ticket 5',
+        analyse: { etat: 'terminée', cause: null, cout: 0.35 },
+      },
+    ]),
+  );
+  await expect(lignesDe('Fait', 3)).toHaveText(['Ranger les photos', '#3', 'Rien à développer']);
+  await expect(lignesDe('Fait', 5)).toHaveText(['Ticket 5', '#5']);
+
+  // Rien d'autre que ces tickets : rien à livrer.
+  await colonne(page, 'À trier').locator('.ticket.modele', { hasText: 'Livraison' }).click();
+  await expect(panneau.getByRole('heading', { name: 'Ce qui part' })).toBeVisible();
+  await expect(panneau.locator('h2 + *')).toHaveText("Rien de nouveau à livrer pour l'instant.");
+  await fermer.click();
+
+  // Le panneau, et l'analyse sans sa ligne de verdict.
+  await carte(page, 'Fait', 2).click();
+  await expect(l.sousTitre).toHaveText('Ticket #2 · Rien à développer');
+  await expect(panneau.getByRole('heading')).toHaveText([TITRE]);
+  await expect(panneau.locator('.demande, .note, details.analyse')).toHaveText([
+    DEMANDE,
+    PHRASE,
+    "Lire l'analyse",
+  ]);
+  await expect(boutonsDe(panneau)).toHaveText(['Fermer']);
+  await deplier(page, "Fermer l'alerte.");
+  await expect(l.bloc.locator('.texte-md > *')).toHaveText([
+    "Ce qu'il te reste à faire",
+    "Fermer l'alerte.",
+  ]);
+  await fermer.click();
+  // Sans la marque : la ligne reste, et #5 garde son panneau.
+  await carte(page, 'À trier', 4).click();
+  await deplier(page, VERDICT);
+  await fermer.click();
+  await carte(page, 'Fait', 5).click();
+  await expect(l.titre).toHaveText('Ticket #5');
+  await expect(l.sousTitre).toHaveText('Fait');
+  await fermer.click();
+
+  // Rangées par date de fin avec les demandes développées, et comptées.
+  const passee = (annee, nom) =>
+    commande('01', 'improve', {
+      debut: `${annee}-01-01T10:00:00Z`,
+      fin: `${annee}-01-01T11:00:00Z`,
+      arguments: nom,
+    });
+  const fichier = join(kabiri.dossier, '.kabiri/factory/suivis/historique.js');
+  const reel = readFileSync(fichier, 'utf8');
+  const ajouter = (...commandes) =>
+    kabiri.ecrire(
+      'factory/suivis/historique.js',
+      reel + commandes.map((c) => `demande(${JSON.stringify(c)});\n`).join(''),
+    );
+  const passees = [passee(2000, 'Trier les recettes'), passee(2100, 'Noter une recette')];
+  ajouter(...passees);
+  await expect(titres('Fait')).toHaveText([
+    'Ticket 5',
+    'Noter une recette',
+    'Ranger les photos',
+    'Importer une recette',
+    TITRE,
+    'Trier les recettes',
+  ]);
+  await expect(nombre('Fait')).toHaveText('6');
+
+  // Version livrée après eux : les tickets clos quittent « Fait » sans entrer dans « Livré ».
+  const livraison = commande('01', 'release', {
+    debut: '2100-01-02T10:00:00Z',
+    fin: '2100-01-02T11:00:00Z',
+    version: 'v1.0.0',
+  });
+  ajouter(...passees, livraison);
+  await expect(titres('Livré')).toHaveText(['v1.0.0']);
+  await expect(titres('Fait')).toHaveText(['Ticket 5']);
+  await expect(nombre('Fait')).toHaveText('1');
+  // Les trois demandes développées, sans les deux tickets clos.
+  await expect(nombre('Livré')).toHaveText('3');
 });
