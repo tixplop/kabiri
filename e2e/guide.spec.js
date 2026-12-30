@@ -11,6 +11,7 @@ const ONGLETS = [
   'Revues',
   'Statistiques',
   'Versions',
+  'Analyse',
   'Développement',
   'Durée des tests',
   'Configuration',
@@ -179,7 +180,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46 : le guide depuis les neuf onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46 : le guide depuis les dix onglets (P-007)', async ({
   page,
   context,
   request,

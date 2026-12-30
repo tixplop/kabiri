@@ -520,7 +520,7 @@ const chiffresCoupes = (page) =>
     }),
   );
 
-test('REQ009_AC12_AC13_AC14_AC15_AC16_AC17 : le kanban tient dans la fenêtre, chaque colonne défile seule', async ({
+test('REQ009_AC12_AC13_AC14_AC15_AC16_AC17_AC28 : le kanban tient dans la fenêtre, chaque colonne défile seule', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -551,8 +551,31 @@ test('REQ009_AC12_AC13_AC14_AC15_AC16_AC17 : le kanban tient dans la fenêtre, c
     entree: { questions: [{ question: 'Quelle base ?' }] },
   };
   ecrireKanban(lireKanban(), [question]);
+  // Un nom de projet long, sans dossier à ce nom.
+  const nom = 'application-de-recettes-familiales';
+  await page.route('**/donnees/projet.json', async (route) => {
+    const reponse = await route.fetch();
+    await route.fulfill({ json: { ...(await reponse.json()), nom } });
+  });
   await page.goto(kabiri.adresse);
   await expect(titres(page, 'Prêt')).toHaveCount(20);
+  // Les dix onglets sur une ligne ; le nom, entier, sur plusieurs lignes à leur gauche.
+  const onglets = page.getByRole('navigation', { name: 'Vues' }).getByRole('link');
+  await expect(onglets).toHaveCount(10);
+  const places = await onglets.evaluateAll((liens) =>
+    liens.map((a) => {
+      const { x, y } = a.getBoundingClientRect();
+      return { x, y };
+    }),
+  );
+  expect(new Set(places.map((p) => p.y)).size).toBe(1);
+  const titreProjet = page.getByRole('heading', { level: 1 });
+  await expect(titreProjet).toHaveText(nom);
+  await expect(titreProjet).toBeInViewport({ ratio: 1 });
+  expect(await titreProjet.evaluate((h1) => h1.scrollWidth - h1.clientWidth)).toBe(0);
+  const boite = await titreProjet.boundingBox();
+  expect(boite.height).toBeGreaterThan(30);
+  expect(boite.x + boite.width).toBeLessThanOrEqual(places[0].x);
   await expect(page.locator('.budget')).toContainText('Budget Claude restant');
   await expect(page.locator('.chiffres dt')).toHaveCount(5);
   const avis = page.locator('.avis');
@@ -621,6 +644,7 @@ test('REQ009_AC12_AC13_AC14_AC15_AC16_AC17 : le kanban tient dans la fenêtre, c
   await page.mouse.move(8, 250);
   await page.mouse.wheel(0, 5000);
   await expect(pied).toBeInViewport({ ratio: 0.95 });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 const analyse = (etat, cout = null, cause = null) => ({ etat, cause, cout });

@@ -430,6 +430,7 @@ const ONGLETS = [
   ['revues', '#/revues', 'Revues'],
   ['statistiques', '#/statistiques', 'Statistiques'],
   ['versions', '#/versions', 'Versions'],
+  ['analyse', '#/analyse', 'Analyse'],
   ['en-cours', '#/en-cours', 'Développement'],
   ['tests', '#/tests', 'Durée des tests'],
   ['configuration', '#/configuration', 'Configuration'],

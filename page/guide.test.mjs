@@ -19,7 +19,7 @@ test('REQ034_AC31 : le guide nomme chaque onglet, et chaque nom cité est celui 
   const onglets = [...lire('composants.js').matchAll(/\['[^']*', '#\/[^']*', '([^']+)'\]/g)].map(
     ([, nom]) => nom,
   );
-  assert.equal(onglets.length, 9, onglets.join());
+  assert.equal(onglets.length, 10, onglets.join());
   const absents = onglets.filter(
     (nom) => !guide.includes(`« ${nom} »`) && !guide.includes(`gras('${nom}.')`),
   );

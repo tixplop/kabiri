@@ -339,7 +339,7 @@ test('C-005 pastille : variantes claires, pleines et jeton', async ({ page }) =>
   );
 });
 
-test('REQ009_AC1_AC20_AC21 REQ034_AC9 C-006 en-tête : projet, neuf onglets au clavier, onglet actif, bouton d’aide', async ({ page }) => {
+test('REQ009_AC1_AC20_AC21 REQ034_AC9 C-006 en-tête : projet, dix onglets au clavier, onglet actif, bouton d’aide', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'recettes' })).toBeVisible();
   const liens = page.getByRole('navigation', { name: 'Vues' }).getByRole('link');
   await expect(liens).toHaveText([
@@ -349,6 +349,7 @@ test('REQ009_AC1_AC20_AC21 REQ034_AC9 C-006 en-tête : projet, neuf onglets au c
     'Revues',
     'Statistiques',
     'Versions',
+    'Analyse',
     'Développement',
     'Durée des tests',
     'Configuration',
@@ -360,6 +361,7 @@ test('REQ009_AC1_AC20_AC21 REQ034_AC9 C-006 en-tête : projet, neuf onglets au c
     '#/revues',
     '#/statistiques',
     '#/versions',
+    '#/analyse',
     '#/en-cours',
     '#/tests',
     '#/configuration',
@@ -1142,7 +1144,7 @@ test('REQ010_AC23_AC21 : en bas à gauche, en haut dans 390px, titre entier et t
     }
   };
   const onglets = page.getByRole('navigation').getByRole('link');
-  await expect(onglets).toHaveCount(9);
+  await expect(onglets).toHaveCount(10);
   await libres(onglets);
   await zone(page, 'avis').evaluate((e) => e.scrollIntoView());
   const avis = zone(page, 'avis').locator('.avis');

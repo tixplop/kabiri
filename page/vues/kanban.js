@@ -163,7 +163,7 @@ const ANALYSES = {
 };
 
 // Un ticket du kanban ; `suite` s'écrit sous ses détails.
-function carteTicket(etat, t, redessiner, ...suite) {
+export function carteTicket(etat, t, redessiner, ...suite) {
   const mobile = t.statut === 'à-trier' || t.statut === 'prêt';
   const { on, ...attributs } = mobile ? glissable(etat, { id: t.id }, redessiner) : {};
   const enCours = t.statut === 'en-cours';

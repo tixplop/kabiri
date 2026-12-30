@@ -3,6 +3,7 @@ import { lesAvis } from './avis.js';
 import { budget, cacherBulle, entete, h } from './composants.js';
 import { discussionDeLAdresse, suivre } from './donnees.js';
 import { demanderAccord, notifier } from './notifications.js';
+import { vueAnalyse } from './vues/analyse.js';
 import { vueAtelier } from './vues/atelier.js';
 import { vueConfiguration } from './vues/configuration.js';
 import { suivreDiscussion, vueDiscussion } from './vues/discussion.js';
@@ -27,6 +28,7 @@ const VUES = {
   statistiques: vueStatistiques,
   d: vueDetail,
   versions: vueVersions,
+  analyse: vueAnalyse,
   'en-cours': vueEnCours,
   tests: vueTests,
   configuration: vueConfiguration,

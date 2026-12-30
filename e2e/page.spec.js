@@ -9,6 +9,7 @@ const ONGLETS = [
   'Revues',
   'Statistiques',
   'Versions',
+  'Analyse',
   'Développement',
   'Durée des tests',
   'Configuration',
@@ -132,7 +133,7 @@ const TESTS = {
   lents: [{ nom: 'tests::long', duree: 4000 }],
 };
 
-test('REQ009_AC1_AC5_AC7_AC10_AC19_AC20_AC21 REQ024_AC1_AC3_AC4_AC6 : neuf onglets, ouverture selon le produit, thème retenu, version en pied', async ({
+test('REQ009_AC1_AC5_AC7_AC10_AC19_AC20_AC21_AC27_AC29 REQ024_AC1_AC3_AC4_AC6 : dix onglets, ouverture selon le produit, thème retenu, version en pied', async ({
   page,
 }) => {
   // Le thème sombre ne vient pas du réglage du système.
@@ -142,7 +143,11 @@ test('REQ009_AC1_AC5_AC7_AC10_AC19_AC20_AC21 REQ024_AC1_AC3_AC4_AC6 : neuf ongle
   await expect(nav.getByRole('link')).toHaveText(ONGLETS);
   await expect(nav.getByRole('link').nth(1)).toHaveAccessibleName('Discussion');
   await expect(nav.getByRole('link').nth(1)).toHaveAttribute('href', '#/discussion');
-  await expect(nav.getByRole('link').nth(7)).toHaveAttribute('href', '#/tests');
+  await expect(nav.getByRole('link').nth(6)).toHaveAccessibleName('Analyse');
+  await expect(nav.getByRole('link').nth(6)).toHaveAttribute('href', '#/analyse');
+  await expect(nav.getByRole('link').nth(7)).toHaveAccessibleName('Développement');
+  await expect(nav.getByRole('link').nth(7)).toHaveAttribute('href', '#/en-cours');
+  await expect(nav.getByRole('link').nth(8)).toHaveAttribute('href', '#/tests');
   await expect(nav.getByRole('link').last()).toHaveAttribute('href', '#/configuration');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('recettes');
   await ouvert(page, 'Atelier');
@@ -161,14 +166,32 @@ test('REQ009_AC1_AC5_AC7_AC10_AC19_AC20_AC21 REQ024_AC1_AC3_AC4_AC6 : neuf ongle
       await expect(pied.locator('*')).toHaveCount(0);
     }
   }
-  // Les neuf onglets entiers dans la fenêtre, sans défilement de côté.
+  // Les dix onglets entiers dans la fenêtre, sans défilement de côté.
   for (const largeur of [390, 768, 1280]) {
     await page.setViewportSize({ width: largeur, height: 720 });
-    await expect(nav.getByRole('link')).toHaveCount(9);
+    await expect(nav.getByRole('link')).toHaveCount(10);
     for (const onglet of await nav.getByRole('link').all()) {
       await expect(onglet).toBeInViewport({ ratio: 1 });
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(largeur);
+  }
+  // Au téléphone : trois lignes, des onglets assez grands, qu'en ouvrir un ne déplace pas.
+  await page.setViewportSize({ width: 390, height: 844 });
+  let lignes;
+  for (const nom of ONGLETS) {
+    await nav.getByRole('link', { name: nom, exact: true }).click();
+    await ouvert(page, nom);
+    const places = await nav.getByRole('link').evaluateAll((liens) =>
+      liens.map((a) => {
+        const { y, width, height } = a.getBoundingClientRect();
+        return { y, width, height };
+      }),
+    );
+    expect(new Set(places.map((p) => p.y)).size, nom).toBe(3);
+    expect(Math.min(...places.map((p) => p.height)), nom).toBeGreaterThanOrEqual(36);
+    expect(Math.min(...places.map((p) => p.width)), nom).toBeGreaterThanOrEqual(44);
+    lignes ??= places.map((p) => p.y);
+    expect(places.map((p) => p.y), nom).toEqual(lignes);
   }
 
   const racine = page.locator('html');
