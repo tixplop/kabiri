@@ -332,7 +332,7 @@ fn REQ022_AC6_le_readme_presente_le_guide_et_son_bouton() {
 }
 
 #[test]
-fn REQ034_AC22_AC35_AC37_AC39_AC41_le_readme_dit_comment_demander_un_changement() {
+fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_le_readme_dit_comment_demander_un_changement() {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
     let blocs: Vec<String> = section(&readme, "Premier lancement")
         .split("\n\n")
@@ -358,6 +358,15 @@ fn REQ034_AC22_AC35_AC37_AC39_AC41_le_readme_dit_comment_demander_un_changement(
          message : l'agent se souvient de ce que vous avez dit.",
         "L'agent ne répond qu'à un message à la fois. Pendant ce temps, tu peux relire les autres \
          discussions ou préparer un message, puis l'envoyer après sa réponse.",
+        "**Analyse.** Kabiri analyse d'abord chaque demande, pendant qu'un autre ticket peut être \
+         en développement. Une session lit le code et prépare le travail, sans rien modifier. Elle \
+         peut te poser des questions. Les livraisons, les revues et les audits ne sont pas \
+         analysés.",
+        "Pour suivre une analyse, ouvre le ticket dans « Kanban ». « Lire le journal » montre le \
+         travail en cours, puis « Lire l'analyse » montre le résultat. « Arrêter et remettre à \
+         trier » arrête l'analyse sans mettre Kabiri en pause.",
+        "Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse \
+         consomme le budget Claude en même temps que le développement.",
         "**Voie directe.** Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul \
          agent fait tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.",
         "Pour demander le cycle complet, écris `cycle complet` dans le ticket. Tu peux alors \
@@ -369,6 +378,29 @@ fn REQ034_AC22_AC35_AC37_AC39_AC41_le_readme_dit_comment_demander_un_changement(
         blocs.get(guide + 1..guide + 1 + attendus.len()),
         Some(&attendus.map(String::from)[..])
     );
+}
+
+#[test]
+fn REQ034_AC47_le_readme_cite_les_colonnes_et_les_tickets_en_analyse() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    assert!(section(&readme, "Aperçu").contains(
+        "\n![Les six colonnes du kanban, avec un ticket en cours et sa barre d'avancement]\
+         (docs/captures/kanban.png)\n"
+    ));
+    // Le dossier inconnu, puis l'import.
+    for (titre, attendu) in [
+        (
+            "Premier lancement",
+            "ramène les tickets « Prêt », « Analyse » et « Développement » dans « À trier »",
+        ),
+        (
+            "Importer un projet simple-factory",
+            "Les tickets « Prêt », « Analyse » et « Développement » arrivent dans « À trier »",
+        ),
+    ] {
+        let texte = une_ligne(section(&readme, titre));
+        assert!(texte.contains(attendu), "{attendu} : {texte}");
+    }
 }
 
 #[test]

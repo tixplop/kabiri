@@ -75,7 +75,15 @@ const JOURNAL =
   "Le journal d'un ticket. Dans « Kanban », ouvre le ticket en cours, puis clique sur « Lire le journal ». Tu y vois ce que font la session et ses agents, sans les déranger. Il se lit seulement pendant que la session tourne.";
 const DUREE =
   'Durée des tests. Les tests qui ont ralenti et les plus lents. Coche ceux à améliorer, puis clique sur « Créer le ticket ».';
-// La voie directe (AC-034-36), entre « Kabiri traite « Prêt » » et « Un ticket fini ».
+// Le paragraphe sur « Prêt » (AC-034-46), puis l'analyse (AC-034-43), textes de `design.md`, V-011.
+const PRET =
+  'Kabiri traite « Prêt » de haut en bas. Un ticket mis dans « Prêt » démarre seul. Pendant un atelier ou une construction, il attend.';
+const ANALYSE = [
+  "Analyse. Kabiri analyse d'abord chaque demande, pendant qu'un autre ticket peut être en développement. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.",
+  "Pour suivre une analyse, ouvre le ticket dans « Kanban ». « Lire le journal » montre le travail en cours, puis « Lire l'analyse » montre le résultat. « Arrêter et remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
+  "Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse consomme le budget Claude en même temps que le développement.",
+];
+// La voie directe (AC-034-36), entre l'analyse et « Un ticket fini ».
 const VOIE = [
   "Voie directe. Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul agent fait tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.",
   "Pour demander le cycle complet, écris cycle complet dans le ticket. Tu peux alors approuver les changements d'écran avant qu'ils soient faits.",
@@ -83,7 +91,7 @@ const VOIE = [
 // Les débuts en gras de chaque partie, dans l'ordre.
 const GRAS = [
   ['Les MCP.', 'Un projet qui a déjà du code.'],
-  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Retrouver une discussion.', 'Voie directe.', 'Modèles de tickets.'],
+  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Retrouver une discussion.', 'Analyse.', 'Voie directe.', 'Modèles de tickets.'],
   ['Être prévenu.', 'Une question.', 'Une autorisation.', 'Suivre les recommandations.'],
   ['Arrêter un ticket en cours.'],
   [
@@ -109,7 +117,7 @@ const CAPTURES = [
     'kanban',
     'les colonnes du kanban',
     1,
-    "Les cinq colonnes du kanban : À trier, Prêt, Développement, Fait et Livré, avec un ticket en cours et sa barre d'avancement",
+    "Les six colonnes du kanban : À trier, Prêt, Analyse, Développement, Fait et Livré, avec un ticket en cours et sa barre d'avancement",
     'Pour lancer un ticket resté',
   ],
   [
@@ -127,6 +135,26 @@ const CAPTURES = [
     'Statistiques.',
   ],
 ];
+
+// Les colonnes que montre la capture : les bandes qui se détachent du fond, sur une ligne de pixels
+// prise sous leur bord du haut et au-dessus de leurs titres.
+const colonnesMontrees = (image) =>
+  image.evaluate((img) => {
+    const toile = document.createElement('canvas');
+    toile.width = img.naturalWidth;
+    toile.height = img.naturalHeight;
+    const dessin = toile.getContext('2d');
+    dessin.drawImage(img, 0, 0);
+    const { data } = dessin.getImageData(0, 44, toile.width, 1);
+    let bandes = 0;
+    let largeur = 0;
+    for (let x = 0; x < toile.width; x++) {
+      const ecart = [0, 1, 2].reduce((somme, c) => somme + Math.abs(data[4 * x + c] - data[c]), 0);
+      largeur = ecart > 8 ? largeur + 1 : 0;
+      if (largeur === 100) bandes += 1;
+    }
+    return bandes;
+  });
 
 let kabiri;
 test.afterEach(() => kabiri?.arreter());
@@ -151,7 +179,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42 : le guide depuis les neuf onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46 : le guide depuis les neuf onglets (P-007)', async ({
   page,
   context,
   request,
@@ -266,9 +294,9 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   expect(lignes[1][demander.length]).toMatch(/^Dans « Kanban », clique sur « Nouveau ticket »/);
   expect(lignes[1].slice(-MODELES.length)).toEqual(MODELES);
   const traite = lignes[1].findIndex((l) => l.startsWith('Kabiri traite « Prêt » de haut en bas'));
-  expect(lignes[1][traite]).toMatch(/il attend\.$/);
-  expect(lignes[1].slice(traite + 1, traite + 1 + VOIE.length)).toEqual(VOIE);
-  expect(lignes[1][traite + 1 + VOIE.length]).toMatch(/^Un ticket fini passe dans « Fait »\./);
+  const suite = [PRET, ...ANALYSE, ...VOIE];
+  expect(lignes[1].slice(traite, traite + suite.length)).toEqual(suite);
+  expect(lignes[1][traite + suite.length]).toMatch(/^Un ticket fini passe dans « Fait »\./);
   expect(lignes[2][1]).toBe(PREVENU);
   expect(lignes[2][2]).toMatch(/^Une question\./);
   expect(lignes[2].slice(-RECOMMANDATIONS.length)).toEqual(RECOMMANDATIONS);
@@ -327,6 +355,8 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
     const refusee = await request.get(`${kabiri.adresse}/captures/${fichier}.png`);
     expect(refusee.headers()['content-type']).not.toBe('image/png');
   }
+
+  expect(await colonnesMontrees(panneau.locator('img[src="/captures/kanban.png"]'))).toBe(6);
 
   // Une mise à jour de la page pendant la lecture.
   const lien = panneau.getByRole('link', { name: 'Ouvrir en grand : les colonnes du kanban' });

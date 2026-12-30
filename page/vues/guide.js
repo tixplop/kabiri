@@ -87,10 +87,20 @@ const texte = () =>
     capture(
       'kanban',
       'les colonnes du kanban',
-      "Les cinq colonnes du kanban : À trier, Prêt, Développement, Fait et Livré, avec un ticket en cours et sa barre d'avancement",
+      "Les six colonnes du kanban : À trier, Prêt, Analyse, Développement, Fait et Livré, avec un ticket en cours et sa barre d'avancement",
     ),
     p(
-      'Kabiri traite « Prêt » de haut en bas, un ticket à la fois. Un ticket mis dans « Prêt » démarre seul. Pendant un atelier ou une construction, il attend.',
+      'Kabiri traite « Prêt » de haut en bas. Un ticket mis dans « Prêt » démarre seul. Pendant un atelier ou une construction, il attend.',
+    ),
+    p(
+      gras('Analyse.'),
+      " Kabiri analyse d'abord chaque demande, pendant qu'un autre ticket peut être en développement. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.",
+    ),
+    p(
+      "Pour suivre une analyse, ouvre le ticket dans « Kanban ». « Lire le journal » montre le travail en cours, puis « Lire l'analyse » montre le résultat. « Arrêter et remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
+    ),
+    p(
+      "Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse consomme le budget Claude en même temps que le développement.",
     ),
     p(
       gras('Voie directe.'),

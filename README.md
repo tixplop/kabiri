@@ -14,7 +14,7 @@ L'atelier construit la spécification avec toi, une question à la fois.
 
 Le kanban suit chaque demande, de l'idée à la version livrée.
 
-![Les cinq colonnes du kanban, avec un ticket en cours et sa barre d'avancement](docs/captures/kanban.png)
+![Les six colonnes du kanban, avec un ticket en cours et sa barre d'avancement](docs/captures/kanban.png)
 
 Les statistiques montrent ce que coûte chaque demande.
 
@@ -125,6 +125,17 @@ l'agent se souvient de ce que vous avez dit.
 L'agent ne répond qu'à un message à la fois. Pendant ce temps, tu peux relire les autres
 discussions ou préparer un message, puis l'envoyer après sa réponse.
 
+**Analyse.** Kabiri analyse d'abord chaque demande, pendant qu'un autre ticket peut être en
+développement. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te
+poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.
+
+Pour suivre une analyse, ouvre le ticket dans « Kanban ». « Lire le journal » montre le travail en
+cours, puis « Lire l'analyse » montre le résultat. « Arrêter et remettre à trier » arrête l'analyse
+sans mettre Kabiri en pause.
+
+Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse consomme le
+budget Claude en même temps que le développement.
+
 **Voie directe.** Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul agent fait
 tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.
 
@@ -139,9 +150,9 @@ Claude Code à ta place. Ne réponds « oui » que si tu fais confiance à tout 
 réponse arrête Kabiri sans rien changer.
 
 Un « oui » retire le mot de passe, le jeton de l'adresse et le certificat du projet (sans nouveau
-mot de passe, la page ne s'ouvre que sur ce poste) et ramène les tickets « Prêt » et
-« Développement » dans « À trier ». La question n'est ensuite plus posée. Un dossier déplacé ou
-renommé la repose.
+mot de passe, la page ne s'ouvre que sur ce poste) et ramène les tickets « Prêt »,
+« Analyse » et « Développement » dans « À trier ». La question n'est ensuite plus posée. Un dossier
+déplacé ou renommé la repose.
 
 Les projets utilisés avec une version précédente la posent aussi une fois. Arrête d'abord l'ancien
 Kabiri (Ctrl+C) avant de lancer le nouveau : tant qu'il tourne, rien n'est retiré.
@@ -170,7 +181,8 @@ l'import si la ligne `Produit:` de `../project/factory/plan.md` est le nom de ce
 de tickets et de rapports.
 
 - « Importer » copie la mémoire dans `.kabiri/`. Le code et l'ancien `project/` ne changent pas.
-- Les tickets « Prêt » et « Développement » arrivent dans « À trier » : rien ne démarre sans toi.
+- Les tickets « Prêt », « Analyse » et « Développement » arrivent dans « À trier » : rien ne démarre
+  sans toi.
 - Un lien de l'ancienne mémoire qui mène hors du dossier qui contient `project/` et le code fait
   refuser l'import : remplace-le par le vrai fichier ou dossier.
 - « Pas maintenant » ne copie rien ; l'import est proposé de nouveau au lancement suivant.
