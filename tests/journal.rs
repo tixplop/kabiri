@@ -9,13 +9,12 @@ use std::time::SystemTime;
 
 use serde_json::{Value, json};
 
-use commun::depot::{self, copie_du_serveur, noter_le_travail};
-use kabiri::tickets::{EtatTravail, Statut};
+use commun::depot;
 
 use commun::{
-    Appel, Projet, REUSSIE, analyse, attendre_que, demande, donnees, ecrire, git, kanban_sh,
-    lancer, lancer_et, lire_exige_la_connexion, pret, projet, projet_avec_analyses, revue, session,
-    ticket, verdict,
+    Appel, Projet, REUSSIE, analyse, attendre_que, courant, demande, donnees, ecrire, git,
+    kanban_sh, lancer, lancer_et, lire_exige_la_connexion, pret, projet, projet_avec_analyses,
+    revue, session, ticket, verdict,
 };
 
 fn lire(projet: &Projet, parametres: &str) -> (u16, Value) {
@@ -99,9 +98,9 @@ fn REQ045_AC1_le_journal_de_la_session_se_lit_pour_les_quatre_types_de_ticket() 
             assert_eq!(reponse["journaux"][0]["tache"], attendue);
         }
         if id == 2 || id == 3 {
-            kanban_sh(&projet, &appel, &["rapport", rapport]);
+            kanban_sh(&appel, &["rapport", rapport]);
         }
-        verdict(&projet, &appel, &["fait", &id.to_string()]);
+        verdict(&appel, &["fait", &id.to_string()]);
         attendre_que("session finie", || session_montree(&projet) != id);
         assert_eq!(lire(&projet, &format!("ticket={id}")).0, 404);
     }
@@ -264,14 +263,13 @@ fn REQ090_AC1_le_journal_d_un_ticket_developpe_dans_la_copie_est_lu_depuis_elle(
     let _kabiri = lancer_et(&projet, "0", &[("CLAUDE_CONFIG_DIR", "claude-relatif")]);
     demande(&projet, "tri");
     let appel = session(&projet, 1);
-    let copie = copie_du_serveur(&projet);
-    drop(copie.occuper(1, true, None).expect("préparation"));
-    noter_le_travail(&projet, 1, Statut::EnCours, Some(EtatTravail::EnCours));
+    let code = courant(&appel);
+    assert_ne!(code, projet.dossier);
     let id = appel.option("--session-id");
     let ligne = json!({"type": "assistant", "timestamp": "2026-01-02T10:00:00Z",
         "message": {"content": [{"type": "text", "text": "dans la copie"}]}});
     let transcription = format!("claude-relatif/projects/p/{id}.jsonl");
-    depot::poser(copie.code().join(transcription), &format!("{ligne}\n"));
+    depot::poser(code.join(transcription), &format!("{ligne}\n"));
 
     let reponse = journal(&projet, "ticket=1");
     assert_eq!(textes(&reponse), ["dans la copie"]);

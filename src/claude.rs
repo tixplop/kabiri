@@ -18,6 +18,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::analyse;
 use crate::cli;
+use crate::copie;
 use crate::factory;
 use crate::mcp;
 use crate::memoire::Memoire;
@@ -26,7 +27,7 @@ use crate::relais;
 use crate::tickets::{self, Genre, Ticket, en_une_ligne};
 
 /// Propres à une session qui aurait lancé Kabiri : une session neuve ne doit pas en hériter.
-const HERITEES: [&str; 13] = [
+const HERITEES: [&str; 14] = [
     "CLAUDECODE",
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_CODE_CHILD_SESSION",
@@ -40,6 +41,7 @@ const HERITEES: [&str; 13] = [
     "CLAUDE_EFFORT",
     "CLAUDE_JOB_DIR",
     SESSION_DE_TICKET,
+    copie::PROJET,
 ];
 /// Posée dans la session qui traite un ticket.
 pub(crate) const SESSION_DE_TICKET: &str = "KANBAN_TICKET";
@@ -165,6 +167,8 @@ pub enum Travail {
         repris: bool,
         /// Le fichier de son analyse terminée est là.
         analyse: bool,
+        /// Il se développe dans la copie de travail du projet.
+        copie: bool,
     },
     Atelier,
     Construction,
@@ -311,7 +315,8 @@ impl Claude {
         }
     }
 
-    /// Lance une session dans le projet et attend sa fin ; ses questions disparaissent avec elle.
+    /// Lance une session dans le projet, ou dans sa copie, et attend sa fin ; ses questions
+    /// disparaissent avec elle.
     pub async fn session(&self, session: Session<'_>) -> Fin {
         let sujet = session.travail.sujet();
         let lancee = match self.preparer(&session) {
@@ -352,8 +357,20 @@ impl Claude {
         let factory = factory::avec_mcp(&self.factory, choix.donnes())?;
         let mut reglages = refus();
         refuser(&mut reglages, choix.refuses());
+        let projet = self.memoire.projet();
+        let code = match session.travail {
+            Travail::Ticket { copie: true, .. } => {
+                let copie = copie::du_projet(projet).ok_or(copie::SANS_DOSSIER_D_ETAT)?;
+                refuser_le_projet(&mut reglages, projet);
+                Some(copie.code())
+            }
+            _ => None,
+        };
         let mut commande =
             self.commande_de_session(sujet, None, session.id, session.reprise, &reglages);
+        if let Some(code) = code {
+            commande.current_dir(code).env(copie::PROJET, projet);
+        }
         commande
             .args(["--output-format", "json"])
             .args(["--permission-mode", self.mode])
@@ -1030,6 +1047,26 @@ fn refus() -> Value {
     json!({"permissions": {"deny": REFUSES}})
 }
 
+/// Pour une session dans la copie : les mêmes refus pour le projet, en chemin absolu (deux barres
+/// en tête), et plus aucune écriture chez lui.
+fn refuser_le_projet(reglages: &mut Value, projet: &std::path::Path) {
+    // Dans une règle, ces caractères du chemin seraient lus comme un motif.
+    let mut ici = String::from("/");
+    for c in projet.display().to_string().chars() {
+        if matches!(c, '\\' | '[' | ']' | '*' | '?') {
+            ici.push('\\');
+        }
+        ici.push(c);
+    }
+    let absolus = REFUSES
+        .iter()
+        .map(|regle| regle.replacen('(', &format!("({ici}/"), 1));
+    let tout = format!("Edit({ici}/**)");
+    if let Some(refuses) = reglages["permissions"]["deny"].as_array_mut() {
+        refuses.extend(absolus.chain([tout]).map(Value::from));
+    }
+}
+
 /// Retire ces MCP de la session.
 fn refuser<'a>(reglages: &mut Value, noms: impl Iterator<Item = &'a str>) {
     let refuses: Vec<Value> = noms.map(|nom| json!({"serverName": nom})).collect();
@@ -1054,13 +1091,14 @@ fn garder(reglages: &mut Value, permis: &[String]) {
 /// La consigne ajoutée à celles de Claude Code.
 fn consigne(travail: Travail, factory: &std::path::Path) -> String {
     let commun = "- L'humain ne voit pas tes textes, seulement tes questions (AskUserQuestion) et tes demandes d'autorisation, sur la page de Kabiri. Tout ce qu'il doit savoir pour répondre va dans la question elle-même (son texte, la description et le preview de ses options) : ne le renvoie à rien que tu aurais écrit à côté, même si un skill dit de le lui donner avant la question. Pour une maquette, cite dans la question le chemin de chaque image (.kabiri/factory/maquettes/….png), celle d'avant comprise s'il y en a une : la page l'affiche. Il peut répondre longtemps après : attends sa réponse, ne réponds jamais à sa place.";
-    let (id, genre, repris, analyse) = match travail {
+    let (id, genre, repris, analyse, copie) = match travail {
         Travail::Ticket {
             id,
             genre,
             repris,
             analyse,
-        } => (id, genre, repris, analyse),
+            copie,
+        } => (id, genre, repris, analyse, copie),
         Travail::Atelier => {
             return format!(
                 "Cette session mène l'atelier. Kabiri l'a lancée, sans terminal.\n{commun}"
@@ -1104,6 +1142,11 @@ fn consigne(travail: Travail, factory: &std::path::Path) -> String {
             format!("La demande est une seule proposition, même si elle contient des « ; ».{reprise}{analyse}")
         }
     };
+    let ou = if copie {
+        "\n- Tu travailles dans une copie du projet (`git worktree`), sur la branche du ticket, avec sa propre mémoire .kabiri/. Avant les tests, lance la commande « install » de .kabiri/factory/plan.md. N'écris rien dans le dossier principal du projet : Kabiri y amène ton travail à la fin."
+    } else {
+        ""
+    };
     let condition = match genre {
         Genre::Revue | Genre::Audit => {
             "le rapport est écrit et enregistré, quel que soit son verdict"
@@ -1115,7 +1158,7 @@ fn consigne(travail: Travail, factory: &std::path::Path) -> String {
         "Cette session traite le ticket #{id} du kanban, et lui seul. Kabiri l'a lancée, sans terminal.
 - Le suivi de la commande est déjà ouvert : ne lance pas « suivi.sh début ».
 {commun}
-- {cadre}
+- {cadre}{ou}
 - Tout dernier acte, après « suivi.sh fin » : {kanban} fait {id} si {condition} ; sinon {kanban} bloqué {id} \"<ce qui manque et pourquoi, en une ligne>\". Sans ce verdict, le ticket compte comme interrompu.
 - N'écris pas dans kanban.json, n'appelle pas le serveur de la page, ne touche à aucun autre ticket."
     )
@@ -1493,6 +1536,72 @@ mod tests {
                 attendue,
                 "{stdout}"
             );
+        }
+    }
+
+    fn consigne_de_ticket(copie: bool) -> String {
+        let travail = Travail::Ticket {
+            id: 7,
+            genre: Genre::Demande,
+            repris: false,
+            analyse: true,
+            copie,
+        };
+        consigne(travail, std::path::Path::new("/factory"))
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ086_AC8_REQ080_AC10_la_consigne_dit_la_copie_l_installation_et_l_analyse() {
+        let dans_la_copie = consigne_de_ticket(true);
+        for attendu in [
+            "Tu travailles dans une copie du projet",
+            "Avant les tests, lance la commande « install » de .kabiri/factory/plan.md",
+            ".kabiri/analyses/7.md",
+        ] {
+            assert!(dans_la_copie.contains(attendu), "{dans_la_copie}");
+        }
+        let dans_le_projet = consigne_de_ticket(false);
+        assert!(
+            !dans_le_projet.contains("copie du projet"),
+            "{dans_le_projet}"
+        );
+        assert!(!dans_le_projet.contains("install"), "{dans_le_projet}");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ007_AC11_dans_la_copie_le_projet_et_sa_memoire_sont_refuses_en_chemin_absolu() {
+        let mut reglages = refus();
+        refuser_le_projet(&mut reglages, std::path::Path::new("/home/a/projet"));
+        let refuses: Vec<&str> = reglages["permissions"]["deny"]
+            .as_array()
+            .expect("refus")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        // Ceux de la copie, puis les mêmes pour le projet, puis tout le projet en écriture.
+        let mut attendus: Vec<String> = REFUSES.iter().map(|regle| regle.to_string()).collect();
+        for regle in REFUSES {
+            let (outil, chemin) = regle.split_once('(').expect("règle");
+            attendus.push(format!("{outil}(//home/a/projet/{chemin}"));
+        }
+        attendus.push("Edit(//home/a/projet/**)".to_string());
+        assert_eq!(refuses, attendus);
+
+        // Un chemin qui contient des caractères de motif est pris à la lettre.
+        let mut reglages = refus();
+        refuser_le_projet(
+            &mut reglages,
+            std::path::Path::new(r"/home/a/[client]/a*b?c\d"),
+        );
+        let refuses = reglages["permissions"]["deny"].to_string();
+        let echappe = r"//home/a/\[client\]/a\*b\?c\\d";
+        for regle in [
+            format!("Read({echappe}/.kabiri/jeton)"),
+            format!("Edit({echappe}/**)"),
+        ] {
+            assert!(refuses.contains(&json!(regle).to_string()), "{refuses}");
         }
     }
 }

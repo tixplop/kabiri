@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::copie;
 use crate::discussion;
 use crate::memoire::Memoire;
 use crate::proposition;
@@ -45,7 +46,9 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
         _ => None,
     };
     let (sujet, discussion) = lus.ok_or_else(|| Erreur::refus(usage))?;
-    let memoire = Arc::new(Memoire::ouvrir(&std::env::current_dir()?)?);
+    // Lancé dans la copie d'un ticket, le relais parle au dossier principal.
+    let principale = copie::memoire_principale(&std::env::current_dir()?);
+    let memoire = Arc::new(Memoire::ouvrir(principale.projet())?);
     for ligne in io::stdin().lock().lines() {
         // Une ligne illisible ou une notification n'attend pas de réponse.
         let Ok(message) = serde_json::from_str::<Value>(&ligne?) else {

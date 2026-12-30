@@ -32,6 +32,7 @@ const TICKET_7: Travail = Travail::Ticket {
     genre: Genre::Demande,
     repris: false,
     analyse: false,
+    copie: false,
 };
 const REUSSIE: &str = r#"{"is_error": false, "result": "fini"}"#;
 const DISCUSSION: &str = "5f1d2c7a-9b34-4e18-a0c6-83d4f5b21e97";
@@ -271,7 +272,7 @@ async fn REQ007_AC1_AC5_la_question_s_affiche_attend_et_sa_reponse_arrive_a_la_s
         assert_eq!(appel.variable(variable).as_deref(), Some(valeur));
     }
 
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     relais.envoyer(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-06-18"}}));
     let initialise = relais.recevoir();
@@ -414,7 +415,7 @@ async fn REQ007_AC5_les_questions_d_une_session_terminee_disparaissent() {
     attendre_questions(&projet, 1);
     let session = demarrer(&claude, TICKET_7, false);
     let appel = appel_de_session(&projet);
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     relais.appeler(1, "Bash", json!({"command": "ls"}));
     attendre_questions(&projet, 2);
     appel.finir(REUSSIE);
@@ -435,7 +436,7 @@ async fn REQ050_AC2_AC4_AC5_AC6_REQ007_AC1_les_recommandations_sont_acceptees_sa
     let _kabiri = projet.lancer(&[]);
     let session = demarrer(&claude, TICKET_7, false);
     let appel = appel_de_session(&projet);
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     let recommandee = json!({"questions": [{
         "question": "Quelle base ?",
         "header": "Stack",
@@ -979,7 +980,7 @@ async fn REQ078_AC1_AC2_AC3_AC7_AC8_REQ083_AC3_l_analyse_est_lancee_en_lecture_s
     }
 
     // Le relais n'a que les questions : aucun ticket à proposer.
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     relais.envoyer(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
     let outils = relais.recevoir();
     let noms: Vec<&Value> = (outils["result"]["tools"].as_array().expect("outils").iter())
@@ -1052,7 +1053,7 @@ async fn REQ078_AC6_une_analyse_arretee_ou_echouee_ne_rend_pas_de_texte_ni_de_fi
     attendre_que("note de l'analyse", || {
         fs::read_to_string(projet.memoire("session-analyse")).is_ok_and(|n| n == attendue)
     });
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     relais.appeler(1, "AskUserQuestion", une_question());
     attendre_questions(&projet, 1);
 

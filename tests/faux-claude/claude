@@ -13,6 +13,7 @@
 # `fin`, sa sortie JSON. En `stream-json`, ce que le test ajoute au fichier `flux` de ce dossier
 # sort tel quel avant, et `fin` reçoit le `type` d'un résultat s'il n'en a pas.
 # .kabiri/sessions/ : de même, chaque session notée dans son dossier 1, 2, 3…
+# Dans la copie d'un ticket, ces dossiers sont ceux du projet, que `KABIRI_PROJET` nomme.
 # Une analyse (`analyse-<n>` dans `--mcp-config`) réussit aussitôt, sans coût ; avec
 # .kabiri/faux-analyses/, elle y est notée de même, et jamais dans sessions/.
 if [[ "$*" == "auth status" ]]; then
@@ -101,11 +102,12 @@ if [[ "$1" == -p && " $* " == *" --model haiku "* && -n "${FAUX_CLAUDE_TITRE:-}"
   cat "$FAUX_CLAUDE_TITRE/titre" 2>/dev/null
   exit
 fi
-dossier=.kabiri/faux
-suite=.kabiri/sessions
+racine=${KABIRI_PROJET:-.}
+dossier=$racine/.kabiri/faux
+suite=$racine/.kabiri/sessions
 analyse='"analyse-[0-9]+"'
 if [[ "$1" == -p && "$*" =~ $analyse ]]; then
-  suite=.kabiri/faux-analyses
+  suite=$racine/.kabiri/faux-analyses
   if [[ ! -d "$suite" ]]; then
     cat >/dev/null
     echo '{"is_error": false, "result": "Analyse faite.\nDépend de: aucun"}'

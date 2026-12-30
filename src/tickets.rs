@@ -261,6 +261,13 @@ impl Ticket {
         self.travail = None;
     }
 
+    /// Sorti de « Développement », son travail dans la copie est à reprendre ; fini, il le reste.
+    fn garder_le_travail(&mut self) {
+        if self.travail == Some(EtatTravail::EnCours) {
+            self.travail = Some(EtatTravail::Garde);
+        }
+    }
+
     /// Au retour dans « À trier », seule une analyse terminée vaut encore.
     fn oublier_l_analyse_inaboutie(&mut self) {
         self.analyse.take_if(|a| a.etat != EtatAnalyse::Terminee);
@@ -358,6 +365,7 @@ pub(crate) fn tout_remettre_a_trier(memoire: &Memoire) -> Result<(), String> {
             ticket.pret = None;
             ticket.pris = None;
             ticket.commande = None;
+            ticket.garder_le_travail();
             ticket.oublier_l_analyse_inaboutie();
         }
         Ok(())
@@ -992,10 +1000,7 @@ impl Kanban {
         ticket.bloque = Some(maintenant());
         ticket.pris = None;
         ticket.commande = None;
-        // Fini, il le reste : seul son retour dans le projet sera retenté.
-        if ticket.travail == Some(EtatTravail::EnCours) {
-            ticket.travail = Some(EtatTravail::Garde);
-        }
+        ticket.garder_le_travail();
         ticket.oublier_l_analyse_inaboutie();
         Ok(())
     }
@@ -1391,6 +1396,9 @@ pub(crate) fn suivi(memoire: &Memoire) -> Value {
 /// Passe un ticket dans « Développement » et démarre le suivi de sa commande, au compte de `session`.
 /// Rend le kanban à jour et ce que le suivi a écrit.
 ///
+/// Fini, le ticket revient seulement dans « Développement » : aucune commande ne s'ouvre, et il
+/// retrouve la sienne.
+///
 /// Comme pour `faire`, `bloquer` et `arreter`, `principale` tient le kanban et `memoire`, celle du
 /// ticket, son plan et son suivi : deux mémoires différentes pour une demande développée dans la
 /// copie, la même deux fois sinon.
@@ -1405,7 +1413,7 @@ pub fn prendre(
     let projet = principale.projet();
     let arguments = arguments(lire(principale)?.trouver(id)?, scripts, kabiri, projet)?;
     let dans_la_copie = memoire.chemin("") != principale.chemin("");
-    let genre = modifier(principale, |kanban| {
+    let (genre, fini) = modifier(principale, |kanban| {
         kanban.trouver(id)?;
         if let Some(autre) = kanban.premier(Statut::EnCours).filter(|t| t.id != id) {
             return Err(Erreur::refus(format!(
@@ -1430,16 +1438,24 @@ pub fn prendre(
             }
         }
         ticket.cause = None;
-        if dans_la_copie && ticket.travail != Some(EtatTravail::Fini) {
+        if ticket.travail == Some(EtatTravail::Fini) {
+            return Ok((ticket.genre, true));
+        }
+        if dans_la_copie {
             ticket.travail = Some(EtatTravail::EnCours);
         }
         ticket.session = session.map(String::from);
         if ticket.genre.rend_un_rapport() {
             ticket.rapport = None;
         }
-        Ok(ticket.genre)
+        Ok((ticket.genre, false))
     })?;
-    let texte = ouvrir_commande(memoire, genre.commande(), &arguments, session)?;
+    let texte = if fini {
+        String::new()
+    } else {
+        ouvrir_commande(memoire, genre.commande(), &arguments, session)?
+    };
+    // Fini, la commande reste celle que son suivi porte : sa carte y garde son coût.
     let debut = suivi(memoire)["debut"].as_str().map(String::from);
     modifier(principale, |kanban| {
         kanban.trouver_mut(id)?.commande = debut;
@@ -2781,8 +2797,23 @@ mod tests {
         // Remis dans « Prêt » et repris, il reste fini : seul le retour est à retenter.
         modifier(&memoire, |k| k.placer(1, "prêt", None)).expect("prêt");
         assert_eq!(pris(&memoire, &copie).travail, Some(EtatTravail::Fini));
+        // Aucune commande n'est rouverte.
+        assert_eq!(suivi(&copie)["statut"], "terminé");
         arreter(&memoire, &copie, 1).expect("arrêté");
         assert_eq!(le_ticket(&memoire).travail, Some(EtatTravail::Fini));
+        std::fs::remove_dir_all(&projet).expect("ménage");
+    }
+
+    #[test]
+    fn REQ088_AC1_tout_remettre_a_trier_garde_le_travail() {
+        let (projet, memoire, copie) = avec_copie("tout-remettre");
+        pris(&memoire, &copie);
+        tout_remettre_a_trier(&memoire).expect("remis");
+        let ticket = le_ticket(&memoire);
+        assert_eq!(
+            (ticket.statut, ticket.travail),
+            (Statut::ATrier, Some(EtatTravail::Garde))
+        );
         std::fs::remove_dir_all(&projet).expect("ménage");
     }
 

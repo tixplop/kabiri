@@ -5,9 +5,13 @@
 //! « Prêt ». La pause ne survit pas à l'arrêt de Kabiri. Une commande hors du kanban, une
 //! évolution inachevée ou des fichiers non commités font attendre les tickets. Un ticket en cours
 //! s'arrête à la demande de l'humain : il revient dans « À trier », et le traitement se met en pause.
+//! Quand le projet s'y prête, une demande se développe dans la copie de travail, d'où son travail
+//! fini est amené dans le projet.
 
 use std::collections::HashSet;
+use std::fs::File;
 use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -18,14 +22,17 @@ use tokio::time::sleep;
 
 use crate::activites::{self, Activites, Reservation, construction_interrompue};
 use crate::analyse;
-use crate::claude::{Claude, Replique, Session, Travail};
+use crate::claude::{Claude, Fin, Replique, Session, Travail};
 use crate::commandes;
+use crate::copie::{self, Copie};
 use crate::import;
 use crate::mcp;
 use crate::memoire::{self, Memoire, PRISE_EN_CHARGE};
+use crate::numeros;
 use crate::prise_en_charge;
 use crate::questions::{self, Activite, DEMANDER, Sujet};
-use crate::tickets::{self, Analyse, Erreur, EtatAnalyse, Genre, Statut, Ticket};
+use crate::retour::{self, Reprise};
+use crate::tickets::{self, Analyse, Erreur, EtatAnalyse, EtatTravail, Genre, Statut, Ticket};
 
 /// Intervalle entre deux lectures du kanban.
 const PAS: Duration = Duration::from_millis(200);
@@ -50,6 +57,16 @@ enum Accord {
     SansObjet,
 }
 
+/// Là où se développe un ticket.
+struct Chantier {
+    /// La copie et son verrou, tenu jusqu'à la fin du ticket ; aucune dans le dossier principal.
+    copie: Option<(Copie, File)>,
+    /// Une session précédente l'a commencé.
+    repris: bool,
+    /// Son travail est fini : il ne reste qu'à le ramener.
+    fini: bool,
+}
+
 /// Pourquoi le traitement s'est mis en pause.
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -62,6 +79,8 @@ enum Arret {
     Refus,
     /// L'humain a arrêté le ticket, revenu dans « À trier ».
     Demande,
+    /// Le travail fini n'a pas pu entrer dans le projet : le ticket est revenu dans « À trier ».
+    Retour,
 }
 
 #[derive(Clone, Serialize)]
@@ -211,7 +230,17 @@ impl Etat {
 
     /// Renvoie le ticket arrêté dans « À trier », puis met en pause.
     fn arreter(&self, memoire: &Memoire, id: u64) -> Result<(), Erreur> {
-        tickets::arreter(memoire, memoire, id)?;
+        let copie = tickets::lire(memoire)?
+            .trouver(id)?
+            .travail
+            .and_then(|_| copie::du_projet(memoire.projet()));
+        // Son suivi est là où il se développe.
+        let du_ticket = copie.as_ref().and_then(|copie| copie.memoire_de(id));
+        let du_ticket = du_ticket.unwrap_or_else(|| Memoire::de(memoire.projet()));
+        tickets::arreter(memoire, &du_ticket, id)?;
+        if let Some(copie) = copie {
+            reporter(memoire, &copie, id);
+        }
         self.suspendre(memoire, id, Arret::Demande, tickets::ARRETE);
         Ok(())
     }
@@ -394,6 +423,29 @@ impl Traitement {
             activites,
             delai: delai(std::env::var(REGLAGE_DELAI).ok().as_deref()),
         }
+    }
+
+    /// Avant toute session : relève les numéros du ticket resté dans la copie, finit ou annule
+    /// le retour coupé, puis efface le travail abandonné.
+    pub fn reprendre_au_lancement(&self) {
+        let projet = self.memoire.projet();
+        let Some(copie) = copie::du_projet(projet) else {
+            return;
+        };
+        let reprise = retour::reprendre_le_retour(&copie, projet);
+        if let Ok(Some(id)) = copie.occupant() {
+            relever(&self.memoire, &copie, id);
+        }
+        match reprise {
+            Ok(Some(Reprise::Ramene(id))) => return self.ranger(&copie, id),
+            Ok(Some(Reprise::Bloque(id, blocage))) => {
+                self.retour_bloque(id, &blocage.to_string());
+            }
+            // Son travail n'est plus là : le ticket le dira en reprenant.
+            Ok(Some(Reprise::Annule(_)) | None) => {}
+            Err(e) => eprintln!("Impossible de reprendre le retour interrompu : {e}"),
+        }
+        nettoyer(&copie);
     }
 
     /// Traite « Prêt » jusqu'à l'arrêt de Kabiri.
@@ -651,7 +703,7 @@ impl Traitement {
             }
             reservation
         };
-        self.mener(&reservation, ticket.id, repris).await;
+        self.mener(&reservation, ticket.id).await;
     }
 
     /// Demande sur la page s'il faut livrer sans ces tickets, et attend la réponse.
@@ -695,40 +747,52 @@ impl Traitement {
         Ok(Accord::SansObjet)
     }
 
-    /// Prend le ticket et le confie à une session neuve, jusqu'à son issue ou son arrêt.
-    async fn mener(&self, reservation: &Reservation, id: u64, repris: bool) {
-        let (session, travail, texte) = match self.prendre(id, repris).await {
+    /// Prend le ticket et le confie à une session neuve, jusqu'à son issue ou son arrêt ; un
+    /// travail fini dans la copie est ensuite amené dans le projet.
+    async fn mener(&self, reservation: &Reservation, id: u64) {
+        let memoire = self.memoire.clone();
+        let chantier = match hors_des_requetes(move || preparer_le_chantier(&memoire, id)).await {
+            Ok(chantier) => chantier,
+            Err(e) => return self.non_prepare(id, &e).await,
+        };
+        let code = chantier.copie.as_ref().map(|(copie, _)| copie.code());
+        let pris = self.prendre(id, chantier.repris, code).await;
+        let (session, travail, texte) = match pris {
             Ok(pris) => pris,
-            // L'humain vient de le retirer de « Prêt ».
-            Err(_)
-                if !matches!(
-                    self.statut(id),
-                    Some(Statut::Pret | Statut::Analyse | Statut::EnCours)
-                ) =>
+            Err(e) => return self.non_pris(id, &e).await,
+        };
+        let (fin, arretee) = if chantier.fini {
+            let fin = Fin {
+                reussie: true,
+                cause: String::new(),
+            };
+            (fin, false)
+        } else {
+            self.etat.interne().session = Some((id, session.clone()));
+            let lancer = |texte, reprise| {
+                self.claude.session(Session {
+                    travail,
+                    id: &session,
+                    reprise,
+                    texte,
+                })
+            };
+            let (mut fin, mut arretee) = reservation.mener(lancer(&texte, false)).await;
+            if !arretee
+                && fin.reussie
+                && !self.claude.arrete()
+                && self.statut(id) == Some(Statut::EnCours)
+                && !self.fini(id)
             {
-                return;
+                (fin, arretee) = reservation.mener(lancer(RELANCE, true)).await;
             }
-            Err(e) => return self.interrompre(id, &e.to_string()).await,
+            // Avant de publier l'issue : la page ne propose plus de lire le journal.
+            self.etat.interne().session = None;
+            if let Some((copie, _)) = &chantier.copie {
+                reporter(&self.memoire, copie, id);
+            }
+            (fin, arretee)
         };
-        self.etat.interne().session = Some((id, session.clone()));
-        let lancer = |texte, reprise| {
-            self.claude.session(Session {
-                travail,
-                id: &session,
-                reprise,
-                texte,
-            })
-        };
-        let (mut fin, mut arretee) = reservation.mener(lancer(&texte, false)).await;
-        if !arretee
-            && fin.reussie
-            && !self.claude.arrete()
-            && self.statut(id) == Some(Statut::EnCours)
-        {
-            (fin, arretee) = reservation.mener(lancer(RELANCE, true)).await;
-        }
-        // Avant de publier l'issue : la page ne propose plus de lire le journal.
-        self.etat.interne().session = None;
         // Arrêté pendant le ticket : il reste dans « Développement » et sera repris au lancement suivant.
         if self.claude.arrete() {
             return;
@@ -738,6 +802,11 @@ impl Traitement {
             Some(Statut::EnCours) if arretee => {
                 if let Err(e) = self.etat.arreter(&self.memoire, id) {
                     self.interrompre(id, &e.to_string()).await;
+                }
+            }
+            Some(Statut::EnCours) if self.fini(id) => {
+                if let Some((copie, verrou)) = chantier.copie {
+                    return self.ramener(copie, verrou, id).await;
                 }
             }
             Some(Statut::EnCours) => {
@@ -754,6 +823,96 @@ impl Traitement {
                 self.suspendre(id, Arret::Echec, cause.unwrap_or_default());
             }
         }
+        if let Some((copie, verrou)) = chantier.copie {
+            // Le nettoyage passe la copie tenue.
+            drop(verrou);
+            nettoyer(&copie);
+        }
+    }
+
+    /// Le ticket n'a pas pu commencer : noté sur lui, sauf si l'humain vient de le retirer de
+    /// « Prêt ».
+    async fn non_pris(&self, id: u64, erreur: &Erreur) {
+        if matches!(
+            self.statut(id),
+            Some(Statut::Pret | Statut::Analyse | Statut::EnCours)
+        ) {
+            self.interrompre(id, &erreur.to_string()).await;
+        }
+    }
+
+    /// La copie n'a pas pu lui être donnée. Repris, il revient quand même dans « À trier », son
+    /// suivi fermé.
+    async fn non_prepare(&self, id: u64, erreur: &Erreur) {
+        let commence = tickets::lire(&self.memoire).is_ok_and(|kanban| {
+            kanban
+                .trouver(id)
+                .is_ok_and(|t| t.statut == Statut::EnCours && t.travail.is_some())
+        });
+        if !commence {
+            return self.non_pris(id, erreur).await;
+        }
+        let cause = erreur.to_string();
+        if let Err(e) = tickets::bloquer(&self.memoire, &self.memoire, id, &cause) {
+            eprintln!("Impossible de noter pourquoi le ticket #{id} s'est arrêté : {e}");
+        }
+        self.suspendre(id, Arret::Echec, &cause);
+    }
+
+    /// Amène le travail fini dans le projet, la copie tenue.
+    async fn ramener(&self, copie: Copie, verrou: File, id: u64) {
+        let memoire = self.memoire.clone();
+        let fait = hors_des_requetes(move || {
+            let retour = retour::ramener(&copie, memoire.projet(), id);
+            drop(verrou);
+            Ok((copie, retour))
+        });
+        match fait.await {
+            Ok((copie, Ok(()))) => self.ranger(&copie, id),
+            Ok((copie, Err(blocage))) => {
+                self.retour_bloque(id, &blocage.to_string());
+                nettoyer(&copie);
+            }
+            Err(e) => self.interrompre(id, &e.to_string()).await,
+        }
+    }
+
+    /// Le travail du ticket est dans le projet : le ticket passe dans « Fait », la copie s'en
+    /// défait, puis la note du retour est oubliée.
+    fn ranger(&self, copie: &Copie, id: u64) {
+        let range = tickets::modifier(&self.memoire, |kanban| {
+            // Rangé avant une coupure, il n'y a plus rien à faire.
+            let a_ranger = kanban
+                .trouver(id)
+                .is_ok_and(|t| t.statut == Statut::EnCours && t.travail == Some(EtatTravail::Fini));
+            if a_ranger {
+                kanban.ranger_le_ramene(id)?;
+            }
+            Ok(())
+        });
+        // La note reste : le lancement suivant rangera le ticket.
+        if let Err(e) = range {
+            return eprintln!("Impossible de ranger le ticket #{id} : {e}");
+        }
+        nettoyer(copie);
+        if let Err(e) = retour::oublier(copie) {
+            eprintln!("Impossible d'oublier le retour du ticket #{id} : {e}");
+        }
+    }
+
+    /// Le ticket revient dans « À trier », son travail toujours fini, et le traitement se met en
+    /// pause.
+    fn retour_bloque(&self, id: u64, cause: &str) {
+        let note = tickets::modifier(&self.memoire, |kanban| {
+            if kanban.trouver(id)?.statut == Statut::EnCours {
+                kanban.renvoyer(id, cause)?;
+            }
+            Ok(())
+        });
+        if let Err(e) = note {
+            eprintln!("Impossible de noter pourquoi le ticket #{id} n'est pas ramené : {e}");
+        }
+        self.suspendre(id, Arret::Retour, cause);
     }
 
     /// La session `improve` sans demande, qui reprend l'évolution inachevée.
@@ -793,16 +952,21 @@ impl Traitement {
     }
 
     /// Passe le ticket dans « Développement » : l'identifiant de sa session, son travail et sa
-    /// demande.
-    async fn prendre(&self, id: u64, repris: bool) -> Result<(String, Travail, String), Erreur> {
+    /// demande. `code` est la copie où il se développe.
+    async fn prendre(
+        &self,
+        id: u64,
+        repris: bool,
+        code: Option<PathBuf>,
+    ) -> Result<(String, Travail, String), Erreur> {
         let session = memoire::uuid().map_err(|e| Erreur::Panne(e.to_string()))?;
         let memoire = self.memoire.clone();
         let scripts = self.claude.scripts();
         let kabiri = self.claude.kabiri().to_path_buf();
         hors_des_requetes(move || {
-            oublier_l_ancienne_analyse(&memoire, id)?;
+            let du_ticket = Memoire::de(code.as_deref().unwrap_or(memoire.projet()));
             let (kanban, _) =
-                tickets::prendre(&memoire, &memoire, &scripts, &kabiri, id, Some(&session))?;
+                tickets::prendre(&memoire, &du_ticket, &scripts, &kabiri, id, Some(&session))?;
             let ticket = kanban.trouver(id)?;
             let texte = tickets::demande_de_session(ticket, &scripts, &kabiri, memoire.projet())?;
             // Un fichier absent ou illisible : le ticket est développé sans analyse.
@@ -814,6 +978,7 @@ impl Traitement {
                 genre: ticket.genre,
                 repris,
                 analyse,
+                copie: code.is_some(),
             };
             Ok((session, travail, texte))
         })
@@ -866,14 +1031,74 @@ impl Traitement {
         let kanban = tickets::lire(&self.memoire).ok()?;
         kanban.trouver(id).ok().map(|t| t.statut)
     }
+
+    /// La session a dit fini un travail qui reste à ramener.
+    fn fini(&self, id: u64) -> bool {
+        tickets::lire(&self.memoire).is_ok_and(|kanban| {
+            kanban
+                .trouver(id)
+                .is_ok_and(|t| t.travail == Some(EtatTravail::Fini))
+        })
+    }
+}
+
+/// Une demande se développe dans la copie, si le projet s'y prête : neuve, la copie est préparée,
+/// sinon son travail gardé lui est rendu. Un ticket commencé dans le projet y finit.
+fn preparer_le_chantier(memoire: &Memoire, id: u64) -> Result<Chantier, Erreur> {
+    // Avant la copie, qui reçoit l'analyse du ticket.
+    oublier_l_ancienne_analyse(memoire, id)?;
+    let kanban = tickets::lire(memoire)?;
+    let ticket = kanban.trouver(id)?;
+    let commence = ticket.statut == Statut::EnCours;
+    let neuf = ticket.travail.is_none();
+    let projet = memoire.projet();
+    let dans_la_copie =
+        !neuf || (!commence && ticket.genre == Genre::Demande && copie::possible(projet)?);
+    let copie = if dans_la_copie {
+        let copie = copie::du_projet(projet)
+            .ok_or_else(|| Erreur::Panne(copie::SANS_DOSSIER_D_ETAT.to_string()))?;
+        let verrou = copie.occuper(id, neuf, ticket.discussion.as_deref())?;
+        Some((copie, verrou))
+    } else {
+        None
+    };
+    Ok(Chantier {
+        copie,
+        repris: commence || !neuf,
+        fini: ticket.travail == Some(EtatTravail::Fini),
+    })
+}
+
+/// Porte le compteur du projet aux numéros écrits dans la mémoire du ticket.
+fn relever(memoire: &Memoire, copie: &Copie, id: u64) {
+    if let Some(du_ticket) = copie.memoire_de(id)
+        && let Err(e) = numeros::relever(memoire, &du_ticket)
+    {
+        eprintln!("Impossible de relever les numéros du ticket #{id} : {e}");
+    }
+}
+
+/// À chaque fin d'un ticket de la copie : ses numéros, son suivi et son historique.
+fn reporter(memoire: &Memoire, copie: &Copie, id: u64) {
+    relever(memoire, copie, id);
+    if let Err(e) = retour::reporter_le_suivi(copie, memoire.projet(), id) {
+        eprintln!("Impossible de reporter le suivi du ticket #{id} : {e}");
+    }
+}
+
+fn nettoyer(copie: &Copie) {
+    if let Err(e) = copie.nettoyer_les_abandonnes() {
+        eprintln!("Impossible d'effacer le travail abandonné : {e}");
+    }
 }
 
 /// Un ticket de « Prêt » part sans analyse : celle d'un passage précédent est effacée. Un ticket
-/// venu de « Analyse », ou repris, garde la sienne.
+/// venu de « Analyse », repris, ou dont le travail est gardé, garde la sienne.
 fn oublier_l_ancienne_analyse(memoire: &Memoire, id: u64) -> Result<(), Erreur> {
     tickets::modifier(memoire, |kanban| {
         let ticket = kanban.trouver_mut(id)?;
-        if ticket.statut == Statut::Pret && ticket.analyse.take().is_some() {
+        let neuf = ticket.statut == Statut::Pret && ticket.travail.is_none();
+        if neuf && ticket.analyse.take().is_some() {
             // Un fichier resté là ne retient pas le ticket : sa session ne le reçoit pas.
             if let Err(e) = analyse::effacer(memoire, id) {
                 eprintln!("Impossible d'effacer l'ancienne analyse du ticket #{id} : {e}");

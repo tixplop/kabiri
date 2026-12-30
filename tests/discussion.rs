@@ -427,7 +427,7 @@ fn REQ053_AC3_AC6_REQ055_AC4_une_reponse_arretee_ou_en_erreur_se_renvoie() {
     let id = discussion.option("--session-id");
 
     // Une question posée et répondue depuis la page, une autre laissée sans réponse.
-    let mut relais = Relais::de_la_session(&projet, &discussion);
+    let mut relais = Relais::de_la_session(&discussion);
     let premiere = poser(&projet, &mut relais, "Quelle base ?");
     let rendue = repondre(&projet, &mut relais, &premiere, "Quelle base ?", "Aucune");
     let gardee = &rendue["messages"][0]["questions"][0];
@@ -693,7 +693,7 @@ fn REQ055_AC7_un_changement_du_fil_est_annonce_aux_pages_ouvertes() {
     assert!(page.message(delai), "message envoyé : {}", page.recu());
     let appel = session(&projet, 1);
     page.calme(calme);
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     relais.appeler(
         1,
         "AskUserQuestion",
@@ -735,7 +735,7 @@ fn REQ055_AC1_AC3_AC8_kabiri_arrete_ou_tue_le_fil_est_repris_au_lancement_suivan
         assert_eq!(appel.option("--resume"), id, "{signal}");
 
         // Coupé pendant la réponse, une question en attente.
-        let mut relais = Relais::de_la_session(&projet, &appel);
+        let mut relais = Relais::de_la_session(&appel);
         relais.appeler(
             1,
             "AskUserQuestion",
@@ -785,7 +785,7 @@ fn REQ055_AC2_AC5_une_session_perdue_repart_du_fil_et_chaque_reponse_est_comptee
     envoyer(&projet, "Première idée");
     let appel = session(&projet, 1);
     let ancienne = appel.option("--session-id");
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     let question = poser(&projet, &mut relais, "Quelle base ?");
     repondre(
         &projet,
@@ -915,7 +915,7 @@ fn REQ056_AC1_AC3_AC6_AC9_AC10_REQ053_AC10_une_proposition_se_garde_se_remplace_
     envoyer(&projet, "Une idée");
     let appel = session(&projet, 1);
     let avant = hors_discussion(&projet);
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     let premiere = json!({
         "besoin": "  Exporter les recettes ",
         "decisions": ["CSV"], "ecartees": ["PDF"], "sources": ["https://exemple.fr/csv"],
@@ -982,7 +982,7 @@ fn REQ056_AC1_AC3_AC6_AC9_AC10_REQ053_AC10_une_proposition_se_garde_se_remplace_
     // La réponse finie, sans message en cours, plus rien n'est accepté.
     appel.finir(REUSSIE);
     attendre_etat(&projet, 0, "repondu");
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     let (rendu, erreur) = relais.proposer(json!({"besoin": "b", "demandes": demandes(&["X"])}));
     assert!(erreur, "{rendu}");
     assert_eq!(rendu, "aucun message n'attend de réponse");
@@ -1008,7 +1008,7 @@ fn REQ056_AC1_AC3_AC6_AC9_AC10_REQ053_AC10_une_proposition_se_garde_se_remplace_
     );
     envoyer(&projet, "Une autre liste");
     let appel = session(&projet, 3);
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     let (rendu, erreur) =
         relais.proposer(json!({"besoin": "Importer", "demandes": demandes(&["Importer"])}));
     assert!(!erreur, "{rendu}");
@@ -1142,7 +1142,7 @@ fn REQ058_AC1_AC3_AC6_AC8_AC9_les_tickets_sont_crees_dans_pret_avec_leur_note() 
     demande(&projet, "déjà là");
     envoyer(&projet, "Une idée");
     let appel = session(&projet, 1);
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     let longue = |lettre: &str, fois: usize| lettre.repeat(fois);
     let (rendu, erreur) = relais.proposer(json!({
         "besoin": "Exporter les recettes",
@@ -1397,7 +1397,7 @@ fn REQ053_AC10_REQ055_AC14_AC19_nouvelle_discussion_garde_l_ancien_fil_entier() 
     envoyer(&projet, "Une idée");
     let appel = session(&projet, 1);
     let ancienne = appel.option("--session-id");
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     let question = poser(&projet, &mut relais, "Nom ?");
     repondre(&projet, &mut relais, &question, "Nom ?", "Kabiri");
     let (rendu, erreur) =
@@ -1538,7 +1538,7 @@ fn REQ055_AC15_une_discussion_garde_son_identifiant_et_ses_dates() {
     let appel = session(&projet, 4);
     assert_eq!(activite(&projet), JADIS);
 
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     let question = poser(&projet, &mut relais, "Nom ?");
     assert_ne!(activite(&projet), JADIS, "question");
     vieillir(&projet);
@@ -1864,7 +1864,7 @@ fn REQ064_AC8_le_titre_va_dans_sa_discussion_sans_rien_effacer() {
     let demande = Appel::attendre(dossier.clone());
 
     // Tout ceci s'enregistre pendant la demande de titre.
-    let mut relais = Relais::de_la_session(&projet, &agent);
+    let mut relais = Relais::de_la_session(&agent);
     let question = poser(&projet, &mut relais, "Nom ?");
     repondre(&projet, &mut relais, &question, "Nom ?", "Kabiri");
     let (rendu, erreur) =
@@ -1927,7 +1927,7 @@ fn REQ065_AC10_question_proposition_cout_et_reponse_vont_dans_la_discussion_du_m
     assert_eq!(rendue["messages"][1]["texte"], "La suite");
     let appel = session(&projet, 3);
     assert_eq!(appel.option("--resume"), fil_de(&projet, FIL)["session"]);
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     relais.appeler(
         1,
         "AskUserQuestion",

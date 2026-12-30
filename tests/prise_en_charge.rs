@@ -271,7 +271,7 @@ fn REQ039_AC4_REQ040_AC1_AC2_AC3_AC4_REQ042_AC1_AC2_AC3_AC5_AC9_lancee_coupee_pu
     assert_eq!(lire(&projet, ".gitignore"), "cible/\n");
 
     // La session pose ses questions sur la page.
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     relais.appeler(
         1,
         "AskUserQuestion",

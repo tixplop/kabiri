@@ -150,6 +150,7 @@ pub async fn servir(
         etat.clone(),
         activites.clone(),
     );
+    traitement.reprendre_au_lancement();
     tokio::spawn(
         async move { tokio::join!(traitement.traiter(), traitement.analyser_les_demandes()) },
     );

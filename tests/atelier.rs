@@ -134,7 +134,7 @@ fn REQ016_AC1_l_atelier_demarre_et_ses_questions_vont_dans_l_onglet_atelier() {
     assert_eq!(suivi(&projet)["commande"], "ideate");
     assert_eq!(suivi(&projet)["arguments"], IDEE);
 
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     let question = json!({"questions": [{"question": "Pour qui ?"}]});
     relais.appeler(1, "AskUserQuestion", question.clone());
     attendre_que("question", || {

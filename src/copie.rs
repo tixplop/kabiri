@@ -64,11 +64,14 @@ pub fn possible(projet: &Path) -> Result<bool, Erreur> {
         .any(|entree| entree.starts_with(b"160000 ")))
 }
 
+/// Nomme le projet à une session qui travaille dans sa copie.
+pub(crate) const PROJET: &str = "KABIRI_PROJET";
+
 /// La mémoire principale d'une commande interne lancée dans `ici` : celle du projet nommé par
 /// `KABIRI_PROJET` si `ici` est dans sa copie, sinon la sienne. La variable, héritée ailleurs, ne
 /// fait ainsi écrire dans aucun autre projet.
 pub fn memoire_principale(ici: &Path) -> Memoire {
-    if let Some(projet) = std::env::var_os("KABIRI_PROJET").map(PathBuf::from)
+    if let Some(projet) = std::env::var_os(PROJET).map(PathBuf::from)
         && let Some(copie) = du_projet(&projet)
         && reel(ici).starts_with(reel(&copie.code()))
     {
@@ -90,6 +93,9 @@ pub(crate) fn memoire_lue(principale: &Memoire) -> Memoire {
         None => Memoire::de(projet),
     }
 }
+
+pub(crate) const SANS_DOSSIER_D_ETAT: &str =
+    "Impossible de préparer la copie de travail : aucun dossier d'état (HOME absent)";
 
 /// La copie du projet, si l'utilisateur a un dossier d'état.
 pub(crate) fn du_projet(projet: &Path) -> Option<Copie> {
@@ -438,7 +444,7 @@ impl Copie {
     }
 
     /// Le ticket dont le travail est dans la copie.
-    fn occupant(&self) -> io::Result<Option<u64>> {
+    pub(crate) fn occupant(&self) -> io::Result<Option<u64>> {
         let note = self.tenue().lire("occupant")?;
         Ok(note.and_then(|id| id.parse().ok()))
     }

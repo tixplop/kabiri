@@ -109,7 +109,7 @@ fn REQ032_AC1_question_pause_suivi_rapport_budget_specs_et_fichiers_sont_annonce
     pret(&projet, json!({"texte": "trier"}));
     let appel = session(&projet, 1);
     page.calme(SILENCE);
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     relais.appeler(
         1,
         "AskUserQuestion",

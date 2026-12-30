@@ -930,9 +930,13 @@ pub struct Relais {
 
 impl Relais {
     pub fn lancer(dossier: &Path, programme: &str, arguments: &[&str]) -> Self {
-        let mut processus = Command::new(programme)
-            .args(arguments)
-            .current_dir(dossier)
+        let mut commande = Command::new(programme);
+        commande.args(arguments).current_dir(dossier);
+        Self::de(commande)
+    }
+
+    fn de(mut commande: Command) -> Self {
+        let mut processus = commande
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -945,13 +949,17 @@ impl Relais {
     }
 
     /// Celui que la session en cours a reçu dans `--mcp-config`.
-    pub fn de_la_session(projet: &Projet, appel: &Appel) -> Self {
+    pub fn de_la_session(appel: &Appel) -> Self {
         let conf: Value = serde_json::from_str(&appel.option("--mcp-config")).expect("JSON");
         let serveur = &conf["mcpServers"]["kabiri"];
         let arguments = serveur["args"].as_array().expect("arguments");
         let arguments: Vec<&str> = arguments.iter().filter_map(Value::as_str).collect();
         let programme = serveur["command"].as_str().expect("programme");
-        Self::lancer(&projet.dossier, programme, &arguments)
+        // Comme Claude Code le lance : là où la session travaille, avec ses variables.
+        let mut commande = Command::new(programme);
+        commande.args(&arguments);
+        dans_la_session(&mut commande, appel);
+        Self::de(commande)
     }
 
     pub fn envoyer(&mut self, message: Value) {
@@ -1062,15 +1070,19 @@ pub fn suivi(projet: &Projet) -> Value {
 /// l'écrit : le suivi en tire le coût.
 pub fn depenser(projet: &Projet, session: &Appel, etape: &str) {
     let id = session.option("--session-id");
-    let claude = projet.cache.join("claude");
-    let dossier = claude.join("projects/p");
-    fs::create_dir_all(&dossier).expect("transcriptions");
     let date = suivi(projet)["debut"].as_str().expect("début").to_string();
+    transcrire(projet, &id, &date);
+    suivi_sh(projet, &["étape", etape, "en-cours"], Some(&id));
+}
+
+/// La transcription de la session `id`, avec un appel au modèle à cette date.
+pub fn transcrire(projet: &Projet, id: &str, date: &str) {
+    let dossier = projet.cache.join("claude/projects/p");
+    fs::create_dir_all(&dossier).expect("transcriptions");
     let ligne = format!(
         r#"{{"timestamp":"{date}","message":{{"id":"m1","model":"claude-opus-4-8","usage":{{"input_tokens":100000,"output_tokens":10000}}}}}}"#
     );
     fs::write(dossier.join(format!("{id}.jsonl")), ligne + "\n").expect("transcription");
-    suivi_sh(projet, &["étape", etape, "en-cours"], Some(&id));
 }
 
 /// Le processus tourne encore.
@@ -1282,22 +1294,32 @@ pub fn script(appel: &Appel) -> PathBuf {
     PathBuf::from(suite.split_once('"').expect("fin du chemin").0)
 }
 
-/// `kanban.sh …` comme la session le lance : son environnement, à la racine du projet.
-pub fn kanban_sh(projet: &Projet, appel: &Appel, arguments: &[&str]) -> String {
+/// Le dossier où la session travaille : le projet, ou sa copie.
+pub fn courant(appel: &Appel) -> PathBuf {
+    PathBuf::from(appel.lire("courant").trim_end())
+}
+
+/// Lance la commande là où la session travaille, avec son environnement.
+pub fn dans_la_session<'a>(commande: &'a mut Command, appel: &Appel) -> &'a mut Command {
     let environnement = appel.lire("environnement");
-    let mut commande = Command::new("bash");
     commande
-        .arg(script(appel))
-        .args(arguments)
-        .current_dir(&projet.dossier)
+        .current_dir(courant(appel))
         .env_clear()
-        .envs(environnement.lines().filter_map(|l| l.split_once('=')));
-    reussie(commande.output().expect("kanban.sh"))
+        .envs(environnement.lines().filter_map(|l| l.split_once('=')))
+}
+
+/// `kanban.sh …` comme la session le lance : son environnement, à la racine de là où elle
+/// travaille.
+pub fn kanban_sh(appel: &Appel, arguments: &[&str]) -> String {
+    let mut commande = Command::new("bash");
+    commande.arg(script(appel)).args(arguments);
+    let sortie = dans_la_session(&mut commande, appel).output();
+    reussie(sortie.expect("kanban.sh"))
 }
 
 /// Le verdict de la session, puis sa fin.
-pub fn verdict(projet: &Projet, appel: &Appel, arguments: &[&str]) {
-    kanban_sh(projet, appel, arguments);
+pub fn verdict(appel: &Appel, arguments: &[&str]) {
+    kanban_sh(appel, arguments);
     appel.finir(REUSSIE);
 }
 

@@ -88,7 +88,7 @@ fn REQ013_AC1_un_ticket_mis_dans_pret_demarre_seul_un_a_la_fois_de_haut_en_bas()
     assert_eq!(ticket(&projet, 1)["session"], identifiant.as_str());
     assert_eq!(premiere.variable("CLAUDE_CODE_SESSION_ID"), None);
 
-    verdict(&projet, &premiere, &["fait", "1"]);
+    verdict(&premiere, &["fait", "1"]);
     let seconde = session(&projet, 2);
     assert_eq!(seconde.lire("entree"), "/factory:improve filtre");
     assert_ne!(seconde.option("--session-id"), identifiant);
@@ -142,9 +142,9 @@ fn REQ013_AC3_chaque_type_lance_son_travail_et_passe_dans_fait() {
         let appel = session(&projet, rang + 1);
         assert_eq!(appel.lire("entree"), *attendu);
         if attendu.contains("review") || attendu.contains("security") {
-            kanban_sh(&projet, &appel, &["rapport", chemin]);
+            kanban_sh(&appel, &["rapport", chemin]);
         }
-        verdict(&projet, &appel, &["fait", &id.to_string()]);
+        verdict(&appel, &["fait", &id.to_string()]);
         attendre_statut(&projet, id, "fait");
     }
     // Tous faits : aucune pause.
@@ -157,11 +157,7 @@ fn REQ013_AC4_une_livraison_incomplete_demande_confirmation() {
     let _kabiri = lancer(&projet, "0");
     demande(&projet, "export");
     pret(&projet, json!({"type": "livraison"}));
-    verdict(
-        &projet,
-        &session(&projet, 1),
-        &["bloqué", "1", "test rouge"],
-    );
+    verdict(&session(&projet, 1), &["bloqué", "1", "test rouge"]);
     lever_la_pause(&projet);
 
     let (question, texte) = attendre_question(&projet);
@@ -241,7 +237,7 @@ fn REQ014_AC1_AC2_un_echec_met_en_pause_jusqu_a_continuer_ou_un_ticket_mis_dans_
 
     let premiere = session(&projet, 1);
     attendre_statut(&projet, 3, "analyse");
-    verdict(&projet, &premiere, &["bloqué", "2", "test rouge"]);
+    verdict(&premiere, &["bloqué", "2", "test rouge"]);
     attendre_statut(&projet, 2, "à-trier");
     assert_eq!(ordre(&projet, "à-trier"), [2, 1]);
     assert_eq!(ticket(&projet, 2)["cause"], "test rouge");
@@ -253,7 +249,7 @@ fn REQ014_AC1_AC2_un_echec_met_en_pause_jusqu_a_continuer_ou_un_ticket_mis_dans_
     let appel = session(&projet, 2);
     assert_eq!(appel.lire("entree"), "/factory:improve tri");
     demande(&projet, "filtre");
-    verdict(&projet, &appel, &["bloqué", "3", "test rouge"]);
+    verdict(&appel, &["bloqué", "3", "test rouge"]);
     attendre_statut(&projet, 3, "à-trier");
     // Un ticket mis dans « Prêt » avant l'échec ne lève pas la pause.
     aucune_session(&projet, 3);
@@ -349,7 +345,7 @@ fn REQ001_AC8_la_session_restee_apres_un_arret_brutal_est_arretee_avant_la_suiva
     assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
     assert_eq!(reprise.lire("entree"), "/factory:improve export");
 
-    verdict(&projet, &reprise, &["fait", "1"]);
+    verdict(&reprise, &["fait", "1"]);
     attendre_que("note effacée", || !note.exists());
 }
 
@@ -390,14 +386,14 @@ fn REQ006_AC4_tickets_questions_et_rapports_passent_par_kabiri_sans_node() {
     );
     fs::write(appel.0.join("environnement"), environnement).expect("environnement");
 
-    let ajoute = kanban_sh(&projet, &appel, &["ajouter", "filtre"]);
+    let ajoute = kanban_sh(&appel, &["ajouter", "filtre"]);
     assert_eq!(ajoute, "TICKET: #2 · demande · à-trier\n");
-    let rendu = kanban_sh(&projet, &appel, &["rapport", &rapport_a_corriger(&projet)]);
+    let rendu = kanban_sh(&appel, &["rapport", &rapport_a_corriger(&projet)]);
     assert!(
         rendu.starts_with("RAPPORT: r.md · à corriger avant livraison\n"),
         "{rendu}"
     );
-    verdict(&projet, &appel, &["fait", "1"]);
+    verdict(&appel, &["fait", "1"]);
     attendre_statut(&projet, 1, "fait");
     assert!(!faux.join("node.appele").exists());
 
@@ -478,7 +474,7 @@ fn REQ014_AC6_AC8_AC9_un_ticket_arrete_revient_dans_a_trier_et_ne_repart_pas() {
     fs::write(projet.memoire("factory/plan.md"), PLAN).expect("plan");
     // Le suivant, une demande, est analysé pendant ce temps.
     attendre_statut(&projet, 3, "analyse");
-    let mut relais = Relais::de_la_session(&projet, &appel);
+    let mut relais = Relais::de_la_session(&appel);
     let question = json!({"questions": [{"question": "Quel format ?"}]});
     relais.appeler(1, "AskUserQuestion", question);
     attendre_question(&projet);
@@ -533,16 +529,12 @@ fn REQ014_AC10_un_ticket_qui_n_est_plus_en_cours_refuse_l_arret() {
         assert_eq!((texte(&projet), pause(&projet)), avant);
     };
     demande(&projet, "export");
-    verdict(&projet, &session(&projet, 1), &["fait", "1"]);
+    verdict(&session(&projet, 1), &["fait", "1"]);
     attendre_statut(&projet, 1, "fait");
     refuser(1);
 
     demande(&projet, "tri");
-    verdict(
-        &projet,
-        &session(&projet, 2),
-        &["bloqué", "2", "test rouge"],
-    );
+    verdict(&session(&projet, 2), &["bloqué", "2", "test rouge"]);
     attendre_que("pause", || pause(&projet)["genre"] == "echec");
     refuser(2);
     // Un numéro inconnu n'est pas en cours non plus.
