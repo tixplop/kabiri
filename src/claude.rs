@@ -369,8 +369,11 @@ impl Claude {
         refuser(&mut reglages, choix.refuses());
         let projet = self.memoire.projet();
         let code = match session.travail {
-            Travail::Ticket { copie: true, .. } | Travail::Fusion { .. } => {
-                let copie = copie::du_projet(projet).ok_or(copie::SANS_DOSSIER_D_ETAT)?;
+            Travail::Ticket {
+                id, copie: true, ..
+            }
+            | Travail::Fusion { id } => {
+                let copie = copie::du_ticket(projet, id).ok_or_else(|| sans_copie(id))?;
                 refuser_le_projet(&mut reglages, projet);
                 Some(copie.code())
             }
@@ -748,8 +751,8 @@ impl Claude {
     /// `arreter` et, Kabiri tué, le lancement suivant l'arrêtent avec tous ses enfants. Le script
     /// reçoit ses `arguments` ; rend son code et ses sorties.
     pub async fn executer(&self, id: u64, script: &str, arguments: &[&str]) -> io::Result<Output> {
-        let copie = copie::du_projet(self.memoire.projet())
-            .ok_or_else(|| io::Error::other(copie::SANS_DOSSIER_D_ETAT))?;
+        let copie = copie::du_ticket(self.memoire.projet(), id)
+            .ok_or_else(|| io::Error::other(sans_copie(id)))?;
         self.lancer_le_script(&copie.code(), Sujet::Ticket(id), script, arguments)
             .await
     }
@@ -1178,6 +1181,10 @@ fn cause_de_lancement(e: io::Error) -> String {
 
 fn refus() -> Value {
     json!({"permissions": {"deny": REFUSES}})
+}
+
+fn sans_copie(id: u64) -> String {
+    format!("Le travail du ticket #{id} n'est dans aucune copie de travail")
 }
 
 /// Pour une session dans la copie : les mêmes refus pour le projet, en chemin absolu (deux barres

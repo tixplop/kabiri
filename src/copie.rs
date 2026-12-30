@@ -1,6 +1,7 @@
-//! La copie de travail d'un projet (`git worktree`), dans le dossier d'état de l'utilisateur :
-//! `kabiri/copies/<empreinte du chemin>/`, avec le code (`code/`, et sa mémoire `.kabiri/`), le
-//! chemin de son projet, le ticket qui l'occupe et l'état de départ de chaque ticket.
+//! Les copies de travail d'un projet (`git worktree`), dans le dossier d'état de l'utilisateur :
+//! `kabiri/copies/<empreinte du chemin>/`, avec deux emplacements au plus — le code (`code/` puis
+//! `code-2/`, et sa mémoire `.kabiri/`), son verrou et le ticket qui l'occupe —, et en commun le
+//! chemin du projet et le travail et l'état de départ de chaque ticket.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -114,22 +115,29 @@ pub(crate) const PROJET: &str = "KABIRI_PROJET";
 pub fn memoire_principale(ici: &Path) -> Memoire {
     if let Some(projet) = std::env::var_os(PROJET).map(PathBuf::from)
         && let Some(copie) = du_projet(&projet)
-        && reel(ici).starts_with(reel(&copie.code()))
+        && let ici = reel(ici)
+        && copie
+            .emplacements()
+            .any(|c| ici.starts_with(reel(&c.code())))
     {
         return Memoire::de(&projet);
     }
     Memoire::de(ici)
 }
 
-/// La mémoire où la page lit le suivi et les maquettes : celle de la copie tant que le ticket de
-/// « Développement » y a un travail, sinon la principale.
+/// La mémoire où la page lit le suivi et les maquettes : celle de la copie du seul ticket de
+/// « Développement » qui y a un travail, sinon la principale, comme avec deux tickets.
 pub(crate) fn memoire_lue(principale: &Memoire) -> Memoire {
     let projet = principale.projet();
-    let dans_la_copie = tickets::lire(principale).is_ok_and(|kanban| {
-        let en_cours = kanban.premier(Statut::EnCours);
-        en_cours.is_some_and(|ticket| ticket.travail.is_some())
+    let seul = tickets::lire(principale).ok().and_then(|kanban| {
+        let mut en_cours = kanban
+            .tickets
+            .iter()
+            .filter(|t| t.statut == Statut::EnCours);
+        let seul = en_cours.next().filter(|_| en_cours.next().is_none())?;
+        seul.travail.is_some().then_some(seul.id)
     });
-    match du_projet(projet).filter(|_| dans_la_copie) {
+    match seul.and_then(|id| du_ticket(projet, id)) {
         Some(copie) => Memoire::de(&copie.code()),
         None => Memoire::de(projet),
     }
@@ -148,16 +156,30 @@ pub(crate) fn du_projet(projet: &Path) -> Option<Copie> {
     Some(Copie::de(projet, &etat))
 }
 
-/// La copie de travail d'un projet.
+/// L'emplacement qui a en place le travail du ticket.
+pub(crate) fn du_ticket(projet: &Path, id: u64) -> Option<Copie> {
+    du_projet(projet)?.du_ticket(id).ok().flatten()
+}
+
+/// Ce qui distingue les noms de chaque emplacement ; le premier garde ceux d'avant le second.
+const EMPLACEMENTS: [&str; 2] = ["", "-2"];
+
+/// Le verrou du projet sous lequel un emplacement est choisi puis préparé.
+const CHOIX: &str = "choix";
+
+/// Un emplacement de copie de travail d'un projet.
+#[derive(Clone)]
 pub struct Copie {
     projet: PathBuf,
     /// Le dossier des copies de tous les projets.
     copies: PathBuf,
     dossier: PathBuf,
+    /// La fin des noms de cet emplacement.
+    suffixe: &'static str,
 }
 
 impl Copie {
-    /// `etat` est le dossier d'état de l'utilisateur.
+    /// Le premier emplacement ; `etat` est le dossier d'état de l'utilisateur.
     pub fn de(projet: &Path, etat: &Path) -> Self {
         let projet = reel(projet);
         let copies = etat.join("kabiri/copies");
@@ -166,12 +188,109 @@ impl Copie {
             projet,
             copies,
             dossier,
+            suffixe: EMPLACEMENTS[0],
         }
     }
 
     /// Le chemin de la copie.
     pub fn code(&self) -> PathBuf {
-        self.dossier.join("code")
+        self.dossier.join(self.nom("code"))
+    }
+
+    fn nom(&self, de: &str) -> String {
+        format!("{de}{}", self.suffixe)
+    }
+
+    /// Les deux emplacements du projet, créés ou non.
+    fn emplacements(&self) -> impl Iterator<Item = Self> {
+        EMPLACEMENTS.into_iter().map(|suffixe| Self {
+            suffixe,
+            ..self.clone()
+        })
+    }
+
+    fn existe(&self) -> bool {
+        self.dossier.join(self.nom("verrou")).exists()
+    }
+
+    /// Les emplacements qui existent.
+    pub fn toutes(&self) -> Vec<Self> {
+        self.emplacements().filter(Self::existe).collect()
+    }
+
+    /// L'emplacement où est le travail du ticket.
+    pub fn du_ticket(&self, id: u64) -> io::Result<Option<Self>> {
+        for copie in self.toutes() {
+            if copie.occupant()? == Some(id) {
+                return Ok(Some(copie));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Celui qui a son travail en place, sinon celui-ci.
+    pub(crate) fn celle_de(&self, id: u64) -> Self {
+        let sienne = self.du_ticket(id).ok().flatten();
+        sienne.unwrap_or_else(|| self.clone())
+    }
+
+    fn libre(&self) -> io::Result<bool> {
+        let verrou = self.tenue().verrouiller(&self.nom("verrou"))?;
+        Ok(verrou.is_some())
+    }
+
+    /// L'emplacement à donner au ticket : le sien ; un libre sans occupant ; un libre, jamais
+    /// celui d'un ticket en développement ; enfin un nouveau.
+    pub fn pour(&self, id: u64) -> Result<Self, Erreur> {
+        self.retrouver()?;
+        if let Some(sienne) = self.du_ticket(id)? {
+            return Ok(sienne);
+        }
+        let kanban = tickets::lire(&Memoire::de(&self.projet))?;
+        let en_developpement = |id| {
+            let mut tickets = kanban.tickets.iter();
+            tickets.any(|t| t.id == id && t.statut == Statut::EnCours)
+        };
+        let mut occupee = None;
+        for copie in self.toutes() {
+            if !copie.libre()? {
+                continue;
+            }
+            match copie.occupant()? {
+                None => return Ok(copie),
+                Some(autre) if !en_developpement(autre) => occupee = occupee.or(Some(copie)),
+                Some(_) => {}
+            }
+        }
+        occupee
+            .or_else(|| self.emplacements().find(|copie| !copie.existe()))
+            .ok_or_else(|| Erreur::refus("aucune copie de travail n'est libre"))
+    }
+
+    /// Choisit l'emplacement du ticket et le lui donne (`occuper`), un seul choix à la fois : deux
+    /// tickets n'ont jamais le même, ni un ticket deux.
+    pub fn reserver(
+        &self,
+        id: u64,
+        neuf: bool,
+        discussion: Option<&str>,
+    ) -> Result<(Self, File), Erreur> {
+        // Avant de créer le dossier, qu'un projet déplacé reprend tel quel.
+        self.retrouver().map_err(non_preparee)?;
+        let choisir = || -> Result<(Self, File), Erreur> {
+            fs::create_dir_all(&self.dossier)?;
+            let choix = self.tenue().attendre_verrou(CHOIX)?;
+            let copie = self.pour(id)?;
+            // Le sien, déjà tenu : attendre son verrou le développerait une seconde fois.
+            if copie.existe() && !copie.libre()? {
+                let cause = format!("le ticket #{id} est déjà en développement");
+                return Err(Erreur::refus(cause));
+            }
+            Ok((copie, choix))
+        };
+        let (copie, _choix) = choisir().map_err(non_preparee)?;
+        let verrou = copie.occuper(id, neuf, discussion)?;
+        Ok((copie, verrou))
     }
 
     /// Donne la copie au ticket `id`, après avoir mis de côté le travail d'un autre : `neuf`,
@@ -179,11 +298,7 @@ impl Copie {
     /// mémoire ; sinon son travail gardé lui est rendu. Rend le verrou de la copie, tenu tant
     /// qu'il reste ouvert.
     pub fn occuper(&self, id: u64, neuf: bool, discussion: Option<&str>) -> Result<File, Erreur> {
-        let panne = |cause: Erreur| {
-            Erreur::Panne(format!(
-                "Impossible de préparer la copie de travail : {cause}"
-            ))
-        };
+        let panne = non_preparee;
         let verrou = self.verrouiller().map_err(panne)?;
         // Lus sous le verrou, le départ est à jour ; et avant de toucher à la copie.
         let branche = neuf.then(|| self.branche()).transpose()?;
@@ -196,6 +311,10 @@ impl Copie {
             None => self.reprendre(id, occupant == Some(id)),
         }
         .map_err(panne)?;
+        let note = format!("tickets/{id}/emplacement");
+        self.tenue()
+            .ecrire(&note, &self.nom("code"), 0o600)
+            .map_err(|e| panne(e.into()))?;
         Ok(verrou)
     }
 
@@ -256,8 +375,9 @@ impl Copie {
     }
 
     /// Efface la branche, la référence et le dossier de tout ticket absent de `gardes`, lus sous
-    /// le verrou de la copie : un ticket a pu repartir entre-temps. La copie occupée, rien n'est
-    /// fait : l'appel suivant s'en chargera.
+    /// les verrous des copies : un ticket a pu repartir entre-temps. Une copie occupée n'est pas
+    /// touchée, ni son ticket ; les deux occupées, rien n'est fait : l'appel suivant s'en
+    /// chargera.
     pub fn nettoyer(
         &self,
         gardes: impl FnOnce() -> Result<Vec<u64>, Erreur>,
@@ -265,21 +385,28 @@ impl Copie {
         if !tickets::a_un_depot(&self.projet) {
             return Ok(());
         }
-        let repris = self.retrouver()?;
+        self.retrouver()?;
         if !self.dossier.is_dir() {
             return Ok(());
         }
-        let _verrou = match repris {
-            Some(verrou) => verrou,
-            None => match self.tenue().verrouiller("verrou")? {
-                Some(verrou) => verrou,
-                None => return Ok(()),
-            },
-        };
+        // Pendant ce temps, aucun ticket pas encore noté au kanban n'est préparé.
+        let _choix = self.tenue().attendre_verrou(CHOIX)?;
+        let (mut libres, mut tenus) = (Vec::new(), BTreeSet::new());
+        for copie in self.toutes() {
+            match self.tenue().verrouiller(&copie.nom("verrou"))? {
+                Some(verrou) => libres.push((copie, verrou)),
+                None => tenus.extend(copie.occupant()?),
+            }
+        }
+        if libres.is_empty() {
+            return Ok(());
+        }
         self.noter_le_projet()?;
         let gardes = gardes()?;
-        let occupant = self.occupant()?;
-        let mut ids: BTreeSet<u64> = occupant.into_iter().collect();
+        let mut ids = BTreeSet::new();
+        for (copie, _) in &libres {
+            ids.extend(copie.occupant()?);
+        }
         match fs::read_dir(self.dossier.join("tickets")) {
             Ok(entrees) => {
                 for entree in entrees {
@@ -292,18 +419,38 @@ impl Copie {
         }
         // Un ticket qui résiste ne retient pas les suivants.
         let mut resultat = Ok(());
-        for id in ids.into_iter().filter(|id| !gardes.contains(id)) {
-            resultat = resultat.and(self.effacer_le_travail(id, occupant == Some(id)));
+        for id in ids {
+            if !gardes.contains(&id) && !tenus.contains(&id) {
+                resultat = resultat.and(self.effacer_le_travail(id, &libres));
+            }
         }
         resultat
     }
 
-    fn effacer_le_travail(&self, id: u64, occupe: bool) -> Result<(), Erreur> {
-        let code = self.code();
+    fn effacer_le_travail(&self, id: u64, libres: &[(Self, File)]) -> Result<(), Erreur> {
+        for (copie, _) in libres {
+            copie.quitter(id)?;
+        }
         let branche = format!("refs/heads/{}", nom_de_branche(id));
+        if self.commit_de(&branche)?.is_some() {
+            sans_hooks(
+                &self.projet,
+                &["branch", "--quiet", "-D", &nom_de_branche(id)],
+            )?;
+        }
+        self.liberer_la_reference(id)?;
+        sans_hooks(&self.projet, &["update-ref", "-d", &reference(id)])?;
+        // En dernier : c'est par lui qu'un effacement coupé est repris.
+        effacer(&self.dossier.join(format!("tickets/{id}")))?;
+        Ok(())
+    }
+
+    /// Retire de cet emplacement tout ce qui est au ticket `id`.
+    fn quitter(&self, id: u64) -> Result<(), Erreur> {
+        let code = self.code();
+        let occupe = self.occupant()? == Some(id);
         if self.reconnaitre()? {
-            let tete = tickets::git(&code, &["symbolic-ref", "-q", "HEAD"])?;
-            let dessus = tete.stdout.trim_ascii_end() == branche.as_bytes();
+            let dessus = self.tete_sur(id)?;
             if occupe || dessus {
                 let commit = tickets::dernier_commit(&self.projet)?
                     .ok_or_else(|| Erreur::refus("le projet n'a aucun commit"))?;
@@ -322,18 +469,26 @@ impl Copie {
             let _ = tickets::git(&self.projet, &retrait)?;
         }
         if occupe {
-            self.tenue().supprimer("occupant")?;
+            self.tenue().supprimer(&self.nom("occupant"))?;
         }
-        if self.commit_de(&branche)?.is_some() {
-            sans_hooks(
-                &self.projet,
-                &["branch", "--quiet", "-D", &nom_de_branche(id)],
-            )?;
+        Ok(())
+    }
+
+    /// La HEAD de cet emplacement est sur la branche du ticket `id`.
+    fn tete_sur(&self, id: u64) -> Result<bool, Erreur> {
+        let tete = tickets::git(&self.code(), &["symbolic-ref", "-q", "HEAD"])?;
+        let branche = format!("refs/heads/{}", nom_de_branche(id));
+        Ok(tete.stdout.trim_ascii_end() == branche.as_bytes())
+    }
+
+    /// Git refuse une branche sortie ailleurs : l'autre emplacement resté sur celle du ticket
+    /// s'en détache, fichiers inchangés.
+    fn detacher_des_autres(&self, id: u64) -> Result<(), Erreur> {
+        for autre in self.toutes() {
+            if autre.suffixe != self.suffixe && autre.reconnaitre()? && autre.tete_sur(id)? {
+                sans_hooks(&autre.code(), &["update-ref", "--no-deref", "HEAD", "HEAD"])?;
+            }
         }
-        self.liberer_la_reference(id)?;
-        sans_hooks(&self.projet, &["update-ref", "-d", &reference(id)])?;
-        // En dernier : c'est par lui qu'un effacement coupé est repris.
-        effacer(&self.dossier.join(format!("tickets/{id}")))?;
         Ok(())
     }
 
@@ -350,7 +505,7 @@ impl Copie {
                 fs::rename(ici, self.memoire_gardee(id))?;
             }
         }
-        self.tenue().supprimer("occupant")?;
+        self.tenue().supprimer(&self.nom("occupant"))?;
         Ok(())
     }
 
@@ -465,6 +620,7 @@ impl Copie {
             return Err(sans_memoire());
         }
         self.assurer(&bout)?;
+        self.detacher_des_autres(id)?;
         self.vider(&bout)?;
         let code = self.code();
         sans_hooks(&code, &["checkout", "--quiet", &branche])?;
@@ -472,7 +628,7 @@ impl Copie {
         effacer(&ici)?;
         self.copier_les_inclus()?;
         self.rendre_les_fichiers(&travail)?;
-        self.tenue().ecrire("occupant", &id.to_string(), 0o600)?;
+        self.noter_l_occupant(id)?;
         fs::rename(gardee, ici)?;
         Ok(())
     }
@@ -527,8 +683,13 @@ impl Copie {
 
     /// Le ticket dont le travail est dans la copie.
     pub(crate) fn occupant(&self) -> io::Result<Option<u64>> {
-        let note = self.tenue().lire("occupant")?;
+        let note = self.tenue().lire(&self.nom("occupant"))?;
         Ok(note.and_then(|id| id.parse().ok()))
+    }
+
+    fn noter_l_occupant(&self, id: u64) -> io::Result<()> {
+        let note = self.nom("occupant");
+        self.tenue().ecrire(&note, &id.to_string(), 0o600)
     }
 
     fn memoire_gardee(&self, id: u64) -> PathBuf {
@@ -560,12 +721,13 @@ impl Copie {
             .ok_or_else(|| Erreur::refus("le projet n'a aucun commit"))?;
         self.assurer(&commit)?;
         // Écrit en dernier : une préparation coupée ne laisse aucun occupant.
-        self.tenue().supprimer("occupant")?;
+        self.tenue().supprimer(&self.nom("occupant"))?;
         // Avant la branche, pour que `nettoyer` trouve une préparation coupée ; sans la mémoire
         // qu'un travail abandonné a laissée.
         fs::create_dir_all(self.dossier.join(format!("tickets/{id}")))?;
         effacer(&self.memoire_gardee(id))?;
         fusion::oublier(self, id)?;
+        self.detacher_des_autres(id)?;
         self.remettre_a_neuf(id, &commit)?;
         let date = tickets::maintenant();
         let memoire = self.copier_la_memoire(id, discussion)?;
@@ -579,7 +741,7 @@ impl Copie {
             date: Some(date),
         };
         self.noter_le_depart(id, &depart)?;
-        self.tenue().ecrire("occupant", &id.to_string(), 0o600)?;
+        self.noter_l_occupant(id)?;
         Ok(())
     }
 
@@ -621,14 +783,10 @@ impl Copie {
     /// Retrouve la copie d'un projet déplacé, puis prend le verrou de la copie et y note le
     /// projet à qui elle est.
     fn verrouiller(&self) -> Result<File, Erreur> {
-        let repris = self.retrouver()?;
+        self.retrouver()?;
         fs::create_dir_all(&self.dossier)?;
         fs::set_permissions(&self.dossier, Permissions::from_mode(0o700))?;
-        // Celui d'une copie reprise est déjà tenu : le reprendre bloquerait.
-        let verrou = match repris {
-            Some(verrou) => verrou,
-            None => self.tenue().attendre_verrou("verrou")?,
-        };
+        let verrou = self.tenue().attendre_verrou(&self.nom("verrou"))?;
         self.noter_le_projet()?;
         Ok(verrou)
     }
@@ -642,14 +800,13 @@ impl Copie {
     }
 
     /// Les copies que le dépôt du projet note sous un autre nom que la sienne. Celle d'un projet
-    /// qui n'est plus là est reprise, et son verrou rendu. Celle d'un projet encore là lui reste :
+    /// qui n'est plus là est reprise, ses verrous libres. Celle d'un projet encore là lui reste :
     /// un autre worktree du même dépôt n'y touche pas, et d'un projet recopié seule la note est
     /// retirée.
-    pub(crate) fn retrouver(&self) -> Result<Option<File>, Erreur> {
-        let mut repris = None;
+    pub(crate) fn retrouver(&self) -> Result<(), Erreur> {
         let notes = match fs::read_dir(self.depot()?.join("worktrees")) {
             Ok(notes) => notes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(repris),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e.into()),
         };
         for note in notes {
@@ -657,7 +814,11 @@ impl Copie {
             let Some(git) = lire_chemin(&note.join("gitdir"), b"", &note) else {
                 continue;
             };
-            let Some(code) = git.parent().filter(|code| code.ends_with("code")) else {
+            let est_un_code = |code: &&Path| {
+                let mut emplacements = self.emplacements();
+                emplacements.any(|c| code.ends_with(c.nom("code")))
+            };
+            let Some(code) = git.parent().filter(est_un_code) else {
                 continue;
             };
             let Some(ancien) = code.parent() else {
@@ -681,18 +842,27 @@ impl Copie {
                 if nomme.is_none() {
                     fs::remove_dir_all(&note)?;
                 }
-            } else if !self.code().exists() {
-                let verrou = Memoire::dans(ancien.to_path_buf()).attendre_verrou("verrou")?;
+            } else if !self.emplacements().any(|c| c.code().exists()) {
+                // Aucun emplacement n'est renommé avant d'être libre.
+                let ancienne = Self {
+                    dossier: ancien.to_path_buf(),
+                    ..self.clone()
+                };
+                let _verrous = ancienne
+                    .toutes()
+                    .iter()
+                    .map(|c| c.tenue().attendre_verrou(&c.nom("verrou")))
+                    .collect::<io::Result<Vec<File>>>()?;
                 // Il ne reste au plus que les traces d'un essai précédent.
-                for reste in ["verrou", "projet"] {
+                let restes = self.emplacements().map(|c| c.nom("verrou"));
+                for reste in restes.chain(["projet".into(), CHOIX.into()]) {
                     let _ = fs::remove_file(self.dossier.join(reste));
                 }
                 let _ = fs::remove_dir(&self.dossier);
                 fs::rename(ancien, &self.dossier)?;
-                repris = Some(verrou);
             }
         }
-        Ok(repris)
+        Ok(())
     }
 
     /// Le dossier que git tient pour la copie, si elle est bien une copie de ce projet : sans
@@ -827,6 +997,12 @@ impl Copie {
         }
         Ok(())
     }
+}
+
+fn non_preparee(cause: Erreur) -> Erreur {
+    Erreur::Panne(format!(
+        "Impossible de préparer la copie de travail : {cause}"
+    ))
 }
 
 pub(crate) fn nom_de_branche(id: u64) -> String {

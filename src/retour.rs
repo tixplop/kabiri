@@ -348,12 +348,13 @@ pub fn reprendre_le_retour(copie: &Copie, projet: &Path) -> Result<Option<Repris
         return Ok(None);
     }
     // La copie d'un projet déplacé, avec sa note.
-    drop(copie.retrouver()?);
+    copie.retrouver()?;
     let Some(note) = copie.tenue().lire(NOTE)? else {
         return Ok(None);
     };
     let note: Note = serde_json::from_str(&note).map_err(io::Error::from)?;
     let id = note.ticket;
+    let copie = &copie.celle_de(id);
     // Son travail a pu être effacé depuis : rien n'est à refaire.
     if note.fini {
         return Ok(Some(Reprise::Ramene(id)));

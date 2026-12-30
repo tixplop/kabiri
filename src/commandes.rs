@@ -69,7 +69,7 @@ pub fn executer(arguments: &[String]) -> Result<(), Erreur> {
             let id = numero()?;
             // Pendant une fusion, le travail est déjà fait : la session dit seulement qu'elle a
             // fini.
-            if let Some(copie) = copie::du_projet(memoire.projet())
+            if let Some(copie) = copie::du_ticket(memoire.projet(), id)
                 && fusion::noter_resolu(&copie, id)?
             {
                 println!("TICKET: #{id} · résolu");

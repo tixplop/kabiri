@@ -8,16 +8,18 @@ use std::fs::{self, File};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Barrier;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::thread;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use commun::depot::{
-    commiter, committer_en_session, copie, etat, lu, poser, projet, references, sortie,
+    commiter, committer_en_session, copie, en_developpement, etat, lu, poser, projet, references,
+    sortie,
 };
 use commun::{Projet, ecrire, git};
-use kabiri::copie::possible;
+use kabiri::copie::{Copie, possible};
 use serde_json::{Value, json};
 
 /// Prépare la copie pour le ticket `id` et rend son dossier de code, verrou relâché.
@@ -913,4 +915,303 @@ fn REQ088_AC8_un_ticket_dont_la_branche_resiste_ne_retient_pas_les_suivants() {
     git(&projet, &["checkout", "--quiet", "master"]);
     copie(&projet).nettoyer(|| Ok(vec![3])).expect("nettoyage");
     verifier_efface(&projet, &code, 1);
+}
+
+/// L'emplacement donné au ticket `id`, et son verrou, tenu tant que le ticket s'y développe.
+fn reserver(projet: &Projet, id: u64, neuf: bool) -> (Copie, File) {
+    let reserve = copie(projet).reserver(id, neuf, None);
+    reserve.unwrap_or_else(|e| panic!("ticket {id} : {e}"))
+}
+
+/// Le nom du dossier de code de cet emplacement.
+fn nom(copie: &Copie) -> String {
+    let code = copie.code();
+    let nom = code.file_name().expect("nom").to_str().expect("texte");
+    nom.to_string()
+}
+
+fn branche(code: &Path) -> String {
+    sortie(code, &["symbolic-ref", "--short", "HEAD"])
+}
+
+#[test]
+fn REQ086_AC3_la_seconde_copie_nait_au_premier_besoin_et_rien_n_est_partage() {
+    let projet = projet();
+    ecrire(&projet, ".kabiri/factory/spec.md", "spec du projet");
+
+    // Libérée, la première sert au ticket suivant : la seconde n'est pas créée.
+    drop(reserver(&projet, 1, true));
+    let (premiere, verrou_1) = reserver(&projet, 2, true);
+    let dossier = premiere.code().parent().expect("dossier").to_path_buf();
+    assert_eq!(nom(&premiere), "code");
+    assert!(!dossier.join("code-2").exists());
+    assert!(!dossier.join("verrou-2").exists());
+    assert_eq!(copie(&projet).toutes().len(), 1);
+
+    // La première tenue, un second développement a la sienne.
+    let (seconde, verrou_2) = reserver(&projet, 3, true);
+    assert_eq!(seconde.code(), dossier.join("code-2"));
+    assert_eq!(lu(dossier.join("occupant")), "2");
+    assert_eq!(lu(dossier.join("occupant-2")), "3");
+    assert_eq!(copie(&projet).toutes().len(), 2);
+    poser(premiere.code().join("main.rs"), "du ticket 2");
+    poser(premiere.code().join(".kabiri/factory/spec.md"), "spec du 2");
+    assert_eq!(lu(seconde.code().join("main.rs")), "fn main() {}\n");
+    assert_eq!(
+        lu(seconde.code().join(".kabiri/factory/spec.md")),
+        "spec du projet"
+    );
+
+    // Jamais de troisième.
+    let refus = copie(&projet).reserver(4, true, None).err();
+    let refus = refus.expect("deux copies au plus").to_string();
+    assert!(
+        refus.contains("aucune copie de travail n'est libre"),
+        "{refus}"
+    );
+    assert_eq!(copie(&projet).toutes().len(), 2);
+
+    // Avant un ticket neuf, la seconde revient au commit de départ ; l'ignoré reste.
+    let code = seconde.code();
+    poser(code.join("du-ticket-3.rs"), "3");
+    poser(code.join("main.rs"), "du ticket 3");
+    poser(code.join("target/compile"), "gardé");
+    drop(verrou_2);
+    ecrire(&projet, "avance.rs", "la branche avance");
+    commiter(&projet, "avance");
+    let (suivante, _verrou_2) = reserver(&projet, 4, true);
+    assert_eq!(suivante.code(), code);
+    assert_eq!(branche(&code), "kabiri/ticket-4");
+    assert_eq!(
+        sortie(&code, &["rev-parse", "HEAD"]),
+        sortie(&projet.dossier, &["rev-parse", "master"])
+    );
+    assert_eq!(sortie(&code, &["status", "--porcelain"]), "");
+    assert!(!code.join("du-ticket-3.rs").exists());
+    assert_eq!(lu(code.join("main.rs")), "fn main() {}\n");
+    assert_eq!(lu(code.join("target/compile")), "gardé");
+    assert_eq!(lu(premiere.code().join("main.rs")), "du ticket 2");
+    drop(verrou_1);
+}
+
+#[test]
+fn REQ088_AC2_le_travail_est_repris_tel_quel_dans_l_autre_copie() {
+    let projet = projet();
+    let ancien = travailler(&projet);
+    let (prise, _verrou) = reserver(&projet, 2, true);
+    assert_eq!(prise.code(), ancien, "le travail du 1 est mis de côté");
+
+    let (reprise, verrou) = reserver(&projet, 1, false);
+
+    assert_eq!(nom(&reprise), "code-2");
+    verifier_le_travail(&reprise.code());
+    assert_eq!(branche(&ancien), "kabiri/ticket-2");
+    let note = ancien.with_file_name("tickets").join("1/emplacement");
+    assert_eq!(lu(note), "code-2");
+    drop(verrou);
+    // Kabiri relancé : le travail est là où il a été repris.
+    let relu = copie(&projet).pour(1).expect("emplacement");
+    assert_eq!(relu.code(), reprise.code());
+    let en_place = copie(&projet).du_ticket(1).expect("lecture");
+    assert_eq!(en_place.expect("en place").code(), reprise.code());
+    verifier_le_travail(&relu.code());
+}
+
+#[test]
+fn REQ088_AC2_une_branche_restee_sortie_dans_l_autre_copie_ne_retient_pas_la_reprise() {
+    let projet = projet();
+    let code = travailler(&projet);
+    drop(reserver(&projet, 2, true));
+    occuper(&projet, 1, false);
+    // Le ticket 2 ne se reprend pas : la copie reste sur la branche du 1, à personne.
+    fs::remove_dir_all(code.with_file_name("tickets").join("2/memoire")).expect("mémoire");
+    copie(&projet)
+        .occuper(2, false, None)
+        .expect_err("introuvable");
+    assert!(!code.with_file_name("occupant").exists());
+    assert_eq!(branche(&code), "kabiri/ticket-1");
+    let tenue = File::open(code.with_file_name("verrou")).expect("verrou");
+    tenue.lock().expect("libre");
+
+    let (reprise, _verrou) = reserver(&projet, 1, false);
+
+    assert_eq!(nom(&reprise), "code-2");
+    verifier_le_travail(&reprise.code());
+}
+
+#[test]
+fn REQ096_AC5_deux_tickets_reserves_en_meme_temps_n_ont_jamais_la_meme_copie() {
+    let projet = projet();
+    // Les deux places existent et se libèrent ensemble.
+    let premiere = reserver(&projet, 1, true);
+    let seconde = reserver(&projet, 2, true);
+    drop((premiere, seconde));
+    for tour in 0..3 {
+        let depart = Barrier::new(2);
+        let reserves: Vec<(Copie, File)> = thread::scope(|fils| {
+            let fils: Vec<_> = [3 + 2 * tour, 4 + 2 * tour]
+                .map(|id| {
+                    let (projet, depart) = (&projet, &depart);
+                    fils.spawn(move || {
+                        let copie = copie(projet);
+                        depart.wait();
+                        let reserve = copie.reserver(id, true, None);
+                        reserve.unwrap_or_else(|e| panic!("ticket {id} : {e}"))
+                    })
+                })
+                .into_iter()
+                .collect();
+            fils.into_iter().map(|f| f.join().expect("fil")).collect()
+        });
+        let noms: BTreeSet<String> = reserves.iter().map(|(c, _)| nom(c)).collect();
+        assert_eq!(noms, ["code".to_string(), "code-2".to_string()].into());
+    }
+}
+
+#[test]
+fn REQ096_AC5_un_meme_ticket_n_est_jamais_developpe_deux_fois() {
+    let projet = projet();
+    let depart = Barrier::new(2);
+    let reserves: Vec<Result<(Copie, File), String>> = thread::scope(|fils| {
+        let fils: Vec<_> = [(); 2]
+            .map(|()| {
+                fils.spawn(|| {
+                    let copie = copie(&projet);
+                    depart.wait();
+                    copie.reserver(1, true, None).map_err(|e| e.to_string())
+                })
+            })
+            .into_iter()
+            .collect();
+        fils.into_iter().map(|f| f.join().expect("fil")).collect()
+    });
+    let refus: Vec<&String> = reserves.iter().filter_map(|r| r.as_ref().err()).collect();
+    assert_eq!(refus.len(), 1, "un seul des deux l'a");
+    assert!(
+        refus[0].ends_with("le ticket #1 est déjà en développement"),
+        "{}",
+        refus[0]
+    );
+    assert_eq!(copie(&projet).toutes().len(), 1);
+}
+
+#[test]
+fn REQ096_AC5_la_copie_d_un_ticket_en_developpement_n_est_pas_prise_meme_libre() {
+    let projet = projet();
+    drop(reserver(&projet, 1, true));
+    // Sa session est coupée : le verrou est libre, le ticket reste dans « Développement ».
+    en_developpement(&projet, 1);
+    let donnee = copie(&projet).pour(2).expect("emplacement");
+    assert_eq!(nom(&donnee), "code-2");
+    assert_eq!(nom(&copie(&projet).pour(1).expect("la sienne")), "code");
+
+    let (autre, _verrou) = reserver(&projet, 2, true);
+    assert_eq!(nom(&autre), "code-2");
+    assert_eq!(branche(&copie(&projet).code()), "kabiri/ticket-1");
+    let en_place = copie(&projet).du_ticket(1).expect("lecture");
+    assert_eq!(nom(&en_place.expect("toujours en place")), "code");
+}
+
+#[test]
+fn REQ100_AC4_un_travail_d_avant_la_mise_a_jour_retrouve_sa_copie() {
+    let projet = projet();
+    // La disposition d'avant : `code/`, `verrou`, `occupant`, et aucun emplacement noté.
+    let code = travailler(&projet);
+    let dossier = code.parent().expect("dossier");
+    for nom in ["code", "verrou", "occupant"] {
+        assert!(dossier.join(nom).exists(), "{nom}");
+    }
+    let note = dossier.join("tickets/1/emplacement");
+    let _ = fs::remove_file(&note);
+    en_developpement(&projet, 1);
+    let avant = commun::fichiers(&code);
+    let en_place = copie(&projet).du_ticket(1).expect("lecture");
+    assert_eq!(en_place.expect("en place").code(), code);
+
+    let (sienne, verrou) = reserver(&projet, 1, false);
+    assert_eq!(sienne.code(), code);
+    assert_eq!(commun::fichiers(&code), avant);
+    drop(verrou);
+
+    // Le travail gardé d'avant la mise à jour, mis de côté, revient entier.
+    let autre = projet_avec_un_travail_de_cote();
+    let (reprise, _verrou) = reserver(&autre, 1, false);
+    assert_eq!(nom(&reprise), "code");
+    verifier_le_travail(&reprise.code());
+}
+
+/// Un projet dont le ticket 1 a son travail mis de côté, comme avant la mise à jour.
+fn projet_avec_un_travail_de_cote() -> Projet {
+    let projet = projet();
+    let code = travailler(&projet);
+    occuper(&projet, 2, true);
+    let note = code.with_file_name("tickets").join("1/emplacement");
+    let _ = fs::remove_file(note);
+    projet
+}
+
+#[test]
+fn REQ088_AC7_nettoyer_ne_touche_pas_a_la_copie_tenue() {
+    let projet = projet();
+    let (premiere, verrou_1) = reserver(&projet, 1, true);
+    let (seconde, verrou_2) = reserver(&projet, 2, true);
+    poser(premiere.code().join("travail"), "1");
+    poser(seconde.code().join("travail"), "2");
+    drop(verrou_1);
+
+    copie(&projet).nettoyer(|| Ok(vec![])).expect("nettoyage");
+
+    verifier_efface(&projet, &premiere.code(), 1);
+    assert!(!premiere.code().join("travail").exists());
+    assert_eq!(lu(seconde.code().join("travail")), "2");
+    assert_eq!(branche(&seconde.code()), "kabiri/ticket-2");
+    assert_eq!(lu(seconde.code().with_file_name("occupant-2")), "2");
+    assert!(references(&projet).contains("refs/heads/kabiri/ticket-2"));
+    assert!(seconde.code().with_file_name("tickets").join("2").is_dir());
+
+    // Relâchée, elle est nettoyée à son tour.
+    drop(verrou_2);
+    copie(&projet).nettoyer(|| Ok(vec![])).expect("nettoyage");
+    verifier_efface(&projet, &seconde.code(), 2);
+    assert!(!seconde.code().join("travail").exists());
+    assert!(!seconde.code().with_file_name("occupant-2").exists());
+}
+
+#[test]
+fn REQ086_AC10_un_projet_deplace_retrouve_ses_deux_copies() {
+    let mut projet = projet();
+    let (premiere, verrou_1) = reserver(&projet, 1, true);
+    let (seconde, verrou_2) = reserver(&projet, 2, true);
+    poser(premiere.code().join("travail"), "1");
+    poser(seconde.code().join("travail"), "2");
+    drop((verrou_1, verrou_2));
+    let nouveau = projet.dossier.with_file_name("ailleurs");
+    fs::rename(&projet.dossier, &nouveau).expect("déplacement");
+    projet.dossier = nouveau;
+
+    for (id, avant) in [(2, "2"), (1, "1")] {
+        let (retrouvee, _verrou) = reserver(&projet, id, false);
+        assert_eq!(lu(retrouvee.code().join("travail")), avant);
+        assert_eq!(branche(&retrouvee.code()), format!("kabiri/ticket-{id}"));
+    }
+    assert_eq!(copies(&projet).len(), 1);
+}
+
+#[test]
+fn REQ096_AC1_la_commande_d_une_session_de_la_seconde_copie_suit_le_projet() {
+    let projet = projet();
+    let (_premiere, _verrou) = reserver(&projet, 1, true);
+    let (seconde, _verrou_2) = reserver(&projet, 2, true);
+    ecrire(&projet, ".kabiri/factory/suivis/kanban.json", "{");
+    let sortie = Command::new(env!("CARGO_BIN_EXE_kabiri"))
+        .args(["kanban", "liste"])
+        .current_dir(seconde.code())
+        .env("KABIRI_PROJET", &projet.dossier)
+        .env("XDG_STATE_HOME", etat(&projet))
+        .output()
+        .expect("kabiri");
+    // Le kanban illisible du projet est bien celui qu'elle lit.
+    assert!(!sortie.status.success(), "{sortie:?}");
+    let erreur = String::from_utf8_lossy(&sortie.stderr);
+    assert!(erreur.contains("kanban.json"), "{erreur}");
 }

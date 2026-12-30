@@ -236,7 +236,8 @@ impl Etat {
         let copie = tickets::lire(memoire)?
             .trouver(id)?
             .travail
-            .and_then(|_| copie::du_projet(memoire.projet()));
+            .and_then(|_| copie::du_projet(memoire.projet()))
+            .map(|copie| copie.celle_de(id));
         // Son suivi est là où il se développe.
         let du_ticket = copie.as_ref().and_then(|copie| copie.memoire_de(id));
         let du_ticket = du_ticket.unwrap_or_else(|| Memoire::de(memoire.projet()));
@@ -432,16 +433,18 @@ impl Traitement {
         }
     }
 
-    /// Avant toute session : relève les numéros du ticket resté dans la copie, finit ou annule
-    /// le retour coupé, puis efface le travail abandonné.
+    /// Avant toute session : relève les numéros des tickets restés dans les copies, finit ou
+    /// annule le retour coupé, puis efface le travail abandonné.
     pub fn reprendre_au_lancement(&self) {
         let projet = self.memoire.projet();
         let Some(copie) = copie::du_projet(projet) else {
             return;
         };
         let reprise = retour::reprendre_le_retour(&copie, projet);
-        if let Ok(Some(id)) = copie.occupant() {
-            relever(&self.memoire, &copie, id);
+        for emplacement in copie.toutes() {
+            if let Ok(Some(id)) = emplacement.occupant() {
+                relever(&self.memoire, &emplacement, id);
+            }
         }
         match reprise {
             Ok(Some(Reprise::Ramene(id))) => return self.ranger(&copie, id),
@@ -1067,8 +1070,7 @@ fn preparer_le_chantier(memoire: &Memoire, id: u64) -> Result<Chantier, Erreur> 
     let copie = if dans_la_copie {
         let copie = copie::du_projet(projet)
             .ok_or_else(|| Erreur::Panne(copie::SANS_DOSSIER_D_ETAT.to_string()))?;
-        let verrou = copie.occuper(id, neuf, ticket.discussion.as_deref())?;
-        Some((copie, verrou))
+        Some(copie.reserver(id, neuf, ticket.discussion.as_deref())?)
     } else {
         None
     };

@@ -337,7 +337,10 @@ async fn lire_le_journal(
     repondre(
         hors_des_requetes(move || {
             // Une analyse se mène toujours dans le dossier principal.
-            let developpement = (!analyse).then(|| copie::memoire_lue(&memoire));
+            let developpement = (!analyse)
+                .then(|| copie::du_ticket(memoire.projet(), ticket))
+                .flatten()
+                .map(|copie| Memoire::de(&copie.code()));
             let racine = developpement.as_ref().unwrap_or(&memoire).projet();
             journal::du_ticket(&memoire, racine, ticket, &session, agent.as_deref(), depuis)
         })

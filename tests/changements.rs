@@ -307,6 +307,13 @@ fn REQ090_AC2_fini_bloque_ou_arrete_la_page_relit_le_principal() {
         assert_eq!(recu(&projet, "tests.js"), tests);
     }
 
+    // Deux tickets en développement : aucune copie n'est « la » sienne.
+    noter_le_travail(&projet, 1, Statut::EnCours, Some(EtatTravail::EnCours));
+    assert_eq!(recu(&projet, "suivi.json"), de_la_copie);
+    depot::en_developpement(&projet, 2);
+    assert_eq!(recu(&projet, "suivi.json"), principal);
+    noter_le_travail(&projet, 2, Statut::ATrier, None);
+
     // La copie effacée à la main : rien à lire, sans erreur.
     noter_le_travail(&projet, 1, Statut::EnCours, Some(EtatTravail::EnCours));
     fs::remove_dir_all(&code).expect("copie effacée");

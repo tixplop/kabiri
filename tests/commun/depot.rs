@@ -90,6 +90,21 @@ pub fn retenir_le_traitement(projet: &Projet) {
     ecrire(projet, ".kabiri/mcp.json", "{");
 }
 
+/// Ajoute au kanban la demande #`id`, en développement.
+pub fn en_developpement(projet: &Projet, id: u64) {
+    let ticket = serde_json::json!({"id": id, "type": "demande", "texte": "trier",
+        "statut": "en-cours", "local": false, "cree": "2026-01-01T00:00:00Z",
+        "travail": "en-cours"});
+    let memoire = Memoire::ouvrir(&projet.dossier).expect("mémoire");
+    tickets::modifier(&memoire, |kanban| {
+        kanban
+            .tickets
+            .push(serde_json::from_value(ticket).expect("ticket"));
+        Ok(())
+    })
+    .expect("kanban");
+}
+
 /// La colonne et le travail du ticket #`id`, écrits dans le kanban.
 pub fn noter_le_travail(projet: &Projet, id: u64, statut: Statut, travail: Option<EtatTravail>) {
     let memoire = Memoire::ouvrir(&projet.dossier).expect("mémoire");
