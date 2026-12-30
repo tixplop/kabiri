@@ -74,7 +74,7 @@
         "null"
       ],
       "minimum": 0,
-      "description": "Commits faits depuis le début de la commande, avec ou sans tâche ; null si git ne le dit pas ou pour une commande reprise des transcriptions, absent des lignes plus anciennes."
+      "description": "Commits faits depuis le début de la commande, avec ou sans tâche, sans ceux reçus par une fusion ni les commits de fusion ; null si git ne le dit pas ou pour une commande reprise des transcriptions, absent des lignes plus anciennes."
     },
     "agents": {
       "$ref": "#/$defs/agents"

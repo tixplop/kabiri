@@ -118,12 +118,19 @@ fn dernier_tag(projet: &Path) -> Option<String> {
     tickets::plus_grande(tickets::tags_atteignables(projet).ok()?)
 }
 
-/// Le nombre de commits depuis cette date, avec ou sans tâche, `None` si git ne le dit pas ; et le
+/// Le nombre de commits depuis cette date, avec ou sans tâche, `None` si git ne le dit pas, et le
 /// commit de chaque tâche, lu dans les messages « type(T-nnn) », le plus ancien s'il y en a
-/// plusieurs.
+/// plusieurs. Les commits reçus par une fusion et les commits de fusion ne comptent pas.
 fn commits(projet: &Path, debut: &str) -> (Option<usize>, HashMap<String, String>) {
     let depuis = format!("--since={debut}");
-    let Ok(sortie) = tickets::git(projet, &["log", &depuis, "--format=%h %s"]) else {
+    let args = [
+        "log",
+        &depuis,
+        "--first-parent",
+        "--no-merges",
+        "--format=%h %s",
+    ];
+    let Ok(sortie) = tickets::git(projet, &args) else {
         return (None, HashMap::new());
     };
     let lignes = String::from_utf8_lossy(&sortie.stdout);

@@ -1204,6 +1204,32 @@ fn REQ069_AC1_le_nombre_de_commits_depuis_le_debut_avec_ou_sans_tache() {
     historique_valide(&projet);
 }
 
+#[test]
+fn REQ069_AC1_les_commits_recus_du_projet_et_la_fusion_ne_comptent_pas() {
+    let projet = Projet::a_trois_taches();
+    projet.depot();
+    projet.git("09:00", &["checkout", "--quiet", "-b", "master"]);
+    projet.commiter("09:00", "socle");
+    projet.a("10:00", &["début", "improve", "une fusion"]);
+    projet.git("10:01", &["checkout", "--quiet", "-b", "ticket"]);
+    projet.a("10:02", &["tâche", "T-002", "développement"]);
+    let sienne = projet.commiter("10:03", "feat(T-002): du ticket");
+    projet.git("10:04", &["checkout", "--quiet", "master"]);
+    // Reçus du projet, dont un au même numéro de tâche.
+    projet.commiter("10:05", "feat(T-002): reçu du projet");
+    projet.commiter("10:06", "fix: reçu aussi");
+    projet.git("10:07", &["checkout", "--quiet", "ticket"]);
+    projet.git(
+        "10:08",
+        &["merge", "--quiet", "--no-ff", "-m", "fusion", "master"],
+    );
+    projet.a("10:10", &["fin", "terminé"]);
+
+    let demande = projet.demandes().pop().expect("demande");
+    assert_eq!(demande["commits"], 1);
+    assert_eq!(demande["taches"][0]["commit"], sienne.as_str());
+}
+
 /// Un `historique.js` écrit par `suivi.sh` de la version 0.3.4 (factory 0.38.0).
 const HISTORIQUE_0_3_4: &str = r#"projet({"$schema": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json", "format": 1, "produit": "demo"});
 demande({"debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:10:00Z", "commande": "improve", "arguments": "un \"export\" \\ é", "statut": "terminé", "factory": ["0.38.0"], "version": null, "actif": 600, "agents": [{"agent": "orchestrateur", "modele": "claude-opus-5-5", "appels": 1, "entree": 1000000, "cache_ecriture": 0, "cache_lecture": 0, "sortie": 0, "usd": 4.0000, "sans_tarif": 0}], "etapes": [{"id": "boucle", "actif": 600, "usd": 4.0000}], "taches": [{"id": "T-002", "titre": "ajouter la recherche", "statut": "en-cours", "corrections": 0, "relances": 0, "commit": "93dbc12", "debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:10:00Z", "actif": 600, "agents": [{"agent": "orchestrateur", "modele": "claude-opus-5-5", "appels": 1, "entree": 1000000, "cache_ecriture": 0, "cache_lecture": 0, "sortie": 0, "usd": 4.0000, "sans_tarif": 0}], "phases": [{"phase": "développement", "duree": 300, "usd": 4.0000}, {"phase": "relecture", "duree": 300, "usd": 0.0000}]}]});

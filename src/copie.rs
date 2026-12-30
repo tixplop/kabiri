@@ -44,6 +44,9 @@ pub(crate) const DOSSIERS: [&str; 4] = [
     "specs",
 ];
 
+/// Le dossier des textes de départ, à côté de `depart.json`.
+const TEXTES: &str = "depart";
+
 /// L'état de départ d'un ticket, gardé à côté de la copie.
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Depart {
@@ -51,6 +54,9 @@ pub(crate) struct Depart {
     pub(crate) commit: String,
     /// L'empreinte de chaque fichier de mémoire reçu, par son chemin dans `.kabiri/`.
     pub(crate) memoire: BTreeMap<String, String>,
+    /// Le moment du départ ; absent d'un départ gardé par une version précédente.
+    #[serde(default)]
+    pub(crate) date: Option<String>,
 }
 
 /// Le projet se développe dans une copie : il a son dépôt, un commit et aucun sous-module.
@@ -175,6 +181,11 @@ impl Copie {
         let depart = self.tenue().lire(&note)?;
         let depart = depart.ok_or_else(|| Erreur::refus("son état de départ n'est plus là"))?;
         Ok(serde_json::from_str(&depart).map_err(io::Error::from)?)
+    }
+
+    /// Le texte d'un fichier de mémoire au départ du ticket, s'il a été gardé.
+    pub fn texte_de_depart(&self, id: u64, nom: &str) -> io::Result<Option<String>> {
+        self.tenue().lire(&format!("tickets/{id}/{TEXTES}/{nom}"))
     }
 
     /// Efface le travail des tickets qui n'en ont plus dans le kanban du projet.
@@ -484,18 +495,37 @@ impl Copie {
         fs::create_dir_all(self.dossier.join(format!("tickets/{id}")))?;
         effacer(&self.memoire_gardee(id))?;
         self.remettre_a_neuf(id, &commit)?;
+        let date = tickets::maintenant();
         let memoire = self.copier_la_memoire(id, discussion)?;
         self.copier_les_inclus()?;
+        // Les textes avant `depart.json`, qui dit que le départ est complet.
+        self.garder_les_textes(id)?;
         let depart = Depart {
             branche,
             commit,
             memoire,
+            date: Some(date),
         };
         let note = format!("tickets/{id}");
         let depart = serde_json::to_string(&depart).map_err(io::Error::from)?;
         let tenue = self.tenue();
         tenue.ecrire(&format!("{note}/depart.json"), &depart, 0o600)?;
         tenue.ecrire("occupant", &id.to_string(), 0o600)?;
+        Ok(())
+    }
+
+    /// Garde le texte de la mémoire reçue, suivi excepté, à la place de tout ancien.
+    fn garder_les_textes(&self, id: u64) -> Result<(), Erreur> {
+        let recue = Memoire::de(&self.code()).chemin("");
+        let textes = self.dossier.join(format!("tickets/{id}/{TEXTES}"));
+        effacer(&textes)?;
+        fs::create_dir_all(&textes)?;
+        let suivi = Path::new(tickets::DOSSIER);
+        for nom in FICHIERS.iter().map(Path::new) {
+            if !nom.starts_with(suivi) {
+                copier(&recue, &textes, nom)?;
+            }
+        }
         Ok(())
     }
 
@@ -870,4 +900,17 @@ pub(crate) fn copier(depuis: &Path, vers: &Path, nom: &Path) -> io::Result<bool>
     fs::copy(depuis.join(nom), &provisoire)?;
     fs::rename(provisoire, cible)?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ092_AC1_un_ancien_depart_se_lit_sans_date() {
+        let ancien = r#"{"branche":"master","commit":"abc","memoire":{}}"#;
+        let depart: Depart = serde_json::from_str(ancien).expect("ancien départ");
+        assert_eq!(depart.date, None);
+    }
 }

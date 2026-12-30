@@ -194,6 +194,8 @@ fn REQ086_AC4_AC5_la_copie_recoit_la_memoire_permise_et_elle_seule() {
         })
         .collect();
     let commit = sortie(&projet.dossier, &["rev-parse", "HEAD"]);
+    let mut depart = depart;
+    depart.as_object_mut().expect("objet").remove("date");
     assert_eq!(
         depart,
         json!({"branche": "master", "commit": commit, "memoire": empreintes})
@@ -212,6 +214,78 @@ fn REQ086_AC4_AC5_la_copie_recoit_la_memoire_permise_et_elle_seule() {
     attendus_2.insert("analyses/2.md".into());
     assert_eq!(sous(&memoire), attendus_2);
     assert_eq!(lu(dossier.join("occupant")), "2");
+}
+
+#[test]
+fn REQ092_AC1_le_texte_de_depart_de_la_memoire_est_garde_avec_sa_date() {
+    let projet = projet();
+    let textes = [
+        "factory/spec.md",
+        "factory/spec-archive.md",
+        "factory/plan.md",
+        "factory/plan-archive.md",
+        "factory/design.md",
+        "factory/design-system.md",
+        "factory/design-archive.md",
+        "factory/design-proposal.md",
+        "factory/decisions.md",
+        "factory/preparation.md",
+        "factory/prise-en-charge.tsv",
+        "factory/relectures.tsv",
+    ];
+    let sans_texte = [
+        "factory/suivis/suivi.json",
+        "factory/suivis/suivi.js",
+        "factory/suivis/suivi-precedent.json",
+        "factory/suivis/historique.js",
+        "factory/suivis/tests.js",
+        "factory/maquettes/V-001.png",
+        "specs/evolution.md",
+        "analyses/1.md",
+    ];
+    for nom in textes.iter().chain(&sans_texte) {
+        ecrire(&projet, &format!(".kabiri/{nom}"), &format!("départ {nom}"));
+    }
+    let copie = copie(&projet);
+    let tenue = copie.code().join("..");
+    // Ce qu'a laissé une préparation coupée.
+    poser(tenue.join("tickets/1/depart/factory/reste.md"), "coupée");
+
+    let avant = maintenant();
+    copie.occuper(1, true, None).expect("préparation");
+    let apres = maintenant();
+
+    let depart: Value =
+        serde_json::from_str(&lu(tenue.join("tickets/1/depart.json"))).expect("json");
+    let date = depart["date"].as_str().expect("date");
+    assert_eq!(date.len(), 20, "{date}");
+    assert!((avant.as_str()..=apres.as_str()).contains(&date), "{date}");
+    for nom in textes.iter().chain(&sans_texte) {
+        assert!(depart["memoire"][nom].is_string(), "empreinte de {nom}");
+    }
+
+    // La session change la mémoire, puis le ticket est mis de côté : le départ reste.
+    poser(copie.code().join(".kabiri/factory/spec.md"), "du ticket");
+    copie.occuper(2, true, None).expect("préparation");
+    let texte = |nom: &str| copie.texte_de_depart(1, nom).expect("lecture");
+    for nom in textes {
+        assert_eq!(texte(nom), Some(format!("départ {nom}")));
+    }
+    for nom in sans_texte.iter().chain(&["factory/reste.md"]) {
+        assert_eq!(texte(nom), None, "{nom}");
+    }
+
+    // Refait à neuf sans ce fichier, son ancien texte ne reste pas.
+    fs::remove_file(projet.memoire("factory/design.md")).expect("design");
+    copie.occuper(1, true, None).expect("préparation");
+    assert_eq!(texte("factory/design.md"), None);
+}
+
+/// L'heure UTC, comme Kabiri l'écrit.
+fn maintenant() -> String {
+    let mut date = Command::new("date");
+    let sortie = date.args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output();
+    commun::reussie(sortie.expect("date")).trim().to_string()
 }
 
 #[test]

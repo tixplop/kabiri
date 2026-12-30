@@ -658,6 +658,13 @@ if t bump; then projet bu
   verifier "le plus fort est gardé" 'echo "$sortie" | grep -q "BUMP À LIVRER: minor" && [ "$(grep -c "^Bump à livrer" .kabiri/factory/plan.md)" = 1 ] && sed -n 2p .kabiri/factory/plan.md | grep -q "Bump à livrer: minor"'
   "$X/bump.sh" major >/dev/null
   verifier "major l emporte" 'grep -q "^Bump à livrer: major" .kabiri/factory/plan.md'
+  T=.kabiri/factory/bump-du-ticket
+  verifier "REQ091_AC6 hors de Kabiri : pas de bump du ticket" '[ ! -e $T ]'
+  # Dans la copie d'un ticket, son propre changement est noté à part du plus fort des évolutions.
+  for cas in patch:patch minor:minor patch:minor major:major minor:major; do
+    KABIRI_PROJET=$TMP/projet lancer "$X/bump.sh" "${cas%:*}"
+    verifier "REQ091_AC6 bump du ticket après ${cas%:*} : ${cas#*:}" '[ $code = 0 ] && [ "$(cat $T)" = "${cas#*:}" ] && grep -q "^Bump à livrer: major" .kabiri/factory/plan.md'
+  done
 fi
 
 if t release; then projet re
