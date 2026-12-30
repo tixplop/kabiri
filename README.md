@@ -137,6 +137,10 @@ trier » arrête l'analyse sans mettre Kabiri en pause.
 Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse consomme le
 budget Claude en même temps que le développement.
 
+Si l'analyse montre qu'il n'y a rien à développer, Kabiri te le demande. Réponds « Rien à
+développer » : le ticket passe dans « Fait » sans développement. Ouvre-le pour lire l'analyse et ce
+qu'il te reste à faire.
+
 **Voie directe.** Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul agent fait
 tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.
 

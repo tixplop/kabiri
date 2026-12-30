@@ -103,6 +103,9 @@ const texte = () =>
       "Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse consomme le budget Claude en même temps que le développement.",
     ),
     p(
+      "Si l'analyse montre qu'il n'y a rien à développer, Kabiri te le demande. Réponds « Rien à développer » : le ticket passe dans « Fait » sans développement. Ouvre-le pour lire l'analyse et ce qu'il te reste à faire.",
+    ),
+    p(
       gras('Voie directe.'),
       " Pour un ticket simple, Kabiri choisit seul une voie plus courte. Un seul agent fait tout le travail, puis un autre le relit. Tu n'as pas de maquette à approuver.",
     ),
@@ -152,7 +155,7 @@ const texte = () =>
       ' Dans « Configuration », coche « Accepter automatiquement les recommandations ». Kabiri choisit alors pour toi la réponse marquée « (Recommandé) », sans te montrer la question. Cela vaut aussi pour les choix techniques et les maquettes.',
     ),
     p(
-      "Il te pose toujours les demandes d'autorisation, les questions sans recommandation claire et celles de la discussion.",
+      "Il te pose toujours les demandes d'autorisation, les questions sans recommandation claire, celles de la discussion et celle d'une analyse qui propose « Rien à développer ».",
     ),
     titre('4. Reprendre après une pause'),
     p(

@@ -66,7 +66,7 @@ const PREVENU =
   "Être prévenu. Kabiri annonce les questions, les tickets qui changent de colonne et les pauses. C'est une notification si ton navigateur l'autorise, sinon un message dans la page. Garde une page de Kabiri ouverte, même en arrière-plan : sans elle, rien ne s'annonce.";
 const RECOMMANDATIONS = [
   'Suivre les recommandations. Dans « Configuration », coche « Accepter automatiquement les recommandations ». Kabiri choisit alors pour toi la réponse marquée « (Recommandé) », sans te montrer la question. Cela vaut aussi pour les choix techniques et les maquettes.',
-  "Il te pose toujours les demandes d'autorisation, les questions sans recommandation claire et celles de la discussion.",
+  "Il te pose toujours les demandes d'autorisation, les questions sans recommandation claire, celles de la discussion et celle d'une analyse qui propose « Rien à développer ».",
 ];
 const ARRETER =
   'Arrêter un ticket en cours. Ouvre-le dans « Kanban », clique sur « Arrêter et remettre à trier », puis confirme. Kabiri se met en pause et le ticket revient dans « À trier ». Les commits et les fichiers déjà modifiés restent, mais le ticket ne reprendra pas là où il en était.';
@@ -83,6 +83,8 @@ const ANALYSE = [
   "Analyse. Pendant qu'un ticket est en développement, Kabiri analyse les demandes suivantes, une à une. Si rien n'est en développement et qu'aucune analyse n'attend, la demande démarre sans analyse. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.",
   "Pour suivre une analyse, ouvre l'onglet « Analyse » : il montre le travail en cours. Une fois l'analyse terminée, clique sur le ticket, puis sur « Lire l'analyse ». « Arrêter et remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
   "Une analyse échouée ne bloque rien : le ticket est développé quand même. L'analyse consomme le budget Claude en même temps que le développement.",
+  // Rien à développer (AC-034-50).
+  "Si l'analyse montre qu'il n'y a rien à développer, Kabiri te le demande. Réponds « Rien à développer » : le ticket passe dans « Fait » sans développement. Ouvre-le pour lire l'analyse et ce qu'il te reste à faire.",
 ];
 // La partie 5 : l'onglet « Analyse » (AC-034-49), juste avant « Développement. ».
 const ONGLET_ANALYSE =
@@ -184,7 +186,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49 : le guide depuis les dix onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49_AC50 : le guide depuis les dix onglets (P-007)', async ({
   page,
   context,
   request,
