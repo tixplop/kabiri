@@ -683,17 +683,21 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17
 
   // Étape 2 : une analyse finie, une échouée, une coupée, et #41 pose une question.
   const enAnalyse = (id, titre, etat) => ({ ...ticket(id, titre, 'analyse'), analyse: etat });
-  const finie = enAnalyse(39, 'Copier la liste de courses', analyse('terminée', 0.35));
-  const echouee = enAnalyse(
-    40,
-    'Exporter en PDF',
-    analyse('échouée', null, "La session s'est coupée"),
+  const attendant = (t, ...depend_de) => ({ ...t, depend_de });
+  const finie = attendant(
+    enAnalyse(39, 'Copier la liste de courses', analyse('terminée', 0.35)),
+    38,
+    44,
   );
-  const coupee = enAnalyse(42, 'Noter une recette', analyse('interrompue'));
-  const analyses = [finie, echouee, enCours, coupee];
+  const echouee = attendant(
+    enAnalyse(40, 'Exporter en PDF', analyse('échouée', null, "La session s'est coupée")),
+    38,
+  );
+  const coupee = attendant(enAnalyse(42, 'Noter une recette', analyse('interrompue')), 38);
+  const analyses = [finie, echouee, attendant(enCours, 38), coupee];
   const developpe = { ...dev, analyse: analyse('terminée', 0.3) };
   const livraison = { ...ticket(43, 'Livraison', 'prêt'), type: 'livraison' };
-  const aTrier = ticket(44, 'Traduire une recette');
+  const aTrier = attendant(ticket(44, 'Traduire une recette'), 38);
   const question = {
     id: 'a',
     analyse: 41,
@@ -716,13 +720,17 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17
     '#39',
     'Analyse terminée',
     'Analyse : 0,35 $',
+    'Attend #38, #44',
+    '#44 est dans « À trier » : mets-le dans « Prêt ».',
   ]);
   await expect(lignes(40)).toHaveText([
     'Exporter en PDF',
     '#40',
     'Analyse échouée',
-    "La session s'est coupée. Il sera développé quand même.",
+    "La session s'est coupée. Il sera développé sans cette analyse.",
+    'Attend #38',
   ]);
+  await expect(lignes(44)).toHaveText(['Traduire une recette', '#44', 'Attend #38']);
   await expect(lignes(41)).toHaveText([
     'Convertir les mesures',
     '#41',
@@ -816,10 +824,10 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17
   await cliquer(page, 'Fermer');
 
   // Sans livraison : le prévu compte « Analyse » et « Prêt », et personne n'attend.
-  const demande = ticket(45, 'Classer par saison', 'prêt');
+  const demande = attendant(ticket(45, 'Classer par saison', 'prêt'), 39);
   ecrireKanban([developpe, ...analyses, demande]);
   await expect(prevu).toHaveText('environ 14,67 $ avec « Analyse » et « Prêt »');
-  await expect(lignes(45)).toHaveText(['Classer par saison', '#45']);
+  await expect(lignes(45)).toHaveText(['Classer par saison', '#45', 'Attend #39']);
 
   // En tête de « Prêt », elle attend tant qu'une des deux colonnes a un ticket.
   const attente = page.getByText('Attend la fin des analyses et du développement.');
@@ -837,4 +845,35 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17
   await expect(region('Analyse').locator('.ticket')).toHaveCount(0);
   await expect(numero(43)).toBeVisible();
   await expect(attente).toHaveCount(0);
+
+  // « Analyse » ne contient que des tickets qui en attendent d'autres : la livraison dit lesquels.
+  await page.evaluate(() => {
+    window.sansRechargement = true;
+  });
+  const retenus = [finie, attendant(echouee, 39)];
+  ecrireKanban([...retenus, livraison, aTrier]);
+  await expect(lignes(43)).toHaveText([
+    'Livraison',
+    '#43',
+    'Livre tout ce qui est au-dessus.',
+    'Attend #39, qui attend #44.',
+    'Attend #40, qui attend #39.',
+    'Pour débloquer, mets #44 dans « Prêt », au-dessus de ce ticket.',
+  ]);
+  await expect(attente).toHaveCount(0);
+  // Le ticket attendu fait, les mentions disparaissent.
+  ecrireKanban([...retenus, livraison, { ...aTrier, depend_de: [], statut: 'fait' }]);
+  await expect(lignes(43)).toHaveText([
+    'Livraison',
+    '#43',
+    'Livre tout ce qui est au-dessus.',
+    'Attend la fin des analyses et du développement.',
+  ]);
+  await expect(lignes(39)).toHaveText([
+    'Copier la liste de courses',
+    '#39',
+    'Analyse terminée',
+    'Analyse : 0,35 $',
+  ]);
+  expect(await page.evaluate(() => window.sansRechargement)).toBe(true);
 });

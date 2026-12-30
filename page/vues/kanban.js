@@ -18,6 +18,7 @@ import {
   pastille,
   ticket,
 } from '../composants.js';
+import { lignesDAttente, retenue } from '../dependances.js';
 import { agir } from '../donnees.js';
 import {
   COMMANDES,
@@ -157,13 +158,13 @@ const ANALYSES = {
   terminée: (t) => [pastille('Analyse terminée', { variante: 'fait' }), coutDAnalyse(t)],
   échouée: (t) => [
     pastille('Analyse échouée', { variante: 'erreur' }),
-    `${sansPoint(t.analyse.cause)}. Il sera développé quand même.`,
+    `${sansPoint(t.analyse.cause)}. Il sera développé sans cette analyse.`,
     coutDAnalyse(t),
   ],
   interrompue: () => [jeton('Analyse interrompue'), 'Elle recommencera en premier.'],
 };
 
-// Un ticket du kanban ; `suite` s'écrit sous ses détails.
+// Un ticket du kanban ; `suite` s'écrit sous ses détails, puis ce qu'il attend.
 export function carteTicket(etat, t, redessiner, ...suite) {
   const mobile = t.statut === 'à-trier' || t.statut === 'prêt';
   const { on, ...attributs } = mobile ? glissable(etat, { id: t.id }, redessiner) : {};
@@ -187,6 +188,7 @@ export function carteTicket(etat, t, redessiner, ...suite) {
         ? `${t.constat.bloquant ? 'À corriger avant livraison · ' : ''}constat ${t.constat.id}`
         : null,
       ...suite,
+      lignesDAttente(ticketsDe(etat), t),
     ].filter(Boolean),
     ...attributs,
     on: { ...on, ...cliquer(() => ouvrirTicket(etat, t.id)) },
@@ -367,10 +369,11 @@ function colonnePret(etat, redessiner) {
       : null;
   // Une livraison, une revue ou un audit n'avance que « Analyse » et « Développement » vides.
   const occupe = colonneDe(etat, 'analyse').length || colonneDe(etat, 'en-cours').length;
-  const attend = (t, rang) =>
-    !rang && occupe && t.type !== 'demande'
-      ? 'Attend la fin des analyses et du développement.'
-      : null;
+  const attend = (t, rang) => {
+    if (rang || t.type === 'demande') return null;
+    const fin = occupe ? 'Attend la fin des analyses et du développement.' : null;
+    return retenue(ticketsDe(etat)) ?? fin;
+  };
   return colonne(
     {
       cle: 'prêt',

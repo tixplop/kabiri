@@ -101,7 +101,7 @@ test('REQ081_AC2_AC8_AC10_AC16_AC17 : la carte de l’analyse en cours et les ti
     titre,
     analyse: { cause: null, cout: null, ...analyse },
   });
-  const finie = autre(3, 'Copier la liste', { etat: 'terminée', cout: 0.35 });
+  const finie = { ...autre(3, 'Copier la liste', { etat: 'terminée', cout: 0.35 }), depend_de: [2] };
   const echouee = autre(4, 'Exporter en PDF', { etat: 'échouée', cause: "La session s'est coupée" });
   const coupee = autre(5, 'Noter une recette', { etat: 'interrompue' });
   const question = {
@@ -127,12 +127,13 @@ test('REQ081_AC2_AC8_AC10_AC16_AC17 : la carte de l’analyse en cours et les ti
     '#3',
     'Analyse terminée',
     'Analyse : 0,35 $',
+    'Attend #2',
   ]);
   await expect(lignes(4)).toHaveText([
     'Exporter en PDF',
     '#4',
     'Analyse échouée',
-    "La session s'est coupée. Il sera développé quand même.",
+    "La session s'est coupée. Il sera développé sans cette analyse.",
   ]);
   await expect(lignes(5)).toHaveText([
     'Noter une recette',
@@ -362,6 +363,7 @@ test('REQ081_AC1_AC3_AC4_AC6_AC9_AC11_AC14_AC15_AC19 REQ045_AC19 REQ079_AC15 : s
     '#2',
     'Analyse terminée',
     'Analyse : 0,35 $',
+    'Attend #1',
   ]);
   await expect(page.locator('.contenu')).not.toContainText('Importer une recette');
 
