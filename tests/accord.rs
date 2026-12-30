@@ -22,7 +22,8 @@ Ne l'ouvre que si tu fais confiance à tout le projet.\r
 Si tu l'ouvres :\r
 - son mot de passe et son certificat sont retirés ;\r
 - sans nouveau mot de passe, la page ne s'ouvre que sur ce poste ;\r
-- ses tickets « Prêt » et « Développement » reviennent dans « À trier ».\r
+- ses tickets « Prêt », « Analyse » et « Développement » reviennent\r
+  dans « À trier ».\r
 Kabiri ne te le demandera plus pour ce projet.\r
 \r
 Ouvrir ce projet ? (oui/non) : ";
@@ -176,12 +177,19 @@ fn REQ028_AC1_AC2_AC8_AC9_AC10_AC11_AC13_sans_accord_rien_ne_s_ouvre_ni_ne_chang
 
 #[test]
 fn REQ028_AC3_AC4_AC5_AC6_l_accord_nettoie_une_fois_puis_le_projet_est_connu() {
+    let analyse = |id: u64, etat: &str| {
+        let mut ticket = un_ticket(id, "analyse");
+        ticket["analyse"] = json!({"etat": etat, "cause": null, "cout": null});
+        ticket
+    };
     let tickets = [
         un_ticket(1, "à-trier"),
         un_ticket(2, "prêt"),
         un_ticket(3, "en-cours"),
         un_ticket(4, "fait"),
         un_ticket(5, "prêt"),
+        analyse(6, "terminée"),
+        analyse(7, "en-cours"),
     ];
     let projet = recu(&tickets);
     let mut terminal = projet.terminal(&[]);
@@ -207,9 +215,14 @@ fn REQ028_AC3_AC4_AC5_AC6_l_accord_nettoie_une_fois_puis_le_projet_est_connu() {
     // Le serveur répond avec le nouveau certificat.
     assert!(projet.page(projet.base).contains("<title>Kabiri</title>"));
 
-    // « Prêt » et « Développement » dans « À trier », à leur place ; les autres intacts.
+    // « Prêt », « Analyse » et « Développement » dans « À trier », à leur place ; les autres
+    // intacts. Seule une analyse terminée reste.
     let mut attendus = tickets.clone();
-    for position in [1, 2, 4] {
+    attendus[6]
+        .as_object_mut()
+        .expect("ticket")
+        .remove("analyse");
+    for position in [1, 2, 4, 5, 6] {
         attendus[position]["statut"] = json!("à-trier");
         for champ in ["pret", "pris", "commande"] {
             attendus[position][champ] = Value::Null;

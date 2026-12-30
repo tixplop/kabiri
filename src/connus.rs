@@ -21,7 +21,8 @@ Ne l'ouvre que si tu fais confiance à tout le projet.
 Si tu l'ouvres :
 - son mot de passe et son certificat sont retirés ;
 - sans nouveau mot de passe, la page ne s'ouvre que sur ce poste ;
-- ses tickets « Prêt » et « Développement » reviennent dans « À trier ».
+- ses tickets « Prêt », « Analyse » et « Développement » reviennent
+  dans « À trier ».
 Kabiri ne te le demandera plus pour ce projet.
 
 Ouvrir ce projet ? (oui/non) : ";

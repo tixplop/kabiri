@@ -360,12 +360,26 @@ fn REQ012_AC1_AC6_les_commandes_des_sessions() {
         "{repris}"
     );
 
+    // #2 le temps de la liste dans « Analyse », où seul Kabiri range un ticket.
+    let fichier = texte(&projet);
+    let avec_analyse: String = fichier
+        .lines()
+        .map(|l| {
+            if l.starts_with("    {\"id\":2,") {
+                l.replace("\"à-trier\"", "\"analyse\"") + "\n"
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    fs::write(projet.memoire(FICHIER_KANBAN), avec_analyse).expect("kanban");
     let liste = reussie(projet.kanban(&["liste"], ""));
+    fs::write(projet.memoire(FICHIER_KANBAN), fichier).expect("kanban");
     assert_eq!(
         liste,
-        "DÉVELOPPEMENT: #3 Mon titre\nPRÊT: #4 Livraison minor local\n\
+        "DÉVELOPPEMENT: #3 Mon titre\nANALYSE: #2 Tri\nPRÊT: #4 Livraison minor local\n\
          PRÊT: #5 Revue : ce qui n'est pas livré\n\
-         À TRIER: #1 L'export \"csv\" ; $HOME `id`\nÀ TRIER: #2 Tri\nFAITS: 0\n"
+         À TRIER: #1 L'export \"csv\" ; $HOME `id`\nFAITS: 0\n"
     );
 
     // Un travail non commité : le ticket n'est pas fait.

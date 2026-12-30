@@ -354,15 +354,22 @@ fn REQ008_AC9_les_tickets_prets_et_en_cours_arrivent_a_trier_et_aucun_ne_demarre
             "commande": parti.then_some("2026-01-02T00:00:00Z"),
             "session": null, "cause": null, "bloque": null})
     };
+    let analyse = |id: u64, etat: &str| {
+        let mut ticket = ticket_de(id, "analyse");
+        ticket["analyse"] = json!({"etat": etat, "cause": null, "cout": 0.5});
+        ticket
+    };
     let anciens = [
         ticket_de(2, "prêt"),
         ticket_de(1, "à-trier"),
         ticket_de(3, "en-cours"),
         ticket_de(4, "fait"),
         ticket_de(5, "prêt"),
+        analyse(6, "terminée"),
+        analyse(7, "interrompue"),
     ];
     let contenu =
-        json!({"$schema": "kanban.schema.json", "format": 1, "suivant": 6, "tickets": anciens});
+        json!({"$schema": "kanban.schema.json", "format": 1, "suivant": 8, "tickets": anciens});
     ecrire(
         ancien(&projet, "factory/suivis/kanban.json"),
         &contenu.to_string(),
@@ -389,8 +396,13 @@ fn REQ008_AC9_les_tickets_prets_et_en_cours_arrivent_a_trier_et_aucun_ne_demarre
             (Some(3), Some("à-trier")),
             (Some(4), Some("fait")),
             (Some(5), Some("à-trier")),
+            (Some(6), Some("à-trier")),
+            (Some(7), Some("à-trier")),
         ]
     );
+    // Seule une analyse terminée reste.
+    assert_eq!(importes[5]["analyse"], anciens[5]["analyse"]);
+    assert_eq!(importes[6].get("analyse"), None);
     // Les autres tickets ne changent pas.
     assert_eq!(importes[1], anciens[1]);
     assert_eq!(importes[3], anciens[3]);

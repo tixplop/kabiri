@@ -104,7 +104,7 @@ test('REQ008_AC2_AC7_AC10_AC13 REQ026_AC7 REQ034_AC1 importer : sans onglets, co
   await expect(page.getByText(copie)).toBeVisible();
   // Juste après, dans son propre paragraphe, ce que deviennent les tickets.
   await expect(page.locator('.carte p', { hasText: copie }).locator('+ p')).toHaveText(
-    'Les tickets «\u00a0Prêt\u00a0» et «\u00a0Développement\u00a0» reviendront dans «\u00a0À trier\u00a0»\u00a0: rien ne démarre sans toi.',
+    'Les tickets «\u00a0Prêt\u00a0», «\u00a0Analyse\u00a0» et «\u00a0Développement\u00a0» reviendront dans «\u00a0À trier\u00a0»\u00a0: rien ne démarre sans toi.',
   );
 
   // Le guide s'ouvre et se ferme devant la proposition : rien n'est importé.

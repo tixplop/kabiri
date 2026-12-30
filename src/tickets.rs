@@ -122,6 +122,8 @@ pub enum Statut {
     ATrier,
     #[serde(rename = "prêt")]
     Pret,
+    #[serde(rename = "analyse")]
+    Analyse,
     #[serde(rename = "en-cours")]
     EnCours,
     #[serde(rename = "fait")]
@@ -133,10 +135,33 @@ impl Statut {
         match self {
             Self::ATrier => "à-trier",
             Self::Pret => "prêt",
+            Self::Analyse => "analyse",
             Self::EnCours => "en-cours",
             Self::Fait => "fait",
         }
     }
+}
+
+/// Où en est l'analyse d'une demande.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum EtatAnalyse {
+    #[serde(rename = "en-cours")]
+    EnCours,
+    #[serde(rename = "terminée")]
+    Terminee,
+    #[serde(rename = "échouée")]
+    Echouee,
+    #[serde(rename = "interrompue")]
+    Interrompue,
+}
+
+/// L'analyse d'une demande, sans son texte.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Analyse {
+    pub etat: EtatAnalyse,
+    pub cause: Option<String>,
+    /// En dollars.
+    pub cout: Option<f64>,
 }
 
 /// Le constat d'un rapport dont une demande est née.
@@ -182,6 +207,22 @@ pub struct Ticket {
     /// La discussion dont la demande est née : sa note, par son nom dans `.kabiri/discussions/`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discussion: Option<String>,
+    /// Absente tant que la demande n'a pas été analysée.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analyse: Option<Analyse>,
+}
+
+impl Ticket {
+    /// Une analyse finie se développe, qu'elle ait abouti ou non.
+    fn est_analyse(&self) -> bool {
+        let etat = self.analyse.as_ref().map(|a| a.etat);
+        matches!(etat, Some(EtatAnalyse::Terminee | EtatAnalyse::Echouee))
+    }
+
+    /// Au retour dans « À trier », seule une analyse terminée vaut encore.
+    fn oublier_l_analyse_inaboutie(&mut self) {
+        self.analyse.take_if(|a| a.etat != EtatAnalyse::Terminee);
+    }
 }
 
 /// Ce que la page ou une session donne d'un ticket.
@@ -257,10 +298,11 @@ pub fn lire(memoire: &Memoire) -> Result<Kanban, Erreur> {
     }
 }
 
-/// Ramène « Prêt » et « Développement » dans « À trier », sans changer l'ordre : aucun ne démarre seul.
+/// Ramène « Prêt », « Analyse » et « Développement » dans « À trier », sans changer l'ordre :
+/// aucun ne démarre seul.
 /// En cas d'échec, dit quel fichier est en faute.
 pub(crate) fn tout_remettre_a_trier(memoire: &Memoire) -> Result<(), String> {
-    let en_file = |t: &Ticket| matches!(t.statut, Statut::Pret | Statut::EnCours);
+    let en_file = |t: &Ticket| matches!(t.statut, Statut::Pret | Statut::Analyse | Statut::EnCours);
     let kanban = lire(memoire).map_err(|_| "kanban.json est illisible".to_string())?;
     // Rien à déplacer : rien n'est écrit.
     if !kanban.tickets.iter().any(en_file) {
@@ -272,6 +314,7 @@ pub(crate) fn tout_remettre_a_trier(memoire: &Memoire) -> Result<(), String> {
             ticket.pret = None;
             ticket.pris = None;
             ticket.commande = None;
+            ticket.oublier_l_analyse_inaboutie();
         }
         Ok(())
     })
@@ -328,11 +371,16 @@ impl Kanban {
         Ok(&mut self.tickets[position])
     }
 
-    /// La position d'un ticket qui se modifie encore : ni en cours, ni fait.
+    /// La position d'un ticket qui se modifie encore : dans « À trier » ou « Prêt ».
     fn libre(&self, id: u64) -> Result<usize, Erreur> {
         let position = self.position(id)?;
         let etat = match self.tickets[position].statut {
             Statut::ATrier | Statut::Pret => return Ok(position),
+            Statut::Analyse => {
+                return Err(Erreur::refus(format!(
+                    "Le ticket #{id} est en analyse : il ne se modifie plus."
+                )));
+            }
             Statut::EnCours => "en cours",
             Statut::Fait => "fait",
         };
@@ -380,6 +428,7 @@ impl Kanban {
             constat: None,
             spec: None,
             discussion: None,
+            analyse: None,
         };
         if let Some(source) = saisie
             .constat
@@ -640,6 +689,7 @@ impl Kanban {
         ticket.bloque = Some(maintenant());
         ticket.pris = None;
         ticket.commande = None;
+        ticket.oublier_l_analyse_inaboutie();
         Ok(())
     }
 
@@ -1028,11 +1078,14 @@ pub fn prendre(
         }
         let ticket = kanban.trouver_mut(id)?;
         match ticket.statut {
-            Statut::Pret => {
+            Statut::EnCours => {}
+            statut
+                if statut == Statut::Pret
+                    || (statut == Statut::Analyse && ticket.est_analyse()) =>
+            {
                 ticket.statut = Statut::EnCours;
                 ticket.pris = Some(maintenant());
             }
-            Statut::EnCours => {}
             _ => {
                 return Err(Erreur::refus(format!(
                     "le ticket #{id} n'est pas dans « Prêt »"
@@ -1382,31 +1435,203 @@ mod tests {
     }
 
     #[test]
-    fn REQ012_AC2_un_ticket_en_cours_ou_fait_ne_bouge_plus() {
+    fn REQ012_AC2_AC7_un_ticket_en_analyse_en_developpement_ou_fait_ne_bouge_plus() {
         let projet = Path::new(".");
         let saisie = |texte: &str| Saisie {
             texte: Some(texte.to_string()),
             statut: Some("à-trier".to_string()),
             ..Saisie::default()
         };
-        for (statut, etat) in [(Statut::EnCours, "en cours"), (Statut::Fait, "fait")] {
+        for (statut, message) in [
+            (
+                Statut::Analyse,
+                "Le ticket #1 est en analyse : il ne se modifie plus.",
+            ),
+            (
+                Statut::EnCours,
+                "le ticket #1 est en cours : il ne se modifie plus",
+            ),
+            (
+                Statut::Fait,
+                "le ticket #1 est fait : il ne se modifie plus",
+            ),
+        ] {
             let mut kanban = Kanban::default();
             kanban.creer(&saisie("avant"), projet).expect("ticket");
             kanban.tickets[0].statut = statut;
             let avant = kanban.ecrit().expect("texte");
-            let message = format!("le ticket #1 est {etat} : il ne se modifie plus");
             for resultat in [
                 kanban.modifier(1, &saisie("après"), projet),
                 kanban.deplacer(1, &saisie("")),
                 kanban.supprimer(1),
             ] {
                 assert!(
-                    matches!(&resultat, Err(Erreur::Refus(m)) if *m == message),
+                    matches!(&resultat, Err(Erreur::Refus(m)) if m == message),
                     "{resultat:?}"
                 );
             }
             assert_eq!(kanban.ecrit().expect("texte"), avant);
         }
+        // La page ne range aucun ticket dans « Analyse ».
+        let mut kanban = Kanban::default();
+        kanban.creer(&saisie("avant"), projet).expect("ticket");
+        let vers_l_analyse = Saisie {
+            statut: Some("analyse".to_string()),
+            ..Saisie::default()
+        };
+        assert!(kanban.deplacer(1, &vers_l_analyse).is_err());
+        assert_eq!(kanban.tickets[0].statut, Statut::ATrier);
+    }
+
+    #[test]
+    fn REQ009_AC22_analyse_se_lit_et_s_ecrit_et_un_kanban_sans_elle_sans_conversion() {
+        let ligne = |statut: &str, analyse: &str| {
+            format!(
+                r#"{{"id":1,"type":"demande","titre":"T","titre_auto":false,"texte":"t","statut":"{statut}","version":null,"local":false,"cree":"c","pret":null,"pris":null,"fini":null,"commande":null,"session":null,"cause":null,"bloque":null{analyse}}}"#
+            )
+        };
+        let fichier = |ligne: &str| {
+            format!(
+                "{{\n  \"$schema\": \"s\",\n  \"format\": 1,\n  \"suivant\": 2,\n  \"tickets\": [\n    {ligne}\n  ]\n}}\n"
+            )
+        };
+        let lu = |texte: &str| serde_json::from_str::<Kanban>(texte).expect("kanban");
+
+        // Un kanban d'avant : mêmes noms, aucun champ de plus.
+        for (statut, attendu) in [
+            ("à-trier", Statut::ATrier),
+            ("prêt", Statut::Pret),
+            ("en-cours", Statut::EnCours),
+            ("fait", Statut::Fait),
+        ] {
+            let ancien = fichier(&ligne(statut, ""));
+            let kanban = lu(&ancien);
+            assert_eq!(kanban.tickets[0].statut, attendu);
+            assert_eq!(kanban.tickets[0].analyse, None);
+            assert_eq!(kanban.ecrit().expect("texte"), ancien);
+        }
+
+        for (etat, attendu) in [
+            ("en-cours", EtatAnalyse::EnCours),
+            ("terminée", EtatAnalyse::Terminee),
+            ("échouée", EtatAnalyse::Echouee),
+            ("interrompue", EtatAnalyse::Interrompue),
+        ] {
+            for (cause, cout, lus) in [
+                ("null", "null", (None, None)),
+                (
+                    r#""coupée""#,
+                    "0.25",
+                    (Some("coupée".to_string()), Some(0.25)),
+                ),
+            ] {
+                let analyse =
+                    format!(r#","analyse":{{"etat":"{etat}","cause":{cause},"cout":{cout}}}"#);
+                let texte = fichier(&ligne("analyse", &analyse));
+                let kanban = lu(&texte);
+                assert_eq!(kanban.tickets[0].statut, Statut::Analyse);
+                let (cause, cout) = lus;
+                let etat = attendu;
+                assert_eq!(
+                    kanban.tickets[0].analyse,
+                    Some(Analyse { etat, cause, cout })
+                );
+                assert_eq!(kanban.ecrit().expect("texte"), texte);
+            }
+        }
+        assert_eq!(Statut::Analyse.nom(), "analyse");
+    }
+
+    /// La mémoire d'un projet à part, sans les transcriptions ni les sessions de ce poste.
+    fn memoire_a_part(nom: &str) -> (std::path::PathBuf, Memoire) {
+        let projet = std::env::temp_dir().join(format!("{nom}-{}", std::process::id()));
+        // SAFETY: nextest, qui lance les tests du projet, donne à chacun son processus : aucun
+        // autre fil n'y touche à l'environnement. `cargo test` ne le garantirait pas.
+        unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", projet.join("claude")) };
+        let memoire = Memoire::ouvrir(&projet).expect("mémoire");
+        (projet, memoire)
+    }
+
+    /// Une demande par état d'analyse, toutes dans « Analyse » : #1 à #4.
+    fn en_analyse(memoire: &Memoire, projet: &Path) {
+        let etats = [
+            EtatAnalyse::Terminee,
+            EtatAnalyse::Echouee,
+            EtatAnalyse::EnCours,
+            EtatAnalyse::Interrompue,
+        ];
+        modifier(memoire, |kanban| {
+            for etat in etats {
+                let saisie = Saisie {
+                    texte: Some("trier".to_string()),
+                    ..Saisie::default()
+                };
+                let id = kanban.creer(&saisie, projet)?;
+                let ticket = kanban.trouver_mut(id)?;
+                ticket.statut = Statut::Analyse;
+                ticket.analyse = Some(Analyse {
+                    etat,
+                    cause: None,
+                    cout: None,
+                });
+            }
+            Ok(())
+        })
+        .expect("tickets");
+    }
+
+    #[test]
+    fn REQ009_AC22_seule_une_analyse_finie_se_developpe_et_le_ticket_la_garde() {
+        let (projet, memoire) = memoire_a_part("prise");
+        en_analyse(&memoire, &projet);
+        let absent = Path::new("/nulle/part");
+        for id in [3, 4] {
+            let refus = prendre(&memoire, absent, absent, id, None).expect_err("refus");
+            assert_eq!(
+                refus.to_string(),
+                format!("le ticket #{id} n'est pas dans « Prêt »")
+            );
+        }
+        for id in [1, 2] {
+            let avant = lire(&memoire).expect("kanban");
+            let avant = &avant.trouver(id).expect("ticket").analyse;
+            let (kanban, _) = prendre(&memoire, absent, absent, id, None).expect("pris");
+            let ticket = kanban.trouver(id).expect("ticket");
+            assert_eq!(ticket.statut, Statut::EnCours);
+            assert!(ticket.pris.is_some());
+            assert!(avant.is_some());
+            assert_eq!(&ticket.analyse, avant);
+            bloquer(&memoire, id, "cause").expect("bloqué");
+        }
+        std::fs::remove_dir_all(&projet).expect("ménage");
+    }
+
+    #[test]
+    fn REQ009_AC22_un_retour_dans_a_trier_ne_garde_qu_une_analyse_terminee() {
+        let (projet, memoire) = memoire_a_part("retour");
+        let gardees = |memoire: &Memoire| {
+            let mut tickets = lire(memoire).expect("kanban").tickets;
+            tickets.sort_by_key(|t| t.id);
+            assert!(tickets.iter().all(|t| t.statut == Statut::ATrier));
+            tickets
+                .iter()
+                .map(|t| t.analyse.as_ref().map(|a| a.etat))
+                .collect::<Vec<_>>()
+        };
+        let attendues = [Some(EtatAnalyse::Terminee), None, None, None];
+
+        en_analyse(&memoire, &projet);
+        modifier(&memoire, |kanban| {
+            (1..=4).try_for_each(|id| kanban.renvoyer(id, "cause"))
+        })
+        .expect("renvoyés");
+        assert_eq!(gardees(&memoire), attendues);
+
+        std::fs::remove_file(memoire.chemin(FICHIER)).expect("kanban");
+        en_analyse(&memoire, &projet);
+        tout_remettre_a_trier(&memoire).expect("remis");
+        assert_eq!(gardees(&memoire), attendues);
+        std::fs::remove_dir_all(&projet).expect("ménage");
     }
 
     #[test]
@@ -1446,12 +1671,7 @@ mod tests {
 
     #[test]
     fn REQ030_AC11_kabiri_ouvre_et_ferme_le_suivi_sans_les_scripts() {
-        let projet = std::env::temp_dir().join(format!("suivi-{}", std::process::id()));
-        // Ni les transcriptions ni les sessions de ce poste.
-        // SAFETY: nextest, qui lance les tests du projet, donne à chacun son processus : aucun
-        // autre fil n'y touche à l'environnement. `cargo test` ne le garantirait pas.
-        unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", projet.join("claude")) };
-        let memoire = Memoire::ouvrir(&projet).expect("mémoire");
+        let (projet, memoire) = memoire_a_part("suivi");
         let lu = |nom: &str| {
             let fichier = format!("{DOSSIER}/{nom}");
             memoire.lire(&fichier).expect("lecture").unwrap_or_default()

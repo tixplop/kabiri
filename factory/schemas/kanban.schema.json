@@ -40,7 +40,7 @@
           "titre": { "type": ["string", "null"], "maxLength": 80, "description": "Titre court d'une demande ; null pour une livraison, ou tant qu'il n'est pas trouvé. Absent des tickets d'avant la 0.36.0." },
           "titre_auto": { "type": "boolean", "description": "Trouvé par la factory d'après la demande : retrouvé si elle change. Faux si l'humain l'a donné." },
           "texte": { "type": "string", "maxLength": 4000, "description": "La demande ; vide pour une livraison." },
-          "statut": { "enum": ["à-trier", "prêt", "en-cours", "fait"] },
+          "statut": { "enum": ["à-trier", "prêt", "analyse", "en-cours", "fait"] },
           "version": { "type": ["string", "null"], "pattern": "^(patch|minor|major|v[0-9]+\\.[0-9]+\\.[0-9]+)$", "description": "Livraison : version choisie par l'humain ; null : calculée par la factory." },
           "local": { "type": "boolean", "description": "Livraison : taguer sans pousser." },
           "perimetre": { "type": "string", "pattern": "^(tout|non-livré|v[0-9]+\\.[0-9]+\\.[0-9]+)$", "description": "Revue ou audit : ce qu'il faut relire ; une version : depuis cette version." },
@@ -59,6 +59,17 @@
           },
           "spec": { "type": "string", "description": "Demande née d'une évolution validée : sa spec, par son nom dans .kabiri/specs/." },
           "discussion": { "type": "string", "description": "Demande née d'une discussion : sa note, par son nom dans .kabiri/discussions/." },
+          "analyse": {
+            "type": "object",
+            "description": "Demande analysée, ou en cours d'analyse ; absent sans analyse. Son texte est dans .kabiri/analyses/.",
+            "additionalProperties": false,
+            "required": ["etat", "cause", "cout"],
+            "properties": {
+              "etat": { "enum": ["en-cours", "terminée", "échouée", "interrompue"] },
+              "cause": { "type": ["string", "null"], "description": "Pourquoi l'analyse a échoué." },
+              "cout": { "type": ["number", "null"], "description": "En dollars." }
+            }
+          },
           "cree": { "$ref": "#/$defs/date" },
           "pret": { "$ref": "#/$defs/dateOuNull", "description": "Entrée dans « Prêt »." },
           "pris": { "$ref": "#/$defs/dateOuNull", "description": "Pris par la factory." },

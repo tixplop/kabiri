@@ -107,7 +107,7 @@ export function vueImport(propose, redessiner) {
     h(
       'p',
       null,
-      'Les tickets «\u00a0Prêt\u00a0» et «\u00a0Développement\u00a0» reviendront dans «\u00a0À trier\u00a0»\u00a0: rien ne démarre sans toi.',
+      'Les tickets «\u00a0Prêt\u00a0», «\u00a0Analyse\u00a0» et «\u00a0Développement\u00a0» reviendront dans «\u00a0À trier\u00a0»\u00a0: rien ne démarre sans toi.',
     ),
     deCote ? aMettreDeCote(deCote) : null,
     longue
