@@ -5,11 +5,12 @@ mod commun;
 
 use std::fs;
 use std::process::Command;
+use std::time::{Duration, SystemTime};
 
 use commun::{
     Appel, FICHIER_KANBAN, Projet, REUSSIE, Relais, atelier, attendre_que, attente, aucune_session,
-    avec_du_code, demande, donnees, ecrire, git, kanban, lancer, page, pas_de_session, projet,
-    refus, session, suivi, ticket, version,
+    avec_du_code, demande, donnees, ecrire, git, kanban, lancer, lancer_et, page, pas_de_session,
+    projet, refus, session, suivi, ticket, version,
 };
 use serde_json::{Value, json};
 
@@ -36,10 +37,14 @@ fn construire(projet: &Projet) -> (u16, Value) {
 }
 
 fn head(projet: &Projet) -> String {
+    revision(projet, "HEAD")
+}
+
+fn revision(projet: &Projet, objet: &str) -> String {
     let sortie = Command::new("git")
         .arg("-C")
         .arg(&projet.dossier)
-        .args(["rev-parse", "HEAD"])
+        .args(["rev-parse", objet])
         .output()
         .expect("git");
     String::from_utf8(sortie.stdout)
@@ -411,6 +416,199 @@ fn REQ039_AC5_REQ040_AC1_un_depart_refuse_ne_lance_rien() {
     ecrire(&projet, ".kabiri/factory/spec.md", "# Spec\n");
     refus(prendre(&projet), "aucune prise en charge à lancer");
     rien_de_lance();
+}
+
+/// Une date changée après le commit : sans elle, git ne lance pas les filtres.
+fn redater(projet: &Projet, nom: &str) {
+    let fichier = fs::File::options()
+        .write(true)
+        .open(projet.dossier.join(nom))
+        .expect(nom);
+    fichier
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000))
+        .expect("date");
+}
+
+#[test]
+fn REQ039_AC12_ouvrir_la_page_ne_lance_aucun_programme_du_depot() {
+    let projet = projet();
+    avec_du_code(&projet);
+    let temoins = projet.cache.join("temoins");
+    fs::create_dir_all(&temoins).expect("témoins");
+    let temoin = |nom: &str| format!("touch {}; cat", temoins.join(nom).display());
+    let poses = || {
+        let entrees = fs::read_dir(&temoins).expect("témoins");
+        let mut noms: Vec<_> = entrees
+            .map(|entree| entree.expect("témoin").file_name())
+            .collect();
+        noms.sort();
+        noms
+    };
+
+    let suivis = ["propre.txt", "long.txt", "egal.txt", "utilisateur.txt"];
+    for nom in suivis.into_iter().chain(["sous/dedans.txt"]) {
+        ecrire(&projet, nom, "contenu\n");
+    }
+    ecrire(
+        &projet,
+        ".gitattributes",
+        "propre.txt filter=propre\nlong.txt filter=long\negal.txt filter=a=b\nutilisateur.txt filter=utilisateur\n",
+    );
+    git(&projet, &["-C", "sous", "init", "--quiet"]);
+    git(&projet, &["-C", "sous", "add", "dedans.txt"]);
+    git(
+        &projet,
+        &["-C", "sous", "commit", "--quiet", "-m", "dedans"],
+    );
+    git(&projet, &["add", "."]);
+    git(&projet, &["commit", "--quiet", "-m", "fichiers"]);
+
+    // Les réglages du dépôt, de son arbre de travail et de son sous-module.
+    let surveillance = format!("touch {}; false", temoins.join("surveillance").display());
+    git(&projet, &["config", "core.fsmonitor", &surveillance]);
+    git(
+        &projet,
+        &["config", "filter.propre.clean", &temoin("clean")],
+    );
+    git(&projet, &["config", "filter.propre.required", "true"]);
+    git(&projet, &["config", "extensions.worktreeConfig", "true"]);
+    let long = ["config", "--worktree", "filter.long.process"];
+    git(&projet, &[&long[..], &[&temoin("process")]].concat());
+    git(&projet, &["config", "filter.a=b.clean", &temoin("egal")]);
+    git(&projet, &["config", "filter.a=b.required", "true"]);
+    let dedans = temoin("sous-module");
+    git(
+        &projet,
+        &["-C", "sous", "config", "filter.interne.clean", &dedans],
+    );
+    ecrire(
+        &projet,
+        "sous/.git/info/attributes",
+        "dedans.txt filter=interne\n",
+    );
+    // Celui de l'utilisateur, hors du dépôt, reste suivi.
+    let utilisateur = temoin("utilisateur");
+    let environnement = [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "filter.utilisateur.clean"),
+        ("GIT_CONFIG_VALUE_0", utilisateur.as_str()),
+    ];
+    let tous = [
+        "clean",
+        "egal",
+        "process",
+        "sous-module",
+        "surveillance",
+        "utilisateur",
+    ];
+
+    // Le montage : un `git status` sans protection pose chaque témoin.
+    // Une date changée après le commit : sans elle, git ne lance pas les filtres.
+    for nom in suivis.into_iter().chain(["sous/dedans.txt"]) {
+        redater(&projet, nom);
+    }
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(&projet.dossier)
+        .args(["--no-optional-locks", "status", "--porcelain"])
+        .envs(environnement)
+        .output()
+        .expect("git");
+    assert!(status.status.success());
+    assert_eq!(poses(), tous);
+    for nom in tous {
+        fs::remove_file(temoins.join(nom)).expect(nom);
+    }
+
+    let _kabiri = lancer_et(&projet, "0", &environnement);
+    let vue = prise_en_charge(&projet);
+    assert_eq!(
+        (&vue["etat"], &vue["fichiers"]),
+        (&json!("proposee"), &json!([]))
+    );
+    assert_eq!(poses(), ["utilisateur"]);
+
+    // Le clic relit les mêmes fichiers, puis la carte de la prise en charge commencée.
+    assert_eq!(prendre(&projet).0, 200);
+    let vue = prise_en_charge(&projet);
+    assert_eq!(
+        (&vue["etat"], &vue["fichiers"]),
+        (&json!("en-cours"), &json!([]))
+    );
+    assert_eq!(poses(), ["utilisateur"]);
+
+    // Un sous-module passé à un autre commit reste listé.
+    git(
+        &projet,
+        &[
+            "-C",
+            "sous",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "suite",
+        ],
+    );
+    assert_eq!(prise_en_charge(&projet)["fichiers"], json!(["sous"]));
+    // Ce commit a lancé le filtre du sous-module.
+    fs::remove_file(temoins.join("sous-module")).expect("témoin");
+
+    // Sans la carte, ce qui retient les tickets lit aussi les fichiers, avant tout accord.
+    let sans_code = Projet::nouveau();
+    let importable = Projet::nouveau_dans("demo");
+    ecrire(&importable, "../project/factory/plan.md", "Produit: demo\n");
+    for (cas, projet) in [("sans-code", &sans_code), ("import", &importable)] {
+        ecrire(projet, "README.md", "contenu\n");
+        git(projet, &["init", "--quiet"]);
+        git(projet, &["add", "README.md"]);
+        git(projet, &["commit", "--quiet", "-m", "socle"]);
+        git(projet, &["config", "filter.f.clean", &temoin(cas)]);
+        ecrire(projet, ".git/info/attributes", "README.md filter=f\n");
+        redater(projet, "README.md");
+
+        let _kabiri = lancer(projet, "0");
+        assert_eq!(prise_en_charge(projet), Value::Null, "{cas}");
+        assert_eq!(attente(projet), Value::Null, "{cas}");
+        assert_eq!(poses(), ["utilisateur"], "{cas}");
+    }
+
+    // Un clone partiel irait chercher un objet manquant avec le programme de `uploadpack`.
+    for (objet, lecture) in [
+        ("HEAD^{tree}", &["status"][..]),
+        ("v0.1.0", &["tag", "--merged", "HEAD"][..]),
+    ] {
+        let partiel = Projet::nouveau();
+        avec_du_code(&partiel);
+        git(&partiel, &["tag", "-a", "v0.1.0", "-m", "v0.1.0"]);
+        let id = revision(&partiel, objet);
+        let objets = partiel.dossier.join(".git/objects");
+        fs::remove_file(objets.join(&id[..2]).join(&id[2..])).expect(objet);
+        let programme = temoin("clone");
+        for (cle, valeur) in [
+            ("extensions.partialClone", "origin"),
+            ("remote.origin.promisor", "true"),
+            ("remote.origin.url", "."),
+            ("remote.origin.uploadpack", programme.as_str()),
+        ] {
+            git(&partiel, &["config", cle, valeur]);
+        }
+        // Le montage : la lecture sans protection lance le programme.
+        Command::new("git")
+            .arg("-C")
+            .arg(&partiel.dossier)
+            .args(lecture)
+            .output()
+            .expect("git");
+        fs::remove_file(temoins.join("clone")).expect(objet);
+
+        let _kabiri = lancer(&partiel, "0");
+        // La lecture peut échouer, l'objet manquant toujours : seul le programme compte ici.
+        for donnee in ["atelier", "traitement"] {
+            partiel.requete_retenue(&format!("/donnees/{donnee}.json"), &[]);
+        }
+        assert_eq!(poses(), ["utilisateur"], "{objet}");
+    }
 }
 
 /// Ce que laisse une commande `adopt` qui a fait sa clôture, tag compris.

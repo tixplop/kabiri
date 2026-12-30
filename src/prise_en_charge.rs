@@ -105,12 +105,12 @@ pub(crate) fn preparer(memoire: &Memoire, reprise: bool) -> Result<String, Erreu
             return Err(Erreur::refus("aucune prise en charge à reprendre"));
         }
         // Les fichiers nouveaux d'une installation ou de tests coupés : `adopt` les exclut.
-        tickets::suivis_modifies(projet)?
+        tickets::suivis_modifies_sans_programmes(projet)?
     } else {
         if !proposee(memoire)? {
             return Err(Erreur::refus("aucune prise en charge à lancer"));
         }
-        tickets::non_commites(projet)?
+        tickets::non_commites_sans_programmes(projet)?
     };
     if !fichiers.is_empty() {
         return Err(Erreur::refus(NON_COMMITES));
@@ -270,8 +270,15 @@ pub(crate) fn vue(
 ) -> Result<Option<PriseEnCharge>, Erreur> {
     let projet = memoire.projet();
     let (etat, cause, fichiers) = match commencee(memoire, menee)? {
-        Some((etat, cause)) => (etat, cause, tickets::suivis_modifies(projet)?),
-        None if proposee(memoire)? => ("proposee", String::new(), tickets::non_commites(projet)?),
+        Some((etat, cause)) => (
+            etat,
+            cause,
+            tickets::suivis_modifies_sans_programmes(projet)?,
+        ),
+        None if proposee(memoire)? => {
+            let fichiers = tickets::non_commites_sans_programmes(projet)?;
+            ("proposee", String::new(), fichiers)
+        }
         None => return Ok(None),
     };
     let commits = tickets::git_reussi(projet, &["rev-list", "--count", "HEAD"])?;

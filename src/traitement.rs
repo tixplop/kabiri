@@ -291,7 +291,12 @@ fn empechement(memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
             debut: champ("debut").unwrap_or_default().to_string(),
         }));
     }
-    let fichiers = tickets::non_commites(memoire.projet())?;
+    // Sans produit, l'humain n'a pas encore accepté le projet.
+    let fichiers = if memoire.a_un_produit() {
+        tickets::non_commites(memoire.projet())?
+    } else {
+        tickets::non_commites_sans_programmes(memoire.projet())?
+    };
     Ok((!fichiers.is_empty()).then_some(Attente::Fichiers { fichiers }))
 }
 

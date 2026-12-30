@@ -1,9 +1,13 @@
 //! Les tickets du projet, dans `.kabiri/factory/suivis/kanban.json` et son double `kanban.js`.
 //! L'ordre des tickets dans le fichier est leur ordre dans chaque colonne.
 
+use std::collections::BTreeSet;
+use std::env;
+use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io;
+use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -808,11 +812,20 @@ fn est_un_numero(version: &str) -> bool {
 }
 
 pub(crate) fn git(projet: &Path, args: &[&str]) -> Result<Output, Erreur> {
-    Ok(Command::new("git")
+    Ok(commande_git(projet, args).output()?)
+}
+
+/// `core.fsmonitor` nomme un programme, comme `uploadpack` qu'un clone partiel lance pour aller
+/// chercher un objet manquant : ceux des réglages d'un dépôt ne sont jamais lancés.
+fn commande_git(projet: &Path, args: &[&str]) -> Command {
+    let mut commande = Command::new("git");
+    commande
         .arg("-C")
         .arg(projet)
+        .args(["-c", "core.fsmonitor=false"])
         .args(args)
-        .output()?)
+        .env("GIT_NO_LAZY_FETCH", "1");
+    commande
 }
 
 /// Le projet a son dépôt, à sa racine : celui d'un dossier parent ne compte pas.
@@ -830,7 +843,10 @@ pub(crate) fn creer_le_depot(projet: &Path) -> Result<(), Erreur> {
 
 /// La sortie d'une commande `git` qui doit réussir.
 pub(crate) fn git_reussi(projet: &Path, args: &[&str]) -> Result<Vec<u8>, Erreur> {
-    let sortie = git(projet, args)?;
+    reussie(args, git(projet, args)?)
+}
+
+fn reussie(args: &[&str], sortie: Output) -> Result<Vec<u8>, Erreur> {
     if sortie.status.success() {
         return Ok(sortie.stdout);
     }
@@ -1182,30 +1198,96 @@ fn clore(memoire: &Memoire, fin: &str) {
 
 /// Les fichiers modifiés et non commités du projet ; sans dépôt à la racine, aucun.
 pub(crate) fn non_commites(projet: &Path) -> Result<Vec<String>, Erreur> {
-    lire_l_etat(projet, "--untracked-files=all")
+    lire_l_etat(projet, "--untracked-files=all", false)
 }
 
 /// Parmi eux, les seuls fichiers que git suit déjà.
 pub(crate) fn suivis_modifies(projet: &Path) -> Result<Vec<String>, Erreur> {
-    lire_l_etat(projet, "--untracked-files=no")
+    lire_l_etat(projet, "--untracked-files=no", false)
 }
 
-fn lire_l_etat(projet: &Path, nouveaux: &str) -> Result<Vec<String>, Erreur> {
+/// Comme `non_commites`, sans lancer de programme choisi par le dépôt : pour la prise en charge,
+/// avant que l'humain ait accepté le projet.
+pub(crate) fn non_commites_sans_programmes(projet: &Path) -> Result<Vec<String>, Erreur> {
+    lire_l_etat(projet, "--untracked-files=all", true)
+}
+
+/// Comme `suivis_modifies`, avec la même protection.
+pub(crate) fn suivis_modifies_sans_programmes(projet: &Path) -> Result<Vec<String>, Erreur> {
+    lire_l_etat(projet, "--untracked-files=no", true)
+}
+
+/// Les variables d'environnement qui coupent les filtres `clean` et `process` des réglages du
+/// dépôt, numérotées à la suite de celles déjà là. Jamais par `-c`, qui coupe un nom au premier `=`.
+fn sans_filtres(projet: &Path) -> Result<Vec<(String, OsString)>, Erreur> {
+    let args = [
+        "config",
+        "--show-scope",
+        "--null",
+        "--name-only",
+        "--get-regexp",
+        r"^filter\.",
+    ];
+    let sortie = git(projet, &args)?;
+    // Sans filtre, `git config` sort en 1.
+    let lus = match sortie.status.code() {
+        Some(1) => Vec::new(),
+        _ => reussie(&args, sortie)?,
+    };
+    // Des paires : la portée, puis la clé `filter.<nom>.<variable>`.
+    let mut champs = lus.split(|&octet| octet == 0);
+    let mut filtres = BTreeSet::new();
+    while let (Some(portee), Some(cle)) = (champs.next(), champs.next()) {
+        if matches!(portee, b"local" | b"worktree")
+            && let Some(fin) = cle.iter().rposition(|&octet| octet == b'.')
+        {
+            filtres.insert(&cle[..fin]);
+        }
+    }
+    let premier = env::var("GIT_CONFIG_COUNT")
+        .ok()
+        .and_then(|nombre| nombre.parse().ok())
+        .unwrap_or(0_usize);
+    let reglages = filtres.iter().flat_map(|filtre| {
+        [("clean", ""), ("process", ""), ("required", "false")].map(|(variable, valeur)| {
+            let cle = [filtre, b".".as_slice(), variable.as_bytes()].concat();
+            (OsString::from_vec(cle), OsString::from(valeur))
+        })
+    });
+    let mut variables = Vec::new();
+    let mut nombre = premier;
+    for (cle, valeur) in reglages {
+        variables.push((format!("GIT_CONFIG_KEY_{nombre}"), cle));
+        variables.push((format!("GIT_CONFIG_VALUE_{nombre}"), valeur));
+        nombre += 1;
+    }
+    if nombre > premier {
+        variables.push(("GIT_CONFIG_COUNT".to_string(), nombre.to_string().into()));
+    }
+    Ok(variables)
+}
+
+fn lire_l_etat(projet: &Path, nouveaux: &str, prudent: bool) -> Result<Vec<String>, Erreur> {
     if !a_un_depot(projet) {
         return Ok(Vec::new());
     }
     // Sans verrou facultatif : une session commite peut-être au même moment.
-    let sortie = git_reussi(
-        projet,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain",
-            "-z",
-            "--no-renames",
-            nouveaux,
-        ],
-    )?;
+    let mut args = vec![
+        "--no-optional-locks",
+        "status",
+        "--porcelain",
+        "-z",
+        "--no-renames",
+        nouveaux,
+    ];
+    let mut variables = Vec::new();
+    if prudent {
+        // `git status` dans un sous-module suivrait les réglages de celui-ci.
+        args.push("--ignore-submodules=dirty");
+        variables = sans_filtres(projet)?;
+    }
+    let mut commande = commande_git(projet, &args);
+    let sortie = reussie(&args, commande.envs(variables).output()?)?;
     // Chaque entrée : deux lettres d'état, une espace, le chemin.
     Ok(sortie
         .split(|&octet| octet == 0)
