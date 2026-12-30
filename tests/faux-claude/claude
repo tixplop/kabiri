@@ -108,7 +108,7 @@ if [[ "$1" == -p && "$*" =~ $analyse ]]; then
   suite=.kabiri/faux-analyses
   if [[ ! -d "$suite" ]]; then
     cat >/dev/null
-    echo '{"is_error": false, "result": "Analyse faite."}'
+    echo '{"is_error": false, "result": "Analyse faite.\nDépend de: aucun"}'
     exit 0
   fi
 fi

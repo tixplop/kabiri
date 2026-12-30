@@ -203,6 +203,14 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   await deplier(page, 'Directe, pour copier.');
   await fermerLe();
 
+  // Échouée, #3 attend aussi #2, revenu dans « À trier » : sa liste est corrigée à la main.
+  expect(kabiri.ticket(3).depend_de).toEqual([1, 2]);
+  const lu = JSON.parse(
+    readFileSync(join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json'), 'utf8'),
+  );
+  lu.tickets.find((t) => t.id === 3).depend_de = [1];
+  kabiri.ecrire('factory/suivis/kanban.json', contenuKanban(lu.tickets));
+
   // #1 finit : #3 se développe malgré son échec, puis finit à son tour.
   kabiri.kanban(['fait', '1']);
   kabiri.finir(1, '{"is_error": false, "result": "fait"}');
@@ -224,7 +232,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   await expect(entrees).toHaveText([/je lis les mesures/]);
   kabiri.transcrire(3, [message('je propose des tâches')], { sous: ANALYSES });
   await expect(entrees).toHaveText([/je lis les mesures/, /je propose des tâches/]);
-  kabiri.finir(3, rendu('Convertir par personne.'), ANALYSES);
+  kabiri.finir(3, rendu('Convertir par personne.\n\nDépend de: aucun'), ANALYSES);
   await kabiri.attendreSession(3);
   kabiri.transcrire(3, [message('je développe')]);
   await expect(panneau.getByRole('status').filter({ hasText: 'La session est' })).toContainText(

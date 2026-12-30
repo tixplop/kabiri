@@ -452,13 +452,13 @@ impl Traitement {
             session: session.clone(),
             arret: arret.clone(),
         };
-        let Some((texte, efface)) = self.commencer_l_analyse(place, seuil) else {
+        let Some((texte, precedentes, efface)) = self.commencer_l_analyse(place, seuil) else {
             return sleep(PAS_ATTENTE).await;
         };
         let depart = efface.and_then(|()| analyse::commit_du_projet(self.memoire.projet()));
         let (replique, arretee, commit) = match depart {
             Ok(commit) => {
-                let lancee = self.claude.analyser(id, &session, &texte);
+                let lancee = self.claude.analyser(id, &session, &precedentes, &texte);
                 let sujet = Sujet::Analyse(id);
                 let (replique, arretee) =
                     activites::mener(&self.claude, sujet, &arret, lancee).await;
@@ -470,17 +470,19 @@ impl Traitement {
         self.etat.interne().analyse = None;
         // Kabiri arrêté : l'analyse recommencera au lancement suivant.
         if !arretee && !self.claude.arrete() {
-            self.finir_l_analyse(id, commit.as_deref(), replique);
+            let recue: Vec<u64> = precedentes.iter().map(|t| t.id).collect();
+            self.finir_l_analyse(id, commit.as_deref(), &recue, replique);
         }
     }
 
     /// Si rien ne s'y oppose encore, efface l'ancien fichier, note l'analyse en cours et prend sa
-    /// place : la demande telle que le ticket la dit alors, et ce qu'a donné l'effacement.
+    /// place : la demande telle que le ticket la dit alors, les demandes dont elle peut
+    /// dépendre, et ce qu'a donné l'effacement.
     fn commencer_l_analyse(
         &self,
         place: AnalyseEnCours,
         seuil: &str,
-    ) -> Option<(String, Result<(), Erreur>)> {
+    ) -> Option<(String, Vec<Ticket>, Result<(), Erreur>)> {
         let id = place.ticket;
         self.activites.sous_verrou(|occupee| {
             // À côté d'un développement seulement, jamais d'une autre activité.
@@ -498,10 +500,12 @@ impl Traitement {
                     _ => return Err(Erreur::refus(format!("le ticket #{id} a bougé"))),
                 };
                 let efface = analyse::effacer(&self.memoire, id);
+                // Avant de déplacer le ticket : sa place dit ce qui le précède.
+                let precedentes = kanban.precedentes(id).into_iter().cloned().collect();
                 kanban.commencer_l_analyse(id)?;
                 // Sous le verrou du kanban : un arrêt voit le ticket et sa place ensemble.
                 self.etat.interne().analyse = Some(place);
-                Ok((texte, efface))
+                Ok((texte, precedentes, efface))
             });
             // Kanban non écrit : la place est rendue, sinon rien ne le ferait.
             note.inspect_err(|e| {
@@ -512,8 +516,9 @@ impl Traitement {
         })
     }
 
-    /// Écrit le fichier puis l'état, si le ticket est toujours en cours d'analyse.
-    fn finir_l_analyse(&self, id: u64, commit: Option<&str>, replique: Replique) {
+    /// Écrit le fichier puis l'état et les dépendances, si le ticket est toujours en cours
+    /// d'analyse.
+    fn finir_l_analyse(&self, id: u64, commit: Option<&str>, recue: &[u64], replique: Replique) {
         let note = tickets::modifier(&self.memoire, |kanban| {
             let ticket = kanban.trouver_mut(id)?;
             if !ticket.en_analyse(EtatAnalyse::EnCours) {
@@ -521,11 +526,14 @@ impl Traitement {
             }
             let confirmee = ticket.analyse.as_ref().is_some_and(|a| a.rien_a_developper);
             let mut close = false;
+            // Sans analyse lisible, la demande dépend de toute la liste reçue.
+            let mut liste = recue.to_vec();
             let (etat, cause, cout) = match replique {
                 Replique::Reponse { texte, cout, .. } => {
                     match analyse::ecrire(&self.memoire, id, commit, &texte) {
                         Ok(()) => {
                             close = confirmee && analyse::conclut_a_rien(&texte);
+                            liste = analyse::dependances(&texte, recue);
                             (EtatAnalyse::Terminee, None, cout)
                         }
                         Err(e) => (EtatAnalyse::Echouee, Some(non_enregistre(&e)), cout),
@@ -535,6 +543,15 @@ impl Traitement {
                 // Une session neuve n'en reprend aucune.
                 Replique::SessionInconnue => (EtatAnalyse::Echouee, None, None),
             };
+            // Pendant l'analyse, une demande a pu être supprimée, ou venir à dépendre de
+            // celle-ci : ni l'une ni l'autre n'est gardée.
+            liste.retain(|&autre| {
+                kanban.trouver(autre).is_ok() && kanban.chaine(autre, id).is_none()
+            });
+            let ticket = kanban.trouver_mut(id)?;
+            if !ticket.depend_corrige {
+                ticket.depend_de = Some(liste);
+            }
             ticket.analyse = Some(Analyse {
                 etat,
                 cause,

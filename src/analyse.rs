@@ -1,5 +1,6 @@
 //! Le fichier d'une analyse, `.kabiri/analyses/<id>.md` : le commit du départ et le texte.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -49,10 +50,34 @@ pub fn lire(memoire: &Memoire, id: u64) -> Result<Option<(Option<String>, String
     Ok(Some((commit, texte.to_string())))
 }
 
+fn derniere_ligne(texte: &str) -> Option<&str> {
+    texte.lines().rev().find(|ligne| !ligne.trim().is_empty())
+}
+
 /// Vrai si le texte d'une analyse finit par la ligne qui dit qu'il n'y a rien à développer.
 pub(crate) fn conclut_a_rien(texte: &str) -> bool {
-    let derniere = texte.lines().rev().find(|ligne| !ligne.trim().is_empty());
-    derniere == Some("VERDICT: rien-a-developper")
+    derniere_ligne(texte) == Some("VERDICT: rien-a-developper")
+}
+
+/// Les numéros dont dépend la demande, lus dans la dernière ligne de son analyse, par ordre
+/// croissant. Sans ligne exacte qui ne cite que la liste reçue, c'est toute cette liste.
+pub(crate) fn dependances(texte: &str, recue: &[u64]) -> Vec<u64> {
+    let lire = |ligne: &str| {
+        let ligne = tickets::composer(ligne);
+        let cites = ligne.strip_prefix("Dépend de: ")?;
+        if cites == "aucun" {
+            return Some(BTreeSet::new());
+        }
+        let numero = |cite: &str| {
+            let chiffres = cite.strip_prefix('#')?;
+            // `parse` accepterait aussi « +41 ».
+            let id = chiffres.parse().ok()?;
+            (chiffres.bytes().all(|c| c.is_ascii_digit()) && recue.contains(&id)).then_some(id)
+        };
+        cites.split(", ").map(numero).collect()
+    };
+    let lus = derniere_ligne(texte).and_then(lire);
+    lus.map_or_else(|| recue.to_vec(), |lus| lus.into_iter().collect())
 }
 
 pub fn effacer(memoire: &Memoire, id: u64) -> Result<(), Erreur> {
@@ -68,6 +93,44 @@ mod tests {
 
     use super::*;
     use crate::{dossier_de_test, tickets};
+
+    #[test]
+    fn REQ083_AC2_la_derniere_ligne_donne_les_dependances() {
+        for (texte, attendu) in [
+            ("Voie\n\nDépend de: #41, #42\n\n  \n", vec![41, 42]),
+            ("Dépend de: #42", vec![42]),
+            ("Voie\r\nDépend de: #42, #41, #41\r\n", vec![41, 42]),
+            ("Voie\nDépend de: aucun\n", vec![]),
+            // Accents décomposés.
+            ("Voie\nDe\u{301}pend de: #41", vec![41]),
+        ] {
+            assert_eq!(dependances(texte, &[41, 42]), attendu, "{texte:?}");
+        }
+        assert_eq!(dependances("Dépend de: aucun", &[]), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn REQ083_AC4_une_ligne_absente_ou_fausse_fait_dependre_de_toute_la_liste() {
+        for texte in [
+            "",
+            "Voie directe",
+            "Dépend de: aucun\nVoie directe",
+            "Dépend de : #41",
+            "Dépend de: 41",
+            "Dépend de: #41 et #42",
+            "Dépend de: #41,#42",
+            "Dépend de: #+41",
+            "Dépend de:",
+            "Dépend de: aucun.",
+            "`Dépend de: aucun`",
+            "- Dépend de: aucun",
+            "Dépend de: #43",
+            "Dépend de: #41, #43",
+            "Dépend de: aucun\nVERDICT: rien-a-developper",
+        ] {
+            assert_eq!(dependances(texte, &[41, 42]), [41, 42], "{texte:?}");
+        }
+    }
 
     #[test]
     fn REQ078_AC6_le_fichier_garde_le_commit_du_depart_et_le_texte_entier() {

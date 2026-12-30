@@ -61,6 +61,23 @@ fn fichier(projet: &Projet, id: u64) -> std::path::PathBuf {
     projet.memoire(&format!("analyses/{id}.md"))
 }
 
+/// La liste de dépendances d'un ticket, ou rien si elle n'est pas établie.
+fn liste(projet: &Projet, id: u64) -> Value {
+    ticket(projet, id)["depend_de"].clone()
+}
+
+/// L'entrée d'une analyse : les demandes qui la précèdent, puis la sienne.
+fn entree(precedentes: &[(u64, &str, &str)], texte: &str) -> String {
+    let mut entree = String::new();
+    if !precedentes.is_empty() {
+        entree.push_str("Demandes pas encore faites, pour juger les dépendances :\n\n");
+        for (id, titre, texte) in precedentes {
+            entree.push_str(&format!("#{id} — {titre}\n{texte}\n\n"));
+        }
+    }
+    entree + "Demande à analyser, écrite dans un ticket de Kabiri :\n" + texte
+}
+
 /// Écrit à la main ce champ d'un ticket dans `kanban.json`.
 fn noter(projet: &Projet, id: u64, champ: &str, valeur: Value) {
     let mut ecrit = kanban(projet);
@@ -71,8 +88,8 @@ fn noter(projet: &Projet, id: u64, champ: &str, valeur: Value) {
     ecrire(projet, chemin, &ecrit.to_string());
 }
 
-/// Des demandes dans ces colonnes avant le lancement, #1 en tête, et les listes de dépendances
-/// écrites à la main : aucune analyse ne les pose encore.
+/// Des demandes dans ces colonnes avant le lancement, #1 en tête, avec des listes de
+/// dépendances écrites à la main, sans passer par leurs analyses.
 fn demandes_qui_dependent(tickets: &[(&str, &str)], listes: &[(u64, &[u64])]) -> Projet {
     let projet = projet_avec_analyses();
     for (colonne, texte) in tickets {
@@ -207,7 +224,7 @@ fn REQ077_AC2_une_livraison_attend_qu_analyse_et_developpement_soient_vides() {
 }
 
 #[test]
-fn REQ077_AC7_REQ078_AC6_une_analyse_qui_echoue_dit_pourquoi_sans_pause() {
+fn REQ077_AC7_REQ078_AC6_REQ083_AC5_une_analyse_qui_echoue_dit_pourquoi_sans_pause() {
     let projet = projet_avec_analyses();
     let _kabiri = lancer(&projet, "0");
     let developpement = occuper_le_developpement(&projet);
@@ -223,21 +240,21 @@ fn REQ077_AC7_REQ078_AC6_une_analyse_qui_echoue_dit_pourquoi_sans_pause() {
     // Le ticket se développe comme les autres.
     attendre_etat(&projet, 2, "échouée");
     verdict(&projet, &developpement, &["fait", "1"]);
-    assert_eq!(
-        session(&projet, 2).lire("entree"),
-        "/factory:improve export"
-    );
+    let developpement = session(&projet, 2);
+    assert_eq!(developpement.lire("entree"), "/factory:improve export");
     assert_eq!(
         ticket(&projet, 2)["analyse"],
         json!({"etat": "échouée", "cause": "La session s'est coupée", "cout": null})
     );
     assert!(!fichier(&projet, 2).exists());
+    // Échouée, elle dépend de toute la liste reçue.
+    assert_eq!(liste(&projet, 2), json!([1]));
 
     analyse(&projet, 2).finir(r#"{"is_error": false, "result": " \n", "total_cost_usd": 0.5}"#);
     analyse(&projet, 3).finir(ERREUR);
     let quatrieme = analyse(&projet, 4);
     fs::create_dir_all(fichier(&projet, 5)).expect("dossier à la place du fichier");
-    finir(&quatrieme, "Texte");
+    finir(&quatrieme, "Texte\nDépend de: aucun");
     analyse(&projet, 5);
 
     let echec = |cause: &str, cout: Value| json!({"etat": "échouée", "cause": cause, "cout": cout});
@@ -259,9 +276,21 @@ fn REQ077_AC7_REQ078_AC6_une_analyse_qui_echoue_dit_pourquoi_sans_pause() {
         "{cause}"
     );
     assert!(!fichier(&projet, 5).is_file());
+    // Sans texte, en erreur ou non enregistrée : toute la liste reçue à chaque fois.
+    assert_eq!(liste(&projet, 3), json!([2]));
+    assert_eq!(liste(&projet, 4), json!([2, 3]));
+    assert_eq!(liste(&projet, 5), json!([2, 3, 4]));
     // Chacun reste à sa place, sans pause.
     assert_eq!(colonne(&projet, "analyse"), [3, 4, 5, 6]);
     assert_eq!(pause(&projet), Value::Null);
+
+    // #2 n'est pas faite : #3, échouée, ne passe pas devant elle.
+    reussie(projet.kanban(&["bloqué", "2", "test rouge"], ""));
+    developpement.finir(REUSSIE);
+    attendre_que("pause", || pause(&projet).is_object());
+    assert_eq!(continuer(&projet).0, 200);
+    rien_de_plus(&projet, 2, 5);
+    assert_eq!(colonne(&projet, "analyse"), [3, 4, 5, 6]);
 }
 
 /// La question posée par la session de ce relais, telle que le kanban la garde.
@@ -499,7 +528,7 @@ fn REQ077_AC11_en_pause_aucune_analyse_ne_demarre() {
     attendre_que("pause", || pause(&projet).is_object());
 
     // Celle en cours finit, et son résultat est gardé.
-    finir(&en_cours, "Texte deux");
+    finir(&en_cours, "Texte deux\nDépend de: aucun");
     attendre_etat(&projet, 2, "terminée");
     assert!(fichier(&projet, 2).is_file());
     rien_de_plus(&projet, 1, 1);
@@ -1203,7 +1232,7 @@ fn REQ013_AC1_REQ077_AC1_REQ084_AC1_AC2_AC4_AC9_une_demande_qui_attend_se_laisse
     commun::pas_de_session(&projet, 1);
     assert_eq!(statut(&projet, 2), "analyse");
     finir(&premiere, "Texte");
-    finir(&analyse(&projet, 2), "Texte");
+    finir(&analyse(&projet, 2), "Texte\nDépend de: aucun");
 
     // #3, derrière, est développé ; #2 reste dans « Analyse ».
     let developpement = session(&projet, 1);
@@ -1308,4 +1337,144 @@ fn REQ084_AC1_une_correction_faite_juste_avant_le_depart_compte() {
 
     assert_eq!(session(&projet, 1).lire("entree"), "/factory:improve guide");
     assert_eq!(colonne(&projet, "analyse"), [2]);
+}
+
+#[test]
+fn REQ083_AC1_AC2_AC4_AC9_REQ077_AC20_AC21_l_analyse_dit_de_quoi_la_demande_depend() {
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    let developpement = occuper_le_developpement(&projet);
+    for texte in ["champ", "affichage", "guide", "police"] {
+        demande(&projet, texte);
+    }
+
+    // #2 reçoit la demande en développement, avant la sienne.
+    let premiere = analyse(&projet, 1);
+    let accueil = (1, "Accueil", "accueil");
+    assert_eq!(premiere.lire("entree"), entree(&[accueil], "champ"));
+    // Rien n'est écrit au départ.
+    assert_eq!(liste(&projet, 2), Value::Null);
+    finir(&premiere, "Texte\nDépend de: aucun");
+    attendre_etat(&projet, 2, "terminée");
+    assert_eq!(liste(&projet, 2), json!([]));
+
+    // #3 affiche le champ de #2 ; la ligne est lue avec ses accents décomposés.
+    let deuxieme = analyse(&projet, 2);
+    let champ = (2, "Champ", "champ");
+    assert_eq!(
+        deuxieme.lire("entree"),
+        entree(&[accueil, champ], "affichage")
+    );
+    finir(&deuxieme, "Texte\nDe\u{301}pend de: #2\n");
+    attendre_etat(&projet, 3, "terminée");
+    assert_eq!(liste(&projet, 3), json!([2]));
+
+    // #4 ne dépend de rien.
+    let troisieme = analyse(&projet, 3);
+    finir(&troisieme, "Texte\nDépend de: aucun");
+    attendre_etat(&projet, 4, "terminée");
+    assert_eq!(liste(&projet, 4), json!([]));
+
+    // Ligne hors de la liste reçue : toute la liste, et l'analyse est terminée.
+    let quatrieme = analyse(&projet, 4);
+    // Le développement finit pendant cette analyse : elle va à son terme.
+    verdict(&projet, &developpement, &["fait", "1"]);
+    attendre_statut(&projet, 1, "fait");
+    let developpement = session(&projet, 2);
+    assert_eq!(developpement.lire("entree"), "/factory:improve champ");
+    assert!(quatrieme.processus().iter().all(|p| vit(p)));
+    finir(&quatrieme, "Texte\nDépend de: #9");
+    attendre_etat(&projet, 5, "terminée");
+    assert_eq!(liste(&projet, 5), json!([1, 2, 3, 4]));
+
+    // Développées dans l'ordre que permettent les dépendances : #5 attend les autres.
+    verdict(&projet, &developpement, &["fait", "2"]);
+    let developpement = session(&projet, 3);
+    assert_eq!(developpement.lire("entree"), "/factory:improve affichage");
+    verdict(&projet, &developpement, &["fait", "3"]);
+    let developpement = session(&projet, 4);
+    assert_eq!(developpement.lire("entree"), "/factory:improve guide");
+    verdict(&projet, &developpement, &["fait", "4"]);
+    assert_eq!(
+        session(&projet, 5).lire("entree"),
+        "/factory:improve police"
+    );
+}
+
+#[test]
+fn REQ083_AC1_AC6_REQ077_AC20_la_liste_est_revue_a_la_fin_de_l_analyse() {
+    // #4 attend déjà #1, #2, #3 et #7, restés dans « À trier » ; #5 attend #4, #6 attend #5.
+    let projet = demandes_qui_dependent(
+        &[
+            ("à-trier", "champ"),
+            ("à-trier", "tri"),
+            ("à-trier", "filtre"),
+            ("prêt", "affichage"),
+            ("à-trier", "guide"),
+            ("à-trier", "police"),
+            ("à-trier", "couleurs"),
+        ],
+        &[(4, &[1, 2, 3, 7]), (5, &[4]), (6, &[5])],
+    );
+    // Aucun titre à trouver : Kabiri n'écrit pas le kanban pendant les corrections.
+    for id in 1..=7 {
+        noter(&projet, id, "titre", json!(format!("T{id}")));
+    }
+    let _kabiri = lancer(&projet, "0");
+
+    // Les demandes déjà attendues sont reçues, pas celles qui dépendent de #4.
+    let appel = analyse(&projet, 1);
+    let recues = [
+        (1, "T1", "champ"),
+        (2, "T2", "tri"),
+        (3, "T3", "filtre"),
+        (7, "T7", "couleurs"),
+    ];
+    assert_eq!(appel.lire("entree"), entree(&recues, "affichage"));
+    // Pendant l'analyse, #1 est supprimée et #2 vient à dépendre de #4.
+    agir(&projet, json!({"action": "supprimer", "id": 1}));
+    noter(&projet, 2, "depend_de", json!([4]));
+    finir(&appel, "Texte\nDépend de: #1, #2, #3");
+    attendre_etat(&projet, 4, "terminée");
+    // Ni #1, supprimée, ni #2, qui ferait une boucle. La ligne reste lisible : sinon #7, non
+    // citée, serait gardée.
+    assert_eq!(liste(&projet, 4), json!([3]));
+    // #3 n'est pas faite : #4 attend, rien ne part.
+    rien_de_plus(&projet, 0, 1);
+}
+
+#[test]
+fn REQ083_AC7_une_analyse_arretee_ou_coupee_ne_change_pas_la_liste() {
+    let projet = demandes_qui_dependent(&[("à-trier", "champ"), ("à-trier", "tri")], &[]);
+    for id in [1, 2] {
+        noter(&projet, id, "titre", json!(format!("T{id}")));
+    }
+    let mut kabiri = lancer(&projet, "0");
+    let _developpement = occuper_le_developpement(&projet);
+    demande(&projet, "affichage");
+    demande(&projet, "guide");
+    let coupee = analyse(&projet, 1);
+    let accueil = (3, "Accueil", "accueil");
+    assert_eq!(coupee.lire("entree"), entree(&[accueil], "affichage"));
+    assert_eq!(kabiri.arreter_par("TERM"), Some(0));
+    assert_eq!(liste(&projet, 4), Value::Null);
+
+    // Recommencée, la liste reçue est recalculée ; celle du ticket reste.
+    noter(&projet, 4, "depend_de", json!([2]));
+    let _kabiri = lancer(&projet, "0");
+    let reprise = analyse(&projet, 2);
+    let tri = (2, "T2", "tri");
+    assert_eq!(reprise.lire("entree"), entree(&[tri, accueil], "affichage"));
+    assert_eq!(liste(&projet, 4), json!([2]));
+
+    // Arrêtée par l'humain non plus.
+    arrete(&projet, 4);
+    assert_eq!(liste(&projet, 4), json!([2]));
+    // Une liste corrigée par l'humain est gardée.
+    let suivante = analyse(&projet, 3);
+    noter(&projet, 5, "depend_de", json!([1]));
+    noter(&projet, 5, "depend_corrige", json!(true));
+    finir(&suivante, "Texte\nDépend de: aucun");
+    attendre_etat(&projet, 5, "terminée");
+    assert_eq!(liste(&projet, 5), json!([1]));
 }

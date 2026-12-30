@@ -468,6 +468,33 @@ impl Kanban {
         None
     }
 
+    /// Les demandes que reçoit l'analyse de ce ticket, par numéro, avant qu'elle ne le
+    /// déplace : les pas faites qui le précèdent et celles qu'il attend déjà, sans celles qui
+    /// dépendent de lui.
+    pub(crate) fn precedentes(&self, id: u64) -> Vec<&Ticket> {
+        let Ok(position) = self.position(id) else {
+            return Vec::new();
+        };
+        let ticket = &self.tickets[position];
+        let attendus = self.attend(ticket);
+        let precede = |rang: usize, autre: &Ticket| match autre.statut {
+            Statut::EnCours => true,
+            // Venu de « Prêt », le ticket ira à la fin de « Analyse ».
+            Statut::Analyse => ticket.statut == Statut::Pret || rang < position,
+            Statut::Pret => ticket.statut == Statut::Pret && rang < position,
+            _ => false,
+        };
+        let autres = self.tickets.iter().enumerate();
+        let mut precedentes: Vec<&Ticket> = autres
+            .filter(|&(rang, t)| precede(rang, t) || attendus.contains(&t.id))
+            .map(|(_, t)| t)
+            .filter(|t| t.genre == Genre::Demande && t.id != id)
+            .filter(|t| self.chaine(t.id, id).is_none())
+            .collect();
+        precedentes.sort_by_key(|t| t.id);
+        precedentes
+    }
+
     /// Crée un ticket et rend son numéro.
     pub fn creer(&mut self, saisie: &Saisie, projet: &Path) -> Result<u64, Erreur> {
         let id = self.tete.suivant;
@@ -1707,6 +1734,37 @@ mod tests {
             assert_eq!(a_developper(&kanban), Some(1));
             assert_eq!(a_analyser(&kanban), None);
         }
+    }
+
+    #[test]
+    fn REQ083_AC1_l_analyse_recoit_les_demandes_pas_faites_qui_precedent() {
+        let precedentes = |kanban: &Kanban, id: u64| -> Vec<u64> {
+            kanban.precedentes(id).iter().map(|t| t.id).collect()
+        };
+        // #6, en tête de « Prêt », s'analyse.
+        let mut kanban = demandes(&[
+            (Statut::Pret, None),
+            (Statut::EnCours, None),
+            (Statut::Fait, None),
+            (Statut::Analyse, None),
+            (Statut::Analyse, Some(&[6])),
+            (Statut::Pret, Some(&[7, 3, 5, 99])),
+            (Statut::ATrier, None),
+            (Statut::ATrier, None),
+            (Statut::Analyse, Some(&[5])),
+            (Statut::Pret, None),
+        ]);
+        // #1 est plus haut dans « Prêt » ; #5 dépend de #6, #9 aussi par #5 ; #7 est déjà
+        // attendue ; #3 est faite, #8 et #10 ne précèdent pas.
+        assert_eq!(precedentes(&kanban, 6), [1, 2, 4, 7]);
+
+        // Interrompue dans « Analyse » : ce qui la précède là, et le développement.
+        assert_eq!(precedentes(&kanban, 4), [2]);
+
+        // Seules les demandes sont des dépendances.
+        kanban.tickets[1].genre = Genre::Livraison;
+        assert_eq!(precedentes(&kanban, 6), [1, 4, 7]);
+        assert!(precedentes(&demandes(&[(Statut::Pret, None)]), 1).is_empty());
     }
 
     #[test]
