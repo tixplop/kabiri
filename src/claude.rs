@@ -1,7 +1,7 @@
 //! Le programme Claude Code du poste : seul endroit qui lance `claude`, pour les tickets, les
 //! titres, le budget, la liste des MCP, l'atelier, la construction et la discussion.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::iter;
@@ -366,16 +366,24 @@ impl Claude {
     /// Les MCP d'une réponse de la discussion, avec les choix relus à l'instant. Sans MCP coché,
     /// ou fichier illisible, la liste de Claude Code n'est pas lue.
     pub async fn mcp_de_discussion(&self) -> McpDeDiscussion {
-        let coches: Vec<String> = mcp::lire(&self.memoire)
-            .map(|choix| choix.discussion().map(String::from).collect())
-            .unwrap_or_default();
+        let Ok(choix) = mcp::lire(&self.memoire) else {
+            return McpDeDiscussion::default();
+        };
+        let coches: Vec<String> = choix.discussion().map(String::from).collect();
         if coches.is_empty() {
             return McpDeDiscussion::default();
         }
         let sujet = Some(Sujet::Activite(Activite::Discussion));
-        let autres = self.mcp(mcp::delai(), sujet).await.ok().map(|serveurs| {
+        let refuses: Vec<&str> = choix.refuses().collect();
+        let lus = self.mcp(&refuses, mcp::delai(), sujet).await.ok();
+        // La lecture ne donne pas les MCP désactivés : ils s'ajoutent à ses noms.
+        let autres = lus.map(|serveurs| {
             let noms = serveurs.into_iter().map(|(nom, _)| nom);
-            noms.filter(|nom| nom != relais::SERVEUR && !coches.contains(nom))
+            let noms: BTreeSet<String> = noms
+                .chain(refuses.iter().map(|&nom| nom.to_string()))
+                .collect();
+            noms.into_iter()
+                .filter(|nom| nom != relais::SERVEUR && !coches.contains(nom))
                 .collect()
         });
         McpDeDiscussion { coches, autres }
@@ -502,10 +510,12 @@ impl Claude {
 
     /// Les MCP que Claude Code voit dans le projet, nom et état, lus au démarrage de `/usage` qui
     /// ne lance aucun modèle ; sinon la cause, sans rien de ce que Claude Code a écrit. Les
-    /// réglages et les MCP sont ceux d'une session de travail, mais ce n'en est pas une. Avec
-    /// `sujet`, l'arrêt de sa session arrête aussi cette lecture.
+    /// réglages et les MCP sont ceux d'une session de travail, mais ce n'en est pas une. Les MCP
+    /// `refuses` ne sont ni démarrés ni rendus. Avec `sujet`, l'arrêt de sa session arrête aussi
+    /// cette lecture.
     pub(crate) async fn mcp(
         &self,
+        refuses: &[&str],
         limite: Duration,
         sujet: Option<Sujet>,
     ) -> Result<Vec<(String, String)>, &'static str> {
@@ -515,6 +525,11 @@ impl Claude {
             .current_dir(self.memoire.projet())
             .args(["-p", "/usage", "--output-format", "stream-json"])
             .args(["--verbose", "--no-session-persistence"]);
+        if !refuses.is_empty() {
+            let mut reglages = json!({});
+            refuser(&mut reglages, refuses.iter().copied());
+            commande.args(["--settings", &reglages.to_string()]);
+        }
         let session = sujet.map(|sujet| (sujet, None));
         let sortie = self.lancer(commande, "", Some(limite), session, None).await;
         let sortie = sortie.map_err(|e| match e.kind() {

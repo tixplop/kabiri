@@ -2,7 +2,7 @@
 //! `.kabiri/mcp.json` (les MCP désactivés dans les sessions, ceux donnés aux agents, ceux de la
 //! discussion).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
 use std::time::Duration;
@@ -178,16 +178,19 @@ fn retenir(noms: &mut BTreeSet<String>, nom: &str, dedans: bool) {
     }
 }
 
-/// La liste des MCP du projet avec les choix, sans celui de Kabiri.
+/// La liste des MCP du projet avec les choix, sans celui de Kabiri. Un MCP désactivé n'est pas
+/// démarré par la lecture : il n'a pas d'état.
 pub(crate) async fn vue(memoire: &Memoire, claude: &Claude) -> Vue {
     let illisible = |e: Erreur| Vue::Illisible {
         cause: e.to_string(),
     };
     // Des choix illisibles se disent sans attendre Claude Code.
-    if let Err(e) = lire(memoire) {
-        return illisible(e);
-    }
-    let serveurs = match claude.mcp(delai(), None).await {
+    let avant = match lire(memoire) {
+        Ok(choix) => choix,
+        Err(e) => return illisible(e),
+    };
+    let refuses: Vec<&str> = avant.refuses().collect();
+    let serveurs = match claude.mcp(&refuses, delai(), None).await {
         Ok(serveurs) => serveurs,
         Err(cause) => return Vue::Echec { cause },
     };
@@ -197,7 +200,15 @@ pub(crate) async fn vue(memoire: &Memoire, claude: &Claude) -> Vue {
         Err(e) => return illisible(e),
     };
     let discussion: BTreeSet<&str> = choix.discussion().collect();
-    let mcp = serveurs
+    let mut etats: BTreeMap<String, Option<String>> = serveurs
+        .into_iter()
+        .map(|(nom, etat)| (nom, Some(etat)))
+        .collect();
+    // Refusés à la lecture ou désactivés depuis, Claude Code ne les a pas donnés.
+    for nom in refuses.iter().copied().chain(choix.refuses()) {
+        etats.entry(nom.to_string()).or_default();
+    }
+    let mcp = etats
         .into_iter()
         .filter(|(nom, _)| nom != relais::SERVEUR)
         .map(|(nom, etat)| {
@@ -205,7 +216,7 @@ pub(crate) async fn vue(memoire: &Memoire, claude: &Claude) -> Vue {
             let discussion = discussion.contains(nom.as_str());
             json!({
                 "nom": nom,
-                "etat": etat,
+                "etat": etat.filter(|_| sessions),
                 "sessions": sessions,
                 "agents": agents,
                 "discussion": discussion,

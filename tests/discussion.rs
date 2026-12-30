@@ -178,6 +178,9 @@ fn projet_livre() -> Projet {
 fn livre() -> (Projet, Kabiri) {
     let projet = projet_livre();
     let kabiri = lancer(&projet, "0");
+    // Le démarrage annoncé, Kabiri clôt encore les messages restés en cours : un fil écrit par le
+    // test avant la première réponse serait marqué interrompu.
+    donnees(&projet, "discussions");
     (projet, kabiri)
 }
 
@@ -2697,6 +2700,36 @@ fn REQ073_AC5_AC8_AC12_le_choix_vaut_au_message_suivant_et_le_fil_garde_les_etat
     appel.finir(REUSSIE);
     attendre_etat(&projet, 3, "repondu");
     assert_eq!(vue(&projet)["mcp"], json!({}));
+}
+
+#[test]
+fn REQ046_AC24_REQ073_AC2_la_lecture_refuse_les_desactives_et_la_session_les_non_coches() {
+    let projet = projet_livre();
+    let faux = projet.memoire("faux-mcp");
+    fs::create_dir_all(&faux).expect("faux claude");
+    let serveurs = ["notion", "figma", "playwright", "context7"]
+        .map(|nom| json!({"name": nom, "status": "connected"}));
+    fs::write(faux.join("liste"), json!(serveurs).to_string()).expect("liste");
+    let choix = json!({"desactives": ["notion", "figma"], "agents": [], "discussion": ["notion"]});
+    ecrire(&projet, CHOIX_MCP, &choix.to_string());
+    let _kabiri = lancer(&projet, "0");
+    envoyer(&projet, "Une idée");
+    let appel = session(&projet, 1);
+    let denies =
+        |noms: &[&str]| -> Value { noms.iter().map(|nom| json!({"serverName": nom})).collect() };
+    // La lecture ne démarre aucun désactivé, même coché.
+    assert_eq!(
+        Appel(faux).reglages(),
+        json!({"deniedMcpServers": denies(&["figma", "notion"])})
+    );
+    // La session : le désactivé coché est là ; les non cochés, désactivés ou non, sont refusés.
+    assert_eq!(
+        appel.reglages()["deniedMcpServers"],
+        denies(&["context7", "figma", "playwright"])
+    );
+    assert!(appel.option("--allowedTools").ends_with(",mcp__notion__*"));
+    appel.finir(REUSSIE);
+    attendre_etat(&projet, 0, "repondu");
 }
 
 #[test]

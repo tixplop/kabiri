@@ -609,11 +609,13 @@ export const tableau = (tetes, lignes, classe) =>
 // C-014, variante `choix` : une ligne par élément, une case par colonne. `colonnes` : les titres,
 // celui des noms d'abord. Une ligne : `{ nom, pastille: { texte, variante }, cases: [{ nom, coche,
 // raison }], erreur }` ; une case qui a une `raison` est désactivée. `action(ligne, colonne,
-// coche)` suit chaque clic. `maj(i, ligne)` change les cases et l'erreur d'une ligne sans la
-// refaire : le focus reste.
+// coche)` suit chaque clic. `maj(i, ligne)` change la pastille, les cases et l'erreur d'une ligne
+// sans la refaire : le focus reste.
 export function tableauChoix({ colonnes, lignes, action }) {
   const rangees = lignes.map(({ nom, pastille: etat, cases }, i) => {
     const erreur = zoneErreur();
+    const montree = (etat) => pastille(etat.texte, { variante: etat.variante });
+    let marque = montree(etat);
     const controles = cases.map((c, j) => {
       const saisie = h('input', {
         type: 'checkbox',
@@ -625,6 +627,9 @@ export function tableauChoix({ colonnes, lignes, action }) {
     });
     const montrer = (ligne) => {
       erreur.textContent = ligne.erreur ?? '';
+      const neuve = montree(ligne.pastille);
+      marque.replaceWith(neuve);
+      marque = neuve;
       controles.forEach(({ saisie, aide, cellule }, j) => {
         const { coche, raison } = ligne.cases[j];
         saisie.checked = Boolean(coche);
@@ -646,7 +651,7 @@ export function tableauChoix({ colonnes, lignes, action }) {
       h(
         'th',
         { scope: 'row' },
-        h('span', { class: 'nom' }, nom, ' ', pastille(etat.texte, { variante: etat.variante })),
+        h('span', { class: 'nom' }, nom, ' ', marque),
         erreur,
       ),
       controles.map((c) => c.cellule),

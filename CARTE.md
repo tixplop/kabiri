@@ -7,7 +7,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/main.rs — commande `kabiri` : contrôles, accord si le projet est inconnu, puis lancement pour le dossier courant, mise à jour par le script d'installation inclus, messages du terminal — main(), lancer(), mettre_a_jour()
 - src/lib.rs — bibliothèque de Kabiri, dossier vide des tests unitaires — VERSION, dossier_de_test(), memoire_de_test()
 - src/cli.rs — arguments (`--port`, `--mode`, `--mot-de-passe`, `--update`, `--version`), numéros de port et modes d'autorisation — lire(), port()
-- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, titres des tickets et des discussions (REQ-064), lecture du budget (`/usage`) et de la liste des MCP (REQ-046), arrêt des processus — verifier(), Claude::session(), Claude::arreter(), Claude::arreter_session()
+- src/claude.rs — seul endroit qui lance `claude` : présent et connecté, titres des tickets et des discussions (REQ-064), lecture du budget (`/usage`) et de la liste des MCP, sans démarrer les désactivés (REQ-046), arrêt des processus — verifier(), Claude::session(), Claude::arreter(), Claude::arreter_session()
 - src/claude.rs, discussion — une session par message, outils intégrés en lecture seule, sa consigne (quand et comment proposer des tickets comprise) et sa réplique (REQ-053, REQ-054, REQ-055, REQ-056) — Claude::discuter(), Replique
 - src/claude.rs, MCP de la discussion — liste relue avant la session, les non cochés retirés, garde, états lus au début de la session (REQ-073, REQ-054) — Claude::mcp_de_discussion(), McpDeDiscussion, EtatsMcp
 - src/claude.rs, réponse pendant l'écriture — sortie `stream-json` de la discussion lue ligne par ligne : texte provisoire gardé en mémoire, dernier `result` pour la fin (REQ-071) — lire_le_flux()
@@ -41,7 +41,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - src/import.rs — projet simple-factory : import de `../project/` proposé, chiffres montrés, copie à part dans `.kabiri/` puis renommage, contenu déjà là mis de côté, chemins récrits, tickets remis dans « À trier », lien sortant du dossier parent du code refusé — proposition(), possible(), importer()
 - src/journal.rs — REQ-045 : journal d'un ticket en cours, lu des transcriptions de sa session et de ses sous-agents sans y toucher : liste, entrées, 200 dernières à l'ouverture, suite depuis une position — du_ticket()
 - src/memoire.rs — module commun de `.kabiri/` : chemins, écriture atomique, effacement, droits, dossier en droits 700, verrou, signature d'un fichier (date et taille), notes d'un travail pas fini (construction, prise en charge) — Memoire
-- src/mcp.rs — REQ-046, REQ-047 : MCP du projet, choix de `.kabiri/mcp.json` (désactivés, donnés aux agents, cochés en discussion, REQ-073 ; lecture, contrôles, écriture sous verrou, message du fichier illisible) et liste avec ces choix, sans le MCP de Kabiri ; nom d'un MCP dans ceux de ses outils — lire(), choisir(), vue(), nom_d_outil()
+- src/mcp.rs — REQ-046, REQ-047 : MCP du projet, choix de `.kabiri/mcp.json` (désactivés, donnés aux agents, cochés en discussion, REQ-073 ; lecture, contrôles, écriture sous verrou, message du fichier illisible) et liste avec ces choix, sans le MCP de Kabiri, un désactivé sans état ; nom d'un MCP dans ceux de ses outils — lire(), choisir(), vue(), nom_d_outil()
 - src/mcp.rs, lecture — `Objet<T>` (un objet JSON, jamais un tableau) et lecture partagée d'un objet de `.kabiri/` — lire_objet()
 - src/modeles.rs — REQ-048 : modèles de tickets du projet (`.kabiri/modeles.json`) : lecture ou « illisible », contrôles d'un enregistrement, suppression, paramètres `${…}` relus du titre et du texte, écriture sous verrou — vue(), enregistrer(), supprimer()
 - src/reglages.rs — REQ-050 : réglages du projet (`.kabiri/reglages.json`) : accepter les recommandations, lecture ou « illisible » (vaut désactivé), écriture sous verrou — vue(), accepter(), enregistrer()
@@ -109,7 +109,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 - page/vues/revues.js — V-007 : liste et lecture des rapports, constats et leurs tickets — vueRevues(), compte()
 - page/vues/statistiques.js — V-008 : filtres, chiffres, graphiques, demandes, détail d'une demande ou d'une tâche (`#/d/…`) — vueStatistiques(), vueDetail()
 - page/vues/configuration.js — V-014 : carte « Questions des sessions » (REQ-050), puis des modèles de tickets (REQ-048) ; un envoi à la fois pour le réglage et les MCP, échec qui revient en arrière — vueConfiguration()
-- page/vues/configuration.js, MCP — choix des sessions, des agents et de la discussion (REQ-073), liste lue à l'ouverture et par « Réessayer » ; illisible, vide, Kabiri arrêté (REQ-046, REQ-047)
+- page/vues/configuration.js, MCP — choix des sessions, des agents et de la discussion (REQ-073), liste lue à l'ouverture et par « Réessayer », état « Désactivé » ; illisible, vide, Kabiri arrêté (REQ-046, REQ-047)
 - page/modeles.js — règles d'un modèle, sans DOM : paramètres `${…}`, erreurs champ par champ, types, les mêmes que src/modeles.rs (REQ-048) ; valeurs saisies et remplacement, ordre alphabétique (REQ-049) — parametresDe(), erreursModele(), lireValeur(), remplir(), parNom()
 - page/vues/modele.js — V-015 : panneau d'un modèle, à créer, modifier ou supprimer, paramètres suivant la saisie (REQ-048) — ouvrirModeleDeTicket()
 - page/vues/versions.js — V-009 : coût et temps par tâche, par version de la factory et modèles — vueVersions()
@@ -137,7 +137,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
 ## Tests et outils
 - tests/ — tests d'intégration Rust — version.rs, lancement.rs, controles.rs, acces.rs, connexion.rs, tickets.rs, rapports.rs, import.rs, sessions.rs, traitement.rs, attente.rs, maquettes.rs, atelier.rs, construction.rs, evolution.rs, changements.rs, installation.rs, budget.rs, accord.rs, prise_en_charge.rs, journal.rs, mcp.rs, modeles.rs, reglages.rs, discussion.rs
 - tests/suivi.rs — `kabiri suivi` avec un vrai processus : variables d'environnement, sous-dossier, sans programme `git`, projet ouvert par un lien (`$PWD`) (REQ-030, REQ-031)
-- tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session, un titre, la lecture du budget et la liste des MCP
+- tests/faux-claude/claude — faux Claude Code, mis en tête du PATH par les tests ; joue aussi une session, un titre, la lecture du budget et la liste des MCP, sans les refusés
 - tests/commun/mod.rs — lancement de Kabiri dans un projet temporaire sous `.test-data/` — Projet (inscrit d'avance dans sa liste des projets connus ; lancer_installe(), oublier()), Kabiri (abandonné, il attend que son port soit libre), Terminal (pseudo-terminal), Connexion (https gardée ouverte, ou flux des changements), Reponse, fixer(), connecter(), changer_le_reseau()
   - navigateur retenu (REQ-020) : requete_retenue(), jeton(), adresse_a_jeton() ; aides des tickets : page(), poster(), kanban(), ticket(), reussie(), refusee()
   - atelier et produit : atelier(), refus() ; produit livré : livrer(), version() ; factory_attendue() ; Appel : ce qu'a noté le faux claude

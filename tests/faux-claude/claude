@@ -7,7 +7,8 @@
 # titre, le fichier `budget` de ce dossier.
 # /usage en `stream-json` : la liste des MCP, vide ; avec .kabiri/faux-mcp/ dans le dossier courant,
 # le fichier `liste` de ce dossier (le tableau `mcp_servers`), une erreur si `erreur` y est, et
-# l'appel reste en cours si `attendre` y est.
+# l'appel reste en cours si `attendre` y est. Les MCP de `deniedMcpServers` (`--settings`) n'y
+# sont pas, comme avec le vrai.
 # .kabiri/faux/ dans le dossier courant : une session, en cours jusqu'à ce que le test y pose
 # `fin`, sa sortie JSON. En `stream-json`, ce que le test ajoute au fichier `flux` de ce dossier
 # sort tel quel avant, et `fin` reçoit le `type` d'un résultat s'il n'en a pas.
@@ -65,6 +66,15 @@ if [[ "$1" == -p && "$2" == /usage && " $* " == *" stream-json "* ]]; then
       exit 1
     fi
     [[ -e "$mcp/liste" ]] && liste=$(<"$mcp/liste")
+  fi
+  reglages=
+  for ((i = 1; i < $#; i++)); do
+    [[ "${!i}" == --settings ]] && j=$((i + 1)) && reglages=${!j}
+  done
+  if [[ -n "$reglages" ]]; then
+    liste=$(node -e 'const [liste, reglages] = process.argv.slice(1).map((t) => JSON.parse(t));
+      const refuses = (reglages.deniedMcpServers ?? []).map((m) => m.serverName);
+      console.log(JSON.stringify(liste.filter((m) => !refuses.includes(m.name))));' "$liste" "$reglages")
   fi
   # Comme Claude Code avec des crochets : un autre message avant `init`.
   echo '{"type": "system", "subtype": "hook_started"}'

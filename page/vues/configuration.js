@@ -31,6 +31,7 @@ const ETATS = {
   disabled: { texte: 'Désactivé dans Claude Code', variante: 'neutre' },
 };
 const INCONNU = { texte: 'État inconnu', variante: 'neutre' };
+const DESACTIVE = { texte: 'Désactivé', variante: 'neutre' };
 
 // Le champ que change chaque colonne de cases.
 const CHAMPS = ['sessions', 'agents', 'discussion'];
@@ -66,7 +67,7 @@ function choix(mcp, figees) {
     });
   const ligne = ({ nom, etat, voulu, erreur }) => ({
     nom,
-    pastille: Object.hasOwn(ETATS, etat) ? ETATS[etat] : INCONNU,
+    pastille: !voulu.sessions ? DESACTIVE : Object.hasOwn(ETATS, etat) ? ETATS[etat] : INCONNU,
     erreur,
     cases: [
       { nom: `Activer ${nom} dans les sessions`, coche: voulu.sessions },
@@ -115,8 +116,11 @@ function choix(mcp, figees) {
       async () => {
         confirmation.textContent = '';
         await choisirMcp({ nom: rangee.nom, ...voulu });
+        // Désactivé à l'ouverture, le MCP n'a pas été démarré : son état n'est pas connu.
+        const aRelire = rangee.etat === null && voulu.sessions && !rangee.garde.sessions;
         rangee.garde = voulu;
-        confirmation.textContent = `Choix enregistré pour ${rangee.nom}.`;
+        const suite = aRelire ? ' Rouvre cet onglet pour voir son état.' : '';
+        confirmation.textContent = `Choix enregistré pour ${rangee.nom}.${suite}`;
       },
       (message) => {
         rangee.voulu = rangee.garde;

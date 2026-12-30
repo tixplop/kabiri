@@ -84,7 +84,12 @@ const coches = async (page, nom, dansLesSessions, pourLesAgents, enDiscussion = 
   await expect(discussion(page, nom)).toBeChecked({ checked: enDiscussion });
 };
 
-test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9_REQ073_AC9_AC10 : choisir les MCP du projet (P-013)', async ({
+const pastille = (page, nom) =>
+  lignes(page)
+    .filter({ has: page.getByRole('rowheader').filter({ hasText: nom }) })
+    .locator('.pastille-s');
+
+test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_AC26_AC27_REQ047_AC1_AC7_AC8_AC9_REQ073_AC9_AC10 : choisir les MCP du projet (P-013)', async ({
   page,
 }) => {
   faux('liste', RECETTES);
@@ -163,6 +168,7 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9_REQ073_AC9_AC1
   await sessions(page, notion).focus();
   await page.keyboard.press('Space');
   await coches(page, notion, false, false);
+  await expect(pastille(page, notion)).toHaveText('Désactivé');
   await expect(agents(page, notion)).toHaveAttribute('disabled', '');
   await expect(agents(page, notion)).toHaveAccessibleDescription('Désactivé dans les sessions');
   await expect(lignes(page).first().locator('td .aide')).toHaveText('Désactivé dans les sessions');
@@ -170,6 +176,9 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9_REQ073_AC9_AC1
   await expect(sessions(page, notion)).toBeFocused();
   // Réactivé : utilisable, sans être coché.
   await page.keyboard.press('Space');
+  // Il retrouve l'état lu à l'ouverture, avec la confirmation habituelle.
+  await expect(pastille(page, notion)).toHaveText('À connecter');
+  await enregistre(page, notion);
   await expect(agents(page, notion)).toBeEnabled();
   await coches(page, notion, true, false);
   await expect(agents(page, notion)).not.toHaveAttribute('aria-describedby');
@@ -206,6 +215,13 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_REQ047_AC1_AC7_AC8_AC9_REQ073_AC9_AC1
   await coches(page, notion, false, false, true);
   await expect(agents(page, notion)).toBeDisabled();
   await coches(page, 'context7', true, true);
+  // Désactivé à l'ouverture : Kabiri ne le démarre pas, son état n'est pas connu.
+  await expect(pastille(page, notion)).toHaveText('Désactivé');
+  await sessions(page, notion).check();
+  await expect(pastille(page, notion)).toHaveText('État inconnu');
+  await expect(page.getByRole('status').filter({ hasText: 'Choix enregistré' })).toHaveText(
+    `Choix enregistré pour ${notion}. Rouvre cet onglet pour voir son état.`,
+  );
 
   // L'onglet rouvert relit la liste : les autres états en mots, l'ordre sans tenir compte des
   // majuscules, et sans playwright pas de phrase sur le designer.
@@ -266,6 +282,7 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22_REQ073_AC9 : aucun MCP, choix refusé, fic
   const erreur = lignes(page).filter({ hasText: 'context7' }).locator('th .erreur[role=alert]');
   await expect(erreur).toHaveText(`Choix non enregistré : ${MESSAGE} Réessaie.`);
   await coches(page, 'context7', true, true);
+  await expect(pastille(page, 'context7')).toHaveText('Connecté');
   await discussion(page, 'context7').click();
   await expect(erreur).toHaveText(`Choix non enregistré : ${MESSAGE} Réessaie.`);
   await coches(page, 'context7', true, true);
@@ -281,6 +298,8 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22_REQ073_AC9 : aucun MCP, choix refusé, fic
   // Un envoi à la fois : les suivants attendent, avec les trois cases de leur ligne.
   const { retenus, envoye } = await retenirEnvois(page, '**/api/mcp');
   await sessions(page, 'notion').click();
+  // Avant toute réponse de Kabiri.
+  await expect(pastille(page, 'notion')).toHaveText('Désactivé');
   await agents(page, 'context7').click();
   await sessions(page, 'notion').click();
   // Chaque case montre déjà le nouveau choix.
@@ -301,7 +320,10 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22_REQ073_AC9 : aucun MCP, choix refusé, fic
   await sessions(page, 'notion').click();
   await sessions(page, 'notion').click();
   await envoye(3);
+  await expect(pastille(page, 'notion')).toHaveText('Désactivé');
   await retenus[3].abort();
+  // Échoué : l'état d'avant revient.
+  await expect(pastille(page, 'notion')).toHaveText('Connecté');
   expect(await envoye(4)).toEqual({ nom: long, sessions: true, agents: true, discussion: false });
   await retenus[4].continue();
   await enregistre(page, long);
