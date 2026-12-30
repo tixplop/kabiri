@@ -10,7 +10,7 @@ use crate::memoire::Memoire;
 use crate::tickets::{self, Erreur, Kanban, TEXTE_MAX, TITRE_MAX};
 
 /// Le dossier des notes, dans la mémoire.
-const DOSSIER: &str = "discussions";
+pub(crate) const DOSSIER: &str = "discussions";
 const DEMANDES_MAX: usize = 10;
 /// Celui d'une proposition, en chiffres hexadécimaux.
 const LONGUEUR_ID: usize = 16;

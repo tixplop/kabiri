@@ -6,15 +6,26 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use aws_lc_rs::digest::{SHA256, digest};
+
 pub(crate) const DOSSIER: &str = ".kabiri";
 /// La note d'une prise en charge lancée par Kabiri, présente tant qu'elle n'est pas finie.
 pub(crate) const PRISE_EN_CHARGE: &str = "factory/suivis/prise-en-charge";
+
+/// L'empreinte SHA-256, en hexadécimal.
+pub(crate) fn empreinte(octets: &[u8]) -> String {
+    hexadecimal(digest(&SHA256, octets).as_ref())
+}
+
+fn hexadecimal(octets: &[u8]) -> String {
+    octets.iter().map(|octet| format!("{octet:02x}")).collect()
+}
 
 /// 32 octets tirés au hasard, en hexadécimal.
 pub(crate) fn alea() -> Result<String, getrandom::Error> {
     let mut octets = [0; 32];
     getrandom::fill(&mut octets)?;
-    Ok(octets.iter().map(|octet| format!("{octet:02x}")).collect())
+    Ok(hexadecimal(&octets))
 }
 
 /// Un UUID de version 4, comme Claude Code en attend pour une session.

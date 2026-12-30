@@ -1107,6 +1107,15 @@ fn commande_git(projet: &Path, args: &[&str]) -> Command {
         .args(["-c", "core.fsmonitor=false"])
         .args(args)
         .env("GIT_NO_LAZY_FETCH", "1");
+    // Héritées d'un hook, elles feraient agir git ailleurs que dans le dossier donné.
+    for heritee in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+    ] {
+        commande.env_remove(heritee);
+    }
     commande
 }
 
@@ -1132,7 +1141,15 @@ fn reussie(args: &[&str], sortie: Output) -> Result<Vec<u8>, Erreur> {
     if sortie.status.success() {
         return Ok(sortie.stdout);
     }
-    let commande = args.iter().find(|arg| !arg.starts_with('-'));
+    let mut mots = args.iter();
+    let commande = loop {
+        match mots.next() {
+            // Le réglage qui suit `-c` n'est pas la commande.
+            Some(&"-c") => _ = mots.next(),
+            Some(mot) if mot.starts_with('-') => {}
+            mot => break mot,
+        }
+    };
     let erreur = String::from_utf8_lossy(&sortie.stderr);
     Err(Erreur::Panne(format!(
         "git {} : {}",

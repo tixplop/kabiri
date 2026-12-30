@@ -7,9 +7,8 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use aws_lc_rs::digest::{SHA256, digest};
-
 use crate::mcp::nom_d_outil;
+use crate::memoire::empreinte;
 
 /// Chemin, contenu et droits de chaque fichier du plugin (`build.rs`).
 const FICHIERS: &[(&str, &[u8], u32)] = include!(concat!(env!("OUT_DIR"), "/factory.rs"));
@@ -59,11 +58,7 @@ pub(crate) fn avec_mcp<'a>(
         return Ok(factory.to_path_buf());
     }
     let liste: Vec<&str> = mcp.iter().map(String::as_str).collect();
-    let empreinte: String = digest(&SHA256, liste.join("\n").as_bytes())
-        .as_ref()
-        .iter()
-        .map(|octet| format!("{octet:02x}"))
-        .collect();
+    let empreinte = empreinte(liste.join("\n").as_bytes());
     let mut dossier = factory.as_os_str().to_owned();
     dossier.push(format!("-{empreinte}"));
     let dossier = PathBuf::from(dossier);

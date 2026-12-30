@@ -11,7 +11,7 @@ const DOSSIER: &str = "analyses";
 const TETE: &str = "Commit: ";
 const SANS_COMMIT: &str = "aucun";
 
-fn fichier(id: u64) -> String {
+pub(crate) fn fichier(id: u64) -> String {
     format!("{DOSSIER}/{id}.md")
 }
 

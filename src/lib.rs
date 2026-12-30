@@ -8,6 +8,7 @@ pub mod claude;
 pub mod cli;
 pub mod commandes;
 pub mod connus;
+pub mod copie;
 pub mod discussion;
 pub mod factory;
 pub mod import;
