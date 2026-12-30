@@ -99,34 +99,32 @@ test('REQ087_AC8_AC9_AC10 REQ088_AC5_AC9 REQ090_AC3_AC5 REQ014_AC13 : travail ga
   expect(await sansDefilement(panneau)).toBe(0);
   expect(await sansDefilement(page.locator('html'))).toBe(0);
 
-  // Le projet reçoit un commit, puis le travail repris se termine : il n'entre plus.
-  writeFileSync(join(dossier, 'autre.js'), '// autre ticket\n');
-  git(dossier, 'add', '-A');
-  git(dossier, 'commit', '-qm', 'autre');
+  // Le travail repris se termine avec un fichier non commité dans le projet : il n'entre pas.
   await bouton(panneau, 'Mettre dans Prêt').click();
   await kabiri.attendreSession(2);
+  writeFileSync(join(dossier, 'brouillon.txt'), 'x\n');
   expect(readFileSync(join(copie, 'import.js'), 'utf8')).toBe('// en cours\n');
   coder(copie, 'import.js');
   kabiri.kanban(['fait', '1'], '', copie);
   kabiri.finir(2, '{"is_error": false, "result": "fait"}');
 
-  const branche =
-    'la branche main a avancé depuis le départ du ticket. Clique sur « Repartir de zéro », dans le ticket, pour le refaire depuis le projet à jour';
+  const bloque =
+    'des fichiers du projet ne sont pas commités : brouillon.txt. Commite-les, ou mets-les de côté avec git stash -u, puis remets le ticket dans « Prêt »';
   const pause = avis(page, 'En pause.');
   await expect(texte(pause)).toHaveText(
-    `En pause. #1 est fini, mais pas encore dans le projet : ${branche}. ${REPRISE}`,
+    `En pause. #1 est fini, mais pas encore dans le projet : ${bloque}. ${REPRISE}`,
   );
   await expect(pause.getByRole('button', { name: 'Continuer' })).toBeEnabled();
   const annonce = page.locator('.toast', { hasText: 'En pause' });
-  await expect(annonce).toContainText(`#1 est fini, mais pas encore dans le projet : ${branche}`);
+  await expect(annonce).toContainText(`#1 est fini, mais pas encore dans le projet : ${bloque}`);
   await expect(aTrier.locator('.jeton')).toHaveText(PASTILLE);
   await expect(aTrier).not.toContainText('Non réalisé');
   await expect(aTrier).not.toContainText('Travail gardé');
-  await expect(aTrier).not.toContainText('la branche main');
+  await expect(aTrier).not.toContainText('des fichiers du projet');
 
   await aTrier.click();
   const premier = panneau.locator('.avis, .note').first();
-  await expect(premier).toHaveText(`Pas encore dans le projet : ${branche}.`);
+  await expect(premier).toHaveText(`Pas encore dans le projet : ${bloque}.`);
   expect(await premier.textContent()).toContain('Pas encore dans le projet\u00a0:');
   await expect(panneau.locator('.note', { hasText: 'Le travail est fini' })).toHaveText(FINI);
   await expect(panneau.locator('code')).toHaveText(commande());
@@ -137,7 +135,8 @@ test('REQ087_AC8_AC9_AC10 REQ088_AC5_AC9 REQ090_AC3_AC5 REQ014_AC13 : travail ga
   await expect(repartir).toBeInViewport({ ratio: 1 });
   expect(await sansDefilement(panneau)).toBe(0);
 
-  // Repris de zéro : une session neuve, depuis le projet à jour.
+  // Repris de zéro : une session neuve, depuis le projet à jour, une fois le fichier retiré.
+  rmSync(join(dossier, 'brouillon.txt'));
   const confirmation = repondre(page, true);
   await repartir.click();
   expect(await confirmation).toBe(confirmationRepartir(1));
@@ -147,7 +146,7 @@ test('REQ087_AC8_AC9_AC10 REQ088_AC5_AC9 REQ090_AC3_AC5 REQ014_AC13 : travail ga
   expect(existsSync(join(copie, 'import.js'))).toBe(false);
   expect(kabiri.ticket(1).travail).toBe('en-cours');
 
-  // Des fichiers non commités : la cause conseille de les mettre de côté, puis le seul retour.
+  // Un fichier non commité de nouveau : la même cause ; retiré, le seul retour.
   coder(copie, 'import.js');
   writeFileSync(join(dossier, 'brouillon.txt'), 'x\n');
   kabiri.kanban(['fait', '1'], '', copie);
@@ -297,8 +296,10 @@ test('REQ088_AC10_AC11_AC12_AC13_AC14_AC15 REQ088_AC9 REQ090_AC5 : « Repartir d
   await expect(panneau).toBeVisible();
   await fermer();
 
-  // Kabiri arrêté : lecture seule.
+  // Kabiri arrêté : lecture seule. La page a d'abord lu le ticket sans travail : sinon une
+  // lecture en route pouvait revenir après la remise du travail, et rester affichée.
   await page.unroute('**/donnees/projet.json');
+  await expect(carte(page, 'À trier', 1)).not.toContainText('Travail gardé');
   changer({});
   await expect(carte(page, 'À trier', 1)).toContainText('Travail gardé');
   await kabiri.couper();

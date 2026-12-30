@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::copie::{self, Copie, Depart};
 use crate::memoire::{Memoire, empreinte};
 use crate::retour;
-use crate::tickets::{self, Erreur};
+use crate::tickets::{self, Erreur, Fusion};
 pub use memoire::Conflit;
 
 /// Ce qu'il reste à réunir avant le retour d'un ticket.
@@ -38,6 +38,9 @@ struct Note {
     ranges: bool,
     /// La réunion est acceptée : il ne reste qu'à en faire le nouveau départ.
     validee: bool,
+    /// Une réunion a abouti pour ce ticket, et une d'elles a porté sur le code.
+    fusionne: bool,
+    code_fusionne: bool,
     /// Le moment où le projet a été lu.
     date: Option<String>,
     /// Les conflits déjà nommés, gardés d'une fusion à la suivante.
@@ -79,6 +82,11 @@ pub(crate) fn oublier(copie: &Copie, id: u64) -> io::Result<()> {
     copie::effacer(&dossier(copie, id))
 }
 
+/// Le dernier commit de la branche du ticket.
+pub(crate) fn bout(copie: &Copie, id: u64) -> Result<String, Erreur> {
+    commit_exige(copie, &copie::nom_de_branche(id))
+}
+
 fn commit_exige(copie: &Copie, branche: &str) -> Result<String, Erreur> {
     copie
         .commit_de(&format!("refs/heads/{branche}"))?
@@ -88,7 +96,7 @@ fn commit_exige(copie: &Copie, branche: &str) -> Result<String, Erreur> {
 pub fn etat(copie: &Copie, projet: &Path, id: u64) -> Result<Etat, Erreur> {
     let depart = copie.depart(id)?;
     let tete = commit_exige(copie, &depart.branche)?;
-    let bout = commit_exige(copie, &copie::nom_de_branche(id))?;
+    let bout = bout(copie, id)?;
     // Sans commit propre, la branche du ticket reste où elle est.
     let propres = !copie.est_dans(&bout, &depart.commit)?;
     if propres && !copie.est_dans(&tete, &bout)? {
@@ -99,6 +107,59 @@ pub fn etat(copie: &Copie, projet: &Path, id: u64) -> Result<Etat, Erreur> {
         return Ok(Etat::Memoire);
     }
     Ok(Etat::Inchange)
+}
+
+/// Ce que les fusions abouties de ce ticket ont réglé ; rien sans fusion.
+pub(crate) fn resultat(copie: &Copie, id: u64) -> Result<Option<Fusion>, Erreur> {
+    let note = lire_la_note(copie, id)?;
+    Ok(note.fusionne.then_some(Fusion {
+        conflits: note.conflits,
+    }))
+}
+
+/// Le code du ticket porte une fusion : il n'arrive dans le projet que la suite verte sur lui.
+pub(crate) fn a_verifier(copie: &Copie, id: u64) -> Result<bool, Erreur> {
+    Ok(lire_la_note(copie, id)?.code_fusionne)
+}
+
+/// Où en est la fusion d'un ticket, pour le détail de son étape ; les noms sont ceux des conflits
+/// résolus, ou à résoudre.
+pub(crate) enum Moment<'a> {
+    Inchange,
+    Reunion,
+    Recommence,
+    // Montré par la session de fusion, qui arrive ensuite.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Conflit(&'a [String]),
+    Suite(&'a [String]),
+    // Montré par la session de fusion, qui arrive ensuite.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Correction(&'a [String], u32),
+    Finie(&'a [String]),
+    Echec,
+}
+
+/// Le détail de l'étape « Fusion » (V-006).
+pub(crate) fn detail(moment: &Moment) -> String {
+    let issue = |conflits: &[String]| {
+        if conflits.is_empty() {
+            "Sans conflit".to_string()
+        } else {
+            format!("Conflit résolu : {}", retour::cinq(conflits))
+        }
+    };
+    match moment {
+        Moment::Inchange => "Le projet n'a pas changé".into(),
+        Moment::Reunion => "Réunion avec les changements du projet".into(),
+        Moment::Recommence => "Le projet a encore changé : la fusion recommence".into(),
+        Moment::Conflit(noms) => format!("Conflit à résoudre : {}", retour::cinq(noms)),
+        Moment::Suite(conflits) => format!("{} · suite complète en cours", issue(conflits)),
+        Moment::Correction(conflits, rang) => {
+            format!("{} · correction {rang} sur 2", issue(conflits))
+        }
+        Moment::Finie(conflits) => issue(conflits),
+        Moment::Echec => "Pas encore dans le projet".into(),
+    }
 }
 
 fn memoire_changee(depart: &Depart, principale: &Path) -> io::Result<bool> {
@@ -189,13 +250,15 @@ fn essayer(
         date: note.date,
         conflits: note.conflits,
         defauts_connus: connus,
+        fusionne: note.fusionne,
+        code_fusionne: note.code_fusionne,
         ..Note::default()
     };
     noter(copie, id, &note)?;
 
     if code {
         if ranges {
-            annuler_le_code(copie, id)?;
+            remettre_au_bout(copie, id)?;
         }
         fusionner(&ici, &commit)?;
         if !non_reunis(&ici)?.is_empty() {
@@ -244,9 +307,8 @@ fn essayer(
 }
 
 /// La copie à l'état exact de la branche du ticket ; les fichiers ignorés restent.
-fn annuler_le_code(copie: &Copie, id: u64) -> Result<(), Erreur> {
-    let bout = commit_exige(copie, &copie::nom_de_branche(id))?;
-    copie.remettre_a_neuf(id, &bout)
+pub(crate) fn remettre_au_bout(copie: &Copie, id: u64) -> Result<(), Erreur> {
+    copie.remettre_a_neuf(id, &bout(copie, id)?)
 }
 
 /// Remplace les fichiers que la mémoire `cible` peut rendre par ceux de `source` ; les autres ne
@@ -467,6 +529,8 @@ fn finir(copie: &Copie, id: u64, mut note: Note) -> Result<(), Erreur> {
     depart.date = note.date.clone();
     copie.noter_le_depart(id, &depart)?;
     note.validee = false;
+    note.fusionne = true;
+    note.code_fusionne |= note.code;
     noter(copie, id, &note)?;
     copie::effacer(&dossier)?;
     Ok(())
@@ -483,7 +547,7 @@ pub fn reprendre(copie: &Copie, id: u64) -> Result<(), Erreur> {
     // Finie, la remise au commit du ticket ôte le `MERGE_HEAD` qu'un git tué a pu laisser. Le code
     // d'un autre ticket n'est pas à défaire.
     if note.code && copie.occupant()? == Some(id) && copie.reconnaitre()? {
-        annuler_le_code(copie, id)?;
+        remettre_au_bout(copie, id)?;
         if note.ranges && !finie {
             copie.rendre_les_ranges(id)?;
         }
@@ -501,4 +565,54 @@ pub fn reprendre(copie: &Copie, id: u64) -> Result<(), Erreur> {
     noter(copie, id, &note)?;
     copie::effacer(&dossier(copie, id))?;
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn REQ095_AC5_chaque_moment_de_la_fusion_a_son_detail() {
+        let noms = |noms: &[&str]| noms.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let conflits = noms(&["src/liste.css", "REQ-009"]);
+        let sept = noms(&["a", "b", "c", "d", "e", "f", "g", "h"]);
+        for (moment, attendu) in [
+            (Moment::Inchange, "Le projet n'a pas changé"),
+            (Moment::Reunion, "Réunion avec les changements du projet"),
+            (
+                Moment::Recommence,
+                "Le projet a encore changé : la fusion recommence",
+            ),
+            (
+                Moment::Conflit(&conflits),
+                "Conflit à résoudre : src/liste.css, REQ-009",
+            ),
+            (Moment::Suite(&[]), "Sans conflit · suite complète en cours"),
+            (
+                Moment::Suite(&conflits),
+                "Conflit résolu : src/liste.css, REQ-009 · suite complète en cours",
+            ),
+            (
+                Moment::Correction(&[], 1),
+                "Sans conflit · correction 1 sur 2",
+            ),
+            (
+                Moment::Correction(&conflits, 2),
+                "Conflit résolu : src/liste.css, REQ-009 · correction 2 sur 2",
+            ),
+            (Moment::Finie(&[]), "Sans conflit"),
+            (
+                Moment::Finie(&conflits),
+                "Conflit résolu : src/liste.css, REQ-009",
+            ),
+            (
+                Moment::Finie(&sept),
+                "Conflit résolu : a, b, c, d, e et 3 autres",
+            ),
+            (Moment::Echec, "Pas encore dans le projet"),
+        ] {
+            assert_eq!(detail(&moment), attendu);
+        }
+    }
 }

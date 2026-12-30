@@ -8,6 +8,8 @@
 //! Quand le projet s'y prête, une demande se développe dans la copie de travail, d'où son travail
 //! fini est amené dans le projet.
 
+mod amener;
+
 use std::collections::HashSet;
 use std::fs::File;
 use std::io;
@@ -25,6 +27,7 @@ use crate::analyse;
 use crate::claude::{Claude, Fin, Replique, Session, Travail};
 use crate::commandes;
 use crate::copie::{self, Copie};
+use crate::fusion;
 use crate::import;
 use crate::mcp;
 use crate::memoire::{self, Memoire, PRISE_EN_CHARGE};
@@ -442,7 +445,7 @@ impl Traitement {
                 self.retour_bloque(id, &blocage.to_string());
             }
             // Son travail n'est plus là : le ticket le dira en reprenant.
-            Ok(Some(Reprise::Annule(_)) | None) => {}
+            Ok(Some(Reprise::Annule(_) | Reprise::AFusionner(_)) | None) => {}
             Err(e) => eprintln!("Impossible de reprendre le retour interrompu : {e}"),
         }
         nettoyer(&copie);
@@ -806,7 +809,7 @@ impl Traitement {
             }
             Some(Statut::EnCours) if self.fini(id) => {
                 if let Some((copie, verrou)) = chantier.copie {
-                    return self.ramener(copie, verrou, id).await;
+                    return self.amener(reservation, copie, verrou, id).await;
                 }
             }
             Some(Statut::EnCours) => {
@@ -859,24 +862,6 @@ impl Traitement {
         self.suspendre(id, Arret::Echec, &cause);
     }
 
-    /// Amène le travail fini dans le projet, la copie tenue.
-    async fn ramener(&self, copie: Copie, verrou: File, id: u64) {
-        let memoire = self.memoire.clone();
-        let fait = hors_des_requetes(move || {
-            let retour = retour::ramener(&copie, memoire.projet(), id);
-            drop(verrou);
-            Ok((copie, retour))
-        });
-        match fait.await {
-            Ok((copie, Ok(()))) => self.ranger(&copie, id),
-            Ok((copie, Err(blocage))) => {
-                self.retour_bloque(id, &blocage.to_string());
-                nettoyer(&copie);
-            }
-            Err(e) => self.interrompre(id, &e.to_string()).await,
-        }
-    }
-
     /// Le travail du ticket est dans le projet : le ticket passe dans « Fait », la copie s'en
     /// défait, puis la note du retour est oubliée.
     fn ranger(&self, copie: &Copie, id: u64) {
@@ -886,7 +871,9 @@ impl Traitement {
                 .trouver(id)
                 .is_ok_and(|t| t.statut == Statut::EnCours && t.travail == Some(EtatTravail::Fini));
             if a_ranger {
-                kanban.ranger_le_ramene(id, None)?;
+                // Une note illisible ne retient pas un travail déjà arrivé.
+                let fusion = fusion::resultat(copie, id).unwrap_or_default();
+                kanban.ranger_le_ramene(id, fusion)?;
             }
             Ok(())
         });

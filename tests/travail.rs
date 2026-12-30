@@ -10,14 +10,16 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use commun::depot::{
-    self, committer_en_session, copie_du_serveur, lu, noter_le_travail, poser, references, sortie,
+    self, commiter_en_copie, copie_du_serveur, lu, noter_le_travail, poser, references, sortie,
+    tete,
 };
 use commun::evolution_inachevee;
 use commun::{
-    Appel, FICHIER_KANBAN, Kabiri, PLAN_A_FAIRE, Projet, REUSSIE, Relais, agir, analyse,
-    attendre_que, aucune_session, continuer, courant, dans_la_session, demande, donnees,
-    dossier_d_analyse, ecrire, git, kanban, kanban_sh, lancer, lancer_et, lever_la_pause, page,
-    pas_de_session, projet, reussie, script, session, ticket, transcrire, verdict, vit,
+    Appel, FICHIER_KANBAN, PLAN_A_FAIRE, Projet, REUSSIE, Relais, agir, analyse, attendre_la_fin,
+    attendre_que, attendre_statut, aucune_session, continuer, courant, dans_la_session, demande,
+    donnees, dossier_d_analyse, ecrire, git, kanban, kanban_sh, lancer, lancer_et, lever_la_pause,
+    page, pas_de_session, pause, projet, remettre_dans_pret, reussie, script, session, ticket,
+    transcrire, verdict, vit,
 };
 use kabiri::tickets::Statut;
 
@@ -39,15 +41,6 @@ fn projet_git() -> Projet {
         );
     }
     projet
-}
-
-fn commiter(dossier: &Path, message: &str) {
-    sortie(dossier, &["add", "-A"]);
-    committer_en_session(dossier, message);
-}
-
-fn tete(dossier: &Path, reference: &str) -> String {
-    sortie(dossier, &["rev-parse", reference])
 }
 
 /// Le code, la branche et la mémoire de travail du projet.
@@ -74,16 +67,6 @@ fn dans_la_copie(projet: &Projet, appel: &Appel) -> PathBuf {
     code
 }
 
-fn attendre_statut(projet: &Projet, id: u64, statut: &str) {
-    attendre_que(&format!("#{id} {statut}"), || {
-        ticket(projet, id)["statut"] == statut
-    });
-}
-
-fn pause(projet: &Projet) -> Value {
-    donnees(projet, "traitement")["pause"].clone()
-}
-
 /// Attend le ticket revenu dans « À trier » et la pause qui le suit : un ticket remis dans « Prêt »
 /// la lève alors.
 fn attendre_echec(projet: &Projet, id: u64) {
@@ -106,22 +89,11 @@ fn attendre_blocage(projet: &Projet, id: u64) -> String {
     cause
 }
 
-fn remettre_dans_pret(projet: &Projet, id: u64) {
-    agir(
-        projet,
-        json!({"action": "deplacer", "id": id, "statut": "prêt"}),
-    );
-}
-
 /// La session écrit ce fichier dans sa copie et le commite.
 fn coder(appel: &Appel, nom: &str, contenu: &str) {
     let code = courant(appel);
     poser(code.join(nom), contenu);
-    commiter(&code, nom);
-}
-
-fn attendre_la_fin(kabiri: &mut Kabiri) {
-    attendre_que("Kabiri tué", || !kabiri.tourne());
+    commiter_en_copie(&code, nom);
 }
 
 #[test]
@@ -305,12 +277,13 @@ fn REQ088_AC1_AC2_AC3_AC6_REQ087_AC2_un_ticket_bloque_garde_son_travail_et_le_re
     assert_eq!(lu(code.join(".kabiri/factory/plan.md")), PLAN_A_FAIRE);
 
     let master = tete(&projet.dossier, "master");
-    commiter(&code, "fini");
+    commiter_en_copie(&code, "fini");
+    ecrire(&projet, "brouillon.txt", "x");
     verdict(&reprise, &["fait", "1"]);
     let cause = attendre_blocage(&projet, 1);
     assert_eq!(
         cause,
-        "la branche master a avancé depuis le départ du ticket. Clique sur « Repartir de zéro », dans le ticket, pour le refaire depuis le projet à jour."
+        "des fichiers du projet ne sont pas commités : brouillon.txt. Commite-les, ou mets-les de côté avec git stash -u, puis remets le ticket dans « Prêt »."
     );
     assert_eq!(tete(&projet.dossier, "master"), master);
     assert!(!projet.dossier.join("export.rs").exists());

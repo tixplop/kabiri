@@ -12,10 +12,12 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
-use commun::depot::{commiter, committer_en_session, copie, lu, poser, projet, sortie};
+use commun::depot::{
+    commiter, commiter_en_copie, committer_en_session, copie, lu, poser, projet, sortie,
+};
 use commun::{Projet, ecrire, git};
 use kabiri::retour::{
-    Reprise, controler, oublier, ramener, reporter_le_suivi, reprendre_le_retour,
+    Reprise, Retour, controler, oublier, ramener, reporter_le_suivi, reprendre_le_retour,
 };
 
 const ARRET: &str = "KABIRI_ARRET_DU_RETOUR";
@@ -34,7 +36,7 @@ fn travail() -> (Projet, PathBuf) {
     poser(code.join("main.rs"), "fn main() { ticket(); }\n");
     poser(code.join("neuf/ticket.rs"), "fn ticket() {}\n");
     fs::remove_file(code.join("vieux.rs")).expect("suppression");
-    commiter_en_copie(&code);
+    commiter_en_copie(&code, "feat(T-001): ticket");
     let memoire = code.join(".kabiri");
     poser(memoire.join("factory/spec.md"), "spec du ticket");
     poser(memoire.join("specs/neuve.md"), "spec neuve");
@@ -49,11 +51,6 @@ fn occuper(projet: &Projet, id: u64) -> PathBuf {
     copie.code()
 }
 
-fn commiter_en_copie(code: &Path) {
-    sortie(code, &["add", "-A"]);
-    committer_en_session(code, "feat(T-001): ticket");
-}
-
 fn revision(projet: &Projet, nom: &str) -> String {
     sortie(&projet.dossier, &["rev-parse", nom])
 }
@@ -62,7 +59,7 @@ fn statut(projet: &Projet) -> String {
     sortie(&projet.dossier, &["status", "--porcelain"])
 }
 
-fn ramene(projet: &Projet) -> Result<(), String> {
+fn ramene(projet: &Projet) -> Result<Retour, String> {
     ramener(&copie(projet), &projet.dossier, 1).map_err(|b| b.to_string())
 }
 
@@ -127,7 +124,7 @@ fn REQ087_AC1_la_branche_avance_sans_fusion_et_la_memoire_revient() {
         fs::set_permissions(&chemin, fs::Permissions::from_mode(0o755)).expect("droits");
     }
 
-    assert_eq!(ramene(&projet), Ok(()));
+    assert_eq!(ramene(&projet), Ok(Retour::Ramene));
 
     le_ticket_est_la(&projet);
     assert_eq!(
@@ -157,7 +154,7 @@ fn REQ087_AC4_sans_commit_la_memoire_revient_meme_mise_de_cote() {
     let depart = revision(&projet, "HEAD");
     occuper(&projet, 2);
 
-    assert_eq!(ramene(&projet), Ok(()));
+    assert_eq!(ramene(&projet), Ok(Retour::Ramene));
 
     assert_eq!(revision(&projet, "HEAD"), depart);
     assert_eq!(statut(&projet), "");
@@ -195,7 +192,7 @@ fn REQ087_AC5_le_kanban_les_reglages_les_secrets_et_les_discussions_restent() {
     let du_ticket = format!("{entete}{}{}", ligne("2026-01-01"), ligne("2026-01-03"));
     poser(code.join(".kabiri").join(historique), &du_ticket);
 
-    assert_eq!(ramene(&projet), Ok(()));
+    assert_eq!(ramene(&projet), Ok(Retour::Ramene));
 
     for nom in proteges {
         assert_eq!(lu(projet.memoire(nom)), "du projet", "{nom}");
@@ -253,25 +250,6 @@ fn REQ087_AC2_AC10_chaque_blocage_dit_sa_cause_et_rien_ne_change() {
         },
         "le fichier conf, ignoré par git, serait remplacé. Déplace-le, puis remets le ticket dans « Prêt ».",
     );
-    let avancee = "la branche master a avancé depuis le départ du ticket. Clique sur « Repartir de zéro », dans le ticket, pour le refaire depuis le projet à jour.";
-    verifier(
-        "branche avancée",
-        |projet, _| {
-            ecrire(projet, "autre.rs", "autre");
-            commiter(projet, "autre");
-        },
-        avancee,
-    );
-    verifier(
-        "branche avancée avant les fichiers et la mémoire",
-        |projet, _| {
-            ecrire(projet, "autre.rs", "autre");
-            commiter(projet, "autre");
-            ecrire(projet, "notes.md", "notes");
-            ecrire(projet, ".kabiri/factory/spec.md", "de l'humain");
-        },
-        avancee,
-    );
     let reecrite = "la branche master a été réécrite : elle ne contient plus le départ du ticket. Clique sur « Repartir de zéro », dans le ticket, pour le refaire depuis le projet à jour.";
     verifier("branche réécrite", |projet, _| reecrire(projet), reecrite);
     verifier(
@@ -295,20 +273,6 @@ fn REQ087_AC2_AC10_chaque_blocage_dit_sa_cause_et_rien_ne_change() {
         |projet, _| git(projet, &["checkout", "--quiet", "--detach"]),
         ailleurs,
     );
-    verifier(
-        "mémoire changée des deux côtés",
-        |projet, _| {
-            ecrire(projet, ".kabiri/factory/spec.md", "de l'humain");
-            ecrire(projet, "notes.md", "notes");
-        },
-        "des fichiers de .kabiri/ ont changé depuis le départ du ticket : factory/spec.md. Clique sur « Repartir de zéro », dans le ticket, pour le refaire depuis le projet à jour.",
-    );
-    verifier(
-        "fichier supprimé par le ticket, changé dans le projet",
-        |projet, _| ecrire(projet, ".kabiri/reviews/ancienne.md", "de l'humain"),
-        "des fichiers de .kabiri/ ont changé depuis le départ du ticket : reviews/ancienne.md. Clique sur « Repartir de zéro », dans le ticket, pour le refaire depuis le projet à jour.",
-    );
-
     let (projet, _) = travail();
     // Le verrou d'un autre git, sans note de retour : il reste.
     poser(projet.dossier.join(".git/index.lock"), "");
@@ -321,6 +285,37 @@ fn REQ087_AC2_AC10_chaque_blocage_dit_sa_cause_et_rien_ne_change() {
     assert!(cause.ends_with(fin), "{cause}");
     assert_eq!(photo(&projet), avant);
     assert!(projet.dossier.join(".git/index.lock").exists());
+}
+
+#[test]
+fn REQ087_AC10_un_projet_qui_a_change_n_est_plus_une_cause_il_est_a_fusionner() {
+    let verifier = |cas: &str, preparer: fn(&Projet)| {
+        let (projet, _) = travail();
+        preparer(&projet);
+        let avant = photo(&projet);
+        assert_eq!(ramene(&projet), Ok(Retour::AFusionner), "{cas}");
+        assert_eq!(photo(&projet), avant, "{cas}");
+        assert!(!note(&projet).exists(), "{cas}");
+    };
+    verifier("branche avancée", |projet| {
+        ecrire(projet, "autre.rs", "autre");
+        commiter(projet, "autre");
+    });
+    verifier("mémoire changée des deux côtés", |projet| {
+        ecrire(projet, ".kabiri/factory/spec.md", "de l'humain");
+    });
+    verifier("mémoire changée par le projet seul", |projet| {
+        ecrire(projet, ".kabiri/factory/plan.md", "de l'humain");
+    });
+    verifier("mémoire ajoutée par le projet seul", |projet| {
+        ecrire(projet, ".kabiri/factory/design.md", "de l'humain");
+    });
+    verifier(
+        "fichier supprimé par le ticket, changé dans le projet",
+        |projet| {
+            ecrire(projet, ".kabiri/reviews/ancienne.md", "de l'humain");
+        },
+    );
 }
 
 #[test]
@@ -344,7 +339,7 @@ fn REQ087_AC2_le_suivi_les_durees_et_les_journaux_ne_bloquent_jamais() {
     );
     poser(code.join(".kabiri").join(suivi), &suivi_du("2026-01-01"));
 
-    assert_eq!(ramene(&projet), Ok(()));
+    assert_eq!(ramene(&projet), Ok(Retour::Ramene));
 
     for nom in noms {
         assert_eq!(lu(projet.memoire(nom)), "de la copie", "{nom}");
@@ -583,9 +578,12 @@ fn REQ087_AC6_un_fichier_de_l_humain_n_est_jamais_ecrase() {
     let (projet, _) = travail();
     couper(&projet, "avance");
     ecrire(&projet, ".kabiri/factory/spec.md", "de l'humain");
-    let cause = bloque(&projet);
-    let debut = "des fichiers de .kabiri/ ont changé depuis le départ du ticket : factory/spec.md.";
-    assert!(cause.starts_with(debut), "{cause}");
+    let reprise = repris(&projet);
+    assert!(
+        matches!(reprise, Some(Reprise::AFusionner(1))),
+        "{reprise:?}"
+    );
+    assert!(!note(&projet).exists());
     assert_eq!(lu(projet.memoire("factory/spec.md")), "de l'humain");
     assert!(!projet.memoire("specs/neuve.md").exists());
 
@@ -606,8 +604,11 @@ fn REQ087_AC6_un_fichier_de_l_humain_n_est_jamais_ecrase() {
     ecrire(&projet, "autre.rs", "autre");
     commiter(&projet, "autre");
     let avant = photo(&projet);
-    let cause = bloque(&projet);
-    assert!(cause.starts_with("la branche master a avancé"), "{cause}");
+    let reprise = repris(&projet);
+    assert!(
+        matches!(reprise, Some(Reprise::AFusionner(1))),
+        "{reprise:?}"
+    );
     assert_eq!(photo(&projet), avant);
 }
 
@@ -636,7 +637,7 @@ fn REQ087_AC6_tue_apres_l_effacement_du_travail_le_retour_reste_fini() {
             poser(code.join(".kabiri/factory/spec.md"), "spec du ticket");
             projet
         };
-        assert_eq!(ramene(&projet), Ok(()));
+        assert_eq!(ramene(&projet), Ok(Retour::Ramene));
         // Le ticket est rangé et son travail effacé ; la note est encore là.
         copie(&projet).nettoyer(|| Ok(vec![])).expect("nettoyage");
         let avant = photo(&projet);

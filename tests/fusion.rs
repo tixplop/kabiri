@@ -7,7 +7,10 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use commun::depot::{commiter, committer_en_session, copie, lu, poser, projet, references, sortie};
+use commun::depot::{
+    commiter, commiter_en_copie, committer_en_session, completer, copie, lu, poser, projet,
+    references, sortie,
+};
 use commun::{Projet, ecrire, git};
 use kabiri::fusion::{self, Conflit, Etat};
 use kabiri::retour::ramener;
@@ -33,11 +36,6 @@ fn preparer(projet: &Projet) -> PathBuf {
     copie.code()
 }
 
-fn commiter_en_copie(code: &Path) {
-    sortie(code, &["add", "-A"]);
-    committer_en_session(code, "feat(T-002): ticket");
-}
-
 fn tache(id: &str) -> String {
     format!("\n### {id} — suite\nStatut: fait\nREQ: REQ-001\nTests: AC-001-1\n")
 }
@@ -46,17 +44,12 @@ fn decision(id: &str, texte: &str) -> String {
     format!("\n### {id} — {texte}\n{texte}\n")
 }
 
-fn completer(chemin: PathBuf, suite: &str) {
-    let texte = lu(chemin.clone());
-    poser(chemin, &format!("{texte}{suite}"));
-}
-
 /// Un ticket avec un commit et une décision ; le projet reçoit les siens.
 fn divergence() -> (Projet, PathBuf) {
     let projet = projet();
     let code = preparer(&projet);
     poser(code.join("ticket.rs"), "// ticket\n");
-    commiter_en_copie(&code);
+    commiter_en_copie(&code, "feat(T-002): ticket");
     completer(
         code.join(".kabiri/factory/decisions.md"),
         &decision("DEC-002", "ticket"),
@@ -146,7 +139,7 @@ fn REQ091_AC1_le_projet_est_fusionne_dans_la_copie_sans_toucher_le_dossier_princ
         .expect("préparation");
     let code = copie_.code();
     poser(code.join("ticket.rs"), "// ticket\n");
-    commiter_en_copie(&code);
+    commiter_en_copie(&code, "feat(T-002): ticket");
     poser(code.join(".kabiri/factory/bump-du-ticket"), "patch\n");
     poser(code.join(".kabiri/specs/ticket.md"), "du ticket");
     ecrire(&projet, "projet.rs", "// projet\n");
@@ -307,7 +300,7 @@ fn REQ091_AC7_deux_versions_differentes_ne_sont_pas_un_conflit() {
     for (nom, texte) in manifestes("1.0.1", 2, "depart", "ticket") {
         poser(code.join(nom), &texte);
     }
-    commiter_en_copie(&code);
+    commiter_en_copie(&code, "feat(T-002): ticket");
     for (nom, texte) in manifestes("1.1.0", 4, "projet", "depart") {
         poser(projet.dossier.join(nom), &texte);
     }
@@ -338,7 +331,7 @@ fn REQ091_AC7_les_autres_conflits_d_un_manifeste_restent() {
     commiter(&projet, "manifeste");
     let code = preparer(&projet);
     poser(code.join("Cargo.toml"), &manifeste("1.0.1", "ticket"));
-    commiter_en_copie(&code);
+    commiter_en_copie(&code, "feat(T-002): ticket");
     poser(
         projet.dossier.join("Cargo.toml"),
         &manifeste("1.1.0", "projet"),
@@ -362,7 +355,7 @@ fn REQ091_AC8_la_memoire_seule_est_reunie_sans_commit() {
     let projet = projet();
     let code = preparer(&projet);
     poser(code.join("ticket.rs"), "// ticket\n");
-    commiter_en_copie(&code);
+    commiter_en_copie(&code, "feat(T-002): ticket");
     completer(
         code.join(".kabiri/factory/decisions.md"),
         &decision("DEC-002", "ticket"),
@@ -448,7 +441,7 @@ fn REQ092_AC4_valider_refuse_les_conflits_en_les_nommant_code_d_abord() {
     let projet = projet();
     let code = preparer(&projet);
     poser(code.join("main.rs"), "// ticket\n");
-    commiter_en_copie(&code);
+    commiter_en_copie(&code, "feat(T-002): ticket");
     completer(
         code.join(".kabiri/factory/decisions.md"),
         &decision("DEC-001", "ticket"),
@@ -504,7 +497,7 @@ fn REQ092_AC4_la_correction_pas_indexee_est_commitee() {
     let projet = projet();
     let code = preparer(&projet);
     poser(code.join("main.rs"), "// ticket\n");
-    commiter_en_copie(&code);
+    commiter_en_copie(&code, "feat(T-002): ticket");
     ecrire(&projet, "main.rs", "// projet\n");
     commiter(&projet, "projet");
     assert_eq!(reunir(&projet).len(), 1);

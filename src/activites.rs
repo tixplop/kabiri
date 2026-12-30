@@ -93,9 +93,9 @@ pub(crate) struct Reservation {
 }
 
 impl Reservation {
-    /// Mène la session de cette activité jusqu'à sa fin, ou l'arrêt demandé : sa fin, et vrai si
-    /// elle a été arrêtée.
-    pub(crate) async fn mener(&self, session: impl Future<Output = Fin>) -> (Fin, bool) {
+    /// Mène la session ou la commande de cette activité jusqu'à sa fin, ou l'arrêt demandé : sa
+    /// fin, et vrai si elle a été arrêtée.
+    pub(crate) async fn mener<T>(&self, session: impl Future<Output = T>) -> (T, bool) {
         mener(&self.activites.claude, self.sujet, &self.arret, session).await
     }
 }
@@ -203,6 +203,12 @@ impl Activites {
     fn signaler_l_arret(&self, occupation: Option<&Occupation>, sujet: Sujet) -> bool {
         let menee = occupation.filter(|o| o.sujet == sujet);
         menee.inspect(|o| o.arret.notify_one()).is_some()
+    }
+
+    /// Demande l'arrêt sans attendre la fin : un test sait alors que la demande est là.
+    #[cfg(test)]
+    pub(crate) fn demander_l_arret(&self, sujet: Sujet) -> bool {
+        self.signaler_l_arret(self.occupation().as_ref(), sujet)
     }
 
     /// Réserve ce sujet, après avoir arrêté l'activité qui le mène et attendu qu'elle rende sa

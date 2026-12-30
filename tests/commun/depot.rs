@@ -63,6 +63,22 @@ pub fn committer_en_session(dossier: &Path, message: &str) {
     );
 }
 
+/// Indexe et commite tout, comme une session.
+pub fn commiter_en_copie(code: &Path, message: &str) {
+    sortie(code, &["add", "-A"]);
+    committer_en_session(code, message);
+}
+
+pub fn tete(dossier: &Path, reference: &str) -> String {
+    sortie(dossier, &["rev-parse", reference])
+}
+
+/// Ajoute `suite` à la fin du fichier.
+pub fn completer(chemin: PathBuf, suite: &str) {
+    let texte = lu(chemin.clone());
+    poser(chemin, &format!("{texte}{suite}"));
+}
+
 /// La copie que voit le Kabiri lancé pour ce projet.
 pub fn copie_du_serveur(projet: &Projet) -> Copie {
     Copie::de(&projet.dossier, &projet.etat)

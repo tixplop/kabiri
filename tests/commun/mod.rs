@@ -1358,6 +1358,28 @@ pub fn agir(projet: &Projet, action: Value) {
     assert_eq!(statut, 200, "{corps}");
 }
 
+pub fn attendre_statut(projet: &Projet, id: u64, statut: &str) {
+    attendre_que(&format!("#{id} {statut}"), || {
+        ticket(projet, id)["statut"] == statut
+    });
+}
+
+/// La pause du traitement, `null` sans pause.
+pub fn pause(projet: &Projet) -> Value {
+    donnees(projet, "traitement")["pause"].clone()
+}
+
+pub fn remettre_dans_pret(projet: &Projet, id: u64) {
+    agir(
+        projet,
+        json!({"action": "deplacer", "id": id, "statut": "prêt"}),
+    );
+}
+
+pub fn attendre_la_fin(kabiri: &mut Kabiri) {
+    attendre_que("Kabiri tué", || !kabiri.tourne());
+}
+
 /// Un nouveau ticket à la fin de « Prêt ».
 pub fn pret(projet: &Projet, champs: Value) {
     let mut action = champs;

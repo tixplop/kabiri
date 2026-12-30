@@ -11,18 +11,13 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use commun::{
-    Projet, REUSSIE, Relais, agir, attendre_que, aucune_session, continuer, demande, donnees,
-    dossier_de_session, git, kanban, kanban_sh, lancer, lever_la_pause, page, pas_de_session, pret,
-    projet, refus, reussie, revue, script, session, suivi, texte, ticket, verdict, vit,
+    Projet, REUSSIE, Relais, agir, attendre_que, attendre_statut, aucune_session, continuer,
+    demande, donnees, dossier_de_session, git, kanban, kanban_sh, lancer, lever_la_pause, page,
+    pas_de_session, pause, pret, projet, refus, reussie, revue, script, session, suivi, texte,
+    ticket, verdict, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
-
-fn attendre_statut(projet: &Projet, id: u64, statut: &str) {
-    attendre_que(&format!("#{id} {statut}"), || {
-        ticket(projet, id)["statut"] == statut
-    });
-}
 
 /// Attend qu'un ticket s'arrête avec cette cause.
 fn attendre_cause(projet: &Projet, id: u64, cause: &str) {
@@ -429,10 +424,6 @@ const PLAN: &str = "Produit: demo\n\n### T-001 — socle\nStatut: fait\n\n### T-
 fn arreter_le_ticket(projet: &Projet, id: u64) -> (u16, Value) {
     let action = json!({"action": "arreter-le-ticket", "id": id});
     page(projet, &action.to_string())
-}
-
-fn pause(projet: &Projet) -> Value {
-    donnees(projet, "traitement")["pause"].clone()
 }
 
 /// Arrête ce ticket en cours et contrôle tout ce que l'arrêt laisse derrière lui.

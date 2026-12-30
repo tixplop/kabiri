@@ -14,8 +14,8 @@ use commun::{
     Appel, CALME, CHOIX_MCP, Connexion, PLAN_A_FAIRE, PLAN_FAIT, Projet, REUSSIE, Relais,
     accepter_les_recommandations, agir, analyse, attendre_que, attente, continuer, courant,
     demande, depot, donnees, dossier_d_analyse, ecrire, evolution_inachevee, git, kanban, lancer,
-    lancer_et, lire_exige_la_connexion, page, pret, projet_avec_analyses, reussie, revue, session,
-    texte, ticket, verdict, vit,
+    lancer_et, lire_exige_la_connexion, page, pause, pret, projet_avec_analyses, reussie, revue,
+    session, texte, ticket, verdict, vit,
 };
 
 /// Une analyse réussie, avec son coût.
@@ -107,10 +107,6 @@ fn rien_de_plus(projet: &Projet, sessions: usize, analyses: usize) {
     commun::pas_de_session(projet, sessions + 1);
     let suivante = dossier_d_analyse(projet, analyses + 1);
     assert!(!suivante.exists(), "analyse {}", analyses + 1);
-}
-
-fn pause(projet: &Projet) -> Value {
-    donnees(projet, "traitement")["pause"].clone()
 }
 
 /// #1 est développé sans analyse : les demandes suivantes s'analysent.

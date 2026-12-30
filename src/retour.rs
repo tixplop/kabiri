@@ -62,27 +62,37 @@ impl From<io::Error> for Blocage {
     }
 }
 
+/// Ce qu'a fait un retour sans blocage.
+#[derive(Debug, PartialEq)]
+pub enum Retour {
+    Ramene,
+    /// Le projet a changé depuis le départ du ticket : la fusion passe d'abord.
+    AFusionner,
+}
+
 /// Ce qu'est devenu au lancement un retour coupé, avec son ticket.
 #[derive(Debug)]
 pub enum Reprise {
     Ramene(u64),
     /// Le travail du ticket n'est plus là et le code n'avait pas avancé.
     Annule(u64),
+    /// Le traitement le reprend : il fusionne d'abord.
+    AFusionner(u64),
     Bloque(u64, Blocage),
 }
 
-/// Amène le code du ticket `id` dans le projet, puis sa mémoire ; le kanban ne change pas. Bloqué,
-/// rien n'est écrasé.
-pub fn ramener(copie: &Copie, projet: &Path, id: u64) -> Result<(), Blocage> {
+/// Amène le code du ticket `id` dans le projet, puis sa mémoire ; le kanban ne change pas. Bloqué
+/// ou à fusionner, rien n'est écrasé.
+pub fn ramener(copie: &Copie, projet: &Path, id: u64) -> Result<Retour, Blocage> {
     let resultat = essayer(copie, projet, id);
-    if resultat.is_err() {
+    if !matches!(resultat, Ok(Retour::Ramene)) {
         // Restée là, la note referait ce retour au lancement.
         let _ = oublier(copie);
     }
     resultat
 }
 
-fn essayer(copie: &Copie, projet: &Path, id: u64) -> Result<(), Blocage> {
+fn essayer(copie: &Copie, projet: &Path, id: u64) -> Result<Retour, Blocage> {
     let Trajet {
         depart,
         arrivee,
@@ -95,17 +105,13 @@ fn essayer(copie: &Copie, projet: &Path, id: u64) -> Result<(), Blocage> {
     let source = gardee.chemin("");
     let principale = Memoire::de(projet);
     let avancee = !code_la && tete.as_ref().is_some_and(|t| *t != depart.commit);
-    if avancee {
-        return Err(Blocage(format!(
-            "la branche {} a avancé depuis le départ du ticket. {REPARTIR}",
-            depart.branche
-        )));
-    }
-    memoire_a_ecrire(&source, &principale.chemin(""), &depart)?;
     // Code déjà arrivé compris : la mémoire ne va pas sur une branche qui ne l'a pas.
     let tete = sur_la_branche(copie, &depart, tete)?;
     if !code_la {
         controler_le_code(copie, projet, &depart, &tete, &arrivee)?;
+    }
+    if avancee || memoire_a_ecrire(&source, &principale.chemin(""), &depart, code_la)?.is_none() {
+        return Ok(Retour::AFusionner);
     }
 
     let mut note = Note {
@@ -125,7 +131,10 @@ fn essayer(copie: &Copie, projet: &Path, id: u64) -> Result<(), Blocage> {
     arret("avance");
     principale.preparer()?;
     // Relue : l'humain a pu écrire pendant l'avance.
-    for nom in memoire_a_ecrire(&source, &principale.chemin(""), &depart)? {
+    let Some(a_ecrire) = memoire_a_ecrire(&source, &principale.chemin(""), &depart, true)? else {
+        return Ok(Retour::AFusionner);
+    };
+    for nom in a_ecrire {
         if !source.join(&nom).try_exists()? {
             principale.supprimer(&nom)?;
         } else if !copie::copier(&source, &principale.chemin(""), nom.as_ref())? {
@@ -141,7 +150,7 @@ fn essayer(copie: &Copie, projet: &Path, id: u64) -> Result<(), Blocage> {
     arret("suivi");
     note.fini = true;
     noter(copie, &note)?;
-    Ok(())
+    Ok(Retour::Ramene)
 }
 
 fn noter(copie: &Copie, note: &Note) -> io::Result<()> {
@@ -257,37 +266,34 @@ fn controler_le_code(
     Ok(())
 }
 
-/// Les fichiers de la mémoire du ticket à écrire ou à effacer dans celle du projet. Le suivi et
-/// l'historique sont reportés à part.
+/// Les fichiers de la mémoire du ticket à écrire ou à effacer dans celle du projet, ou rien si
+/// les deux sont à réunir : un fichier changé des deux côtés, ou, le code pas encore arrivé,
+/// changé par le projet seul. Le suivi et l'historique sont reportés à part.
 fn memoire_a_ecrire(
     source: &Path,
     principale: &Path,
     depart: &Depart,
-) -> Result<Vec<String>, Blocage> {
-    let (mut a_ecrire, mut conflits) = (Vec::new(), Vec::new());
-    for nom in noms_compares(depart, source)? {
+    code_la: bool,
+) -> io::Result<Option<Vec<String>>> {
+    let mut noms = noms_compares(depart, source)?;
+    noms.extend(noms_compares(depart, principale)?);
+    let mut a_ecrire = Vec::new();
+    for nom in noms {
         let du_ticket = empreinte_de(source, &nom)?;
         let du_projet = empreinte_de(principale, &nom)?;
         let au_depart = depart.memoire.get(&nom);
         if du_ticket == du_projet {
         } else if du_projet.as_ref() == au_depart {
             a_ecrire.push(nom);
-        } else if du_ticket.as_ref() != au_depart {
-            if !libre(&nom) {
-                conflits.push(nom);
-            } else if du_ticket.is_some() {
+        } else if libre(&nom) {
+            if du_ticket.as_ref() != au_depart && du_ticket.is_some() {
                 a_ecrire.push(nom);
             }
+        } else if !code_la || du_ticket.as_ref() != au_depart {
+            return Ok(None);
         }
     }
-    if conflits.is_empty() {
-        return Ok(a_ecrire);
-    }
-    Err(Blocage(format!(
-        "des fichiers de {}/ ont changé depuis le départ du ticket : {}. {REPARTIR}",
-        memoire::DOSSIER,
-        cinq(&conflits)
-    )))
+    Ok(Some(a_ecrire))
 }
 
 /// Les fichiers de mémoire à comparer au départ : ceux qui en viennent et ceux de `racine`. Le
@@ -313,7 +319,7 @@ pub(crate) fn libre(nom: &str) -> bool {
 }
 
 /// Les cinq premiers noms, puis le nombre des autres.
-fn cinq(noms: &[String]) -> String {
+pub(crate) fn cinq(noms: &[String]) -> String {
     let premiers = noms[..noms.len().min(5)].join(", ");
     match noms.len().saturating_sub(5) {
         0 => premiers,
@@ -373,7 +379,8 @@ pub fn reprendre_le_retour(copie: &Copie, projet: &Path) -> Result<Option<Repris
         return Ok(Some(Reprise::Annule(id)));
     }
     Ok(Some(match ramener(copie, projet, id) {
-        Ok(()) => Reprise::Ramene(id),
+        Ok(Retour::Ramene) => Reprise::Ramene(id),
+        Ok(Retour::AFusionner) => Reprise::AFusionner(id),
         Err(blocage) => Reprise::Bloque(id, blocage),
     }))
 }
