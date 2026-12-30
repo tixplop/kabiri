@@ -1,9 +1,8 @@
 // V-003 — la prise en charge d'un projet existant, depuis la carte de l'onglet Atelier.
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { bouton, contenuKanban, lancerKabiri } from './aides.js';
+import { bouton, contenuKanban, git, lancerKabiri } from './aides.js';
 
 const TITRE = 'Prendre en charge ce projet\u00a0?';
 const INTERROMPUE = 'Prise en charge interrompue';
@@ -16,20 +15,16 @@ test.beforeEach(async ({ context }) => {
 });
 test.afterEach(() => kabiri?.arreter());
 
-const git = (...args) =>
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
-    cwd: kabiri.dossier,
-  });
 const ecrire = (nom, texte = '') => writeFileSync(join(kabiri.dossier, nom), texte);
 const retirer = (...noms) => {
   for (const nom of noms) rmSync(join(kabiri.dossier, nom));
 };
 // Un dépôt avec un commit, que la mémoire de Kabiri ignore d'elle-même.
 function avecDuCode() {
-  git('init', '--quiet');
+  git(kabiri.dossier, 'init', '--quiet');
   ecrire('main.js', 'export {};\n');
-  git('add', 'main.js');
-  git('commit', '--quiet', '-m', 'socle');
+  git(kabiri.dossier, 'add', 'main.js');
+  git(kabiri.dossier, 'commit', '--quiet', '-m', 'socle');
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
 }
 
@@ -69,7 +64,7 @@ test('REQ039_AC1_AC3_AC4_AC5_AC8_AC9_AC11 REQ040_AC6 REQ041_AC6 REQ042_AC1_AC6_A
 
   // Le bouton garde le focus quand la carte se redessine.
   await prendre.focus();
-  git('commit', '--quiet', '--allow-empty', '-m', 'deux');
+  git(kabiri.dossier, 'commit', '--quiet', '--allow-empty', '-m', 'deux');
   await expect(chiffre(page, 'Commits')).toHaveText('2');
   await expect(prendre).toBeFocused();
   // Il le reprend quand un fichier, qui le désactive, est retiré.
@@ -183,7 +178,7 @@ test('REQ039_AC1_AC3_AC4_AC5_AC8_AC9_AC11 REQ040_AC6 REQ041_AC6 REQ042_AC1_AC6_A
   ]) {
     kabiri.ecrire(`factory/${nom}`, texte);
   }
-  git('tag', 'v0.1.0');
+  git(kabiri.dossier, 'tag', 'v0.1.0');
   kabiri.finir(2, '{"is_error": false, "result": "fini"}');
   await expect(titre(page, 'Que veux-tu changer\u00a0?')).toBeVisible();
   await expect(page).toHaveURL(/#\/atelier$/);

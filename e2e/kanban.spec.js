@@ -5,11 +5,13 @@ import { expect, test } from '@playwright/test';
 import {
   AVIS_ILLISIBLE,
   boutonsDe,
+  colonne,
   commande as commandePassee,
   contenuKanban,
   historique,
   lancerKabiri,
   occuperLAnalyse,
+  ticket,
   verifierPied,
 } from './aides.js';
 
@@ -20,18 +22,6 @@ test.beforeEach(async ({ context }) => {
 });
 test.afterEach(() => kabiri?.arreter());
 
-const ticket = (id, titre, statut = 'à-trier') => ({
-  id,
-  type: 'demande',
-  titre,
-  texte: titre,
-  statut,
-  version: null,
-  local: false,
-  cree: '2026-01-02T10:00:00Z',
-  // Mis à l'instant : le traitement de « Prêt » attend encore.
-  pret: statut === 'prêt' ? new Date().toISOString().replace(/\.\d+Z$/, 'Z') : null,
-});
 const ecrireKanban = (tickets, questions = []) =>
   kabiri.ecrire('factory/suivis/kanban.json', contenuKanban(tickets, questions));
 const lireKanban = () =>
@@ -40,7 +30,6 @@ const lireKanban = () =>
 // Ce qui est écrit de chaque ticket : « numéro statut titre », dans l'ordre.
 const ecrits = () => lireKanban().map((t) => `${t.id} ${t.statut} ${t.titre}`);
 
-const colonne = (page, nom) => page.getByRole('region', { name: nom, exact: true });
 const titres = (page, nom) => colonne(page, nom).locator('.ticket:not(.modele) .t');
 const carte = (page, titre) => page.locator('.ticket', { hasText: titre });
 const panneau = (page) => page.getByRole('dialog');

@@ -6,8 +6,10 @@ import { expect, test } from '@playwright/test';
 import {
   AVIS_ILLISIBLE,
   AVIS_MCP_ILLISIBLE,
+  avis,
   bouton,
   boutonsDe,
+  colonne,
   contenuKanban,
   garderDansPret,
   lancerKabiri,
@@ -18,8 +20,6 @@ import {
 let kabiri;
 test.afterEach(() => kabiri?.arreter());
 
-const colonne = (page, nom) => page.getByRole('region', { name: nom, exact: true });
-const avis = (page, debut) => page.getByRole('status').filter({ hasText: debut });
 // Le texte d'un avis, sans son bouton.
 const texte = (element) => element.locator('span').first();
 const PAUSE =

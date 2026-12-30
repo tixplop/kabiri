@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { bouton, lancerKabiri } from './aides.js';
+import { bouton, git, lancerKabiri } from './aides.js';
 
 const AUCUNE =
   "Aucune commande pour l'instant. Elle apparaîtra ici dès qu'un atelier, une construction ou un ticket démarre.";
@@ -24,10 +24,6 @@ let kabiri;
 test.afterEach(() => kabiri?.arreter());
 
 const avis = (page, debut) => page.locator('.avis').filter({ hasText: debut });
-const git = (...args) =>
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
-    cwd: kabiri.dossier,
-  });
 // `suivi.sh …` de la factory, comme la session le lance.
 const suivi = (...args) =>
   execFileSync('bash', [join(import.meta.dirname, '../factory/plugin/scripts/suivi.sh'), ...args], {
@@ -172,8 +168,8 @@ test('REQ019_AC7 : construction interrompue, l’avis et « Reprendre la constru
   await expect(page.getByRole('alert')).toHaveCount(0);
 
   // Livrée : la page permet de nouveau de commencer un atelier.
-  git('commit', '--quiet', '--allow-empty', '-m', 'v0');
-  git('tag', 'v0.1.0');
+  git(kabiri.dossier, 'commit', '--quiet', '--allow-empty', '-m', 'v0');
+  git(kabiri.dossier, 'tag', 'v0.1.0');
   kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
   kabiri.finir(2, REUSSIE);
   await page.getByRole('link', { name: 'Atelier' }).click();

@@ -171,6 +171,9 @@ export function carteTicket(etat, t, redessiner, ...suite) {
   const enCours = t.statut === 'en-cours';
   const analyse = t.statut === 'analyse' ? t.analyse.etat : null;
   const actif = enCours || analyse === 'en-cours';
+  // Le travail gardé dans la copie ne se dit que dans « À trier ».
+  const travail = t.statut === 'à-trier' ? t.travail : undefined;
+  const nonRealise = t.cause && !enCours ? `Non réalisé : ${t.cause}` : null;
   const classes = [t.type === 'livraison' ? 'livraison' : '', actif ? 'actif' : ''];
   return ticket({
     cle: `t${t.id}`,
@@ -178,7 +181,7 @@ export function carteTicket(etat, t, redessiner, ...suite) {
     'data-id': t.id,
     titre: nomTicket(t),
     numero: t.id,
-    alerte: t.cause && !enCours ? `Non réalisé : ${t.cause}` : null,
+    alerte: travail === 'fini' ? 'Fini, pas encore dans le projet' : nonRealise,
     details: [
       analyse ? ANALYSES[analyse](t) : null,
       questionsDe(etat, t).length ? jeton('Attend ta réponse') : null,
@@ -189,6 +192,7 @@ export function carteTicket(etat, t, redessiner, ...suite) {
         : null,
       ...suite,
       lignesDAttente(ticketsDe(etat), t),
+      travail === 'gardé' ? 'Travail gardé' : null,
     ].filter(Boolean),
     ...attributs,
     on: { ...on, ...cliquer(() => ouvrirTicket(etat, t.id)) },

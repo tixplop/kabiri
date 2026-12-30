@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { commande, contenuKanban, historique, lancerKabiri } from './aides.js';
+import { commande, contenuKanban, historique, lancerKabiri, ticket } from './aides.js';
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
@@ -133,18 +133,6 @@ const COMMANDES = [
     taches: [tache('T-004', 'Tri', 1, 1.2)],
   }),
 ];
-const ticket = (id, titre, statut, autres) => ({
-  id,
-  type: 'demande',
-  titre,
-  texte: titre,
-  statut,
-  version: null,
-  local: false,
-  cree: '2026-12-02T10:00:00Z',
-  pret: statut === 'prêt' ? new Date().toISOString().replace(/\.\d+Z$/, 'Z') : null,
-  ...autres,
-});
 const TICKETS = [
   ticket(1, 'Exporter en PDF', 'à-trier'),
   ticket(2, 'Accélérer la recherche', 'à-trier', {

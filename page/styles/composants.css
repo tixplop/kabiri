@@ -232,6 +232,7 @@ ul.simple{margin:var(--e-8) 0 0;padding-left:var(--e-20)} ul.simple li{margin:va
 
 ::placeholder { color:var(--doux); opacity:1; }
 code { font-family:var(--mono); font-size:.93em; }
+.note code { overflow-wrap:anywhere; }
 .bouton:disabled,.saisie:disabled,.ticket:disabled { opacity:.5; cursor:not-allowed; }
 .saisie[aria-invalid=true] { border-color:var(--erreur); }
 .aide { font-size:var(--t-s); color:var(--doux); margin:var(--e-8) 0 0; }

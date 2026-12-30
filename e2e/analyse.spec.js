@@ -7,6 +7,7 @@ import {
   ANALYSES,
   bouton,
   boutonsDe,
+  colonne,
   commande,
   confirmationDArret,
   contenuKanban,
@@ -24,7 +25,6 @@ const SANS_COMMIT = 'Faite sans aucun commit dans le projet.';
 const illisible = (cause) =>
   `Impossible de lire l'analyse : ${cause}. Referme « Lire l'analyse », puis rouvre-la.`;
 
-const colonne = (page, nom) => page.getByRole('region', { name: nom, exact: true });
 const carte = (page, nom, id) => colonne(page, nom).locator(`.ticket[data-id="${id}"]`);
 
 function lieux(page) {

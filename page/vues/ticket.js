@@ -560,6 +560,29 @@ function ouvrirLivraison(etat, t, avant) {
 
 const etatDe = (t) => (t.statut === 'prêt' ? `Prêt depuis le ${quand(t.pret)}` : 'À trier');
 
+// Ce que le panneau d'un ticket de « À trier » dit de son travail dans la copie : le début de
+// l'avis de sa cause, la phrase, puis sa suite, que Kabiri arrêté ne montre pas.
+const TRAVAUX = {
+  gardé: [
+    'Bloqué.',
+    'Son travail est gardé.',
+    ' «\u00a0Mettre dans Prêt\u00a0» le reprend là où il en était. Si le projet a reçu un commit depuis, ce travail ne pourra plus y entrer\u00a0: choisis «\u00a0Repartir de zéro\u00a0».',
+  ],
+  fini: [
+    'Pas encore dans le projet\u00a0:',
+    'Le travail est fini et gardé.',
+    ' «\u00a0Mettre dans Prêt\u00a0» réessaie de l\'amener dans le projet, sans le refaire. Si tu changes la demande, «\u00a0Repartir de zéro\u00a0» la refait avec ton nouveau texte.',
+  ],
+};
+const travailDe = (t) => (t.statut === 'à-trier' ? TRAVAUX[t.travail] : undefined);
+
+// Le travail gardé est effacé, et la saisie part dans le même envoi : tout est fait, ou rien.
+function repartirDeZero(t, saisie) {
+  const repartir = envoyer(() => agir({ action: 'repartir', ...saisie() }), 'Effacement…');
+  const question = `Repartir de zéro pour le ticket #${t.id}\u00a0? Son travail gardé sera effacé pour toujours. Le ticket ira dans «\u00a0Prêt\u00a0» et sera refait depuis le projet à jour.`;
+  return bouton('Repartir de zéro', { action: (e) => confirm(question) && repartir(e) });
+}
+
 // « Mettre dans Prêt » enregistre d'abord ce qui vient d'être saisi.
 const versPret = (t, enregistrer) =>
   envoi(
@@ -579,12 +602,15 @@ function rangement(etat, t) {
     envoi(texte, () => agir({ action: 'deplacer', id: t.id, statut, avant }));
   const pret = t.statut === 'prêt';
   const supprimer = envoyer(() => agir({ action: 'supprimer', id: t.id }));
+  const confirmation = t.travail
+    ? `Supprimer le ticket #${t.id}\u00a0? Son travail gardé sera effacé avec lui.`
+    : `Supprimer le ticket #${t.id} ?`;
   return [
     pret && i > 0 ? vers('Monter', 'prêt', liste[i - 1].id) : null,
     pret && i < liste.length - 1 ? vers('Descendre', 'prêt', liste[i + 2]?.id ?? null) : null,
     pret ? vers('Remettre à trier', 'à-trier', null) : null,
     bouton('Supprimer', {
-      action: (e) => confirm(`Supprimer le ticket #${t.id} ?`) && supprimer(e),
+      action: (e) => confirm(confirmation) && supprimer(e),
     }),
   ];
 }
@@ -600,15 +626,19 @@ function texteTicket(t) {
   ];
 }
 
-const session = (t) =>
-  t.session
-    ? h(
-        'p',
-        { class: 'note' },
-        "Sa session, pour voir ce qui s'est passé : ",
-        h('code', null, `claude --resume ${t.session}`),
-      )
-    : null;
+// Développé dans la copie, sa session se rouvre depuis elle ; entre apostrophes, le chemin reste un
+// seul mot du shell.
+function session(etat, t) {
+  if (!t.session) return null;
+  const copie = t.travail && etat.projet.copie;
+  const dossier = copie ? `cd '${copie.replaceAll("'", "'\\''")}' && ` : '';
+  return h(
+    'p',
+    { class: 'note' },
+    "Sa session, pour voir ce qui s'est passé : ",
+    h('code', null, `${dossier}claude --resume ${t.session}`),
+  );
+}
 
 export const rapportDe = (etat, t) => etat.revues?.find((r) => r.fichier === t.rapport);
 
@@ -644,12 +674,15 @@ export function ouvrirTicket(etat, id) {
   } else if (t.statut === 'analyse') {
     ouvrirEnAnalyse(etat, t);
   } else if (etat.arrete) {
+    const [debut, garde] = travailDe(t) ?? [];
+    const avant = debut && t.travail === 'fini' ? debut : 'Bloqué :';
     montrer({
       titre,
       sousTitre: t.statut === 'prêt' ? 'Prêt' : 'À trier',
       contenu: [
         texteTicket(t),
-        t.cause ? h('p', { class: 'doux' }, `Bloqué : ${t.cause}`) : null,
+        t.cause ? h('p', { class: 'doux' }, `${avant} ${t.cause}`) : null,
+        garde ? note(garde) : null,
         t.type === 'demande' ? dependDe(etat, t)?.element : null,
       ],
     }, t);
@@ -705,24 +738,31 @@ function ouvrirDemande(etat, t) {
   const titre = champTitre(t.titre ?? '');
   const demande = champDemande('Demande', t.texte);
   const liste = dependDe(etat, t);
-  const enregistrer = () =>
-    agir({
-      action: 'modifier',
-      id: t.id,
-      titre: titre.saisie.value,
-      texte: demande.saisie.value,
-      ...liste.saisie(),
-    });
+  const saisie = () => ({
+    id: t.id,
+    titre: titre.saisie.value,
+    texte: demande.saisie.value,
+    ...liste.saisie(),
+  });
+  const enregistrer = () => agir({ action: 'modifier', ...saisie() });
+  const [debut = 'Bloqué.', garde, suite] = travailDe(t) ?? [];
   montrer({
     titre: `Ticket #${t.id}`,
     sousTitre: `${etatDe(t)} · créé le ${quand(t.cree)}`,
-    contenu: [bloque('Bloqué.', t.cause), titre.element, demande.element, liste.element],
+    contenu: [
+      bloque(debut, t.cause),
+      garde ? note(garde + suite) : null,
+      titre.element,
+      demande.element,
+      liste.element,
+    ],
     actions: [
       t.statut === 'à-trier' ? versPret(t, enregistrer) : null,
       envoi('Enregistrer', enregistrer, t.statut === 'prêt'),
+      garde ? repartirDeZero(t, saisie) : null,
       rangement(etat, t),
     ],
-    pied: t.cause ? session(t) : null,
+    pied: t.cause || garde ? session(etat, t) : null,
   }, t);
 }
 
@@ -749,7 +789,10 @@ export function arretDe(
   const suite = analyse
     ? 'ne repartira pas seul. Kabiri continue avec les autres tickets.'
     : 'ne reprendra pas là où il en était. Les commits et les fichiers déjà modifiés restent.';
-  const question = `Arrêter le ticket #${t.id} ? Il ira dans «\u00a0À trier\u00a0» et ${suite}`;
+  const question =
+    !analyse && t.travail
+      ? `Arrêter le ticket #${t.id}\u00a0? Il ira dans «\u00a0À trier\u00a0» avec son travail gardé. Remis dans «\u00a0Prêt\u00a0», il reprendra là où il en était. Rien n'arrive dans le projet.`
+      : `Arrêter le ticket #${t.id} ? Il ira dans «\u00a0À trier\u00a0» et ${suite}`;
   return quandEnvoyable(
     etat,
     bouton('Arrêter et remettre à trier', { action: (e) => confirm(question) && arreter(e) }),
@@ -910,7 +953,7 @@ function ouvrirEnCours(etat, t) {
       demande,
       avancement,
       bloque('Interrompu.', t.cause),
-      session(t),
+      session(etat, t),
     ],
     actions: [
       reponsesDe(etat, t),

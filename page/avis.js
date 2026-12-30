@@ -70,6 +70,7 @@ const PAUSES = {
     (n) => `#${n} est arrêté à ta demande`,
     `Il est revenu dans «\u00a0À trier\u00a0». ${REPRISE}`,
   ],
+  retour: [(n, cause) => `#${n} est fini, mais pas encore dans le projet\u00a0: ${cause}`, REPRISE],
 };
 
 export const constatPause = ({ ticket, genre, cause }) =>
@@ -95,6 +96,10 @@ function avisPause(etat, pause, redessiner) {
   });
 }
 
+// La première demande de « Développement » ou de « Prêt » qui a un travail dans la copie.
+const travailDansLaCopie = (etat) =>
+  [...colonneDe(etat, 'en-cours'), ...colonneDe(etat, 'prêt')].find((t) => t.travail);
+
 function avisAttente(etat, attente, redessiner) {
   if (attente.genre === 'evolution') {
     const ouverte = attente.ouverte
@@ -113,6 +118,7 @@ function avisAttente(etat, attente, redessiner) {
   // Les autres attentes ne se disent que si un ticket attend.
   const unTicketAttend =
     colonneDe(etat, 'prêt').length ||
+    (attente.genre === 'fichiers' && travailDansLaCopie(etat)) ||
     colonneDe(etat, 'analyse').some((t) => t.analyse.etat !== 'en-cours');
   if (!unTicketAttend) return null;
   if (attente.genre === 'atelier') {
@@ -147,9 +153,17 @@ function avisAttente(etat, attente, redessiner) {
       texte: `«\u00a0${nom}\u00a0» a été lancée hors du kanban, ${quand(attente.debut)}. Les tickets attendent sa fin.`,
     });
   }
+  // Un commit ferait avancer la branche : le travail gardé n'y entrerait plus.
+  const menace = travailDansLaCopie(etat);
   return avis({
     debut: 'Fichiers non commités.',
-    texte: 'Commite-les\u00a0: le prochain ticket démarrera seul.',
+    texte: menace
+      ? [
+          'Mets-les de côté avec ',
+          h('code', null, 'git stash -u'),
+          `, sans les commiter\u00a0: sinon, le travail de #${menace.id} ne pourra plus entrer dans le projet. Les tickets repartiront seuls.`,
+        ]
+      : 'Commite-les\u00a0: le prochain ticket démarrera seul.',
     fichiers: abreger(attente.fichiers),
   });
 }

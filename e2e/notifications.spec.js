@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import {
   annonces,
+  avis,
   bouton,
   ecouterSons,
   espionner,
@@ -47,7 +48,6 @@ const cacher = (page) =>
   });
 const cliquerAnnonce = (page, rang) =>
   page.evaluate((i) => window.annonces[i].dispatchEvent(new Event('click')), rang);
-const avis = (page, debut) => page.getByRole('status').filter({ hasText: debut });
 const theme = (page) => page.getByRole('button', { name: /thème/i });
 
 test('REQ010_AC1_AC4_AC17 : accord au premier bouton, question annoncée, un clic l’ouvre', async ({

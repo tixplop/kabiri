@@ -1,0 +1,368 @@
+// Le travail gardé d'une demande développée dans la copie : ce que dit la page, « Repartir de
+// zéro » et le retour bloqué (V-004, V-010).
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import {
+  avis,
+  bouton,
+  boutonsDe,
+  colonne,
+  contenuKanban,
+  git,
+  lancerKabiri,
+  ticket,
+} from './aides.js';
+
+let kabiri;
+test.afterEach(() => kabiri?.arreter());
+
+const TITRE = 'Importer une recette depuis un lien';
+const carte = (page, nom, id) => colonne(page, nom).locator(`.ticket[data-id="${id}"]`);
+const texte = (element) => element.locator('span').first();
+const PASTILLE = 'Fini, pas encore dans le projet';
+const GARDE =
+  'Son travail est gardé. « Mettre dans Prêt » le reprend là où il en était. Si le projet a reçu un commit depuis, ce travail ne pourra plus y entrer : choisis « Repartir de zéro ».';
+const FINI =
+  'Le travail est fini et gardé. « Mettre dans Prêt » réessaie de l\'amener dans le projet, sans le refaire. Si tu changes la demande, « Repartir de zéro » la refait avec ton nouveau texte.';
+const REPARTIR = 'Repartir de zéro';
+const confirmationRepartir = (id) =>
+  `Repartir de zéro pour le ticket #${id}\u00a0? Son travail gardé sera effacé pour toujours. Le ticket ira dans «\u00a0Prêt\u00a0» et sera refait depuis le projet à jour.`;
+const REPRISE =
+  'Rien ne démarre avant que tu mettes un ticket dans « Prêt » ou que tu continues.';
+
+// Répond à la prochaine confirmation et rend son texte.
+const repondre = (page, accord) =>
+  new Promise((resoudre) => {
+    page.once('dialog', async (dialogue) => {
+      await (accord ? dialogue.accept() : dialogue.dismiss());
+      resoudre(dialogue.message());
+    });
+  });
+
+// Clique sur `cible`, répond à la confirmation et rend son texte.
+async function cliquer(page, cible, accord) {
+  const question = repondre(page, accord);
+  await cible.click();
+  return question;
+}
+
+const sansDefilement = (element) => element.evaluate((e) => e.scrollWidth - e.clientWidth);
+
+// La session de ce rang commite un fichier dans sa copie.
+function coder(copie, nom) {
+  writeFileSync(join(copie, nom), `// ${nom}\n`);
+  git(copie, 'add', '-A');
+  git(copie, 'commit', '-qm', nom);
+}
+
+test('REQ087_AC8_AC9_AC10 REQ088_AC5_AC9 REQ090_AC3_AC5 REQ014_AC13 : travail gardé, retour bloqué puis repris de zéro (P-027)', async ({
+  page,
+  context,
+}) => {
+  kabiri = await lancerKabiri({ delai: 0 });
+  await kabiri.connecter(context);
+  const { dossier } = kabiri;
+  mkdirSync(join(dossier, '.kabiri/sessions'), { recursive: true });
+  kabiri.ecrire('.gitignore', '*\n');
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  git(dossier, 'init', '--quiet', '--initial-branch=main');
+  writeFileSync(join(dossier, 'recettes.js'), '// socle\n');
+  git(dossier, 'add', '-A');
+  git(dossier, 'commit', '-qm', 'socle');
+  kabiri.kanban(['soumettre', 'prêt'], TITRE);
+  await kabiri.attendreSession(1);
+  const copie = readFileSync(kabiri.session(1, 'courant'), 'utf8').trim();
+  expect(copie).not.toBe(dossier);
+  writeFileSync(join(copie, 'import.js'), '// en cours\n');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(kabiri.adresse);
+  const panneau = page.getByRole('dialog');
+  const commande = () => `cd '${copie}' && claude --resume ${kabiri.ticket(1).session}`;
+
+  // En cours dans la copie : la commande dit où la lancer, l'arrêt dit que le travail reste.
+  await carte(page, 'Développement', 1).click();
+  await expect(panneau.locator('code')).toHaveText(commande());
+  const question = repondre(page, true);
+  await bouton(panneau, 'Arrêter et remettre à trier').click();
+  expect(await question).toBe(
+    'Arrêter le ticket #1\u00a0? Il ira dans «\u00a0À trier\u00a0» avec son travail gardé. Remis dans «\u00a0Prêt\u00a0», il reprendra là où il en était. Rien n\'arrive dans le projet.',
+  );
+  await expect(panneau).toHaveCount(0);
+
+  // Travail gardé, pas fini.
+  const aTrier = carte(page, 'À trier', 1);
+  await expect(aTrier.locator(':scope > :last-child')).toHaveText('Travail gardé');
+  await aTrier.click();
+  await expect(panneau.locator('.note', { hasText: 'Son travail est gardé.' })).toHaveText(GARDE);
+  await expect(panneau.locator('code')).toHaveText(commande());
+  expect(await sansDefilement(panneau)).toBe(0);
+  expect(await sansDefilement(page.locator('html'))).toBe(0);
+
+  // Le projet reçoit un commit, puis le travail repris se termine : il n'entre plus.
+  writeFileSync(join(dossier, 'autre.js'), '// autre ticket\n');
+  git(dossier, 'add', '-A');
+  git(dossier, 'commit', '-qm', 'autre');
+  await bouton(panneau, 'Mettre dans Prêt').click();
+  await kabiri.attendreSession(2);
+  expect(readFileSync(join(copie, 'import.js'), 'utf8')).toBe('// en cours\n');
+  coder(copie, 'import.js');
+  kabiri.kanban(['fait', '1'], '', copie);
+  kabiri.finir(2, '{"is_error": false, "result": "fait"}');
+
+  const branche =
+    'la branche main a avancé depuis le départ du ticket. Clique sur « Repartir de zéro », dans le ticket, pour le refaire depuis le projet à jour';
+  const pause = avis(page, 'En pause.');
+  await expect(texte(pause)).toHaveText(
+    `En pause. #1 est fini, mais pas encore dans le projet : ${branche}. ${REPRISE}`,
+  );
+  await expect(pause.getByRole('button', { name: 'Continuer' })).toBeEnabled();
+  const annonce = page.locator('.toast', { hasText: 'En pause' });
+  await expect(annonce).toContainText(`#1 est fini, mais pas encore dans le projet : ${branche}`);
+  await expect(aTrier.locator('.jeton')).toHaveText(PASTILLE);
+  await expect(aTrier).not.toContainText('Non réalisé');
+  await expect(aTrier).not.toContainText('Travail gardé');
+  await expect(aTrier).not.toContainText('la branche main');
+
+  await aTrier.click();
+  const premier = panneau.locator('.avis, .note').first();
+  await expect(premier).toHaveText(`Pas encore dans le projet : ${branche}.`);
+  expect(await premier.textContent()).toContain('Pas encore dans le projet\u00a0:');
+  await expect(panneau.locator('.note', { hasText: 'Le travail est fini' })).toHaveText(FINI);
+  await expect(panneau.locator('code')).toHaveText(commande());
+  await bouton(panneau, 'Enregistrer').focus();
+  await page.keyboard.press('Tab');
+  const repartir = bouton(panneau, REPARTIR);
+  await expect(repartir).toBeFocused();
+  await expect(repartir).toBeInViewport({ ratio: 1 });
+  expect(await sansDefilement(panneau)).toBe(0);
+
+  // Repris de zéro : une session neuve, depuis le projet à jour.
+  const confirmation = repondre(page, true);
+  await repartir.click();
+  expect(await confirmation).toBe(confirmationRepartir(1));
+  await expect(panneau).toHaveCount(0);
+  await kabiri.attendreSession(3);
+  expect(git(copie, 'rev-parse', 'HEAD')).toBe(git(dossier, 'rev-parse', 'HEAD'));
+  expect(existsSync(join(copie, 'import.js'))).toBe(false);
+  expect(kabiri.ticket(1).travail).toBe('en-cours');
+
+  // Des fichiers non commités : la cause conseille de les mettre de côté, puis le seul retour.
+  coder(copie, 'import.js');
+  writeFileSync(join(dossier, 'brouillon.txt'), 'x\n');
+  kabiri.kanban(['fait', '1'], '', copie);
+  kabiri.finir(3, '{"is_error": false, "result": "fait"}');
+  await expect(texte(pause)).toContainText(
+    'des fichiers du projet ne sont pas commités : brouillon.txt. Mets-les de côté avec git stash -u, sans les commiter, puis remets le ticket dans « Prêt ».',
+  );
+  rmSync(join(dossier, 'brouillon.txt'));
+  await aTrier.click();
+  await bouton(panneau, 'Mettre dans Prêt').click();
+  await expect.poll(() => kabiri.ticket(1).statut).toBe('fait');
+  expect(existsSync(join(dossier, 'import.js'))).toBe(true);
+  expect(existsSync(kabiri.session(4, 'pid'))).toBe(false);
+});
+
+const SESSION = '7d1e4b02-5c3a-4f86-9e21-b8a0c6d5f713';
+const demande = (id, statut, autres) =>
+  ticket(id, `Demande ${id}`, statut, { commande: null, ...autres });
+
+// Kabiri retenu par des choix de MCP illisibles : les tickets écrits par le test restent où il les
+// met.
+async function lancerRetenu(context, tickets) {
+  const lance = await lancerKabiri();
+  await lance.connecter(context);
+  lance.ecrire('factory/plan.md', 'Produit: recettes\n');
+  lance.ecrire('mcp.json', '{');
+  lance.ecrire('factory/suivis/kanban.json', contenuKanban(tickets));
+  return lance;
+}
+
+test('REQ088_AC10_AC11_AC12_AC13_AC14_AC15 REQ088_AC9 REQ090_AC5 : « Repartir de zéro », ses refus, la suppression et la lecture seule', async ({
+  page,
+  context,
+}) => {
+  const tickets = [
+    demande(1, 'à-trier', { travail: 'gardé', session: SESSION, cause: 'arrêté à ta demande' }),
+    demande(2, 'à-trier', { travail: 'gardé' }),
+    demande(3, 'à-trier', { session: SESSION, cause: 'tests rouges' }),
+    demande(4, 'prêt', { travail: 'gardé' }),
+    demande(5, 'à-trier', { travail: 'fini', cause: 'le projet a bougé.' }),
+  ];
+  kabiri = await lancerRetenu(context, tickets);
+  // Une apostrophe dans le chemin reste valide dans un shell.
+  await page.route('**/donnees/projet.json', async (route) => {
+    const reponse = await route.fetch();
+    await route.fulfill({ json: { ...(await reponse.json()), copie: "/tmp/l'été/code" } });
+  });
+  await page.goto(kabiri.adresse);
+  const panneau = page.getByRole('dialog');
+  const fermer = () => bouton(panneau, 'Fermer').click();
+  const ouvrir = (nom, id) => carte(page, nom, id).click();
+  const repartir = bouton(panneau, REPARTIR);
+  const phrase = panneau.locator('.note', { hasText: 'Son travail est gardé.' });
+
+  // Sans travail gardé : ni mention, ni phrase, ni bouton, et la commande d'avant.
+  await expect(carte(page, 'À trier', 3)).toContainText('Non réalisé : tests rouges');
+  await expect(carte(page, 'À trier', 3)).not.toContainText('Travail gardé');
+  await ouvrir('À trier', 3);
+  await expect(panneau.locator('code')).toHaveText(`claude --resume ${SESSION}`);
+  await expect(boutonsDe(panneau)).toHaveText(['Fermer', 'Mettre dans Prêt', 'Enregistrer', 'Supprimer']);
+  await expect(panneau).not.toContainText('travail');
+  expect(await cliquer(page, bouton(panneau, 'Supprimer'), false)).toBe('Supprimer le ticket #3 ?');
+  await fermer();
+  await ouvrir('À trier', 1);
+  await expect(panneau.locator('code')).toHaveText(`cd '/tmp/l'\\''été/code' && claude --resume ${SESSION}`);
+  await fermer();
+
+  // Sans cause, le travail gardé se dit quand même.
+  await expect(carte(page, 'À trier', 2).locator(':scope > :last-child')).toHaveText('Travail gardé');
+  await expect(carte(page, 'À trier', 5).locator('.jeton')).toHaveText(PASTILLE);
+  await ouvrir('À trier', 2);
+  await expect(phrase).toHaveText(GARDE);
+  await expect(panneau.locator('.avis')).toHaveCount(0);
+  const titre = await panneau.getByLabel('Titre').boundingBox();
+  expect((await phrase.boundingBox()).y).toBeLessThan(titre.y);
+  await expect(boutonsDe(panneau)).toHaveText([
+    'Fermer',
+    'Mettre dans Prêt',
+    'Enregistrer',
+    REPARTIR,
+    'Supprimer',
+  ]);
+  await expect(repartir).not.toHaveClass(/fort/);
+
+  // « Annuler » n'envoie rien.
+  const envois = [];
+  let relacher;
+  const retenue = new Promise((resoudre) => {
+    relacher = resoudre;
+  });
+  await page.route('**/api/kanban', async (route) => {
+    envois.push(route.request().postDataJSON());
+    await retenue;
+    await route.continue();
+  });
+  expect(await cliquer(page, repartir, false)).toBe(confirmationRepartir(2));
+  await expect(panneau).toBeVisible();
+  await expect(repartir).toBeEnabled();
+  expect(envois).toEqual([]);
+
+  await panneau.getByLabel('Titre').fill('Importer');
+  await panneau.getByLabel('Demande', { exact: true }).fill('Importer depuis un lien');
+  await panneau.getByRole('checkbox', { name: /#3/ }).check();
+  await cliquer(page, repartir, true);
+  const pendant = bouton(panneau, 'Effacement…');
+  await expect(pendant).toHaveAttribute('aria-busy', 'true');
+  for (const b of await boutonsDe(panneau).all()) await expect(b).toBeDisabled();
+  relacher();
+  await expect(panneau).toHaveCount(0);
+  expect(envois).toEqual([
+    { action: 'repartir', id: 2, titre: 'Importer', texte: 'Importer depuis un lien', depend_de: [3] },
+  ]);
+  await expect(carte(page, 'Prêt', 2)).toBeFocused();
+  expect(kabiri.ticket(2).travail).toBeUndefined();
+  await page.unroute('**/api/kanban');
+
+  // Dans « Prêt » : la suppression le dit, sans « Repartir de zéro ».
+  await ouvrir('Prêt', 4);
+  await expect(repartir).toHaveCount(0);
+  await expect(phrase).toHaveCount(0);
+  expect(await cliquer(page, bouton(panneau, 'Supprimer'), false)).toBe(
+    'Supprimer le ticket #4\u00a0? Son travail gardé sera effacé avec lui.',
+  );
+  await fermer();
+
+  // Les refus, le panneau resté ouvert.
+  await ouvrir('À trier', 1);
+  expect(await cliquer(page, bouton(panneau, 'Supprimer'), false)).toBe(
+    'Supprimer le ticket #1\u00a0? Son travail gardé sera effacé avec lui.',
+  );
+  const changer = (change) =>
+    kabiri.ecrire(
+      'factory/suivis/kanban.json',
+      contenuKanban(tickets.map((t) => (t.id === 1 ? { ...t, ...change } : t))),
+    );
+  changer({ statut: 'prêt', pret: '2026-12-29T12:00:00Z' });
+  await cliquer(page, repartir, true);
+  const refus = panneau.getByRole('alert');
+  await expect(refus).toHaveText(
+    "Le ticket #1 n'est plus dans « À trier » : rien n'a changé. Ferme ce panneau pour voir où il en est.",
+  );
+  changer({ travail: undefined });
+  await cliquer(page, repartir, true);
+  await expect(refus).toHaveText(
+    "Le ticket #1 n'a plus de travail gardé : rien n'a changé. Clique sur « Mettre dans Prêt » pour le développer.",
+  );
+  await expect(panneau).toBeVisible();
+  await fermer();
+
+  // Kabiri arrêté : lecture seule.
+  await page.unroute('**/donnees/projet.json');
+  changer({});
+  await expect(carte(page, 'À trier', 1)).toContainText('Travail gardé');
+  await kabiri.couper();
+  await expect(avis(page, 'Kabiri est arrêté.')).toBeVisible();
+  await ouvrir('À trier', 1);
+  await expect(panneau).toContainText('Bloqué : arrêté à ta demande');
+  await expect(phrase).toHaveText('Son travail est gardé.');
+  await expect(repartir).toHaveCount(0);
+  await fermer();
+  await ouvrir('À trier', 5);
+  await expect(panneau).toContainText('Pas encore dans le projet : le projet a bougé.');
+  await expect(panneau.locator('.note')).toHaveText('Le travail est fini et gardé.');
+  await expect(repartir).toHaveCount(0);
+});
+
+test('REQ087_AC11 REQ014_AC5 : l’avis d’attente cite le travail menacé, la pause du retour aussi', async ({
+  page,
+  context,
+}) => {
+  const tickets = [demande(3, 'prêt'), demande(4, 'prêt', { travail: 'fini' })];
+  kabiri = await lancerRetenu(context, tickets);
+  const fichiers = { genre: 'fichiers', fichiers: ['app.js', 'notes.md'] };
+  let traitement = { pause: null, attente: fichiers };
+  await page.route('**/donnees/traitement.json', (route) => route.fulfill({ json: traitement }));
+  await page.goto(kabiri.adresse);
+  const attente = avis(page, 'Fichiers non commités.');
+  const menace = (id) =>
+    `Fichiers non commités. Mets-les de côté avec git stash -u, sans les commiter : sinon, le travail de #${id} ne pourra plus entrer dans le projet. Les tickets repartiront seuls.app.jsnotes.md`;
+  await expect(texte(attente)).toHaveText(menace(4));
+  await expect(attente.locator('code', { hasText: 'git stash -u' })).toBeVisible();
+
+  // « Prêt » vide : le travail du ticket de « Développement » est menacé aussi.
+  kabiri.ecrire(
+    'factory/suivis/kanban.json',
+    contenuKanban([demande(5, 'en-cours', { travail: 'en-cours', pris: '2026-12-29T12:00:00Z' })]),
+  );
+  await expect(carte(page, 'Développement', 5)).toBeVisible();
+  await expect(texte(attente)).toHaveText(menace(5));
+  // Les autres attentes ne regardent que « Prêt » et « Analyse ».
+  traitement = { pause: null, attente: { genre: 'atelier' } };
+  // La page relit au changement du kanban : la copie, sans fichier, cache ceux que touche `relire`.
+  kabiri.ecrire(
+    'factory/suivis/kanban.json',
+    contenuKanban([demande(6, 'en-cours', { travail: 'en-cours', pris: '2026-12-29T12:00:00Z' })]),
+  );
+  await expect(carte(page, 'Développement', 6)).toBeVisible();
+  await expect(attente).toHaveCount(0);
+  await expect(avis(page, 'Atelier en cours.')).toHaveCount(0);
+
+  traitement = { pause: null, attente: fichiers };
+  kabiri.ecrire('factory/suivis/kanban.json', contenuKanban([demande(3, 'prêt')]));
+  await expect(texte(attente)).toHaveText(
+    'Fichiers non commités. Commite-les : le prochain ticket démarrera seul.app.jsnotes.md',
+  );
+
+  kabiri.ecrire(
+    'factory/suivis/kanban.json',
+    contenuKanban([demande(8, 'à-trier', { travail: 'fini', cause: 'le projet a bougé.' })]),
+  );
+  traitement = { pause: { ticket: 8, genre: 'retour', cause: 'le projet a bougé.' }, attente: null };
+  kabiri.relire();
+  await expect(texte(avis(page, 'En pause.'))).toHaveText(
+    `En pause. #8 est fini, mais pas encore dans le projet : le projet a bougé. ${REPRISE}`,
+  );
+  await expect(carte(page, 'À trier', 8).locator('.jeton')).toHaveText(PASTILLE);
+  await expect(carte(page, 'À trier', 8)).not.toContainText('Non réalisé');
+});

@@ -1,10 +1,17 @@
 // V-016 — Discussion : écrire, lire, questions, arrêt, reprise et recommencer ; sans produit et fil
 // illisible (P-018, P-019) ; retrouver et continuer (P-022) ; fil long sur trois largeurs.
-import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { annonces, bouton, ecouterSons, espionner, lancerKabiri, lancerTraitement } from './aides.js';
+import {
+  annonces,
+  bouton,
+  ecouterSons,
+  espionner,
+  git,
+  lancerKabiri,
+  lancerTraitement,
+} from './aides.js';
 
 const FICHIER = 'factory/suivis/discussion.json';
 const VIDE = "Écris ton message avant de l'envoyer.";
@@ -31,11 +38,9 @@ test.afterEach(() => kabiri?.arreter());
 // Un produit livré : un plan et un tag.
 function livrer() {
   kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
-  const git = (...args) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: kabiri.dossier });
-  git('init', '--quiet');
-  git('commit', '--quiet', '--allow-empty', '-m', 'v');
-  git('tag', 'v0.1.0');
+  git(kabiri.dossier, 'init', '--quiet');
+  git(kabiri.dossier, 'commit', '--quiet', '--allow-empty', '-m', 'v');
+  git(kabiri.dossier, 'tag', 'v0.1.0');
 }
 
 const champDe = (page) => page.getByRole('textbox', { name: 'Ton message' });

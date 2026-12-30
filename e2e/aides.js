@@ -52,6 +52,33 @@ export const contenuKanban = (tickets = [], questions = []) => ({
   tickets,
 });
 
+// Un ticket de demande de `kanban.json`.
+export const ticket = (id, titre, statut = 'à-trier', autres) => ({
+  id,
+  type: 'demande',
+  titre,
+  texte: titre,
+  statut,
+  version: null,
+  local: false,
+  cree: '2026-12-02T10:00:00Z',
+  // Mis à l'instant : le traitement de « Prêt » attend encore.
+  pret: statut === 'prêt' ? new Date().toISOString().replace(/\.\d+Z$/, 'Z') : null,
+  ...autres,
+});
+
+// Une colonne du kanban, et l'avis qui contient `debut`.
+export const colonne = (page, nom) => page.getByRole('region', { name: nom, exact: true });
+export const avis = (page, debut) => page.getByRole('status').filter({ hasText: debut });
+
+// `git` dans ce dossier, avec une identité de test ; rend sa sortie.
+export const git = (dossier, ...args) =>
+  execFileSync(
+    'git',
+    ['-C', dossier, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args],
+    { encoding: 'utf8' },
+  ).trim();
+
 // L'avis quand `kanban.json` est illisible.
 export const AVIS_ILLISIBLE =
   'Aucun ticket ne démarre. Le fichier .kabiri/factory/suivis/kanban.json est illisible. Corrige-le ou restaure-le\u00a0: la page se mettra à jour seule.';
@@ -408,9 +435,13 @@ export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } =
     expect((await fin)[0]).toBe(0);
     writeFileSync(pid, tournant);
   };
-  // `kabiri kanban …`, comme une session le lance.
-  const kanban = (args, entree = '') =>
-    execFileSync(options.env.KABIRI, ['kanban', ...args], { ...options, input: entree });
+  // `kabiri kanban …`, comme une session le lance ; `copie` : la copie de travail où elle tourne.
+  const kanban = (args, entree = '', copie) =>
+    execFileSync(options.env.KABIRI, ['kanban', ...args], {
+      ...options,
+      ...(copie && { cwd: copie, env: { ...options.env, KABIRI_PROJET: dossier } }),
+      input: entree,
+    });
   // La discussion dont le dernier message attend sa réponse ; sans elle, la première.
   const discussionEnCours = () => {
     const suivis = join(dossier, '.kabiri/factory/suivis');
