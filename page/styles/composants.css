@@ -262,6 +262,10 @@ textarea.saisie.haute { min-height:190px; }
 .legende .demande-l { width:10px; height:10px; border-radius:var(--e-2); background:var(--accent); } .legende .mediane-l { width:18px; height:2px; background:var(--texte); }
 svg text.sur-bande { fill:var(--texte); }
 .rep.trois { grid-template-columns:minmax(120px,170px) 1fr 84px; } @media (max-width:640px) { .rep.trois { grid-template-columns:1fr 76px; } }
+/* C-013, variante `tokens` (REQ-107) : montant et tokens dans la dernière colonne. */
+.rep.tokens { grid-template-columns:minmax(120px,190px) 1fr 74px max-content; }
+.rep.trois.tokens { grid-template-columns:minmax(120px,170px) 1fr max-content; }
+@media (max-width:640px) { .rep.tokens { grid-template-columns:1fr 64px 96px; } .rep.trois.tokens { grid-template-columns:1fr 96px; } }
 .inacheve { color:var(--alerte); }
 h1.demande.longue { font-size:var(--t-l); font-weight:600; }
 .intro { max-width:75ch; font-size:var(--t-m); margin:0; }

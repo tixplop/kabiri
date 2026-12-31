@@ -1,5 +1,5 @@
 // V-006 — commande en cours : ce que la factory consigne dans suivi.json.
-import { coutDe, sommeDesCouts } from '../commandes.js';
+import { coutDe, sommeDesCouts, totalTokens } from '../commandes.js';
 import {
   attente,
   barre,
@@ -51,7 +51,6 @@ export function quitterEnCours() {
   choisi = null;
 }
 const depuis = (debut, fin) => duree((fin ? Date.parse(fin) : Date.now()) - Date.parse(debut));
-const totalTokens = (c) => c.entree + c.cache_ecriture + c.cache_lecture + c.sortie;
 // Le coût d'un suivi ; « tarif manquant » quand aucun de ses appels n'a de tarif.
 function prixDuSuivi(cout) {
   if (cout.appels > 0 && cout.sans_tarif >= cout.appels) return 'tarif manquant';

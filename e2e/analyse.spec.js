@@ -62,6 +62,18 @@ const questions = () =>
   JSON.parse(readFileSync(join(kabiri.dossier, '.kabiri/factory/suivis/kanban.json'), 'utf8'))
     .questions ?? [];
 
+// La consommation d'une session, comme Claude Code la rend : `total` tokens.
+const consommes = (total) => ({
+  modelUsage: {
+    'claude-opus-5-6': {
+      inputTokens: 1000,
+      outputTokens: 1000,
+      cacheCreationInputTokens: 1000,
+      cacheReadInputTokens: total - 3000,
+    },
+  },
+});
+
 test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, les lire et les arrêter (P-023)', async ({
   page,
   context,
@@ -108,9 +120,9 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   await fermerLe();
 
   // #2 finit, #3 échoue, #4 pose une question : la page suit sans recharger.
-  kabiri.finir(1, rendu('## Voie\n\nDirecte, pour copier.', { total_cost_usd: 0.35 }), ANALYSES);
+  kabiri.finir(1, rendu('## Voie\n\nDirecte, pour copier.', { total_cost_usd: 0.35, ...consommes(420_000) }), ANALYSES);
   await expect(carte(page, 'Analyse', 2)).toContainText('Analyse terminée');
-  await expect(carte(page, 'Analyse', 2)).toContainText('Analyse : 0,32 €');
+  await expect(carte(page, 'Analyse', 2)).toContainText('Analyse : 0,32 € · 420 k tokens');
   await analyse(2);
   kabiri.finir(2, '{"is_error": true, "result": "", "total_cost_usd": 0.1}', ANALYSES);
   await expect(carte(page, 'Analyse', 3)).toContainText('Analyse échouée');
@@ -122,7 +134,9 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
 
   // Terminée : coût, pas de journal, l'analyse à déplier.
   await carte(page, 'Analyse', 2).press('Enter');
-  await expect(panneau.locator('.rang')).toHaveText("Analyse terminéeCoût de l'analyse : 0,32 €");
+  await expect(panneau.locator('.rang')).toHaveText(
+    "Analyse terminéeCoût de l'analyse : 0,32 € · 420 k tokens",
+  );
   await expect(note).toHaveText('Le ticket attend #1.');
   await expect(boutonsDe(panneau)).toHaveText([
     'Fermer',
@@ -442,12 +456,12 @@ test("REQ082_AC9_AC10_AC11_AC12_AC13_REQ069_AC6_REQ079_AC3 : une demande close p
   await bouton(panneau, 'Envoyer la réponse').click();
   await expect(panneau).toHaveCount(0);
   await reponse;
-  kabiri.finir(1, rendu(analyse, { total_cost_usd: 0.35 }), ANALYSES);
+  kabiri.finir(1, rendu(analyse, { total_cost_usd: 0.35, ...consommes(380_000) }), ANALYSES);
   await expect(lignesDe('Fait', 2)).toHaveText([
     TITRE,
     '#2',
     'Rien à développer',
-    'Analyse : 0,32 €',
+    'Analyse : 0,32 € · 380 k tokens',
   ]);
   // #1 finit, développé sans commit : la seule carte à « Rien à livrer ».
   kabiri.kanban(['fait', '1']);

@@ -10,7 +10,7 @@ import {
   texteMisEnForme,
 } from '../composants.js';
 import { agir } from '../donnees.js';
-import { STATUTS, dureeActive, jour, pluriel, prix } from '../format.js';
+import { STATUTS, dureeActive, jour, pluriel, prixEtTokens } from '../format.js';
 import {
   REVUES,
   commandeDe,
@@ -243,7 +243,7 @@ function leRapport(etat, r, redessiner) {
     jour(r.date),
     version(r.version),
     audit ? null : portee(r),
-    commande ? `${dureeActive(commande.actif)} · ${prix(commande)}` : null,
+    commande ? `${dureeActive(commande.actif)} · ${prixEtTokens(commande)}` : null,
   ];
   return [
     retour,

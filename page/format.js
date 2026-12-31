@@ -39,8 +39,20 @@ export const prix = ({ usd, sans }, { suite, ecrire = montant } = {}) =>
 export const pourcentage = (valeur) => `${valeur}\u00a0%`;
 
 export const tokens = (n) => {
-  if (n >= 1e6) return `${nombre(n / 1e6, 1)}\u00a0M`;
+  // Dès 999 500, l'arrondi en milliers écrirait « 1 000 k ».
+  if (n >= 999_500) return `${nombre(n / 1e6, 1)}\u00a0M`;
   return n >= 1e3 ? `${nombre(n / 1e3)}\u00a0k` : nombre(n);
+};
+
+export const nTokens = (n) => `${tokens(n)}\u00a0tokens`;
+// Les tokens à dire à côté de ce coût : `null` s'ils sont inconnus, ou tant qu'il est à zéro.
+export const tokensDits = ({ usd, sans, tokens: n }) =>
+  n != null && (usd || sans) ? nTokens(n) : null;
+// Un coût réel et ses tokens : la ligne ne se coupe qu'avant ces derniers.
+export const prixEtTokens = (cout, options) => {
+  const montre = prix(cout, options);
+  const dits = tokensDits(cout);
+  return dits ? `${montre.replaceAll(' ', '\u00a0')}\u00a0· ${dits}` : montre;
 };
 
 // « 42 s », « 38 min », « 2 h 05 ».

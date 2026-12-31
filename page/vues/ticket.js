@@ -43,8 +43,10 @@ import {
   nombre,
   pluriel,
   prix,
+  prixEtTokens,
   quand,
   sansPoint,
+  tokensDits,
 } from '../format.js';
 import { lireValeur, parNom, remplir } from '../modeles.js';
 import { ouvrirJournal } from './journal.js';
@@ -852,10 +854,17 @@ function enTeteDe(t) {
   };
 }
 
-const coutDAnalyse = ({ analyse }) =>
-  analyse.cout != null
-    ? texteDeCout(() => `Coût de l'analyse : ${montant(analyse.cout)}`)
-    : null;
+// Le coût de l'analyse d'un ticket et ses tokens ; `null` s'il est inconnu.
+export const coutDeLAnalyse = ({ analyse }) =>
+  analyse?.cout != null ? { usd: analyse.cout, sans: 0, tokens: analyse.tokens } : null;
+// La précision d'un chiffre : les tokens de ce coût, s'ils se disent, puis la suite.
+export const precision = (cout, suite) =>
+  [tokensDits(cout), suite].filter(Boolean).join(' · ');
+
+const coutDAnalyse = (t) => {
+  const cout = coutDeLAnalyse(t);
+  return cout ? texteDeCout(() => `Coût de l'analyse : ${prixEtTokens(cout)}`) : null;
+};
 const etatDAnalyse = (texte, variante, t, suite) => [
   h(
     'div',
@@ -954,11 +963,14 @@ function ouvrirEnCours(etat, t) {
             ? [
                 'Coût',
                 texteDeCout(() => prix(coutDe([x.cout]))),
-                x.progression >= 10 && x.progression < 100
-                  ? texteDeCout(
-                      () => `environ ${montant((x.cout.usd * 100) / x.progression)} à la fin`,
-                    )
-                  : 'à ce jour',
+                texteDeCout(() =>
+                  precision(
+                    coutDe([x.cout]),
+                    x.progression >= 10 && x.progression < 100
+                      ? `environ ${montant((x.cout.usd * 100) / x.progression)} à la fin`
+                      : 'à ce jour',
+                  ),
+                ),
               ]
             : null,
           ['Depuis', duree(Date.now() - Date.parse(x.debut)), 'réponses attendues comprises'],
@@ -1038,7 +1050,7 @@ export function ouvrirBilan(etat, id) {
         : null,
       t?.fusion ? fusionDe(t.fusion) : null,
       chiffres([
-        ['Coût', texteDeCout(() => prix(c)), rapport(c.usd, (x) => x.usd)],
+        ['Coût', texteDeCout(() => prix(c)), precision(c, rapport(c.usd, (x) => x.usd))],
         ['Travail', dureeActive(c.actif), rapport(c.actif, (x) => x.actif)],
         c.taches.length
           ? [
@@ -1063,7 +1075,8 @@ export function ouvrirBilan(etat, id) {
             titre2('Où passe le coût'),
             repartition(
               roles.map(([a, cout]) => [ROLES[a] ?? a, cout.usd]),
-              (_, rang) => texteDeCout(() => prix(roles[rang][1])),
+              (_, rang) => texteDeCout(() => prixEtTokens(roles[rang][1])),
+              { tokens: true },
             ),
           ]
         : null,
@@ -1073,7 +1086,7 @@ export function ouvrirBilan(etat, id) {
             lignes(
               c.taches.map((q) => [
                 `${q.id} · ${q.titre}`,
-                texteDeCout(() => `${corrections(q)}${prix(q)}`),
+                texteDeCout(() => `${corrections(q)}${prixEtTokens(q)}`),
               ]),
             ),
           ]
@@ -1093,6 +1106,7 @@ export function ouvrirVersion(etat, version) {
   const commandes = commandesDe(etat);
   const livrees = demandesFaites(commandes).filter((c) => c.produit === version);
   const livraison = commandes.find((c) => c.version === version);
+  const cout = sommeDesCouts(livrees);
   montrer({
     titre: version,
     sousTitre: livraison ? `livrée le ${quand(livraison.fin)}` : null,
@@ -1106,7 +1120,7 @@ export function ouvrirVersion(etat, version) {
             'tâche',
           ),
         ],
-        ['Coût', texteDeCout(() => prix(sommeDesCouts(livrees))), 'hors livraison'],
+        ['Coût', texteDeCout(() => prix(cout)), precision(cout, 'hors livraison')],
         ['Travail', dureeActive(somme(livrees, (c) => c.actif)), 'hors livraison'],
       ]),
       titre2('Demandes'),
@@ -1115,7 +1129,7 @@ export function ouvrirVersion(etat, version) {
           .reverse()
           .map((c) => [
             h('a', { href: `#/d/${c.id}`, class: 'extrait' }, nomCommande(etat, c)),
-            texteDeCout(() => prix(c)),
+            texteDeCout(() => prixEtTokens(c)),
           ]),
       ),
     ],

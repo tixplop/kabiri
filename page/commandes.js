@@ -20,16 +20,26 @@ export function mediane(valeurs) {
   return n % 2 ? triees[n >> 1] : (triees[n / 2 - 1] + triees[n / 2]) / 2;
 }
 
-// Le coût des appels d'une commande, d'une tâche ou d'un suivi : ses dollars, et ses appels sans
-// tarif.
+// Les quatre sortes de tokens d'un appel ou d'une somme d'appels ; `NaN` s'il en manque une.
+export const totalTokens = (c) => c.entree + c.cache_ecriture + c.cache_lecture + c.sortie;
+// Le total de nombres de tokens : `null` dès que l'un d'eux est inconnu.
+const totalConnu = (liste, de) => {
+  const total = somme(liste, (x) => de(x) ?? Number.NaN);
+  return Number.isNaN(total) ? null : total;
+};
+
+// Le coût des appels d'une commande, d'une tâche ou d'un suivi : ses dollars, ses appels sans
+// tarif et ses tokens.
 export const coutDe = (agents = []) => ({
   usd: somme(agents, (a) => a.usd),
   sans: somme(agents, (a) => a.sans_tarif ?? 0),
+  tokens: totalConnu(agents, totalTokens),
 });
-// La somme de coûts `{ usd, sans }`.
+// La somme de coûts `{ usd, sans, tokens }`.
 export const sommeDesCouts = (liste) => ({
   usd: somme(liste, (c) => c.usd),
   sans: somme(liste, (c) => c.sans),
+  tokens: totalConnu(liste, (c) => c.tokens),
 });
 
 // Dans l'ordre de leur début. `produit` : la version qui a livré la commande, sinon `null`.

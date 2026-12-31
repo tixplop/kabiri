@@ -37,6 +37,8 @@ const carte = (page, titre) => page.locator('.ticket', { hasText: titre });
 const panneau = (page) => page.getByRole('dialog');
 const cliquer = (page, nom) => panneau(page).getByRole('button', { name: nom, exact: true }).click();
 
+// Les quatre nombres de tokens d'un appel : 1,5 M en tout.
+const TOKENS = { entree: 100_000, cache_ecriture: 200_000, cache_lecture: 1_150_000, sortie: 50_000 };
 // Une évolution livrée dans la v0.1.0 et une autre pas encore livrée.
 const commande = (jour, nom, autres) => ({
   debut: `2026-01-0${jour}T10:00:00Z`,
@@ -46,7 +48,7 @@ const commande = (jour, nom, autres) => ({
   statut: 'terminé',
   version: null,
   actif: 1800,
-  agents: [{ agent: 'developer', usd: 2, sans_tarif: 0 }],
+  agents: [{ agent: 'developer', usd: 2, sans_tarif: 0, ...TOKENS }],
   taches: [],
   ...autres,
 });
@@ -55,7 +57,9 @@ const HISTORIQUE = [
   commande(2, 'release', { version: 'v0.1.0' }),
   commande(3, 'improve', {
     arguments: 'Trier par durée',
-    taches: [{ id: 'T-001', titre: 'Tri', corrections: 1, agents: [] }],
+    taches: [
+      { id: 'T-001', titre: 'Tri', corrections: 1, agents: [{ usd: 2, sans_tarif: 0, ...TOKENS }] },
+    ],
   }),
 ]
   .map((c) => `demande(${JSON.stringify(c)});\n`)
@@ -227,9 +231,22 @@ test("REQ009_AC3_AC4_AC9_AC20_AC22 REQ012_AC7 : la vie d'un ticket, mise à jour
   await carte(page, 'Trier par durée').click();
   await expect(panneau(page)).toContainText('pas encore livré');
   await expect(panneau(page)).toContainText('T-001 · Tri');
+  // REQ107_AC1 : les tokens à côté de chaque coût des panneaux.
+  const precisionDuCout = panneau(page).locator('.chiffres small').first();
+  await expect(precisionDuCout).toHaveText('1,5 M tokens · 1,0 × la médiane');
+  await expect(panneau(page).locator('.rep.tokens .n:not(.doux)')).toHaveText(
+    '1,80 € · 1,5 M tokens',
+  );
+  await expect(panneau(page).locator('li', { hasText: 'T-001' }).locator('span').last()).toHaveText(
+    '1 corr. · 1,80 € · 1,5 M tokens',
+  );
   await cliquer(page, 'Fermer');
   await carte(page, 'v0.1.0').click();
   await expect(panneau(page).getByRole('link', { name: 'Noter les plats' })).toBeVisible();
+  await expect(panneau(page).locator('.chiffres small').nth(1)).toHaveText(
+    '1,5 M tokens · hors livraison',
+  );
+  await expect(panneau(page).locator('li span').last()).toHaveText('1,80 € · 1,5 M tokens');
   await cliquer(page, 'Fermer');
 
   // Une revue faite montre son verdict et mène à son rapport.
@@ -426,7 +443,8 @@ test('REQ009_AC11_AC18 REQ024_AC3_AC5 : en 390 px, le kanban défile dans sa zon
   expect(await zone.evaluate((e) => e.scrollLeft)).toBe(200);
   expect((await largeurs()).page).toBe(390);
 
-  // Le bilan d'une demande faite : chaque montant reste sur la ligne de son nom.
+  // Le bilan d'une demande faite : chaque montant reste sur la ligne de son nom, centré sur lui
+  // quand ses tokens passent dessous.
   const faite = commande(3, 'improve', { arguments: 'Trier par durée' });
   kabiri.ecrire('factory/suivis/historique.js', `demande(${JSON.stringify(faite)});\n`);
   ecrireKanban([
@@ -450,9 +468,11 @@ test('REQ009_AC11_AC18 REQ024_AC3_AC5 : en 390 px, le kanban défile dans sa zon
       listes.flatMap((liste) => {
         const noms = liste.querySelectorAll(':scope > span:not(.n)');
         const montants = liste.querySelectorAll(':scope > .n');
-        return [...noms].map((nom, i) =>
-          Math.abs(nom.getBoundingClientRect().top - montants[i].getBoundingClientRect().top),
-        );
+        const milieu = (e) => {
+          const b = e.getBoundingClientRect();
+          return b.top + b.height / 2;
+        };
+        return [...noms].map((nom, i) => Math.round(Math.abs(milieu(nom) - milieu(montants[i]))));
       }),
     );
   // Trois délais et un rôle.
@@ -495,20 +515,38 @@ const tient = (avis) => ({
     '.pied 1/1',
   ],
 });
+// Les textes coupés par leur cadre : ceux des `parties` de chaque élément `cadres`. Un cadre hors de
+// la partie visible de sa colonne n'est pas coupé pour autant.
+const coupes = (page, cadres, parties) =>
+  page.locator(cadres).evaluateAll(
+    (lus, choix) =>
+      lus.flatMap((carte) => {
+        const cadre = carte.getBoundingClientRect();
+        return [...carte.querySelectorAll(choix)]
+          .filter((e) => {
+            const b = e.getBoundingClientRect();
+            return (
+              !b.height || e.scrollWidth > e.clientWidth || b.bottom > cadre.bottom || b.right > cadre.right
+            );
+          })
+          .map((e) => e.textContent);
+      }),
+    parties,
+  );
 // Les libellés, valeurs et précisions des chiffres qui sont coupés.
-const chiffresCoupes = (page) =>
-  page.locator('.chiffres > div').evaluateAll((cartes) =>
-    cartes.flatMap((carte) => {
-      const cadre = carte.getBoundingClientRect();
-      return [...carte.querySelectorAll('dt, dd, small')]
-        .filter((e) => {
-          const b = e.getBoundingClientRect();
-          return (
-            !b.height || e.scrollWidth > e.clientWidth || b.bottom > cadre.bottom || b.right > cadre.right
-          );
-        })
-        .map((e) => e.textContent);
-    }),
+const chiffresCoupes = (page) => coupes(page, '.chiffres > div', 'dt, dd, small');
+// Les titres de colonne qui ne tiennent pas sur une ligne avec leur nombre.
+const titresCoupes = (page) =>
+  page.locator('.col-k h2').evaluateAll((titresLus) =>
+    titresLus
+      .filter((h2) => {
+        const nom = document.createRange();
+        nom.selectNodeContents(h2.firstChild);
+        const lus = [...nom.getClientRects()];
+        const nombre = h2.querySelector('small').getBoundingClientRect();
+        return lus.length !== 1 || nombre.top >= lus[0].bottom || h2.scrollWidth > h2.clientWidth;
+      })
+      .map((h2) => h2.textContent),
   );
 
 test('REQ009_AC12_AC13_AC14_AC15_AC16_AC17_AC28 : le kanban tient dans la fenêtre, chaque colonne défile seule', async ({
@@ -638,9 +676,95 @@ test('REQ009_AC12_AC13_AC14_AC15_AC16_AC17_AC28 : le kanban tient dans la fenêt
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
-const analyse = (etat, cout = null, cause = null) => ({ etat, cause, cout });
+test('REQ107_AC12 REQ009_AC16_AC25 : les coûts et leurs tokens se lisent en entier, en grand et sur téléphone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  // Près d’un milliard de tokens, et des appels sans tarif : les textes les plus longs.
+  const gros = {
+    ...TOKENS,
+    agent: 'developer',
+    cache_lecture: 987_000_000,
+    usd: 12.34,
+    sans_tarif: 1,
+  };
+  const passee = (jour) =>
+    commande(jour, 'improve', {
+      agents: [gros],
+      taches: [{ id: 'T-001', titre: 'Tri', corrections: 1, agents: [] }],
+    });
+  const historique = [
+    passee(1),
+    commande(2, 'release', { version: 'v0.1.0', agents: [] }),
+    passee(3),
+  ];
+  kabiri.ecrire(
+    'factory/suivis/historique.js',
+    historique.map((c) => `demande(${JSON.stringify(c)});\n`).join(''),
+  );
+  // La session de développement de #1 reste en cours.
+  kabiri.ecrire('faux/garder', '');
+  ecrireKanban([{ ...ticket(1, 'Importer une recette', 'prêt'), pret: '2026-01-02T11:00:00Z' }]);
+  await expect.poll(() => kabiri.ticket(1).commande).toBeTruthy();
+  const developpe = { ...kabiri.ticket(1), analyse: analyse('terminée', 12.34, null, 987_000_000) };
+  const fait = {
+    ...ticket(2, 'Trier par durée', 'fait'),
+    commande: '2026-01-03T10:00:00Z',
+    pret: '2026-01-03T09:00:00Z',
+    pris: '2026-01-03T10:00:00Z',
+    fini: '2026-01-03T11:00:00Z',
+  };
+  const question = {
+    id: 'a',
+    ticket: 1,
+    date: '2026-01-03T11:00:00Z',
+    outil: 'AskUserQuestion',
+    entree: { questions: [{ question: 'Quelle base ?' }] },
+  };
+  kabiri.ecrire('factory/suivis/suivi.json', {
+    commande: 'improve',
+    statut: 'en-cours',
+    arguments: 'Importer une recette',
+    debut: developpe.commande,
+    progression: 45,
+    cout: gros,
+  });
+  ecrireKanban([developpe, fait], [question]);
+  await page.goto(kabiri.adresse);
+  await expect(page.locator('.chiffres dt')).toHaveCount(5);
+  await expect(page.locator('.avis')).toHaveCount(1);
+  await expect(page.locator('.chiffres small').first()).toContainText('M tokens · environ');
+  // La carte en cours, la faite et la version livrée.
+  await expect(page.locator('.col-k .ticket', { hasText: 'M tokens' })).toHaveCount(3);
+  const lisibles = async () => {
+    expect(await chiffresCoupes(page)).toEqual([]);
+    expect(await coupes(page, '.col-k .ticket', 'span, small')).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  };
+  for (const theme of ['Passer au thème clair', 'Passer au thème sombre']) {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    expect(await fenetre(page)).toEqual(tient(1));
+    await lisibles();
+    for (const colonne of await page.locator('.col-k').all()) {
+      expect((await colonne.boundingBox()).height).toBeGreaterThanOrEqual(240);
+    }
+    expect(await page.locator('.tableau-k').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+    expect(await titresCoupes(page)).toEqual([]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await lisibles();
+    await page.getByRole('button', { name: theme }).click();
+  }
+});
 
-test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16_AC17 REQ078_AC9 REQ079_AC3_AC14 : la colonne « Analyse » à 1280 × 720 (P-023)', async ({
+const analyse = (etat, cout = null, cause = null, tokens = undefined) => ({
+  etat,
+  cause,
+  cout,
+  tokens,
+});
+
+test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16_AC17 REQ078_AC9 REQ079_AC3_AC14 REQ107_AC4_AC15 : la colonne « Analyse » à 1280 × 720 (P-023)', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -662,7 +786,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
     arguments: 'Importer une recette',
     debut: dev.commande,
     progression: 45,
-    cout: { usd: 1.2 },
+    cout: { usd: 1.2, ...TOKENS },
   });
   await page.goto(kabiri.adresse);
   const region = (nom) => colonne(page, nom);
@@ -676,7 +800,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
   const enAnalyse = (id, titre, etat) => ({ ...ticket(id, titre, 'analyse'), analyse: etat });
   const attendant = (t, ...depend_de) => ({ ...t, depend_de });
   const finie = attendant(
-    enAnalyse(39, 'Copier la liste de courses', analyse('terminée', 0.35)),
+    enAnalyse(39, 'Copier la liste de courses', analyse('terminée', 0.35, null, 420_000)),
     38,
     44,
   );
@@ -686,7 +810,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
   );
   const coupee = attendant(enAnalyse(42, 'Noter une recette', analyse('interrompue')), 38);
   const analyses = [finie, echouee, attendant(enCours, 38), coupee];
-  const developpe = { ...dev, analyse: analyse('terminée', 0.3) };
+  const developpe = { ...dev, analyse: analyse('terminée', 0.3, null, 360_000) };
   const livraison = { ...ticket(43, 'Livraison', 'prêt'), type: 'livraison' };
   const aTrier = attendant(ticket(44, 'Traduire une recette'), 38);
   const question = {
@@ -710,7 +834,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
     'Copier la liste de courses',
     '#39',
     'Analyse terminée',
-    'Analyse : 0,32 €',
+    'Analyse : 0,32 € · 420 k tokens',
     'Attend #38, #44',
     '#44 est dans « À trier » : mets-le dans « Prêt ».',
   ]);
@@ -740,8 +864,8 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
     '#38',
     '',
     '45 %',
-    '1,08 € à ce jour',
-    'Analyse : 0,27 €',
+    '1,08 € à ce jour · 1,5 M tokens',
+    'Analyse : 0,27 € · 360 k tokens',
   ]);
   await expect(lignes(39).nth(2)).toHaveClass('pastille-s oui');
   await expect(lignes(40).nth(2)).toHaveClass('pastille-s critique');
@@ -759,25 +883,24 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
   ]);
   // 2 $ faits et 1,20 $ en cours, le reste de #38, puis les quatre demandes de « Analyse ».
   const prevu = page.locator('.chiffres > div').first().locator('small');
-  await expect(prevu).toHaveText('environ 11,40 € à la livraison');
+  await expect(prevu).toHaveText('3,0 M tokens · environ 11,40 € à la livraison');
+  // La médiane des tokens, à côté de celle du coût.
+  await expect(page.locator('.chiffres > div').nth(1).locator('small')).toHaveText(
+    '1,5 M tokens · médiane sur 2 demandes',
+  );
+  await expect(region('Livré').locator('.ticket small')).toHaveText(
+    '1 demande · 1,80 € · 1,5 M tokens',
+  );
+  await expect(region('Fait').locator('.ticket small')).toHaveText(
+    '1 tâche · 30 min · 1,80 € · 1,5 M tokens',
+  );
 
   // Tout tient, les six colonnes en entier, chaque titre sur une ligne.
   expect(await fenetre(page)).toEqual(tient(1));
   expect(await chiffresCoupes(page)).toEqual([]);
   await verifierPied(page);
   expect(await page.locator('.tableau-k').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
-  const titresCoupes = await page.locator('.col-k h2').evaluateAll((titresLus) =>
-    titresLus
-      .filter((h2) => {
-        const nom = document.createRange();
-        nom.selectNodeContents(h2.firstChild);
-        const lus = [...nom.getClientRects()];
-        const nombre = h2.querySelector('small').getBoundingClientRect();
-        return lus.length !== 1 || nombre.top >= lus[0].bottom || h2.scrollWidth > h2.clientWidth;
-      })
-      .map((h2) => h2.textContent),
-  );
-  expect(titresCoupes).toEqual([]);
+  expect(await titresCoupes(page)).toEqual([]);
 
   // La règle : deux lignes, à côté de « Nouveau ticket ».
   const regle = page.locator('.outils .petit');
@@ -808,6 +931,12 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
   await page.locator('.avis').getByRole('button', { name: 'Répondre' }).click();
   await expect(panneau(page)).toContainText('Ticket #41 · Convertir les mesures');
   await cliquer(page, 'Fermer');
+  // Le ticket en cours : ses tokens avant la projection, en euros seuls.
+  await numero(38).click();
+  await expect(panneau(page).locator('.chiffres small').first()).toHaveText(
+    '1,5 M tokens · environ 2,40 € à la fin',
+  );
+  await cliquer(page, 'Fermer');
   await numero(43).click();
   await expect(panneau(page)).toContainText(
     /Importer une recette\s*en cours[\s\S]*Copier la liste de courses\s*en analyse[\s\S]*Noter une recette\s*en analyse/,
@@ -817,7 +946,11 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
   // Sans livraison : le prévu compte « Analyse » et « Prêt », et personne n'attend.
   const demande = attendant(ticket(45, 'Classer par saison', 'prêt'), 39);
   ecrireKanban([developpe, ...analyses, demande]);
-  await expect(prevu).toHaveText('environ 13,20 € avec « Analyse » et « Prêt »');
+  await expect(prevu).toHaveText('3,0 M tokens · environ 13,20 € avec « Analyse » et « Prêt »');
+  // Sous « Prêt », une estimation reste en euros seuls.
+  await expect(region('Prêt').locator('.liste > p')).toHaveText(
+    "Dans l'ordre. Environ 1,80 € pour 1 demande.",
+  );
   await expect(lignes(45)).toHaveText(['Classer par saison', '#45', 'Attend #39']);
 
   // En tête de « Prêt », elle attend tant qu'une des deux colonnes a un ticket.
@@ -866,7 +999,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
     'Copier la liste de courses',
     '#39',
     'Analyse terminée',
-    'Analyse : 0,32 €',
+    'Analyse : 0,32 € · 420 k tokens',
   ]);
   expect(await page.evaluate(() => window.sansRechargement)).toBe(true);
 });

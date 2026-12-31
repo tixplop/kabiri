@@ -30,6 +30,7 @@ import {
   pluriel,
   pourcentage,
   prix,
+  prixEtTokens,
   sansPoint,
 } from '../format.js';
 import { VERDICTS, compte } from './revues.js';
@@ -40,6 +41,7 @@ import {
   colonneDe,
   commandeDe,
   commandesDe,
+  coutDeLAnalyse,
   delai,
   nomCommande,
   nomTicket,
@@ -48,6 +50,7 @@ import {
   ouvrirNouveau,
   ouvrirTicket,
   ouvrirVersion,
+  precision,
   rapportDe,
   ticketsDe,
 } from './ticket.js';
@@ -151,8 +154,10 @@ const cliquer = (action) => ({
   },
 });
 
-const coutDAnalyse = ({ analyse }) =>
-  analyse?.cout != null ? `Analyse\u00a0: ${montant(analyse.cout)}` : null;
+const coutDAnalyse = (t) => {
+  const cout = coutDeLAnalyse(t);
+  return cout ? `Analyse\u00a0: ${prixEtTokens(cout)}` : null;
+};
 
 // Ce que montre un ticket de « Analyse », d'après l'état de son analyse.
 const ANALYSES = {
@@ -213,7 +218,8 @@ export function avancement(suivi, { questions, testsDe }) {
   ].filter(Boolean);
 }
 
-const coutACeJour = ({ cout }) => (cout ? prix(coutDe([cout]), { suite: 'à ce jour' }) : null);
+const coutACeJour = ({ cout }) =>
+  cout ? prixEtTokens(coutDe([cout]), { suite: 'à ce jour' }) : null;
 
 const enCommande = (suivi) => (suivi && !suivi.fin ? suivi : null);
 
@@ -293,7 +299,10 @@ function carteDemande(etat, c) {
     cle: `d${c.id}`,
     titre: nomCommande(etat, c),
     numero: t?.id,
-    details: [`${taches}${dureeActive(c.actif)} · ${prix(c)}`, c.rienALivrer ? 'Rien à livrer' : []],
+    details: [
+      `${taches}${dureeActive(c.actif)} · ${prixEtTokens(c)}`,
+      c.rienALivrer ? 'Rien à livrer' : [],
+    ],
     on: cliquer(() => ouvrirBilan(etat, c.id)),
   });
 }
@@ -308,6 +317,9 @@ function lesChiffres(etat) {
     ...cours.map((c) => coutDe(c.cout ? [c.cout] : [])),
   ]);
   const usdMedian = mediane(faites.map((c) => c.usd));
+  // La médiane des tokens se calcule à part de celle du coût, sur les demandes qui les donnent.
+  const connus = faites.map((c) => c.tokens).filter((n) => n != null);
+  const median = { usd: usdMedian, tokens: connus.length ? mediane(connus) : null };
   const pret = colonneDe(etat, 'prêt');
   const livraison = pret.findIndex((t) => t.type === 'livraison');
   const avant = livraison < 0 ? pret : pret.slice(0, livraison);
@@ -327,12 +339,19 @@ function lesChiffres(etat) {
       [
         `Coût depuis ${derniereVersion(commandesDe(etat)) || 'le début'}`,
         prix(depense),
-        demandes || cours.length
-          ? `environ ${prevu}${livraison < 0 ? ' avec «\u00a0Analyse\u00a0» et «\u00a0Prêt\u00a0»' : ' à la livraison'}`
-          : 'pas encore livré',
+        precision(
+          depense,
+          demandes || cours.length
+            ? `environ ${prevu}${livraison < 0 ? ' avec «\u00a0Analyse\u00a0» et «\u00a0Prêt\u00a0»' : ' à la livraison'}`
+            : 'pas encore livré',
+        ),
       ],
       faites.length
-        ? ["Coût d'une demande", montant(usdMedian), `médiane sur ${pluriel(faites.length, 'demande')}`]
+        ? [
+            "Coût d'une demande",
+            montant(usdMedian),
+            precision(median, `médiane sur ${pluriel(faites.length, 'demande')}`),
+          ]
         : null,
       faites.length
         ? ['Temps de travail', dureeActive(mediane(faites.map((c) => c.actif))), 'médiane par demande']
@@ -495,7 +514,7 @@ function colonneLivre(etat) {
         classe: i ? '' : 'livraison',
         titre: version,
         details: [
-          `${pluriel(demandes.length, 'demande')} · ${prix(sommeDesCouts(demandes))}`,
+          `${pluriel(demandes.length, 'demande')} · ${prixEtTokens(sommeDesCouts(demandes))}`,
         ],
         on: cliquer(() => ouvrirVersion(etat, version)),
       }),

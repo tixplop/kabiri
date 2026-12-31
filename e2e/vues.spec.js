@@ -321,6 +321,9 @@ const serre = (texte) => texte.replace(/\s+/g, '');
 
 const enDollars = (texte) => texte.replaceAll('€', '$');
 const texteDe = async (locator) => enDollars(serre((await locator.allInnerTexts()).join(' ')));
+// La référence n'a pas les tokens à côté des coûts du kanban et des revues (REQ-107).
+const sansTokens = (texte) =>
+  texte.replace(/[\d,]+[kM]?tokens·/g, '').replace(/·[\d,]+[kM]?tokens/g, '');
 // La vue de la référence sans son en-tête, propre à chaque page.
 const vueReference = (reference) =>
   reference.evaluate(() => {
@@ -347,7 +350,9 @@ async function memeVue(page, reference, adresse) {
   await page.goto(`${kabiri.adresse}/#/${adresse}`);
   await pareil(
     async () => ({
-      texte: await texteDe(page.locator('.contenu')),
+      texte: (adresse.startsWith('revues') ? sansTokens : String)(
+        await texteDe(page.locator('.contenu')),
+      ),
       dessins: (await page.locator('.contenu svg').allTextContents()).map(serre),
     }),
     () => lue(reference),
@@ -382,7 +387,13 @@ async function sansCommande(page) {
 const lireKanban = (page) =>
   page.evaluate(() => {
     // L'unité est normalisée avant le tri : la référence est en dollars.
-    const lire = (texte) => texte.replace(/\s+/g, '').replaceAll('€', '$');
+    const lire = (texte) =>
+      texte
+        .replace(/\s+/g, '')
+        .replaceAll('€', '$')
+        // Comme `sansTokens`, hors d'atteinte dans la page.
+        .replace(/[\d,]+[kM]?tokens·/g, '')
+        .replace(/·[\d,]+[kM]?tokens/g, '');
     const fragments = (e) => {
       const marcheur = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
       const lus = [];
@@ -446,6 +457,7 @@ test('REQ009_AC2_AC8 REQ101_AC8 REQ106_AC1_AC7 : avec la même mémoire, les mê
       await texteDe(page.locator('.outils .petit')),
     );
     await expect(page.locator('.chiffres')).toContainText('€');
+    await expect(page.locator('.chiffres')).toContainText('M tokens');
     await sansCommande(page);
   });
 
@@ -455,7 +467,9 @@ test('REQ009_AC2_AC8 REQ101_AC8 REQ106_AC1_AC7 : avec la même mémoire, les mê
     }
     await memeVue(page, reference, 'revues/absent.md');
     await page.goto(`${kabiri.adresse}/#/revues/revue.md`);
-    await expect(page.locator('.contenu .petit', { hasText: '€' })).toHaveCount(1);
+    await expect(page.locator('.contenu .petit', { hasText: '€' })).toHaveText(
+      /10 min · 1,50\s€\s· 3,0\sM\stokens$/,
+    );
   });
 
   await test.step('Statistiques et détails', async () => {
@@ -641,13 +655,17 @@ test('REQ109_AC6_AC10_AC17 REQ106_AC5 : un taux changé met à jour les pages ou
   await expect(livree).toContainText('1 demande · 9,00 € +');
   await livree.click();
   const panneau = bilan.getByRole('dialog');
-  await expect(panneau.locator('.chiffres dd').nth(1)).toHaveText('9,00 € +hors livraison');
+  await expect(panneau.locator('.chiffres dd').nth(1)).toHaveText(
+    '9,00 € +3,0 M tokens · hors livraison',
+  );
   await expect(panneau.locator('li')).toContainText('9,00 € +');
 
   choisirTaux(kabiri, 0.5);
   await expect(note).toContainText('au taux de 0,50 € pour 1 dollar (31 décembre 2026)');
   await expect(estime).toContainText('5,00 € +');
-  await expect(panneau.locator('.chiffres dd').nth(1)).toHaveText('5,00 € +hors livraison');
+  await expect(panneau.locator('.chiffres dd').nth(1)).toHaveText(
+    '5,00 € +3,0 M tokens · hors livraison',
+  );
   await expect(panneau.locator('li')).toContainText('5,00 € +');
   await bilan.close();
 

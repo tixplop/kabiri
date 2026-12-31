@@ -3634,3 +3634,34 @@ test("REQ079_AC2_AC9_AC10 C-016 variante analyse : clavier, lecture à chaque ou
   await expect(corps).toHaveText('Relu.');
   await expect(bloc.getByRole('alert')).toHaveCount(0);
 });
+
+test('C-013 répartition, variante tokens : la valeur et ses tokens sur une ligne, en dessous sur téléphone', async ({
+  page,
+}) => {
+  const valeurs = ['1,62\u00a0€\u00a0· 2,0\u00a0M\u00a0tokens', '0,81\u00a0€\u00a0· 980\u00a0k\u00a0tokens'];
+  // Les deux formes : sans précision, et avec une précision avant la valeur.
+  await page.evaluate((lus) => {
+    const { C } = window.galerie;
+    const paires = (...precision) => [['Développeur', 2, ...precision], ['Relecteur', 1, ...precision]];
+    document.querySelector('main').replaceChildren(
+      C.repartition(paires(), (_, rang) => lus[rang], { tokens: true }),
+      C.repartition(paires('12 min'), (_, rang) => lus[rang], { tokens: true }),
+    );
+  }, valeurs);
+  const reps = page.locator('main .rep');
+  await expect(reps).toHaveClass(['rep trois tokens', 'rep tokens']);
+  const lues = reps.locator('.n:not(.doux)');
+  await expect(lues).toHaveText([...valeurs, ...valeurs]);
+  const lignes = () =>
+    lues.evaluateAll((es) =>
+      es.map((e) => Math.round(e.offsetHeight / Number.parseFloat(getComputedStyle(e).lineHeight))),
+    );
+  const debordements = () => reps.evaluateAll((es) => es.map((e) => e.scrollWidth - e.clientWidth));
+  await page.setViewportSize({ width: 1280, height: 720 });
+  expect(await lignes()).toEqual([1, 1, 1, 1]);
+  expect(await debordements()).toEqual([0, 0]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await lues.evaluateAll((es) => es.map((e) => e.offsetWidth))).toEqual([96, 96, 96, 96]);
+  expect(await lignes()).toEqual([2, 2, 2, 2]);
+  expect(await debordements()).toEqual([0, 0]);
+});

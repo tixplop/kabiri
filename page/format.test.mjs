@@ -7,9 +7,12 @@ import {
   enEuros,
   eurosPourUnDollar,
   montant,
+  nTokens,
   prix,
+  prixEtTokens,
   reglerLeTaux,
   tauxUtilise,
+  tokens,
   total,
 } from './format.js';
 
@@ -59,7 +62,7 @@ test('REQ106_AC5 : un coût avec des appels sans tarif garde son « + », sommes
   reglerLeTaux(TAUX);
   const complet = coutDe([{ usd: 1, sans_tarif: 0 }]);
   const partiel = coutDe([{ usd: 1, sans_tarif: 0 }, { usd: 2, sans_tarif: 3 }]);
-  assert.deepEqual(partiel, { usd: 3, sans: 3 });
+  assert.deepEqual(partiel, { usd: 3, sans: 3, tokens: null });
   assert.equal(prix(complet), '0,90\u00a0€');
   assert.equal(prix(partiel), '2,70\u00a0€ +');
   assert.equal(prix(sommeDesCouts([complet, partiel])), '3,60\u00a0€ +');
@@ -101,4 +104,78 @@ test('un taux s’écrit avec deux décimales au moins, sans en perdre', () => {
   assert.equal(ecrireTaux(0.9437), '0,9437');
   assert.equal(ecrireTaux(1), '1,00');
   assert.equal(ecrireTaux(0.000012), '0,000012');
+});
+
+// Un appel : ses quatre nombres de tokens.
+const appel = (usd, [entree, cache_ecriture, cache_lecture, sortie], sans_tarif = 0) => ({
+  usd,
+  sans_tarif,
+  entree,
+  cache_ecriture,
+  cache_lecture,
+  sortie,
+});
+
+test('REQ107_AC1 : le coût, puis le total des quatre sortes de tokens', () => {
+  reglerLeTaux(TAUX);
+  const agents = [appel(8, [1_000_000, 2_000_000, 6_000_000, 600_000]), appel(0.8794, [40_000, 3000, 600, 85])];
+  const [lue] = lireCommandes(
+    `demande(${JSON.stringify({ debut: 'd', commande: 'build', agents, taches: [{ agents }] })});`,
+  );
+  assert.equal(lue.tokens, 9_643_685);
+  assert.equal(lue.taches[0].tokens, 9_643_685);
+  assert.equal(prixEtTokens(lue), '7,99\u00a0€\u00a0· 9,6\u00a0M\u00a0tokens');
+  assert.equal(sommeDesCouts([lue, lue]).tokens, 19_287_370);
+  assert.equal(nTokens(850), '850\u00a0tokens');
+  assert.equal(nTokens(420_000), '420\u00a0k\u00a0tokens');
+});
+
+test('REQ107_AC2 : mille milliers arrondis s’écrivent en millions', () => {
+  assert.equal(tokens(999_999), '1,0\u00a0M');
+  assert.equal(tokens(999_500), '1,0\u00a0M');
+  assert.equal(tokens(999_499), '999\u00a0k');
+});
+
+test('REQ107_AC8 : tokens inconnus ou coût à zéro, le coût seul, jamais « 0 token »', () => {
+  reglerLeTaux(TAUX);
+  for (const inconnus of [null, undefined]) {
+    assert.equal(prixEtTokens({ usd: 2, sans: 0, tokens: inconnus }), '1,80\u00a0€');
+  }
+  assert.equal(prixEtTokens({ usd: 2, sans: 1 }, { suite: 'à ce jour' }), '1,80\u00a0€ + à ce jour');
+  // Un appel d'avant, sans ses quatre nombres.
+  assert.equal(coutDe([{ usd: 1, entree: 10 }]).tokens, null);
+  assert.equal(prixEtTokens(coutDe()), '0,00\u00a0€');
+  assert.equal(prixEtTokens({ usd: 0, sans: 0, tokens: 0 }), '0,00\u00a0€');
+  assert.equal(prixEtTokens({ usd: 0, sans: 0, tokens: 500 }), '0,00\u00a0€');
+  // Un coût à zéro parce que ses appels n'ont pas de tarif montre ses tokens.
+  assert.equal(
+    prixEtTokens({ usd: 0, sans: 2, tokens: 500 }),
+    '0,00\u00a0€\u00a0+\u00a0· 500\u00a0tokens',
+  );
+});
+
+test('REQ107_AC10 : une somme dont une partie a des tokens inconnus n’a pas de total', () => {
+  reglerLeTaux(TAUX);
+  const connu = coutDe([appel(1, [1000, 0, 0, 0])]);
+  const inconnu = coutDe([{ usd: 1, sans_tarif: 0 }]);
+  assert.equal(sommeDesCouts([connu, connu]).tokens, 2000);
+  const somme = sommeDesCouts([connu, inconnu]);
+  assert.equal(somme.tokens, null);
+  assert.equal(prixEtTokens(somme), '1,80\u00a0€');
+  assert.equal(coutDe([appel(1, [1000, 0, 0, 0]), { usd: 1 }]).tokens, null);
+});
+
+test('REQ107_AC11 : les tokens d’un modèle sans tarif sont comptés, pas son prix', () => {
+  reglerLeTaux(TAUX);
+  const cout = coutDe([appel(1, [1000, 0, 0, 0]), appel(0, [2000, 0, 0, 0], 3)]);
+  assert.deepEqual(cout, { usd: 1, sans: 3, tokens: 3000 });
+  assert.equal(prixEtTokens(cout), '0,90\u00a0€\u00a0+\u00a0· 3\u00a0k\u00a0tokens');
+});
+
+test('REQ107_AC13 : la ligne ne se coupe qu’avant les tokens', () => {
+  reglerLeTaux(TAUX);
+  assert.equal(
+    prixEtTokens({ usd: 4 / 3, sans: 1, tokens: 1_500_000 }, { suite: 'à ce jour' }),
+    '1,20\u00a0€\u00a0+\u00a0à\u00a0ce\u00a0jour\u00a0· 1,5\u00a0M\u00a0tokens',
+  );
 });

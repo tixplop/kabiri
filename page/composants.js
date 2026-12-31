@@ -1844,13 +1844,14 @@ export const lignes = (paires) =>
     null,
     paires.map(([nom, valeur]) => h('li', null, h('span', null, nom), h('span', null, valeur))),
   );
-// Des paires [nom, valeur], ou des triplets avec une précision écrite avant la valeur.
-export function repartition(paires, ecrire) {
+// Des paires [nom, valeur], ou des triplets avec une précision écrite avant la valeur. `tokens` :
+// la variante dont la valeur écrite porte aussi ses tokens.
+export function repartition(paires, ecrire, { tokens = false } = {}) {
   const precise = paires.some((p) => p.length > 2);
   const max = Math.max(...paires.map(([, v]) => v), 0.001);
   return h(
     'div',
-    { class: precise ? 'rep' : 'rep trois' },
+    { class: ['rep', precise ? '' : 'trois', tokens ? 'tokens' : ''].filter(Boolean).join(' ') },
     paires.map(([nom, valeur, precision], rang) => {
       const trace = h('div', { class: 'trace' });
       trace.style.width = `${(valeur * 100) / max}%`;
