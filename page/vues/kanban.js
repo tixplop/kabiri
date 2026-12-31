@@ -51,7 +51,7 @@ import {
 } from './ticket.js';
 
 const REGLE =
-  "Un ticket mis dans «\u00a0Prêt\u00a0» démarre seul. Pendant qu'un ticket est en développement, les demandes suivantes sont analysées. Un développement qui échoue met en pause.";
+  "Un ticket mis dans «\u00a0Prêt\u00a0» démarre seul. Pendant un développement, les demandes suivantes sont analysées, puis démarrent dès que possible. Un développement qui échoue met en pause.";
 const MODELES = [
   ['revue', 'Revue', 'Qualité, stabilité, sécurité'],
   ['audit', 'Audit de sécurité', 'Failles du code et des bibliothèques'],

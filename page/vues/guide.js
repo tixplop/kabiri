@@ -69,7 +69,7 @@ const texte = () =>
       " Ouvre « Discussion », écris ton message, puis clique sur « Envoyer ». La réponse s'affiche au-dessus. L'agent lit le projet et cherche sur le net, mais il ne modifie rien, sauf avec un MCP que tu as coché « Utilisable en discussion ».",
     ),
     p(
-      "Quand l'idée est mûre, demande-lui des tickets. Ouvre chaque ticket pour le relire. Tu peux changer son titre et son texte, le déplacer avec « Monter » et « Descendre », ou l'enlever avec « Retirer ». Puis crée-les avec le bouton du bas, par exemple « Créer les 3 tickets ». Ils vont dans « Prêt », donc ils démarrent seuls, l'un après l'autre.",
+      "Quand l'idée est mûre, demande-lui des tickets. Ouvre chaque ticket pour le relire. Tu peux changer son titre et son texte, le déplacer avec « Monter » et « Descendre », ou l'enlever avec « Retirer ». Puis crée-les avec le bouton du bas, par exemple « Créer les 3 tickets ». Ils vont dans « Prêt », donc ils démarrent seuls.",
     ),
     p(
       gras('Retrouver une discussion.'),
@@ -94,7 +94,7 @@ const texte = () =>
     ),
     p(
       gras('Analyse.'),
-      " Pendant qu'un ticket est en développement, Kabiri analyse les demandes suivantes, une à une. Si rien n'est en développement et qu'aucune analyse n'attend, la demande démarre sans analyse. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.",
+      " Pendant un développement, Kabiri analyse les demandes suivantes, une à une. Si rien n'est en développement et qu'aucune analyse n'attend, la demande démarre sans analyse. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.",
     ),
     p(
       "Pour suivre une analyse, ouvre l'onglet « Analyse » : il montre le travail en cours. Une fois l'analyse terminée, clique sur le ticket, puis sur « Lire l'analyse ». « Arrêter et remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
@@ -131,6 +131,13 @@ const texte = () =>
     p(
       gras('Fusion.'),
       " Si ton projet a reçu un commit pendant le travail, Kabiri réunit les deux et relance tous les tests, avant de toucher à ton projet. Si deux demandes se contredisent, il te pose la question. Ensuite, le ticket dit s'il y a eu un conflit, et où.",
+    ),
+    p(
+      gras('Deux demandes en même temps.'),
+      " Kabiri développe ensemble deux demandes qui ne dépendent pas l'une de l'autre. Une demande qui en attend une autre ne démarre qu'après elle. Si tu arrêtes l'une, ou si elle échoue, l'autre continue.",
+    ),
+    p(
+      "Les tests des deux passent l'un après l'autre. Deux développements consomment le budget Claude plus vite. Pour revenir à un seul, ouvre « Configuration ». Sous « Développements en même temps », choisis « 1 développement ».",
     ),
     p(
       'Un ticket fini passe dans « Fait ». Pour livrer une version, glisse le modèle « Livraison » dans « Prêt ».',
@@ -229,7 +236,7 @@ const texte = () =>
     ),
     p(
       gras('Développement.'),
-      " Ce que Kabiri fait maintenant : les étapes, l'avancement, la durée et le coût.",
+      " Ce que Kabiri fait maintenant : les étapes, l'avancement, la durée et le coût. Si deux tickets avancent en même temps, clique en haut sur celui que tu veux suivre.",
     ),
     p(
       gras("Le journal d'un ticket."),

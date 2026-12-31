@@ -638,7 +638,7 @@ test('REQ009_AC12_AC13_AC14_AC15_AC16_AC17_AC28 : le kanban tient dans la fenêt
 
 const analyse = (etat, cout = null, cause = null) => ({ etat, cause, cout });
 
-test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17 REQ078_AC9 REQ079_AC3_AC14 : la colonne « Analyse » à 1280 × 720 (P-023)', async ({
+test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16_AC17 REQ078_AC9 REQ079_AC3_AC14 : la colonne « Analyse » à 1280 × 720 (P-023)', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -780,7 +780,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17
   // La règle : deux lignes, à côté de « Nouveau ticket ».
   const regle = page.locator('.outils .petit');
   await expect(regle).toHaveText(
-    "Un ticket mis dans « Prêt » démarre seul. Pendant qu'un ticket est en développement, les demandes suivantes sont analysées. Un développement qui échoue met en pause.",
+    "Un ticket mis dans « Prêt » démarre seul. Pendant un développement, les demandes suivantes sont analysées, puis démarrent dès que possible. Un développement qui échoue met en pause.",
   );
   const place = await regle.evaluate((e) => {
     const lui = e.getBoundingClientRect();

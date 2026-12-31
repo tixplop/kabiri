@@ -125,10 +125,10 @@ l'agent se souvient de ce que vous avez dit.
 L'agent ne répond qu'à un message à la fois. Pendant ce temps, tu peux relire les autres
 discussions ou préparer un message, puis l'envoyer après sa réponse.
 
-**Analyse.** Pendant qu'un ticket est en développement, Kabiri analyse les demandes suivantes, une à
-une. Si rien n'est en développement et qu'aucune analyse n'attend, la demande démarre sans analyse.
-Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions.
-Les livraisons, les revues et les audits ne sont pas analysés.
+**Analyse.** Pendant un développement, Kabiri analyse les demandes suivantes, une à une. Si rien
+n'est en développement et qu'aucune analyse n'attend, la demande démarre sans analyse. Une session
+lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les
+livraisons, les revues et les audits ne sont pas analysés.
 
 Pour suivre une analyse, ouvre l'onglet « Analyse » : il montre le travail en cours. Une fois
 l'analyse terminée, clique sur le ticket, puis sur « Lire l'analyse ». « Arrêter et remettre à
@@ -164,6 +164,14 @@ commence un ticket neuf.
 les tests, avant de toucher à ton projet. Si deux demandes se contredisent, il te pose la question.
 Ensuite, le ticket dit s'il y a eu un conflit, et où.
 
+**Deux demandes en même temps.** Kabiri développe ensemble deux demandes qui ne dépendent pas l'une
+de l'autre. Une demande qui en attend une autre ne démarre qu'après elle. Si tu arrêtes l'une, ou si
+elle échoue, l'autre continue.
+
+Les tests des deux passent l'un après l'autre. Deux développements consomment le budget Claude plus
+vite. Pour revenir à un seul, ouvre « Configuration ». Sous « Développements en même temps »,
+choisis « 1 développement ».
+
 ### Reprendre un travail arrêté
 
 Une demande arrêtée ou bloquée garde son travail. « Mettre dans Prêt » la reprend là où elle en
@@ -174,9 +182,9 @@ sont pas commités, commite-les, ou mets-les de côté avec `git stash -u` et re
 avec `git stash pop`. Si des tests échouent encore après la fusion, Kabiri peut réessayer. Dans les
 deux cas, clique ensuite sur « Mettre dans Prêt ».
 
-La copie de travail est dans `~/.local/state/kabiri/copies/` (sous `$XDG_STATE_HOME` s'il est
-défini). Elle a ses propres dépendances et fichiers de compilation : elle prend de la place sur le
-disque.
+Les copies de travail sont dans `~/.local/state/kabiri/copies/` (sous `$XDG_STATE_HOME` s'il est
+défini), deux au plus. Chacune a ses propres dépendances et fichiers de compilation : elle prend de
+la place sur le disque.
 
 ### Un dossier que Kabiri ne connaît pas
 

@@ -52,7 +52,7 @@ const MCP = [
 ];
 const DISCUSSION = [
   "Se servir de la discussion. Ouvre « Discussion », écris ton message, puis clique sur « Envoyer ». La réponse s'affiche au-dessus. L'agent lit le projet et cherche sur le net, mais il ne modifie rien, sauf avec un MCP que tu as coché « Utilisable en discussion ».",
-  "Quand l'idée est mûre, demande-lui des tickets. Ouvre chaque ticket pour le relire. Tu peux changer son titre et son texte, le déplacer avec « Monter » et « Descendre », ou l'enlever avec « Retirer ». Puis crée-les avec le bouton du bas, par exemple « Créer les 3 tickets ». Ils vont dans « Prêt », donc ils démarrent seuls, l'un après l'autre.",
+  "Quand l'idée est mûre, demande-lui des tickets. Ouvre chaque ticket pour le relire. Tu peux changer son titre et son texte, le déplacer avec « Monter » et « Descendre », ou l'enlever avec « Retirer ». Puis crée-les avec le bouton du bas, par exemple « Créer les 3 tickets ». Ils vont dans « Prêt », donc ils démarrent seuls.",
   // Retrouver une discussion (AC-034-38, AC-034-40).
   "Retrouver une discussion. Dans « Discussion », la liste « Historique » garde toutes tes discussions, la plus récente en haut. Sur un petit écran, elle s'ouvre avec le bouton « Historique ». Clique sur une discussion pour la relire. Pour la continuer, écris un message : l'agent se souvient de ce que vous avez dit.",
   "L'agent ne répond qu'à un message à la fois. Pendant ce temps, tu peux relire les autres discussions ou préparer un message, puis l'envoyer après sa réponse.",
@@ -84,7 +84,7 @@ const DUREE =
 const PRET =
   'Kabiri traite « Prêt » de haut en bas. Un ticket mis dans « Prêt » démarre seul. Pendant un atelier ou une construction, il attend.';
 const ANALYSE = [
-  "Analyse. Pendant qu'un ticket est en développement, Kabiri analyse les demandes suivantes, une à une. Si rien n'est en développement et qu'aucune analyse n'attend, la demande démarre sans analyse. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.",
+  "Analyse. Pendant un développement, Kabiri analyse les demandes suivantes, une à une. Si rien n'est en développement et qu'aucune analyse n'attend, la demande démarre sans analyse. Une session lit le code et prépare le travail, sans rien modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne sont pas analysés.",
   "Pour suivre une analyse, ouvre l'onglet « Analyse » : il montre le travail en cours. Une fois l'analyse terminée, clique sur le ticket, puis sur « Lire l'analyse ». « Arrêter et remettre à trier » arrête l'analyse sans mettre Kabiri en pause.",
   // Ce que le ticket attend et comment le corriger (AC-034-51).
   "L'analyse dit aussi de quelles demandes le ticket dépend. Tant qu'elles ne sont pas dans « Fait », sa carte écrit « Attend #41 », et les demandes qui n'attendent rien passent devant. Pour corriger la liste, ouvre le ticket, coche ou décoche des demandes sous « Dépend de », puis clique sur « Enregistrer ».",
@@ -106,10 +106,18 @@ const COPIE = [
   'Les fichiers ignorés par git, comme .env, ne sont pas dans la copie. Si les tests en ont besoin, écris leurs noms dans un fichier .worktreeinclude, à la racine du projet. Kabiri les copie quand il commence un ticket neuf.',
   "Fusion. Si ton projet a reçu un commit pendant le travail, Kabiri réunit les deux et relance tous les tests, avant de toucher à ton projet. Si deux demandes se contredisent, il te pose la question. Ensuite, le ticket dit s'il y a eu un conflit, et où.",
 ];
+// Deux demandes en même temps (AC-034-55, AC-034-56), juste après « Fusion. ».
+const DEUX = [
+  "Deux demandes en même temps. Kabiri développe ensemble deux demandes qui ne dépendent pas l'une de l'autre. Une demande qui en attend une autre ne démarre qu'après elle. Si tu arrêtes l'une, ou si elle échoue, l'autre continue.",
+  "Les tests des deux passent l'un après l'autre. Deux développements consomment le budget Claude plus vite. Pour revenir à un seul, ouvre « Configuration ». Sous « Développements en même temps », choisis « 1 développement ».",
+];
+// La partie 5 : suivre un des deux tickets (AC-034-57).
+const DEVELOPPEMENT =
+  "Développement. Ce que Kabiri fait maintenant : les étapes, l'avancement, la durée et le coût. Si deux tickets avancent en même temps, clique en haut sur celui que tu veux suivre.";
 // Les débuts en gras de chaque partie, dans l'ordre.
 const GRAS = [
   ['Les MCP.', 'Un projet qui a déjà du code.'],
-  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Retrouver une discussion.', 'Analyse.', 'Voie directe.', 'Copie de travail.', 'Fusion.', 'Modèles de tickets.'],
+  ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Retrouver une discussion.', 'Analyse.', 'Voie directe.', 'Copie de travail.', 'Fusion.', 'Deux demandes en même temps.', 'Modèles de tickets.'],
   ['Être prévenu.', 'Une question.', 'Une autorisation.', 'Suivre les recommandations.'],
   ['Arrêter un ticket en cours.', 'Reprendre ou repartir de zéro.', 'Fini, pas encore dans le projet.'],
   [
@@ -198,7 +206,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49_AC50_AC51_AC52_AC53_AC54 : le guide depuis les dix onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49_AC50_AC51_AC52_AC53_AC54_AC55_AC56_AC57 : le guide depuis les dix onglets (P-007)', async ({
   page,
   context,
   request,
@@ -313,7 +321,7 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   expect(lignes[1][demander.length]).toMatch(/^Dans « Kanban », clique sur « Nouveau ticket »/);
   expect(lignes[1].slice(-MODELES.length)).toEqual(MODELES);
   const traite = lignes[1].findIndex((l) => l.startsWith('Kabiri traite « Prêt » de haut en bas'));
-  const suite = [PRET, ...ANALYSE, ...VOIE, ...COPIE];
+  const suite = [PRET, ...ANALYSE, ...VOIE, ...COPIE, ...DEUX];
   expect(lignes[1].slice(traite, traite + suite.length)).toEqual(suite);
   expect(lignes[1][traite + suite.length]).toMatch(/^Un ticket fini passe dans « Fait »\./);
   expect(lignes[2][1]).toBe(PREVENU);
@@ -322,7 +330,8 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   expect(lignes[3].slice(-TRAVAIL.length)).toEqual(TRAVAIL);
   expect(lignes[4][0]).toBe(BUDGET);
   expect(lignes[4].at(-4)).toBe(ONGLET_ANALYSE);
-  expect(lignes[4].at(-3)).toMatch(/^Développement\./);
+  expect(lignes[4].at(-3)).toBe(DEVELOPPEMENT);
+  expect(parties.join('')).not.toContain('un ticket à la fois');
   expect(lignes[4].slice(-2)).toEqual([JOURNAL, DUREE]);
   // Les paragraphes titrés de chaque partie ; la partie 5 nomme chaque écran comme son onglet.
   const titres = await panneau.locator('.texte-md').evaluate((bloc) => {

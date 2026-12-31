@@ -202,7 +202,7 @@ Une ligne par fonctionnalité : REQ → fichiers.
   - à la demande aussi, la zone du fil seule, à une hauteur donnée (REQ-070) — zonerLeFil()
 - playwright.config.mjs — réglages Playwright (Chromium complet, 60 s par test, tests d'un même fichier répartis entre les workers)
 - .config/nextest.toml — limites de temps, rapport JUnit des tests Rust, tests `serie_` lancés seuls
-- README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, choix entre discussion, atelier et nouveau ticket, historique des discussions, analyse des demandes, copie de travail, fusion et travail gardé (REQ-034, REQ-022)
+- README.md — logo (page/logo.svg), aperçu en trois captures, installation, prérequis, premier lancement, choix entre discussion, atelier et nouveau ticket, historique des discussions, analyse des demandes, copie de travail, fusion, deux demandes en même temps et travail gardé (REQ-034, REQ-022)
   - suite : réglages de « Configuration », options de `kabiri`, projet qui a déjà du code (REQ-022), import, téléphone et WSL, limites connues
 - docs/captures/ — captures de la page faites une fois sur un projet d'exemple, à refaire sur demande : atelier, kanban et statistiques (README et guide), question (guide seul) ; incluses dans le programme
 - outils/installer.sh — installe nextest, les paquets npm, Chromium et les crates

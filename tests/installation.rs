@@ -332,7 +332,7 @@ fn REQ022_AC6_le_readme_presente_le_guide_et_son_bouton() {
 }
 
 #[test]
-fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_AC51_AC53_le_readme_dit_comment_demander_un_changement()
+fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_AC51_AC53_AC55_AC56_le_readme_dit_comment_demander_un_changement()
  {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
     let blocs: Vec<String> = section(&readme, "Premier lancement")
@@ -359,7 +359,7 @@ fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_AC51_AC53_le_readme_dit_comment_dem
          message : l'agent se souvient de ce que vous avez dit.",
         "L'agent ne répond qu'à un message à la fois. Pendant ce temps, tu peux relire les autres \
          discussions ou préparer un message, puis l'envoyer après sa réponse.",
-        "**Analyse.** Pendant qu'un ticket est en développement, Kabiri analyse les demandes \
+        "**Analyse.** Pendant un développement, Kabiri analyse les demandes \
          suivantes, une à une. Si rien n'est en développement et qu'aucune analyse n'attend, la \
          demande démarre sans analyse. Une session lit le code et prépare le travail, sans rien \
          modifier. Elle peut te poser des questions. Les livraisons, les revues et les audits ne \
@@ -390,13 +390,20 @@ fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_AC51_AC53_le_readme_dit_comment_dem
         "**Fusion.** Si ton projet a reçu un commit pendant le travail, Kabiri réunit les deux et \
          relance tous les tests, avant de toucher à ton projet. Si deux demandes se contredisent, \
          il te pose la question. Ensuite, le ticket dit s'il y a eu un conflit, et où.",
-        // La fusion finit la section.
+        "**Deux demandes en même temps.** Kabiri développe ensemble deux demandes qui ne \
+         dépendent pas l'une de l'autre. Une demande qui en attend une autre ne démarre qu'après \
+         elle. Si tu arrêtes l'une, ou si elle échoue, l'autre continue.",
+        "Les tests des deux passent l'un après l'autre. Deux développements consomment le budget \
+         Claude plus vite. Pour revenir à un seul, ouvre « Configuration ». Sous « Développements \
+         en même temps », choisis « 1 développement ».",
+        // Les deux demandes finissent la section.
         "### Reprendre un travail arrêté",
     ];
     assert_eq!(
         blocs.get(guide + 1..guide + 1 + attendus.len()),
         Some(&attendus.map(String::from)[..])
     );
+    assert!(!une_ligne(&readme).contains("un ticket à la fois"));
 }
 
 #[test]
@@ -413,8 +420,9 @@ fn REQ022_AC12_le_readme_explique_le_travail_garde_et_ou_est_la_copie() {
         "Une demande arrêtée ou bloquée garde son travail.",
         "« Mettre dans Prêt » la reprend là où elle en était",
         "« Repartir de zéro » efface ce travail et la refait depuis le projet à jour.",
-        "`~/.local/state/kabiri/copies/`",
-        "ses propres dépendances et fichiers de compilation",
+        "Les copies de travail sont dans `~/.local/state/kabiri/copies/`",
+        "deux au plus",
+        "Chacune a ses propres dépendances et fichiers de compilation",
         "prend de la place sur le disque",
     ] {
         assert!(travail.contains(attendu), "{attendu} : {travail}");
