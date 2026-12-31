@@ -942,6 +942,7 @@ impl Traitement {
             let fin = Fin {
                 reussie: true,
                 cause: String::new(),
+                limite: None,
             };
             (fin, false)
         } else {

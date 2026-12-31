@@ -640,6 +640,7 @@ impl Activites {
         let fin = Fin {
             reussie: false,
             cause: String::new(),
+            limite: None,
         };
         self.clore(&fin, true)
     }

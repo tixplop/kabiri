@@ -16,10 +16,10 @@ use commun::depot::{
 };
 use commun::{
     Appel, Projet, REUSSIE, Relais, agir, analyse, attendre_analyse, attendre_la_fin, attendre_que,
-    attendre_statut, aucune_session, conclure_l_analyse, continuer, courant, dans_la_session,
-    demande, donnees, dossier_d_analyse, dossier_de_session, ecrire, ecrire_message, git, kanban,
-    lancer, lancer_et, lever_la_pause, pas_de_session, pause, projet, regler_les_developpements,
-    remettre_dans_pret, reussie, script, session, ticket, verdict, vit,
+    attendre_statut, aucune_session, avec_une_commande, conclure_l_analyse, continuer, courant,
+    dans_la_session, demande, donnees, dossier_d_analyse, dossier_de_session, ecrire,
+    ecrire_message, git, kanban, lancer, lancer_et, lever_la_pause, pas_de_session, pause, projet,
+    regler_les_developpements, remettre_dans_pret, reussie, script, session, ticket, verdict, vit,
 };
 
 /// Mène « un » puis « deux », chacun dans sa copie ; le faux claude tient leurs analyses.
@@ -466,10 +466,7 @@ fn REQ100_AC1_REQ001_AC8_REQ014_AC4_deux_tickets_reprennent_chacun_dans_sa_copie
     for (signal, deja) in [("KILL", 2), ("TERM", 4)] {
         let mut anciens = Vec::new();
         for appel in &appels {
-            fs::write(appel.0.join("commande"), "").expect("commande demandée");
-            attendre_que("commande lancée", || appel.0.join("commande.pid").exists());
-            anciens.extend(appel.processus());
-            anciens.push(appel.lire("commande.pid").trim().to_string());
+            anciens.extend(avec_une_commande(appel));
         }
         kabiri.arreter_par(signal);
         if signal == "KILL" {

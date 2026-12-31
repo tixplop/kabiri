@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use kabiri::claude::{Claude, Fin, Replique, Session, Travail};
 use kabiri::cli::{self, Demande};
@@ -17,12 +18,14 @@ use kabiri::factory;
 use kabiri::memoire::Memoire;
 use kabiri::questions::{Activite, Sujet};
 use kabiri::tickets::Genre;
+use kabiri::veille::Limite;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use commun::{
     Appel, CHOIX_MCP, MCP_ILLISIBLE, Projet, Relais, accepter_les_recommandations, analyse,
-    attendre_que, ecrire, kanban, page, projet_avec_analyses, reussie, session, texte, ticket, vit,
+    attendre_que, avec_une_commande, ecrire, ecrire_limite, kanban, page, projet_avec_analyses,
+    reussie, session, texte, ticket, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -76,11 +79,20 @@ fn lanceur(projet: &Projet, arguments: &[&str]) -> Arc<Claude> {
 }
 
 fn demarrer(claude: &Arc<Claude>, travail: Travail, reprise: bool) -> JoinHandle<Fin> {
+    demarrer_sous(claude, travail, SESSION.clone(), reprise)
+}
+
+fn demarrer_sous(
+    claude: &Arc<Claude>,
+    travail: Travail,
+    id: String,
+    reprise: bool,
+) -> JoinHandle<Fin> {
     let claude = claude.clone();
     tokio::spawn(async move {
         let session = Session {
             travail,
-            id: &SESSION,
+            id: &id,
             reprise,
             texte: "/factory:improve -- exporter en CSV",
         };
@@ -1291,4 +1303,91 @@ fn deux_faux_claude_lances_en_meme_temps_prennent_deux_numeros() {
     for appel in appels {
         assert_eq!(fin_du_faux_claude(appel), (Some(0), String::new()));
     }
+}
+
+/// Le retour d'une limite, loin dans l'avenir : le 2100-01-01 à 00:00:00 UTC.
+const RETOUR: i64 = 4_102_444_800;
+
+fn limite_de_5_h() -> Option<Limite> {
+    Some(Limite {
+        nom: "Limite de 5 h atteinte".into(),
+        fin: Some("2100-01-01T00:00:00Z".into()),
+    })
+}
+
+/// Un projet dont les transcriptions sont lues dans son cache, comme le veut `ecrire_limite`.
+fn projet_aux_transcriptions() -> Projet {
+    let projet = commun::projet();
+    // SAFETY: nextest, qui lance les tests du projet, donne à chacun son processus, et aucune
+    // session n'est encore lancée.
+    unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", projet.cache.join("claude")) };
+    projet
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn REQ014_AC19_la_limite_arrete_chaque_session_de_travail_et_ses_processus_en_5_s() {
+    let projet = projet_aux_transcriptions();
+    let claude = lanceur(&projet, &[]);
+    let travaux = [
+        TICKET_7,
+        Travail::Atelier,
+        Travail::Construction,
+        Travail::PriseEnCharge,
+        Travail::Evolution,
+    ];
+    let mut sessions = Vec::new();
+    for (rang, travail) in (1..).zip(travaux) {
+        let id = format!("{}-{rang}", *SESSION);
+        let menee = demarrer_sous(&claude, travail, id, false);
+        let appel = session(&projet, rang);
+        let processus = avec_une_commande(&appel);
+        sessions.push((menee, appel, processus));
+    }
+    for (_, appel, _) in &sessions {
+        ecrire_limite(&projet, appel, RETOUR);
+    }
+    let limite = tokio::time::Instant::now() + Duration::from_secs(5);
+    for (rang, (menee, _, processus)) in (1..).zip(sessions) {
+        let fin = tokio::time::timeout_at(limite, menee).await;
+        let fin = fin
+            .unwrap_or_else(|_| panic!("la session {rang} tourne encore"))
+            .expect("session");
+        assert!(!fin.reussie, "{rang}");
+        assert_eq!(fin.limite, limite_de_5_h(), "{rang}");
+        assert_eq!(fin.cause, "Limite de 5 h atteinte", "{rang}");
+        let vivants: Vec<&String> = processus.iter().filter(|p| vit(p)).collect();
+        assert_eq!(vivants, Vec::<&String>::new(), "{rang}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn REQ014_AC19_AC20_une_session_finie_avant_le_passage_est_lue_une_derniere_fois() {
+    let projet = projet_aux_transcriptions();
+    let claude = lanceur(&projet, &[]);
+
+    // Coupée : la limite est trouvée, et sa commande restée en tâche de fond est arrêtée.
+    let menee = demarrer(&claude, Travail::Atelier, false);
+    let appel = session(&projet, 1);
+    let processus = avec_une_commande(&appel);
+    ecrire_limite(&projet, &appel, RETOUR);
+    appel.finir(r#"{"is_error": true, "result": "limite"}"#);
+    let fin = menee.await.expect("session");
+    assert_eq!(fin.limite, limite_de_5_h());
+    assert_eq!(fin.cause, "Limite de 5 h atteinte");
+    attendre_que("processus arrêtés", || !processus.iter().any(|p| vit(p)));
+
+    // Réussie : la fin normale garde son effet.
+    let id = format!("{}-reussie", *SESSION);
+    let menee = demarrer_sous(&claude, Travail::Atelier, id, false);
+    let appel = session(&projet, 2);
+    let processus = avec_une_commande(&appel);
+    let commande = processus.last().expect("commande");
+    ecrire_limite(&projet, &appel, RETOUR);
+    appel.finir(REUSSIE);
+    let fin = menee.await.expect("session");
+    assert!(fin.reussie);
+    assert_eq!(fin.limite, None);
+    assert_eq!(fin.cause, "fini");
+    assert!(vit(commande), "sa commande en tâche de fond est arrêtée");
+    reussie(Command::new("kill").arg(commande).output().expect("kill"));
 }

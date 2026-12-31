@@ -1087,16 +1087,45 @@ pub fn transcrire(projet: &Projet, id: &str, date: &str) {
 
 /// Ajoute un message à un fichier des transcriptions de cette session, `""` étant la principale.
 pub fn ecrire_message(projet: &Projet, session: &Appel, suffixe: &str, message: &str) -> PathBuf {
+    let ligne = json!({"type": "assistant", "timestamp": "2026-01-02T10:00:00Z",
+        "message": {"content": [{"type": "text", "text": message}]}});
+    ajouter_a_la_transcription(projet, session, suffixe, &ligne)
+}
+
+/// Écrit dans la conversation principale la limite de 5 h, qui finit à `retour`, en secondes
+/// Unix : les champs utiles d'une vraie ligne (DEC-073).
+pub fn ecrire_limite(projet: &Projet, session: &Appel, retour: i64) {
+    let ligne = json!({"isSidechain": false, "type": "assistant", "apiError": "usage_limit_reached",
+        "quotaLimits": {"status": "rejected", "resetsAt": retour, "rateLimitType": "five_hour"},
+        "error": "rate_limit", "isApiErrorMessage": true});
+    ajouter_a_la_transcription(projet, session, ".jsonl", &ligne);
+}
+
+fn ajouter_a_la_transcription(
+    projet: &Projet,
+    session: &Appel,
+    suffixe: &str,
+    ligne: &Value,
+) -> PathBuf {
     let id = session.option("--session-id");
     let fichier = projet
         .cache
         .join(format!("claude/projects/p/{id}{suffixe}"));
     fs::create_dir_all(fichier.parent().expect("parent")).expect("dossier");
-    let ligne = json!({"type": "assistant", "timestamp": "2026-01-02T10:00:00Z",
-        "message": {"content": [{"type": "text", "text": message}]}});
     let avant = fs::read_to_string(&fichier).unwrap_or_default();
     fs::write(&fichier, format!("{avant}{ligne}\n")).expect("transcription");
     fichier
+}
+
+/// Fait lancer à cette session une commande, dans son propre groupe : ses trois processus.
+pub fn avec_une_commande(appel: &Appel) -> Vec<String> {
+    fs::write(appel.0.join("commande"), "").expect("commande demandée");
+    let lancee = appel.0.join("commande.pid");
+    attendre_que("commande lancée", || lancee.exists());
+    let mut processus = appel.processus().to_vec();
+    processus.push(appel.lire("commande.pid").trim().to_string());
+    assert!(processus.iter().all(|p| vit(p)), "{processus:?}");
+    processus
 }
 
 /// Le processus tourne encore.

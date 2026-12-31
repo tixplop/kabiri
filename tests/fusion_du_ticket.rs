@@ -7,6 +7,7 @@ mod commun;
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -16,9 +17,9 @@ use commun::depot::{
 };
 use commun::{
     Appel, Projet, REUSSIE, Relais, accepter_les_recommandations, agir, attendre_la_fin,
-    attendre_que, attendre_statut, courant, dans_la_session, demande, donnees, ecrire, kanban,
-    kanban_sh, lancer, lancer_et, lever_la_pause, pas_de_session, pause, remettre_dans_pret,
-    reussie, script, session, ticket, transcrire, verdict, vit,
+    attendre_que, attendre_statut, avec_une_commande, courant, dans_la_session, demande, donnees,
+    ecrire, ecrire_limite, kanban, kanban_sh, lancer, lancer_et, lever_la_pause, pas_de_session,
+    pause, remettre_dans_pret, reussie, script, session, ticket, transcrire, verdict, vit,
 };
 use kabiri::tickets::{EtatTravail, Statut};
 
@@ -829,18 +830,46 @@ fn REQ093_AC5_AC6_AC7_AC9_une_suite_rouge_est_corrigee_deux_fois_au_plus() {
     }
 }
 
+/// Un ticket fini alors que le projet a changé le même fichier : sa session de fusion, de rang 2,
+/// suit. Rend la copie.
+fn finir_sur_un_conflit(projet: &Projet) -> PathBuf {
+    let appel = nouvelle_demande(projet, "tri", 1);
+    let code = courant(&appel);
+    poser(code.join("main.rs"), "// ticket\n");
+    coder(&appel, "tri.rs");
+    ecrire(projet, "main.rs", "// projet\n");
+    commiter(projet, "conflit");
+    verdict(&appel, &["fait", "1"]);
+    code
+}
+
+#[test]
+fn REQ014_AC19_la_limite_arrete_la_session_de_fusion_dans_la_copie_en_5_s() {
+    let projet = projet_a_fusionner();
+    let _kabiri = lancer(&projet, "0");
+    let code = finir_sur_un_conflit(&projet);
+    let fusion = session(&projet, 2);
+    assert_eq!(fusion.lire("entree"), "/factory:fusion");
+    assert_eq!(courant(&fusion), code);
+    let processus = avec_une_commande(&fusion);
+
+    // Le 2100-01-01.
+    ecrire_limite(&projet, &fusion, 4_102_444_800);
+    let ecrite = Instant::now();
+    attendre_que("processus arrêtés", || !processus.iter().any(|p| vit(p)));
+    let duree = ecrite.elapsed();
+    assert!(duree < Duration::from_secs(5), "{duree:?}");
+    attendre_que("coupure", || pause(&projet)["genre"] == "coupure");
+    assert_eq!(pause(&projet)["cause"], "Limite de 5 h atteinte");
+    assert_eq!(ticket(&projet, 1)["statut"], "en-cours");
+}
+
 #[test]
 fn REQ093_AC8_une_session_de_fusion_sans_verdict_ou_bloquee_suit_les_regles_des_autres() {
     let projet = projet_a_fusionner();
     let _kabiri = lancer(&projet, "0");
-    let appel = nouvelle_demande(&projet, "tri", 1);
-    let code = courant(&appel);
-    poser(code.join("main.rs"), "// ticket\n");
-    coder(&appel, "tri.rs");
-    ecrire(&projet, "main.rs", "// projet\n");
-    commiter(&projet, "conflit");
+    let code = finir_sur_un_conflit(&projet);
     let du_projet = tete(&projet.dossier, "master");
-    verdict(&appel, &["fait", "1"]);
 
     // Sans verdict, la session est relancée une fois, puis le ticket reste en cours.
     let fusion = session(&projet, 2);

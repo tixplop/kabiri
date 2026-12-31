@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -24,7 +25,9 @@ use crate::mcp;
 use crate::memoire::{self, Memoire};
 use crate::questions::{self, Activite, Sujet};
 use crate::relais;
+use crate::suivi::dossier_de_claude;
 use crate::tickets::{self, Genre, Ticket, en_une_ligne};
+use crate::veille::{self, Limite, Suite};
 
 /// Propres à une session qui aurait lancé Kabiri : une session neuve ne doit pas en hériter.
 const HERITEES: [&str; 15] = [
@@ -125,6 +128,8 @@ fn entree_d_analyse(precedentes: &[Ticket], texte: &str) -> String {
 const GARDE: &str =
     "echo \"Ce MCP n'est pas utilisable dans cette discussion : continue sans lui.\" >&2; exit 2";
 const DELAI_TITRE: Duration = Duration::from_secs(60);
+/// Intervalle de lecture de la transcription d'une session de travail.
+const VEILLE: Duration = Duration::from_secs(1);
 /// Intervalle de recherche des demandes sans titre.
 const RELECTURE: Duration = Duration::from_millis(500);
 /// Temps laissé à une session pour s'arrêter d'elle-même avant d'être tuée.
@@ -139,7 +144,7 @@ const ANALYSE_EN_COURS: &str = "session-analyse";
 /// La note de l'identifiant de la commande en cours.
 const COMMANDE_EN_COURS: &str = "commande";
 /// Identifiant unique d'une commande, hérité par tous ses processus ; celui d'une session de
-/// ticket est le sien.
+/// travail est le sien.
 const COMMANDE: &str = "KABIRI_COMMANDE";
 
 /// Vérifie que `claude` est installé et connecté ; l'erreur est le message à afficher.
@@ -217,6 +222,8 @@ pub struct Fin {
     pub reussie: bool,
     /// Le résultat de la session, ou la raison de son arrêt, sur une ligne.
     pub cause: String,
+    /// La limite d'usage qui l'a coupée ; `cause` est alors son nom.
+    pub limite: Option<Limite>,
 }
 
 /// Ce que rend la discussion à un message.
@@ -329,29 +336,56 @@ impl Claude {
     }
 
     /// Lance une session dans le projet, ou dans sa copie, et attend sa fin ; ses questions
-    /// disparaissent avec elle.
+    /// disparaissent avec elle. Une limite d'usage écrite dans sa transcription l'arrête.
     pub async fn session(&self, session: Session<'_>) -> Fin {
         let sujet = session.travail.sujet();
+        let mut limite = None;
         let lancee = match self.preparer(&session) {
-            Ok(commande) => self
-                .lancer(
+            Ok(commande) => {
+                let racine = commande.as_std().get_current_dir();
+                let racine = racine.unwrap_or(self.memoire.projet());
+                // Avant le lancement : ce qui est déjà écrit ne compte pas.
+                let mut suite = Suite::nouvelle(racine, &dossier_de_claude(), session.id);
+                let lancement = self.lancer(
                     commande,
                     session.texte,
                     None,
                     Some((sujet, Some(session.id))),
                     None,
-                )
-                .await
-                .map_err(cause_de_lancement),
+                );
+                tokio::pin!(lancement);
+                let sortie = tokio::select! {
+                    // Le lancement d'abord : lancée, la session peut être arrêtée.
+                    biased;
+                    sortie = &mut lancement => {
+                        // La limite a pu s'écrire depuis le dernier passage.
+                        limite = limite_nouvelle(&mut suite);
+                        sortie
+                    }
+                    trouvee = attendre_la_limite(&mut suite) => {
+                        limite = Some(trouvee);
+                        tokio::join!(self.arreter_session(sujet), lancement).1
+                    }
+                };
+                sortie.map_err(cause_de_lancement)
+            }
             Err(cause) => Err(cause),
         };
-        let fin = match lancee {
+        let mut fin = match lancee {
             Ok(sortie) => fin(&sortie),
             Err(cause) => Fin {
                 reussie: false,
                 cause,
+                limite: None,
             },
         };
+        // Finie en réussissant, la session garde son issue.
+        if let Some(limite) = limite.filter(|_| !fin.reussie) {
+            // Finie seule, la session a pu laisser une tâche de fond.
+            terminer_les_commandes(&[session.id.to_string()]).await;
+            fin.cause.clone_from(&limite.nom);
+            fin.limite = Some(limite);
+        }
         self.oublier_les_questions(sujet);
         fin
     }
@@ -401,10 +435,9 @@ impl Claude {
                 "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS",
                 (3 * 3_600_000_u64).to_string(),
             );
+        commande.env(COMMANDE, session.id);
         if let Sujet::Ticket(id) = sujet {
-            commande
-                .env(SESSION_DE_TICKET, id.to_string())
-                .env(COMMANDE, session.id);
+            commande.env(SESSION_DE_TICKET, id.to_string());
         }
         Ok(commande)
     }
@@ -669,7 +702,7 @@ impl Claude {
 
     /// Lance la commande dans son propre groupe de processus, pour l'arrêter avec ses enfants.
     /// `session` : le sujet dont l'arrêt l'arrête, et, pour une session de travail ou de
-    /// discussion, son identifiant, noté tant qu'elle tourne ; celui d'une session de ticket
+    /// discussion, son identifiant, noté tant qu'elle tourne ; celui d'une session de travail
     /// désigne aussi ses commandes. Avec `flux` (le texte provisoire et
     /// la mesure à remplir), la sortie est lue pendant qu'elle s'écrit : seul son résultat est
     /// rendu.
@@ -687,8 +720,8 @@ impl Claude {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let marque = match session {
-            Some((Sujet::Ticket(_), identifiant)) => identifiant,
-            _ => None,
+            Some((Sujet::Analyse(_) | Sujet::Activite(Activite::Discussion), _)) | None => None,
+            Some((_, identifiant)) => identifiant,
         };
         let (mut processus, groupe) = {
             // Sous le verrou : aucun lancement n'échappe à `arreter`.
@@ -844,6 +877,31 @@ impl Claude {
             (groupes, marques)
         };
         tokio::join!(terminer(&groupes), terminer_les_commandes(&marques));
+    }
+}
+
+/// La limite d'usage parmi les lignes ajoutées depuis le dernier passage. Une lecture en échec
+/// ne dit rien : elle n'arrête jamais la session.
+fn limite_nouvelle(suite: &mut Suite) -> Option<Limite> {
+    let maintenant = OffsetDateTime::now_utc();
+    let mut limite = None;
+    suite
+        .nouvelles(|ligne| {
+            limite = limite
+                .take()
+                .or_else(|| veille::limite_de(ligne, maintenant))
+        })
+        .ok()?;
+    limite
+}
+
+/// Relit la transcription chaque `VEILLE` jusqu'à y trouver une limite d'usage.
+async fn attendre_la_limite(suite: &mut Suite) -> Limite {
+    loop {
+        tokio::time::sleep(VEILLE).await;
+        if let Some(limite) = limite_nouvelle(suite) {
+            return limite;
+        }
     }
 }
 
@@ -1065,6 +1123,7 @@ fn fin(sortie: &Output) -> Fin {
     Fin {
         reussie: sortie.status.success() && resultat["is_error"] != json!(true),
         cause: en_une_ligne(&cause).chars().take(300).collect(),
+        limite: None,
     }
 }
 
@@ -1179,7 +1238,7 @@ fn replique(sortie: &Output, mesure: &Mesure, mcp: Option<EtatsMcp>) -> Replique
     }
     let cout = resultat["total_cost_usd"].as_f64();
     let contexte = mesure.contexte(&resultat);
-    let Fin { reussie, cause } = fin(sortie);
+    let Fin { reussie, cause, .. } = fin(sortie);
     match resultat["result"].as_str() {
         // La réponse entière : la cause d'une fin, elle, est coupée.
         Some(texte) if reussie && !texte.trim().is_empty() => Replique::Reponse {

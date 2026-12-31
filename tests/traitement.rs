@@ -11,10 +11,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use commun::{
-    Projet, REUSSIE, Relais, agir, attendre_que, attendre_statut, aucune_session, continuer,
-    demande, donnees, dossier_de_session, git, kanban, kanban_sh, lancer, lancer_et,
-    lever_la_pause, page, pas_de_session, pause, pret, projet, refus, reussie, revue, script,
-    session, suivi, texte, ticket, un_seul_developpement, verdict, vit,
+    Projet, REUSSIE, Relais, agir, attendre_que, attendre_statut, aucune_session,
+    avec_une_commande, continuer, demande, donnees, dossier_de_session, git, kanban, kanban_sh,
+    lancer, lancer_et, lever_la_pause, page, pas_de_session, pause, pret, projet, refus, reussie,
+    revue, script, session, suivi, texte, ticket, un_seul_developpement, verdict, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -332,11 +332,7 @@ fn REQ001_AC8_REQ100_AC1_la_session_restee_apres_un_arret_brutal_est_arretee_ava
         premiere.variable("KABIRI_COMMANDE"),
         Some(identifiant.clone())
     );
-    fs::write(premiere.0.join("commande"), "").expect("commande demandée");
-    let lancee = premiere.0.join("commande.pid");
-    attendre_que("commande lancée", || lancee.exists());
-    let mut processus = premiere.processus().to_vec();
-    processus.push(premiere.lire("commande.pid").trim().to_string());
+    let processus = avec_une_commande(&premiere);
     let note = projet.memoire("session-1");
     let ecrite = fs::read_to_string(&note).expect("note de la session");
     assert_eq!(ecrite, format!("{} {identifiant}\n", processus[0]));
