@@ -129,9 +129,9 @@ tr.total td { font-weight:650; border-top:2px solid var(--trait); }
 #direct .note { font-size:var(--t-xs); color: var(--doux); margin:var(--e-8) 0 0; }
 #direct .cout-fort { font-weight: 600; color: var(--texte); }
 #direct table.couts tr.section th { text-align: left; padding:var(--e-16) 0 var(--e-4); color: var(--doux); font-size:var(--t-xs); text-transform: uppercase; letter-spacing: .04em; border-top: 0; }
-#direct table.couts .court { display: none; }
 @media (max-width: 600px) {
-  #direct table.couts .detail { display: none; } #direct table.couts .court { display: table-cell; }
+  #direct table.couts .detail { display: none; }
+  #direct table.couts td.cout-fort { white-space: normal; }
   #direct table.couts.durees th:nth-child(2):not([colspan]), #direct table.couts.durees td:nth-child(2) { display: none; } #direct table.couts.durees th, #direct table.couts.durees td { padding-left:var(--e-4); padding-right:var(--e-4); }
   #direct table.couts th:first-child, #direct table.couts td:first-child { min-width: 0; }
   .etape { grid-template-columns: 28px 1fr; } .etape .droite { grid-column: 2; text-align: left; white-space: normal; } .etape .barre { grid-column: 2; }
@@ -397,6 +397,8 @@ ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var
 .discussion .mesures { overflow-wrap:anywhere; }
 .mesures a { white-space:nowrap; text-decoration:underline; }
 .mesures .etat-mcp { color:var(--alerte-texte); }
+/* Les tokens tiennent sur la ligne du coût. */
+@media (max-width:640px) { .du-fil { display:none; } }
 @media (max-width:640px) { .discussion:has(> .a-repondre) .mcp, .mesures[data-en-cours] .mcp { display:none; } }
 /* REQ-053, REQ-070 (C-012, variante collée) : la saisie, sous la zone qui défile. */
 .carte.collee { margin-top:var(--e-12); border-color:var(--neutre); }

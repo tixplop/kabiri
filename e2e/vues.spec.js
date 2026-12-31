@@ -321,7 +321,8 @@ const serre = (texte) => texte.replace(/\s+/g, '');
 
 const enDollars = (texte) => texte.replaceAll('€', '$');
 const texteDe = async (locator) => enDollars(serre((await locator.allInnerTexts()).join(' ')));
-// La référence n'a pas les tokens à côté des coûts du kanban et des revues (REQ-107).
+// La référence n'a pas les tokens à côté des coûts du kanban, des revues et de « Développement »
+// (REQ-107).
 const sansTokens = (texte) =>
   texte.replace(/[\d,]+[kM]?tokens·/g, '').replace(/·[\d,]+[kM]?tokens/g, '');
 // La vue de la référence sans son en-tête, propre à chaque page.
@@ -594,13 +595,15 @@ test('REQ009_AC2_AC8 REQ101_AC8 REQ106_AC1_AC7 : avec la même mémoire, les mê
   await test.step('Développement', async () => {
     await reference.goto('http://reference.test/#/en-cours');
     await page.goto(`${kabiri.adresse}/#/en-cours`);
+    // La référence n'a pas non plus la colonne du total des tokens sur un écran large.
+    await page.addStyleTag({ content: '#direct table.couts .court { display: none; }' });
     const sections = page.locator('.contenu > section');
     for (const nom of ['Tâches', 'Messages', 'Coûts']) {
       const titre = page.getByRole('heading', { level: 2, name: nom, exact: true });
       await expect(reference.locator('#direct h2', { hasText: nom }).first()).toBeVisible();
       await pareil(
-        () => texteDe(sections.filter({ has: titre })),
-        async () => serre(remplace(await blocReference(reference, nom))),
+        async () => sansTokens(await texteDe(sections.filter({ has: titre }))),
+        async () => sansTokens(serre(remplace(await blocReference(reference, nom)))),
         nom,
       );
     }
@@ -611,7 +614,9 @@ test('REQ009_AC2_AC8 REQ101_AC8 REQ106_AC1_AC7 : avec la même mémoire, les mê
     }
     for (const nom of ['Début', 'Messages', 'Coût estimé à ce jour', 'Projection à la fin']) {
       const valeur = (p) => p.locator('.infos div', { hasText: nom }).locator('dd');
-      expect(await texteDe(valeur(page))).toBe(serre(remplace(await valeur(reference).innerText())));
+      expect(sansTokens(await texteDe(valeur(page)))).toBe(
+        sansTokens(serre(remplace(await valeur(reference).innerText()))),
+      );
     }
     await expect(page.locator('.contenu .couts')).toContainText('€');
     // Sans deux tickets en développement, aucun choix.

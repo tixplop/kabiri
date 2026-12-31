@@ -84,7 +84,7 @@ test('REQ019_AC1_AC3 : « Construire », puis la question sur la stack (P-001)',
     ...lu,
     cout: { ...cout, cache_ecriture: 0, cache_lecture: 0 },
   });
-  await expect(page.locator('.global')).toContainText('environ 1,71 €');
+  await expect(page.locator('.global')).toContainText('environ 1,71 € · 20 tokens');
 
   // Pendant la construction, l'atelier dit pourquoi ses boutons attendent.
   await page.getByRole('link', { name: 'Atelier' }).click();

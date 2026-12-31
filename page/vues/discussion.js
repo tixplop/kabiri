@@ -22,7 +22,7 @@ import {
   zoneErreur,
 } from '../composants.js';
 import { agirSurLaDiscussion, discussionDeLAdresse, NOUVELLE, relire } from '../donnees.js';
-import { montant, pluriel, pourcentage, sansPoint } from '../format.js';
+import { montant, pluriel, pourcentage, prixEtTokens, sansPoint } from '../format.js';
 import { poserProposition, suiviDeProposition, suivreProposition } from './proposition.js';
 import { contenuDe, DEMANDER, libelleDEnvoi, quandEnvoyable } from './question.js';
 import { envoyeur } from './ticket.js';
@@ -185,7 +185,15 @@ function construire(suivi) {
   const boutonEnvoyer = bouton('Envoyer', { principal: true, action: () => envoyer(suivi) });
   const boutonArreter = bouton('Arrêter la réponse', { action: () => arreter(suivi) });
   const collee = saisieCollee({ champ: saisie, actions: [boutonEnvoyer] });
-  const cout = h('span', null);
+  // Seul le montant change : le reste de la phrase, et une sélection, restent.
+  const somme = document.createTextNode('');
+  const cout = h(
+    'span',
+    null,
+    'Coût estimé',
+    h('span', { class: 'du-fil' }, ' de la discussion'),
+    somme,
+  );
   const contexte = h('span', null);
   const mcp = mcpDeDiscussion();
   const mesures = h('p', { class: 'doux petit mesures' }, cout, contexte, mcp.element);
@@ -224,6 +232,7 @@ function construire(suivi) {
     collee,
     titre,
     cout,
+    somme,
     contexte,
     mcp,
     mesures,
@@ -474,6 +483,7 @@ function remplir(suivi, discussion, ligne) {
     illisible = false,
     titre,
     cout,
+    tokens,
     contexte,
     messages = [],
     proposition,
@@ -485,9 +495,9 @@ function remplir(suivi, discussion, ligne) {
   const texteTitre = titre ?? 'Discussion';
   if (vue.titre.textContent !== texteTitre) vue.titre.textContent = texteTitre;
   vue.mesures.hidden = charge || illisible;
-  const somme = cout ? `au moins ${montant(cout)}` : montant(0);
-  const texteCout = `Coût estimé de la discussion\u00a0: ${somme}`;
-  if (vue.cout.textContent !== texteCout) vue.cout.textContent = texteCout;
+  const compte = cout ? `au moins ${prixEtTokens({ usd: cout, sans: 0, tokens })}` : montant(0);
+  const texteCout = `\u00a0: ${compte}`;
+  if (vue.somme.data !== texteCout) vue.somme.data = texteCout;
   const texteContexte = direLeContexte(contexte);
   if (vue.contexte.textContent !== texteContexte) vue.contexte.textContent = texteContexte;
   // Les noms sont le choix du projet ; les états, ceux de la discussion ouverte.

@@ -59,7 +59,7 @@ async function relue(page) {
   }
 }
 
-test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)', async ({ page, context }) => {
+test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 REQ107_AC7_AC8 : de l’idée à la spec validée (P-001)', async ({ page, context }) => {
   kabiri = await lancerKabiri();
   choisirTaux(kabiri);
   await kabiri.connecter(context);
@@ -96,7 +96,23 @@ test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)'
   await expect(arreter).toBeEnabled();
   await expect(phases.getByRole('listitem')).toHaveCount(7);
   await expect(courante).toHaveText('1Problème');
-  await expect(phases).toContainText("Coût estimé de l'atelier : 0,00 €");
+  // Encore à zéro, le coût est seul.
+  const coutAtelier = phases.locator('.note');
+  const coutSeul = (cout) => `Coût estimé de l'atelier : ${cout} €`;
+  await expect(coutAtelier).toHaveText(coutSeul('0,00'));
+  // Ce que Kabiri compte vient des transcriptions (tests/atelier.rs) : ici, ce qu'il en rend.
+  let compte = { cout: 0.9333, tokens: 920_000 };
+  await page.route('**/donnees/atelier.json', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), ...compte } });
+  });
+  await relue(page);
+  await expect(coutAtelier).toHaveText(`${coutSeul('0,84')} · 920 k tokens`);
+  // Tokens inconnus : le même coût, seul.
+  compte = { cout: 0.9333, tokens: null };
+  await relue(page);
+  await expect(coutAtelier).toHaveText(coutSeul('0,84'));
+  await page.unrouteAll({ behavior: 'wait' });
 
   // La phase 5 et ses écrans, en images.
   kabiri.ecrire('specs/produit.md', SPEC('en cours · Phase: 5'));

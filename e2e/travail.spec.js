@@ -491,7 +491,7 @@ test('REQ095_AC2_AC5_AC7_AC8 REQ015_AC3 REQ087_AC8_AC9 REQ093_AC9 REQ014_AC5 : l
   await expect(panneau.locator('.note', { hasText: 'Le travail est fini' })).toHaveText(FINI);
 });
 
-test('REQ101_AC2_AC3_AC4_AC8_AC9_AC10_AC11_AC12 REQ098_AC9 : suivre un des deux tickets dans « Développement » (P-028)', async ({
+test('REQ101_AC2_AC3_AC4_AC8_AC9_AC10_AC11_AC12 REQ098_AC9 REQ107_AC1_AC3_AC4_AC14 : suivre un des deux tickets dans « Développement » (P-028)', async ({
   page,
   context,
 }) => {
@@ -505,6 +505,24 @@ test('REQ101_AC2_AC3_AC4_AC8_AC9_AC10_AC11_AC12 REQ098_AC9 : suivre un des deux 
   const second = developpe(43, 'Écrire une note');
   const s41 = suiviDe(premier, 46, 'Réalisation des tâches', 0.4);
   let s43 = suiviDe(second, 62, 'Relecture', 0.9);
+  // 0,81 € et 980 k tokens, dont 0,05 € et 60 k hors étapes ; un modèle sans aucun tarif.
+  const compte = (usd, cache_lecture, plus) => ({
+    ...COUT,
+    usd,
+    entree: 10_000,
+    cache_ecriture: 60_000,
+    cache_lecture,
+    sortie: 10_000,
+    ...plus,
+  });
+  s43.cout = compte(0.9, 900_000);
+  s43.etapes[0].cout = compte(0.84, 840_000);
+  s43.modeles = [
+    { modele: 'claude-neuf', cout: compte(0, 1_120_000, { sans_tarif: 1 }) },
+  ];
+  const fonds = { statut: 'en-cours', phase: 'relecture', progression: 50 };
+  s43.taches.push({ id: 'T-9', titre: 'En route', ...fonds, cout: compte(0.9, 900_000) });
+  s43.taches[0].cout = compte(0.9, 900_000);
   const question = {
     id: 'a',
     ticket: 43,
@@ -581,7 +599,54 @@ test('REQ101_AC2_AC3_AC4_AC8_AC9_AC10_AC11_AC12 REQ098_AC9 : suivre un des deux 
   await expect(lien(41)).not.toHaveAttribute('aria-current');
   expect(await page.evaluate(() => scrollY)).toBe(0);
   await expect(pct).toHaveText('62 %');
-  await expect(page.locator('#direct .global .doux')).toContainText('0,81 €');
+  // Chaque coût réel avec ses tokens ; la projection aussi.
+  await expect(page.locator('#direct .global .doux')).toContainText('environ 0,81 € · 980 k tokens');
+  const info = (nom) => page.locator('.infos div', { hasText: nom }).locator('dd');
+  await expect(info('Coût estimé à ce jour')).toHaveText('0,81 € · 980 k tokens');
+  await expect(info('Projection à la fin')).toHaveText('environ 1,31 € · 1,6 M tokens');
+  await expect(page.locator('.tache-active .droite')).toHaveText('50 % · 0,81 € · 980 k tokens');
+  await expect(page.locator('details.faites .droite')).toHaveText('faite · 0,81 € · 980 k tokens');
+  // Le tableau « Coûts » : le total des tokens avant le prix, à toutes les largeurs, le détail
+  // gardé sur un écran large.
+  const couts = page.locator('table.couts');
+  const entetes = couts.locator('thead th:visible');
+  const cellules = (nom) => couts.getByRole('row', { name: nom }).locator('td:visible');
+  await expect(entetes).toHaveText([
+    '',
+    'Appels',
+    'Entrée',
+    'Cache écrit',
+    'Cache lu',
+    'Sortie',
+    'Tokens',
+    'Prix',
+  ]);
+  await expect(cellules(/Total de la commande/)).toHaveText([
+    'Total de la commande',
+    '1',
+    '10 k',
+    '60 k',
+    '900 k',
+    '10 k',
+    '980 k',
+    '0,81 €',
+  ]);
+  await expect(cellules(/claude-neuf/).nth(6)).toHaveText('1,2 M');
+  await expect(cellules(/claude-neuf/).nth(7)).toHaveText('tarif manquant · 1,2 M tokens');
+  await expect(page.locator('#direct .note')).toContainText('(0,05 € · 60 k tokens hors étapes)');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(entetes).toHaveText(['', 'Appels', 'Tokens', 'Prix']);
+  await expect(cellules(/Total de la commande/)).toHaveText([
+    'Total de la commande',
+    '1',
+    '980 k',
+    '0,81 €',
+  ]);
+  await cellules(/Total de la commande/).last().scrollIntoViewIfNeeded();
+  await expect(cellules(/Total de la commande/).last()).toBeInViewport({ ratio: 1 });
+  expect(await sansDefilement(page.locator('.carte.tableau'))).toBe(0);
+  expect(await sansDefilement(page.locator('html'))).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 500 });
   await expect(page.locator('.etape .titre')).toHaveText(['Relecture']);
   await expect(tout).toHaveAttribute('aria-pressed', 'true');
   await expect(faites).not.toHaveAttribute('open');

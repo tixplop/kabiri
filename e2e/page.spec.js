@@ -302,7 +302,7 @@ test('REQ009 : la commande en cours montre le suivi du projet, et rien d’autre
   ecrire('factory/suivis/tests.js', `testsRecus(${JSON.stringify(TESTS)});\n`);
   await expect(page.getByRole('heading', { name: 'Construction · recettes' })).toBeVisible();
   await expect(page.getByText('En attente de ta réponse')).toBeVisible();
-  await expect(page.getByText('depuis 12 min · environ 1,71 €')).toBeVisible();
+  await expect(page.getByText('depuis 12 min · environ 1,71 € · 7 k tokens')).toBeVisible();
   await expect(
     page.getByRole('progressbar', { name: 'Progression de la commande' }),
   ).toHaveAttribute('aria-valuenow', '15');

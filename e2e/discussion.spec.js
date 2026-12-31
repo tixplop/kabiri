@@ -6,6 +6,7 @@ import { expect, test } from '@playwright/test';
 import {
   annonces,
   bouton,
+  debordement,
   ecouterSons,
   espionner,
   git,
@@ -77,9 +78,18 @@ const filDeId = (id) => (id === 'premiere' ? FICHIER : `factory/suivis/discussio
 const fichier = (page) => readFileSync(enMemoire(filDeId(idDe(page))), 'utf8');
 
 // La réponse du faux claude à la session de ce rang.
-async function repondre(rang, result, total_cost_usd) {
+// `tokens` : le total de ceux de la session, s'il est connu.
+async function repondre(rang, result, total_cost_usd, tokens) {
   await kabiri.attendreSession(rang);
-  kabiri.finir(rang, JSON.stringify({ is_error: false, result, total_cost_usd }));
+  const modelUsage = tokens && {
+    'claude-grand': {
+      inputTokens: tokens,
+      outputTokens: 0,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+    },
+  };
+  kabiri.finir(rang, JSON.stringify({ is_error: false, result, total_cost_usd, modelUsage }));
 }
 async function repondreErreur(rang, result) {
   await kabiri.attendreSession(rang);
@@ -166,7 +176,7 @@ async function cliquerSansConfirmation(page, element) {
   expect(vues).toEqual([]);
 }
 
-test('REQ070_AC2_AC3_AC5_AC11_REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ065_AC11_AC16 REQ055_AC9 REQ056_AC15 REQ064_AC7_AC12 : écrire, lire la réponse, relancer, recommencer (P-018)', async ({
+test('REQ070_AC2_AC3_AC5_AC11_REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ065_AC11_AC16 REQ055_AC9 REQ056_AC15 REQ064_AC7_AC12 REQ107_AC6 : écrire, lire la réponse, relancer, recommencer (P-018)', async ({
   page,
   context,
 }) => {
@@ -257,11 +267,13 @@ test('REQ070_AC2_AC3_AC5_AC11_REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ06
 
   // La réponse, d'un bloc et mise en forme ; assez longue pour dépasser la fenêtre.
   const sources = Array.from({ length: 40 }, (_, i) => `- Source ${i}`).join('\n');
-  await repondre(1, `Je conseille **un lien secret**.\n\n${sources}`, 0.42);
+  await repondre(1, `Je conseille **un lien secret**.\n\n${sources}`, 0.42, 460_000);
   const reponse = filDe(page).locator('.echange.agent .texte-md');
   await expect(reponse.locator('b')).toHaveText('un lien secret');
   await expect(reponse.getByRole('listitem')).toHaveCount(40);
-  await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,38 €');
+  await expect(cout(page)).toHaveText(
+    'Coût estimé de la discussion : au moins 0,38 € · 460 k tokens',
+  );
   await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
   await expect(page.getByText(ATTENTE)).toHaveCount(0);
   await expect(envoyer).toBeEnabled();
@@ -287,8 +299,12 @@ test('REQ070_AC2_AC3_AC5_AC11_REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ06
   await expect(champ).toHaveValue('La suite');
   await enBas(page);
   // En bas, le fil suit ce qui arrive.
-  await repondre(2, Array.from({ length: 30 }, (_, i) => `- Jour ${i}`).join('\n'), 0.5);
+  await repondre(2, Array.from({ length: 30 }, (_, i) => `- Jour ${i}`).join('\n'), 0.5, 600_000);
   await expect(reponse.last().getByRole('listitem')).toHaveCount(30);
+  // La session reprise donne son total : la première réponse n'y est pas comptée deux fois.
+  await expect(cout(page)).toHaveText(
+    'Coût estimé de la discussion : au moins 0,45 € · 600 k tokens',
+  );
   await enBas(page);
   // « Aller en bas », à la souris puis au clavier : le focus va à la zone, le fil suit de nouveau.
   for (const activer of [
@@ -2752,7 +2768,7 @@ test('REQ070_AC14_REQ010_AC19_AC21_AC26_AC27_AC28_REQ053_AC8 : la discussion est
   }
 });
 
-test('REQ072_AC1_AC5_AC8 la part du contexte utilisée est écrite à côté du coût, sans annonce', async ({
+test('REQ072_AC1_AC5_AC8 REQ107_AC9 la part du contexte utilisée est écrite à côté du coût, sans annonce', async ({
   page,
 }) => {
   livrer();
@@ -2794,6 +2810,65 @@ test('REQ072_AC1_AC5_AC8 la part du contexte utilisée est écrite à côté du 
   await expect(mesures).toHaveText(`${seul}${mcp}`);
   await aller(page, 'nouvelle');
   await expect(mesures).toHaveText(`Coût estimé de la discussion : 0,00 €${mcp}`);
+
+  // Commencée avant les tokens : une nouvelle réponse comptée n'en donne pas le total.
+  await aller(page, 'premiere');
+  await champDe(page).fill('Encore');
+  await bouton(page, 'Envoyer').click();
+  await repondre(1, 'Oui.', 0.5, 460_000);
+  await expect(mesures).toContainText('au moins 0,45 €');
+  await expect(mesures).not.toContainText('tokens');
+  // Une sélection du montant reste tant qu'il ne change pas.
+  await cout(page).evaluate((e) => {
+    const montant = e.lastChild;
+    getSelection().setBaseAndExtent(montant, 3, montant, montant.length);
+  });
+  // Le contexte change dans le même dessin : une fois affiché, le coût a été redessiné.
+  kabiri.ecrire(FICHIER, { ...JSON.parse(fichier(page)), contexte: 12 });
+  await expect(mesures).toContainText('Contexte utilisé : 12 %');
+  expect(await page.evaluate(() => getSelection().toString())).toMatch(/au moins 0,45\s€/);
+});
+
+test('REQ107_AC12_AC16 REQ053_AC22 : à 390 px, le coût et ses tokens tiennent, dans les deux thèmes', async ({
+  page,
+}) => {
+  livrer();
+  const courts = Array.from({ length: 39 }, (_, i) => echangeEcrit(`m${i}`, `Message ${i}`, 'Vu.'));
+  kabiri.ecrire(FICHIER, {
+    titre: 'Partager une recette sans créer de compte',
+    session: null,
+    cout_anterieur: 0,
+    cout_session: 0.42,
+    tokens: { anterieurs: 0, session: 460_000 },
+    messages: [...courts, echangeEcrit('z', 'La fin', '[Un lien](https://exemple.fr/1)')],
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${kabiri.adresse}/#/discussion/premiere`);
+  const fixes = [titreDe(page), cout(page), champDe(page), bouton(page, 'Envoyer')];
+  const places = () => Promise.all(fixes.map((lieu) => lieu.boundingBox()));
+  const debute = 'Coût estimé : au moins 0,38 € · 460 k tokens';
+  for (const theme of ['Passer au thème clair', 'Passer au thème sombre']) {
+    // « de la discussion » est masqué : ce qu'on lit commence par le coût et ses tokens.
+    await expect(cout(page)).toHaveText(debute, { useInnerText: true });
+    await expect(filDe(page).getByRole('link', { name: 'Un lien' })).toBeVisible();
+    for (const lieu of fixes) await expect(lieu).toBeInViewport({ ratio: 1 });
+    expect(await debordement(page)).toBe(0);
+    const avant = await places();
+    await defiler(page, 0);
+    expect(await positionDe(page)).toBe(0);
+    expect(await places()).toEqual(avant);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
+    // Le lien atteint au clavier est entier, dans la zone du fil.
+    await zoneDe(page).focus();
+    await page.keyboard.press('Tab');
+    const lien = filDe(page).getByRole('link', { name: 'Un lien' });
+    await expect(lien).toBeFocused();
+    await expect(lien).toBeInViewport({ ratio: 1 });
+    const [zone, boite] = await Promise.all([zoneDe(page).boundingBox(), lien.boundingBox()]);
+    expect(boite.y).toBeGreaterThanOrEqual(zone.y);
+    expect(boite.y + boite.height).toBeLessThanOrEqual(zone.y + zone.height);
+    await page.getByRole('button', { name: theme }).click();
+  }
 });
 
 test('REQ073_AC5_AC7_AC11_AC12_AC14_REQ054_AC10 : les MCP de la discussion, du choix à leur état après une réponse', async ({

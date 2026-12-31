@@ -14,8 +14,8 @@ import {
 import { agir } from '../donnees.js';
 import {
   finDeLimite,
-  montant,
   pluriel,
+  prixEtTokens,
   rienNeReprend,
   sansPoint,
   tauxUtilise,
@@ -153,7 +153,7 @@ function lesSpecs(etat, { trouvees, liste, actions, erreur }, fichiers) {
   );
 }
 
-function lesPhases({ phases, phase, validee, cout }) {
+function lesPhases({ phases, phase, validee, cout, tokens }) {
   const etatDe = (rang) => {
     if (validee || rang < phase) return 'fait';
     return rang === phase ? 'en-cours' : 'à-faire';
@@ -165,7 +165,11 @@ function lesPhases({ phases, phase, validee, cout }) {
     ),
     cout === null
       ? null
-      : h('p', { class: 'note' }, `Coût estimé de l'atelier\u00a0: ${montant(cout)}`),
+      : h(
+          'p',
+          { class: 'note' },
+          `Coût estimé de l'atelier\u00a0: ${prixEtTokens({ usd: cout, sans: 0, tokens })}`,
+        ),
   ];
 }
 
@@ -402,7 +406,8 @@ function leDeroule(etat) {
   const { element, phases, pile, droite } = deroule;
   const { atelier } = etat;
   const { valeur } = tauxUtilise();
-  siChange(phases, [atelier.phase, atelier.validee, atelier.cout, valeur], () =>
+  const { cout, tokens } = atelier;
+  siChange(phases, [atelier.phase, atelier.validee, cout, tokens, valeur], () =>
     lesPhases(atelier),
   );
 

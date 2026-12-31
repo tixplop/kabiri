@@ -21,7 +21,7 @@ export function mediane(valeurs) {
 }
 
 // Les quatre sortes de tokens d'un appel ou d'une somme d'appels ; `NaN` s'il en manque une.
-export const totalTokens = (c) => c.entree + c.cache_ecriture + c.cache_lecture + c.sortie;
+const totalTokens = (c) => c.entree + c.cache_ecriture + c.cache_lecture + c.sortie;
 // Le total de nombres de tokens : `null` dès que l'un d'eux est inconnu.
 const totalConnu = (liste, de) => {
   const total = somme(liste, (x) => de(x) ?? Number.NaN);
