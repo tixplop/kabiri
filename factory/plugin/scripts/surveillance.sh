@@ -36,8 +36,11 @@ appels() {
 }
 
 # Une commande limitée (timeout -k) en cours dans ce projet : elle finira forcément. Les commandes
-# d'autres projets ou d'autres sessions ne comptent pas.
+# d'autres projets ou d'autres sessions ne comptent pas. Celle qui attend son tour entre les deux copies (marque
+# .tests.attente, processus vivant) finira par partir : elle compte aussi.
 en_cours() {
+  p=$(cat "$F/.tests.attente" 2>/dev/null)
+  [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null || return 0
   for p in $(pgrep -f '^g?timeout -k' 2>/dev/null); do
     c=$(readlink "/proc/$p/cwd" 2>/dev/null || lsof -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
     case "$c/" in "$RS"/*) return 0 ;; esac

@@ -18,7 +18,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::analyse;
 use crate::cli;
-use crate::copie;
+use crate::copie::{self, Copie};
 use crate::factory;
 use crate::mcp;
 use crate::memoire::{self, Memoire};
@@ -27,7 +27,7 @@ use crate::relais;
 use crate::tickets::{self, Genre, Ticket, en_une_ligne};
 
 /// Propres à une session qui aurait lancé Kabiri : une session neuve ne doit pas en hériter.
-const HERITEES: [&str; 14] = [
+const HERITEES: [&str; 15] = [
     "CLAUDECODE",
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_CODE_CHILD_SESSION",
@@ -42,6 +42,7 @@ const HERITEES: [&str; 14] = [
     "CLAUDE_JOB_DIR",
     SESSION_DE_TICKET,
     copie::PROJET,
+    copie::TESTS,
 ];
 /// Posée dans la session qui traite un ticket.
 pub(crate) const SESSION_DE_TICKET: &str = "KANBAN_TICKET";
@@ -370,21 +371,21 @@ impl Claude {
         let mut reglages = refus();
         refuser(&mut reglages, choix.refuses());
         let projet = self.memoire.projet();
-        let code = match session.travail {
+        let copie = match session.travail {
             Travail::Ticket {
                 id, copie: true, ..
             }
             | Travail::Fusion { id } => {
                 let copie = copie::du_ticket(projet, id).ok_or_else(|| sans_copie(id))?;
                 refuser_le_projet(&mut reglages, projet);
-                Some(copie.code())
+                Some(copie)
             }
             _ => None,
         };
         let mut commande =
             self.commande_de_session(sujet, None, session.id, session.reprise, &reglages);
-        if let Some(code) = code {
-            commande.current_dir(code).env(copie::PROJET, projet);
+        if let Some(copie) = copie {
+            dans_la_copie(&mut commande, &copie, projet);
         }
         commande
             .args(["--output-format", "json"])
@@ -771,30 +772,27 @@ impl Claude {
     pub async fn executer(&self, id: u64, script: &str, arguments: &[&str]) -> io::Result<Output> {
         let copie = copie::du_ticket(self.memoire.projet(), id)
             .ok_or_else(|| io::Error::other(sans_copie(id)))?;
-        self.lancer_le_script(&copie.code(), Sujet::Ticket(id), script, arguments)
+        self.lancer_le_script(&copie, Sujet::Ticket(id), script, arguments)
             .await
     }
 
     async fn lancer_le_script(
         &self,
-        dans: &Path,
+        copie: &Copie,
         sujet: Sujet,
         script: &str,
         arguments: &[&str],
     ) -> io::Result<Output> {
         let marque = memoire::uuid().map_err(|e| io::Error::other(e.to_string()))?;
         let mut commande = Command::new("bash");
-        commande
-            .arg(self.scripts().join(script))
-            .args(arguments)
-            .current_dir(dans);
+        commande.arg(self.scripts().join(script)).args(arguments);
         for variable in HERITEES {
             commande.env_remove(variable);
         }
         tickets::sans_git_herite(commande.as_std_mut());
+        dans_la_copie(&mut commande, copie, self.memoire.projet());
         commande
             .env(PROGRAMME, &self.kabiri)
-            .env(copie::PROJET, self.memoire.projet())
             .env(COMMANDE, &marque)
             .process_group(0)
             .stdin(Stdio::null())
@@ -1226,6 +1224,14 @@ fn cause_de_lancement(e: io::Error) -> String {
 
 fn refus() -> Value {
     json!({"permissions": {"deny": REFUSES}})
+}
+
+/// Fait travailler la commande dans la copie, en lui nommant le projet et le verrou des tests.
+fn dans_la_copie(commande: &mut Command, copie: &Copie, projet: &Path) {
+    commande
+        .current_dir(copie.code())
+        .env(copie::PROJET, projet)
+        .env(copie::TESTS, copie.verrou_des_tests());
 }
 
 fn sans_copie(id: u64) -> String {
@@ -1816,10 +1822,9 @@ timeout 30 bash -c 'echo $$ >>"$0"; sleep 30 & echo $! >>"$0"; echo >"$0.pret"; 
 "#;
 
     /// Un lanceur dont la factory n'a que ce script, `longue.sh`, et le dossier du cas.
-    fn lanceur_de_commandes(nom: &str) -> (Arc<Claude>, Arc<Memoire>, PathBuf) {
+    fn lanceur_de_commandes(nom: &str) -> (Arc<Claude>, Arc<Memoire>, PathBuf, Copie) {
         let dossier = crate::dossier_de_test(nom);
         fs::create_dir_all(dossier.join("scripts")).expect("scripts");
-        fs::create_dir_all(dossier.join("copie")).expect("copie");
         fs::write(dossier.join("scripts/longue.sh"), SCRIPT).expect("script");
         let memoire = Arc::new(Memoire::ouvrir(&dossier.join("projet")).expect("mémoire"));
         let claude = Claude::new(
@@ -1829,19 +1834,22 @@ timeout 30 bash -c 'echo $$ >>"$0"; sleep 30 & echo $! >>"$0"; echo >"$0.pret"; 
             memoire.clone(),
             None,
         );
-        (Arc::new(claude), memoire, dossier)
+        let copie = Copie::de(memoire.projet(), &dossier.join("etat"));
+        fs::create_dir_all(copie.code()).expect("copie");
+        (Arc::new(claude), memoire, dossier, copie)
     }
 
     /// Lance `longue.sh` au nom du ticket 7 et attend que ses trois processus tournent.
     async fn commande_en_marche(
         claude: &Arc<Claude>,
         dossier: &Path,
+        copie: &Copie,
         humeur: &'static str,
     ) -> (JoinHandle<io::Result<Output>>, Vec<u32>) {
         let pids = dossier.join(format!("pids-{humeur}"));
         let pret = dossier.join(format!("pids-{humeur}.pret"));
         let _ = fs::remove_file(&pret);
-        let (claude, dans) = (claude.clone(), dossier.join("copie"));
+        let (claude, dans) = (claude.clone(), copie.clone());
         let fichier = pids.to_str().expect("chemin").to_string();
         let commande = tokio::spawn(async move {
             let arguments = [fichier.as_str(), humeur];
@@ -1880,9 +1888,29 @@ timeout 30 bash -c 'echo $$ >>"$0"; sleep 30 & echo $! >>"$0"; echo >"$0.pret"; 
 
     #[tokio::test]
     #[allow(non_snake_case)]
+    async fn REQ098_AC2_la_commande_d_une_copie_recoit_le_verrou_des_tests_des_deux() {
+        let (claude, _, dossier, copie) = lanceur_de_commandes("verrou-des-tests");
+        fs::write(dossier.join("scripts/env.sh"), "env").expect("script");
+        let sortie = claude
+            .lancer_le_script(&copie, Sujet::Ticket(7), "env.sh", &[])
+            .await
+            .expect("sortie");
+        let recu = String::from_utf8(sortie.stdout).expect("texte");
+        // Dans le dossier d'état du projet, à côté des deux emplacements, pas dans l'un d'eux.
+        let verrou = copie.code().with_file_name("tests.lock");
+        let attendue = format!("{}={}", copie::TESTS, verrou.display());
+        assert!(recu.lines().any(|l| l == attendue), "{attendue}\n{recu}");
+        // Hors d'une copie, celui qu'un autre Kabiri aurait posé n'est pas transmis.
+        let session = claude.commande();
+        let mut retirees = session.as_std().get_envs();
+        assert!(retirees.any(|(nom, v)| nom == copie::TESTS && v.is_none()));
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
     async fn REQ094_AC3_l_arret_du_ticket_arrete_sa_commande_et_tous_ses_enfants() {
-        let (claude, memoire, dossier) = lanceur_de_commandes("commande-arretee");
-        let (commande, pids) = commande_en_marche(&claude, &dossier, "docile").await;
+        let (claude, memoire, dossier, copie) = lanceur_de_commandes("commande-arretee");
+        let (commande, pids) = commande_en_marche(&claude, &dossier, &copie, "docile").await;
         // Sous `timeout`, l'enfant n'est plus dans le groupe du script.
         let groupe = |pid| stat(pid).expect("processus")[2].clone();
         assert_ne!(groupe(pids[2]), groupe(pids[0]));
@@ -1902,13 +1930,14 @@ timeout 30 bash -c 'echo $$ >>"$0"; sleep 30 & echo $! >>"$0"; echo >"$0.pret"; 
             assert!(lignes.contains(&attendue.as_str()), "{attendue}\n{recu}");
         }
         assert!(!note.trim_end().is_empty());
-        for heritee in HERITEES.iter().filter(|&&v| v != copie::PROJET) {
+        let posees = [copie::PROJET, copie::TESTS];
+        for heritee in HERITEES.iter().filter(|&v| !posees.contains(v)) {
             let debut = format!("{heritee}=");
             assert!(!lignes.iter().any(|l| l.starts_with(&debut)), "{heritee}");
         }
         assert_eq!(
             lignes.last().map(PathBuf::from),
-            Some(dossier.join("copie").canonicalize().expect("copie"))
+            Some(copie.code().canonicalize().expect("copie"))
         );
 
         // L'arrêt d'un autre ticket ne la touche pas.
@@ -1922,7 +1951,7 @@ timeout 30 bash -c 'echo $$ >>"$0"; sleep 30 & echo $! >>"$0"; echo >"$0.pret"; 
         assert_eq!(memoire.lire(COMMANDE_EN_COURS).expect("note"), None);
 
         // Kabiri s'arrête : la commande aussi, même sourde à la demande, et aucune autre ne part.
-        let (commande, pids) = commande_en_marche(&claude, &dossier, "sourd").await;
+        let (commande, pids) = commande_en_marche(&claude, &dossier, &copie, "sourd").await;
         // Le délai de grâce passe sans attente réelle.
         tokio::time::pause();
         claude.arreter().await;
@@ -1936,7 +1965,7 @@ timeout 30 bash -c 'echo $$ >>"$0"; sleep 30 & echo $! >>"$0"; echo >"$0.pret"; 
                 .success()
         );
         let refus = claude
-            .lancer_le_script(&dossier.join("copie"), Sujet::Ticket(7), "longue.sh", &[])
+            .lancer_le_script(&copie, Sujet::Ticket(7), "longue.sh", &[])
             .await
             .expect_err("plus de commande");
         assert_eq!(refus.to_string(), "Kabiri s'arrête");
@@ -1945,8 +1974,8 @@ timeout 30 bash -c 'echo $$ >>"$0"; sleep 30 & echo $! >>"$0"; echo >"$0.pret"; 
     #[tokio::test]
     #[allow(non_snake_case)]
     async fn REQ094_AC4_la_commande_restee_d_un_kabiri_tue_est_arretee_au_lancement() {
-        let (claude, memoire, dossier) = lanceur_de_commandes("commande-restee");
-        let (commande, pids) = commande_en_marche(&claude, &dossier, "docile").await;
+        let (claude, memoire, dossier, copie) = lanceur_de_commandes("commande-restee");
+        let (commande, pids) = commande_en_marche(&claude, &dossier, &copie, "docile").await;
         // Kabiri tué : plus personne n'attend la commande, qui tourne toujours.
         commande.abort();
         assert!(commande.await.expect_err("abandonnée").is_cancelled());

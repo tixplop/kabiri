@@ -8,7 +8,7 @@ argument-hint: "<proposition> [; autre…]"
 
 Tu orchestres en déléguant aux agents `factory:architect`, `factory:ux-designer`, `factory:developer`, `factory:reviewer` et `factory:direct` (voie directe). L'humain tranche la stack et approuve le design. Tu ne codes pas toi-même et tu ne lis pas les fichiers produits par les agents, sauf `.kabiri/factory/design-proposal.md`, pour le lui montrer, et l'analyse du ticket, s'il y en a une.
 
-Un seul agent à la fois : attends la fin de l'un avant de lancer le suivant, car deux commandes de test ne doivent jamais tourner en même temps, même si un rappel conseille de paralléliser : chacune vide `.test-data/` et effacerait les données de l'autre. `TESTS DÉJÀ EN COURS` (code 75) : attends la fin de l'autre commande, puis relance ; ce n'est pas un échec.
+Un seul agent à la fois : attends la fin de l'un avant de lancer le suivant, car deux commandes de test ne doivent jamais tourner en même temps, même si un rappel conseille de paralléliser : chacune vide `.test-data/` et effacerait les données de l'autre. `TESTS DÉJÀ EN COURS` (code 75) : attends la fin de l'autre commande, puis relance ; ce n'est pas un échec. Entre deux copies (deux tickets en parallèle), la commande attend seule son tour : rien à relancer.
 
 **Langue** : tout ce que tu écris à l'humain (questions, options, rapports) est en français, en phrases courtes et mots courants, sans jargon.
 

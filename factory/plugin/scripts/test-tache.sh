@@ -8,7 +8,8 @@
 # Le script choisit lui-même les zones d'après les chemins du diff (lignes "test zone" de plan.md) :
 # sans zone, ou si un fichier n'est dans aucune zone, c'est "test rapide" (ou "test" s'il n'existe pas).
 # Vert : signale les tests ajoutés ou modifiés trop lents (TEST LENT: …, durees.sh), sans échouer.
-# Chemins : relatifs à la racine du projet, ou absolus. Une seule commande de test à la fois (code 75).
+# Chemins : relatifs à la racine du projet, ou absolus. Une seule commande de test à la fois (code 75) ; avec deux
+# copies (KABIRI_TESTS), attend que les tests de l'autre finissent.
 # Refuse (code 3) de relancer un test rouge sur un diff inchangé ; diff inchangé et déjà vert : rien n'est relancé.
 D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
 exiger_produit

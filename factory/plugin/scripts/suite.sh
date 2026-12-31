@@ -12,6 +12,8 @@
 # Limite de temps : un filet contre un blocage, pas un budget. Celle de la commande test (de préparer et de chaque lot),
 # portée à trois fois la durée de la dernière suite verte si c'est plus (une machine lente ne coupe pas une suite saine),
 # ou à --limite.
+# Avec deux copies (KABIRI_TESTS), attend d'abord que les tests de l'autre finissent : ni la limite ni la durée ne
+# comptent cette attente.
 # Code de sortie : celui de la suite ou du lint (124 = limite de temps atteinte ; lots : voir lancer_lots),
 # 2 = erreur d'usage, 75 = une autre commande de test de la factory est en cours.
 D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
@@ -73,8 +75,9 @@ lancer_lots() {
   fi
   # Deux lots à la fois à partir de 4 cœurs ; nombre inconnu : un par un.
   k=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)
-  travailler &
-  [ "${k:-0}" -lt 4 ] || travailler &
+  # Sans le tour des deux copies : suite.sh tué, ses travailleurs restés seuls ne le gardent pas.
+  (exec 9>&-; travailler) &
+  [ "${k:-0}" -lt 4 ] || { (exec 9>&-; travailler) & } # accolades : sinon le shell qui attend ce test garde le descripteur
   wait
   while IFS=$'\t' read -r nom cmd; do
     r=$((r + 1)); cl=$(cat "$tmp/$r.code" 2>/dev/null); cl=${cl:-1}

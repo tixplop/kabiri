@@ -19,8 +19,9 @@ fn bloc(nom: &str) {
         // Ni la session ni les transcriptions de Claude Code de ce poste.
         .env("CLAUDE_CONFIG_DIR", tmp.join("claude"))
         .env_remove("CLAUDE_CODE_SESSION_ID")
-        // Ni le projet d'une session qui lance la suite.
+        // Ni le projet d'une session qui lance la suite, ni son verrou des tests.
         .env_remove("KABIRI_PROJET")
+        .env_remove("KABIRI_TESTS")
         // Le programme tout juste compilé ; le Kabiri d'une session, lui, ne doit pas servir.
         .env("KABIRI_TESTE", env!("CARGO_BIN_EXE_kabiri"))
         .env("KABIRI_PROGRAMME", "/nulle/part/kabiri")
@@ -61,6 +62,7 @@ blocs! {
     req006_ac3_compteur => "compteur",
     req006_ac3_suite => "suite",
     req067_suite_lots => "suite-lots",
+    req098_ac1_ac2_ac3_ac4_ac5_ac6_ac7_tour => "tour",
     req006_ac3_durees => "durees",
     req006_ac3_etat => "etat",
     req006_ac3_verifier_plan => "verifier-plan",
@@ -862,6 +864,20 @@ fn REQ052_AC5_un_ecart_qui_rend_une_tache_irrealisable_la_bloque() {
         &entre(&boucle_de_build(), "\n5. ", "\n6. "),
         &[
             "Un écart qui rend une tâche restante irréalisable : traite-la par le point 6, avec l'écart pour cause",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ098_AC2_le_test_cible_du_relecteur_attend_aussi_son_tour() {
+    contient(
+        &texte_de("agents/reviewer.md"),
+        &[
+            "prends sa commande par `bash <Outils>/commande.sh \"test ciblé\"`",
+            "lance ce qu'elle affiche tel quel",
+            "`run_in_background: true`",
+            "elle attend seule son tour",
         ],
     );
 }

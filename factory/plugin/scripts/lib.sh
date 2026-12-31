@@ -86,24 +86,49 @@ limiter() {
 }
 
 # Lance une commande dans le dépôt produit, sortie tronquée ; le code de sortie survit au pipe.
-# Le verrou des tests (descripteur 8) n'est pas transmis : un serveur oublié par un test ne le garderait pas.
-lancer() { (exec 8>&-; cd "$S" && set -o pipefail && bash -c "$1" 2>&1 | tail -"${2:-40}"); }
+# Les verrous des tests (descripteurs 8 et 9) ne sont pas transmis : un serveur oublié par un test ne les garderait pas.
+# KABIRI_TESTS non plus : des tests qui lancent ces scripts attendraient le tour que tient leur propre commande.
+lancer() { (exec 8>&- 9>&-; unset KABIRI_TESTS; cd "$S" && set -o pipefail && bash -c "$1" 2>&1 | tail -"${2:-40}"); }
 
-# Une seule commande de test à la fois : chacune vide .test-data/ (les lots de suite.sh le partagent). Pris par
-# test-tache.sh et suite.sh jusqu'à leur fin ; déjà pris : code 75. Sans flock (macOS) : dossier verrou qui porte le
-# pid, repris si ce processus n'existe plus.
+# Une seule commande de test à la fois dans une copie : chacune vide .test-data/ (les lots de suite.sh le partagent).
+# Pris par test-tache.sh et suite.sh jusqu'à leur fin ; déjà pris : code 75. Puis le tour des deux copies (attendre_tour).
+# Sans flock (macOS) : dossier verrou qui porte le pid, repris si ce processus n'existe plus.
 verrou_tests() {
-  if command -v flock >/dev/null; then exec 8>"$F/.tests.lock"; flock -n 8 && return 0
-  else
-    V_TESTS=$F/.tests.lock.d
-    [ -d "$V_TESTS" ] && ! kill -0 "$(cat "$V_TESTS/pid" 2>/dev/null)" 2>/dev/null && rm -rf "$V_TESTS"
-    if mkdir "$V_TESTS" 2>/dev/null; then echo $$ >"$V_TESTS/pid"; trap liberer_tests EXIT; return 0; fi
-    V_TESTS=
+  if command -v flock >/dev/null; then
+    exec 8>"$F/.tests.lock"; flock -n 8 && { attendre_tour; return 0; }
+  elif prendre_dossier "$F/.tests.lock.d"; then
+    V_TESTS=$F/.tests.lock.d; trap liberer_tests EXIT; attendre_tour; return 0
   fi
   echo "TESTS DÉJÀ EN COURS: une autre commande de test de la factory tourne dans ce projet ; deux à la fois s'effaceraient leurs données (.test-data/). Attends sa notification, puis relance."
   exit 75
 }
-liberer_tests() { [ -z "${V_TESTS:-}" ] || rm -rf "$V_TESTS"; }
+# prendre_dossier <dossier> : le verrou sans flock. Celui d'un processus mort est repris, comme celui resté sans pid
+# depuis plus d'une minute ; sans pid et neuf, son détenteur est en train de l'écrire.
+prendre_dossier() {
+  local p
+  if [ -d "$1" ]; then
+    p=$(cat "$1/pid" 2>/dev/null)
+    if [ -n "$p" ]; then kill -0 "$p" 2>/dev/null || rm -rf "$1"
+    elif [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rm -rf "$1"; fi
+  fi
+  mkdir "$1" 2>/dev/null && echo $$ >"$1/pid"
+}
+# Tour des tests entre les deux copies (DEC-070) : avec KABIRI_TESTS (posée par Kabiri), attend que la commande de
+# l'autre copie finisse ; descripteur 9. Pendant l'attente, $F/.tests.attente porte le pid de qui attend.
+attendre_tour() {
+  [ -n "${KABIRI_TESTS:-}" ] || return 0
+  local impossible="verrou des tests impossible à prendre : $KABIRI_TESTS"
+  [ -d "$(dirname "$KABIRI_TESTS")" ] || erreur "$impossible"
+  if command -v flock >/dev/null; then
+    exec 9>"$KABIRI_TESTS" || erreur "$impossible"
+    flock -n 9 || { echo $$ >"$F/.tests.attente"; flock 9 || erreur "$impossible"; }
+  else
+    until prendre_dossier "$KABIRI_TESTS.d"; do echo $$ >"$F/.tests.attente"; sleep 0.5; done
+    V_TOUR=$KABIRI_TESTS.d; trap liberer_tests EXIT
+  fi
+  [ "$(cat "$F/.tests.attente" 2>/dev/null)" != $$ ] || rm -f "$F/.tests.attente"
+}
+liberer_tests() { [ -z "${V_TESTS:-}" ] || rm -rf "$V_TESTS"; [ -z "${V_TOUR:-}" ] || rm -rf "$V_TOUR"; }
 
 donnees_mo() { m=$(du -sm "$S/.test-data" 2>/dev/null | cut -f1); echo "${m:-0}"; }
 

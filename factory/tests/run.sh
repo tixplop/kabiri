@@ -14,7 +14,7 @@ if [ -z "${KABIRI_TESTE:-}" ]; then
   KABIRI_TESTE=$R/../target/debug/kabiri
 fi
 export KABIRI_TESTE KABIRI_PROGRAMME="$KABIRI_TESTE"
-unset KABIRI_PROJET # celui d'une session qui lance les tests
+unset KABIRI_PROJET KABIRI_TESTS # ceux d'une session qui lance les tests
 
 if [ $# = 0 ]; then
   S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
@@ -473,6 +473,181 @@ S
   mkdir -p .test-data; : >.test-data/vieux
   suite
   verifier "REQ067_AC9 sans ligne test lot : commande test puis lint, préparer ignorée, aucun titre de lot" '[ $code = 0 ] && [ "$(trace)" = "tout|lint" ] && ! journal | grep -q "^--- \(lot\|préparer\)"'
+fi
+
+# Tour des tests entre les deux copies (REQ-098) : la copie A le tient jusqu'à « rendre », la copie B l'attend.
+# Tout s'attend sur un signal (marque, fichier) : aucune durée réelle n'est mesurée.
+if t tour; then
+  export TOUR=$TMP/etat/tests.lock; mkdir -p "$TMP/etat" "$TMP/bin"
+  marque=.kabiri/factory/.tests.attente
+  echo 'command() { [ "$*" != "-v flock" ] && builtin command "$@"; }' >"$TMP/sansflock.sh"
+  # copie <nom> : un faux projet dont t.sh note ce qu'il reçoit et si le tour est tenu pendant qu'il tourne.
+  copie() {
+    projet "$1"
+    printf '%s\n' 'echo "$*" >>.trace; echo "${KABIRI_TESTS-absente}" >>.var' \
+      '{ [ ! -d "$TOUR.d" ] && flock -n "$TOUR" true && echo "$1 libre" || echo "$1 tenu"; } >>.tenu 2>/dev/null' '! grep -qx "$1" ECHEC 2>/dev/null' >t.sh
+    printf '%s\n' .var .tenu >>.gitignore; git commit -qam copie
+  }
+  attendre() { local i; for i in $(seq 500); do eval "$1" && return 0; sleep 0.02; done; return 1; }
+  en_attente() { attendre '[ -s "$marque" ] && kill -0 "$(cat "$marque")" 2>/dev/null'; }
+  # prendre [VAR=…] : A lance tour.sh et garde le tour ($tenant).
+  prendre() {
+    rm -f "$TMP/libre" "$TMP/pris"
+    (cd "$A" && exec env KABIRI_TESTS="$TOUR" "$@" "$X/tour.sh" >"$TMP/a.log" 2>&1 <<<"echo >$TMP/pris; for i in \$(seq 1000); do [ -e $TMP/libre ] && break; sleep 0.02; done") & tenant=$!
+    attendre '[ -e "$TMP/pris" ]'
+  }
+  rendre() { : >"$TMP/libre"; wait $tenant; }
+  lancer_b() { env KABIRI_TESTS="$TOUR" "$@" >"$TMP/b.log" 2>&1 <&0 & b=$!; } # <&0 : sinon entrée vide en arrière-plan
+  finir() { wait $b; code=$?; sortie=$(cat "$TMP/b.log"); }
+  trace() { paste -sd"|" .trace; }
+  # attend <description> <trace attendue> <commande…> : la commande de B attend le tour de A, puis passe.
+  attend() {
+    : >.trace; : >.var; : >.tenu; prendre BASH_ENV="${v:-}"; lancer_b "${@:3}"
+    verifier "$1 : attend son tour, rien lancé" 'en_attente && [ ! -s .trace ]'
+    rendre; finir; attendu=$2
+    verifier "$1 : passe ensuite, sans refus, marque retirée" '[ $code = 0 ] && [ "$(trace)" = "$attendu" ] && [ ! -e "$marque" ] && ! echo "$sortie" | grep -q "TESTS DÉJÀ EN COURS"'
+    verifier "$1 : tour tenu pendant toute la commande, qui ne reçoit pas la variable" '! grep -q libre .tenu && [ "$(sort -u .var)" = absente ]'
+  }
+  # enveloppee <nom> : la commande que commande.sh donne à un agent avec deux copies.
+  enveloppee() { KABIRI_TESTS=$TOUR "$X/commande.sh" "$1" 2>/dev/null; }
+  # agent <commande> : lancée comme un agent la lance.
+  agent() { printf 'set -o pipefail; %s 2>&1 | tail -40' "$1"; }
+
+  copie ta; A=$P; copie tb; B=$P
+  sed -i 's/^- test ciblé: .*/- test ciblé: timeout -k 10 60 sh t.sh cible <filtre>/' .kabiri/factory/plan.md
+
+  c=$(enveloppee "test ciblé"); c=${c//<filtre>/\"deux mots\"}
+  attend "REQ098_AC1_AC2 test ciblé" "cible deux mots" bash -c "$(agent "$c")"
+  if command -v zsh >/dev/null; then attend "REQ098_AC1 test ciblé sous zsh" "cible deux mots" zsh -c "$(agent "$c")"; fi
+  echo cible >ECHEC; lancer env KABIRI_TESTS="$TOUR" bash -c "$(agent "$c")"; rm ECHEC
+  verifier "REQ098_AC1 la commande enveloppée rend le code de la commande" '[ $code = 1 ]'
+  e=$(enveloppee "test e2e"); e=${e//<fichiers>/a.spec.js}
+  attend "REQ098_AC2 test e2e" "e2e a.spec.js" bash -c "$(agent "$e")"
+  attend "REQ098_AC2 test rapide" rapide bash -c "$(agent "$(enveloppee "test rapide")")"
+  echo x >>web/b.ts
+  attend "REQ098_AC1_AC2 test de tâche" web "$X/test-tache.sh"
+  attend "REQ098_AC2 suite complète et son lint" "tout|lint" "$X/suite.sh" --forcer
+  cp .kabiri/factory/plan.md "$TMP/plan.md"
+  sed -i 's/^- lint: .*/&\n- test lot un: timeout -k 10 60 sh t.sh lot-a/' .kabiri/factory/plan.md
+  attend "REQ067_AC8_REQ098_AC2 suite en lots" "lot-a|lint" "$X/suite.sh" --forcer
+  cp "$TMP/plan.md" .kabiri/factory/plan.md
+
+  # L'attente hors de la limite et de la durée : faux timeout qui note ce qu'il lance, fausse horloge.
+  printf '#!/bin/sh\necho "$3" >>"%s"; shift 3; exec "$@"\n' "$TMP/limites" >"$TMP/bin/timeout"
+  printf '#!/bin/sh\n[ "$*" = +%%s ] && exec cat "%s"; exec %s "$@"\n' "$TMP/horloge" "$(type -P date)" >"$TMP/bin/date"
+  chmod +x "$TMP/bin/timeout" "$TMP/bin/date"
+  git commit -qam propre # la durée n'est enregistrée que sur un arbre propre
+  : >"$TMP/limites"; echo 1000 >"$TMP/horloge"; rm -rf .kabiri/factory/durees; prendre
+  lancer_b PATH="$TMP/bin:$PATH" "$X/suite.sh" --forcer
+  verifier "REQ098_AC3 pendant l'attente, aucune limite de temps ne court" 'en_attente && [ ! -s "$TMP/limites" ]'
+  echo 1500 >"$TMP/horloge"; rendre; finir
+  verifier "REQ098_AC3 la durée enregistrée ne compte pas l'attente" '[ $code = 0 ] && [ "$(head -1 "$TMP/limites")" = 60 ] && echo "$sortie" | grep -qx "SUITE: verte · durée: 0 s" && grep -q "durée: 0 s" .kabiri/factory/full-test.log && [ "$(cut -f3 .kabiri/factory/durees/suites.tsv)" = 0 ]'
+  : >"$TMP/limites"; prendre; lancer_b PATH="$TMP/bin:$PATH" bash -c "$(agent "$c")"
+  verifier "REQ098_AC3 commande enveloppée : sa limite ne court qu'après l'attente" 'en_attente && [ ! -s "$TMP/limites" ]'
+  rendre; finir
+  verifier "REQ098_AC3 commande enveloppée : limite inchangée" '[ $code = 0 ] && [ "$(cat "$TMP/limites")" = 60 ]'
+  rm "$TMP/bin/timeout" "$TMP/bin/date"
+
+  # surveillance.sh : une marque vivante vaut une commande en cours ; ensuite il surveille comme avant.
+  prendre; lancer_b "$X/tour.sh" </dev/null; en_attente
+  lancer premiere "$TMP/absent.jsonl" SURVEILLANCE_SILENCE=0
+  verifier "REQ098_AC4 pendant l'attente : pas de SANS ACTIVITÉ" 'echo "$sortie" | grep -q "^ACTIF : .*commande limitée en cours : oui"'
+  rendre; finir
+  lancer premiere "$TMP/absent.jsonl" SURVEILLANCE_SILENCE=0
+  verifier "REQ098_AC4 attente finie : silence de nouveau signalé" 'echo "$sortie" | grep -q "^SANS ACTIVITÉ"'
+  sleep 0.01 & mort=$!; wait $mort; echo $mort >"$marque"
+  lancer premiere "$TMP/absent.jsonl" SURVEILLANCE_SILENCE=0
+  verifier "REQ098_AC4 marque d'un processus mort : ne compte pas" 'echo "$sortie" | grep -q "^SANS ACTIVITÉ"'
+  rm "$marque"
+
+  # Arrêts, avec et sans flock : BASH_ENV cache flock aux scripts.
+  for mode in flock sansflock; do
+    if [ $mode = flock ]; then command -v flock >/dev/null || continue; v=; else v=$TMP/sansflock.sh; fi
+    # Un ticket arrêté pendant qu'il attend : tout son groupe de processus est tué.
+    : >.trace; prendre BASH_ENV="$v"
+    set -m; (exec env KABIRI_TESTS="$TOUR" BASH_ENV="$v" "$X/tour.sh" >"$TMP/b.log" 2>&1 <<<"echo arrete >>.trace") & b=$!; set +m
+    verifier "REQ098_AC7 $mode : l'attente marche" 'en_attente && [ ! -s .trace ]'
+    kill -KILL -- -$b; wait $b 2>/dev/null
+    rendre; lancer timeout 5 env KABIRI_TESTS="$TOUR" BASH_ENV="$v" "$X/tour.sh" <<<"echo suivant >>.trace"
+    verifier "REQ098_AC5 $mode : arrêté en attente, il quitte la file" '[ $code = 0 ] && [ "$(trace)" = suivant ]'
+    # La commande qui a son tour, tuée brutalement, avec un processus qui lui survit.
+    : >.trace; rm -f "$TMP/pris" "$TMP/oublie"
+    (cd "$A" && exec env KABIRI_TESTS="$TOUR" BASH_ENV="$v" "$X/tour.sh" >/dev/null 2>&1 <<<"sleep 30 & echo \$! >$TMP/oublie; echo >$TMP/pris; wait") & tenant=$!
+    attendre '[ -e "$TMP/pris" ]'
+    lancer_b BASH_ENV="$v" "$X/tour.sh" <<<"echo passe >>.trace"
+    en_attente; kill -KILL $tenant; wait $tenant 2>/dev/null
+    attendre '! kill -0 $b 2>/dev/null' || kill $b; finir
+    verifier "REQ098_AC5 $mode : détenteur tué, l'autre passe malgré un processus resté" '[ $code = 0 ] && [ "$(trace)" = passe ] && kill -0 "$(cat "$TMP/oublie")"'
+    kill "$(cat "$TMP/oublie")" 2>/dev/null
+    # La suite en lots tuée brutalement : ses lots, restés seuls, ne gardent pas le tour.
+    cp .kabiri/factory/plan.md "$TMP/plan.md"
+    sed -i 's/^- lint: .*/&\n- test lot un: timeout -k 10 60 sh lot.sh\n- test lot deux: timeout -k 10 60 sh lot.sh/' .kabiri/factory/plan.md
+    echo "echo >>$TMP/lots; for i in \$(seq 500); do [ -e $TMP/libre ] && break; sleep 0.02; done; echo >>$TMP/finis" >lot.sh
+    : >.trace; rm -f "$TMP/libre" "$TMP/lots" "$TMP/finis"
+    (exec env KABIRI_TESTS="$TOUR" BASH_ENV="$v" "$X/suite.sh" --forcer >/dev/null 2>&1) & tenant=$!
+    attendre '[ -s "$TMP/lots" ]'
+    lancer_b BASH_ENV="$v" "$X/tour.sh" <<<"echo passe >>.trace"
+    en_attente; kill -KILL $tenant; wait $tenant 2>/dev/null
+    attendre '! kill -0 $b 2>/dev/null' || kill $b; finir
+    verifier "REQ098_AC5 $mode : suite en lots tuée, l'autre passe" '[ $code = 0 ] && [ "$(trace)" = passe ] && [ ! -e "$TMP/finis" ]'
+    : >"$TMP/libre"; attendre '[ "$(cat "$TMP/finis" 2>/dev/null | wc -l)" = 2 ]'
+    rm lot.sh; cp "$TMP/plan.md" .kabiri/factory/plan.md
+    # Un serveur oublié par une commande finie ne garde pas le tour.
+    lancer env KABIRI_TESTS="$TOUR" BASH_ENV="$v" "$X/tour.sh" <<<"sleep 30 >/dev/null 2>&1 & echo \$! >$TMP/oublie"
+    lancer timeout 5 env KABIRI_TESTS="$TOUR" BASH_ENV="$v" "$X/tour.sh" <<<true
+    verifier "REQ098_AC5 $mode : un serveur oublié ne garde pas le tour" '[ $code = 0 ] && kill -0 "$(cat "$TMP/oublie")"'
+    kill "$(cat "$TMP/oublie")" 2>/dev/null
+    verifier "REQ098_AC7 $mode : verrou rendu" '[ ! -e "$TOUR.d" ]'
+  done
+  # suite.sh et test-tache.sh ne transmettent pas non plus le verrou à un serveur oublié.
+  if command -v flock >/dev/null; then
+    cp t.sh "$TMP/t.sh"; echo "sleep 30 >/dev/null 2>&1 & echo \$! >>$TMP/oublies" >>t.sh; echo y >>web/b.ts; : >"$TMP/oublies"
+    lancer env KABIRI_TESTS="$TOUR" "$X/test-tache.sh"
+    verifier "REQ098_AC5 test de tâche fini : le serveur oublié n a pas le tour" '[ -s "$TMP/oublies" ] && flock -n "$TOUR" true'
+    kill $(cat "$TMP/oublies") 2>/dev/null; : >"$TMP/oublies"
+    lancer env KABIRI_TESTS="$TOUR" "$X/suite.sh" --forcer
+    verifier "REQ098_AC5 suite finie : le serveur oublié n a pas le tour" '[ -s "$TMP/oublies" ] && flock -n "$TOUR" true'
+    kill $(cat "$TMP/oublies") 2>/dev/null; cp "$TMP/t.sh" t.sh
+  fi
+  # Sans flock : verrou laissé par un processus mort repris, puis rendu.
+  mkdir "$TOUR.d"; echo $mort >"$TOUR.d/pid"; : >.trace # diff changé : t.sh rendu
+  lancer timeout 5 env KABIRI_TESTS="$TOUR" BASH_ENV="$TMP/sansflock.sh" "$X/test-tache.sh"
+  verifier "REQ098_AC7 sans flock : verrou abandonné repris puis rendu" '[ $code = 0 ] && [ "$(trace)" = web ] && [ ! -e "$TOUR.d" ]'
+  echo z >>web/b.ts; v=$TMP/sansflock.sh
+  attend "REQ098_AC7 sans flock : test de tâche" web env BASH_ENV="$TMP/sansflock.sh" "$X/test-tache.sh"
+
+  v=
+  # Dans une même copie : la seconde commande est refusée aussitôt, que la première attende ou tourne.
+  echo w >>web/b.ts; : >.trace; prendre; lancer_b "$X/test-tache.sh"; en_attente
+  lancer env KABIRI_TESTS="$TOUR" timeout 5 "$X/suite.sh" --forcer
+  verifier "REQ098_AC6 suite pendant qu un test de tâche attend : refusée, code 75" '[ $code = 75 ] && echo "$sortie" | grep -q "TESTS DÉJÀ EN COURS"'
+  lancer env KABIRI_TESTS="$TOUR" timeout 5 "$X/test-tache.sh"
+  verifier "REQ098_AC6 second test de tâche : refusé, code 75" '[ $code = 75 ] && [ ! -s .trace ]'
+  rendre; finir
+
+  # Sans Kabiri, ou avec un seul ticket : rien ne change.
+  lancer "$X/commande.sh" "test ciblé"
+  verifier "REQ098_AC7 sans la variable : commande telle quelle" '[ "$sortie" = "timeout -k 10 60 sh t.sh cible <filtre>" ]'
+  for n in lint install; do
+    sed -i '/^- install: /d; s/^- lint: .*/&\n- install: timeout -k 10 60 true/' .kabiri/factory/plan.md
+    verifier "REQ098_AC7 $n : jamais enveloppée" '[ "$(enveloppee '"$n"')" = "$("$X/commande.sh" '"$n"')" ]'
+  done
+  for n in --zones --toutes; do
+    verifier "REQ098_AC7 $n : inchangé" '[ "$(enveloppee '"$n"')" = "$("$X/commande.sh" '"$n"')" ]'
+  done
+  : >.trace; prendre
+  lancer env KABIRI_TESTS="$TOUR" timeout 5 "$X/commande.sh" --lancer lint
+  verifier "REQ098_AC7 --lancer n attend pas" '[ $code = 0 ] && [ "$(trace)" = lint ]'
+  echo v >>web/b.ts; : >.trace; lancer timeout 5 "$X/test-tache.sh"
+  verifier "REQ098_AC7 sans la variable : aucune attente" '[ $code = 0 ] && [ "$(trace)" = web ]'
+  rendre
+  : >.trace; lancer env KABIRI_TESTS="$TOUR" timeout 5 bash -c "$(agent "$c")"
+  verifier "REQ098_AC7 un seul ticket : aucune attente" '[ $code = 0 ] && [ "$(trace)" = "cible deux mots" ] && [ ! -e "$marque" ]'
+  # Verrou commun impossible à créer : erreur dite, rien lancé.
+  for v in "" "$TMP/sansflock.sh"; do
+    : >.trace; lancer env KABIRI_TESTS="$TMP/nulle/part/tests.lock" BASH_ENV="$v" timeout 5 "$X/tour.sh" <<<"echo non >>.trace"
+    verifier "REQ098_AC2 verrou commun impossible : erreur, rien lancé" '[ $code = 2 ] && echo "$sortie" | grep -q "^ERREUR: " && [ ! -s .trace ]'
+  done
 fi
 
 if t durees; then projet du

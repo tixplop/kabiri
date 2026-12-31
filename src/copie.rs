@@ -109,6 +109,10 @@ pub fn possible(projet: &Path) -> Result<bool, Erreur> {
 /// Nomme le projet à une session qui travaille dans sa copie.
 pub(crate) const PROJET: &str = "KABIRI_PROJET";
 
+/// Donne aux sessions d'une copie et à leurs scripts le verrou des tests commun aux deux
+/// emplacements (DEC-070) : les scripts de la factory y attendent leur tour.
+pub(crate) const TESTS: &str = "KABIRI_TESTS";
+
 /// La mémoire principale d'une commande interne lancée dans `ici` : celle du projet nommé par
 /// `KABIRI_PROJET` si `ici` est dans sa copie, sinon la sienne. La variable, héritée ailleurs, ne
 /// fait ainsi écrire dans aucun autre projet.
@@ -195,6 +199,11 @@ impl Copie {
     /// Le chemin de la copie.
     pub fn code(&self) -> PathBuf {
         self.dossier.join(self.nom("code"))
+    }
+
+    /// Le verrou des tests, commun aux deux emplacements.
+    pub(crate) fn verrou_des_tests(&self) -> PathBuf {
+        self.dossier.join("tests.lock")
     }
 
     fn nom(&self, de: &str) -> String {

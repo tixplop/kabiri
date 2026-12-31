@@ -10,7 +10,7 @@ Tu orchestres en déléguant aux agents `factory:architect`, `factory:ux-designe
 
 **Scripts** : `<scripts>` est le dossier `scripts/` du plugin, deux niveaux au-dessus du dossier de ce skill (`<dossier du skill>/../../scripts`), en chemin absolu. Lance-les depuis la racine du projet avec `bash <scripts>/<script>`. Ils font le mécanique (état, tests, contrôles, commits) ; leur sortie est courte (`CLÉ: valeur`) : fie-toi à elle, sans relire les fichiers. `bash <scripts>/etat.sh` donne à tout moment la phase, les tâches non faites avec leurs compteurs et la prochaine tâche.
 
-Un seul agent à la fois : attends la fin de l'un avant de lancer le suivant, car deux commandes de test ne doivent jamais tourner en même temps, même si un rappel conseille de paralléliser : chacune vide `.test-data/` et effacerait les données de l'autre. `TESTS DÉJÀ EN COURS` (code 75) : attends la fin de l'autre commande, puis relance ; ce n'est pas un échec.
+Un seul agent à la fois : attends la fin de l'un avant de lancer le suivant, car deux commandes de test ne doivent jamais tourner en même temps, même si un rappel conseille de paralléliser : chacune vide `.test-data/` et effacerait les données de l'autre. `TESTS DÉJÀ EN COURS` (code 75) : attends la fin de l'autre commande, puis relance ; ce n'est pas un échec. Entre deux copies (deux tickets en parallèle), la commande attend seule son tour : rien à relancer.
 
 **Langue** : tout ce que tu écris à l'humain (questions, options, rapports) est en français, en phrases courtes et mots courants, sans jargon.
 

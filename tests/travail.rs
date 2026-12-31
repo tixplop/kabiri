@@ -119,6 +119,9 @@ fn REQ086_AC1_AC2_REQ087_AC1_AC7_REQ007_AC11_une_demande_se_developpe_dans_la_co
     let dossier = projet.dossier.canonicalize().expect("chemin réel");
     let dossier = dossier.display().to_string();
     assert_eq!(premiere.variable("KABIRI_PROJET"), Some(dossier.clone()));
+    // REQ098_AC2 : le verrou des tests, à côté de la copie.
+    let verrou = code.with_file_name("tests.lock").display().to_string();
+    assert_eq!(premiere.variable("KABIRI_TESTS"), Some(verrou));
 
     // Ses refus couvrent le projet, et ses questions y restent.
     let refus = premiere.reglages()["permissions"]["deny"].to_string();
@@ -559,6 +562,7 @@ fn REQ086_AC10_sans_copie_possible_le_ticket_revient_dans_a_trier() {
 fn dans_le_projet(projet: &Projet, appel: &Appel) {
     assert_eq!(courant(appel), projet.dossier);
     assert_eq!(appel.variable("KABIRI_PROJET"), None);
+    assert_eq!(appel.variable("KABIRI_TESTS"), None);
     let consigne = appel.option("--append-system-prompt");
     assert!(!consigne.contains("copie du projet"), "{consigne}");
 }
