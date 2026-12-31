@@ -184,11 +184,27 @@ fn decrire(kanban: &Kanban, ticket: &Ticket, etat: &str) {
     }
 }
 
+/// Le ticket de la session de ticket qui lance la commande.
+fn ticket_de_la_session() -> Option<u64> {
+    std::env::var(SESSION_DE_TICKET).ok()?.parse().ok()
+}
+
+/// Le ticket à prendre : celui de la session s'il est en cours, sinon le premier en cours, sinon
+/// le premier de « Prêt ».
+fn suivant(kanban: &Kanban, de_la_session: Option<u64>) -> Option<&Ticket> {
+    let en_cours = |id| {
+        let ticket = kanban.trouver(id).ok();
+        ticket.filter(|t| t.statut == Statut::EnCours)
+    };
+    de_la_session
+        .and_then(en_cours)
+        .or_else(|| kanban.premier(Statut::EnCours))
+        .or_else(|| kanban.premier(Statut::Pret))
+}
+
 /// Le ticket en cours, à reprendre, sinon le premier de « Prêt ».
 fn prochain(kanban: &Kanban) {
-    let ticket = kanban
-        .premier(Statut::EnCours)
-        .or_else(|| kanban.premier(Statut::Pret));
+    let ticket = suivant(kanban, ticket_de_la_session());
     match ticket {
         Some(t) if t.statut == Statut::EnCours => decrire(kanban, t, "en cours, à reprendre"),
         Some(t) => decrire(kanban, t, t.statut.nom()),
@@ -215,8 +231,7 @@ fn rapport(memoire: &Memoire, chemin: &str) -> Result<(), Erreur> {
         )));
     };
     rapports::publier(memoire)?;
-    let session = std::env::var(SESSION_DE_TICKET).ok();
-    let session = session.and_then(|n| n.parse::<u64>().ok());
+    let session = ticket_de_la_session();
     let (corrections, livraisons) = tickets::modifier(memoire, |kanban| {
         let ticket = kanban.tickets.iter_mut().find(|t| Some(t.id) == session);
         if let Some(ticket) = ticket.filter(|t| t.genre.rend_un_rapport()) {
@@ -327,4 +342,32 @@ fn soumettre(memoire: &Memoire, arguments: &[String]) -> Result<(), Erreur> {
     };
     println!("TRAITEMENT: {traitement}");
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn REQ097_AC1_prochain_rend_d_abord_le_ticket_de_la_session() {
+        let mut kanban = Kanban::default();
+        let saisie = Saisie {
+            texte: Some("trier".to_string()),
+            ..Saisie::default()
+        };
+        for _ in 0..3 {
+            let id = kanban
+                .creer(&saisie, std::path::Path::new("."))
+                .expect("ticket");
+            kanban.trouver_mut(id).expect("ticket").statut = Statut::EnCours;
+        }
+        kanban.trouver_mut(3).expect("ticket").statut = Statut::Fait;
+        let rendu = |session| suivant(&kanban, session).map(|t| t.id);
+        assert_eq!(rendu(Some(2)), Some(2));
+        // Hors d'une session de ticket, ou son ticket plus en cours : comme avant.
+        assert_eq!(rendu(None), Some(1));
+        assert_eq!(rendu(Some(3)), Some(1));
+        assert_eq!(rendu(Some(9)), Some(1));
+    }
 }

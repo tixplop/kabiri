@@ -44,6 +44,8 @@ const PAS_ATTENTE: Duration = Duration::from_secs(1);
 /// Secondes laissées à un ticket mis dans « Prêt », le temps de corriger un geste ou de ranger
 /// la colonne ; la variable d'environnement les remplace dans les tests.
 const DELAI: u64 = 15;
+/// Les tickets en développement à la fois.
+const PLACES: usize = 1;
 const REGLAGE_DELAI: &str = "KABIRI_DELAI";
 /// Demandé à une session relancée faute de verdict.
 const RELANCE: &str = "Cette session s'est terminée sans verdict sur le ticket. Reprends là où tu en étais, finis, puis donne le verdict avec kanban.sh, comme demandé.";
@@ -86,13 +88,18 @@ enum Arret {
     Retour,
 }
 
-#[derive(Clone, Serialize)]
-struct Pause {
+#[derive(Serialize)]
+struct Cause {
     ticket: u64,
     genre: Arret,
     cause: String,
-    /// « Prêt » au moment de la pause : un ticket mis depuis la lève.
-    #[serde(skip)]
+}
+
+#[derive(Default)]
+struct Pause {
+    /// Une par ticket, le premier arrêté en tête.
+    causes: Vec<Cause>,
+    /// « Prêt » au moment de la dernière cause : un ticket mis depuis la lève.
     avant: HashSet<(u64, Option<String>)>,
 }
 
@@ -149,9 +156,16 @@ struct Interne {
     pause: Option<Pause>,
     /// « Terminer » demandé ; vrai jusqu'à la fin de sa session.
     terminer: bool,
-    /// Le ticket mené et l'identifiant de sa session, dont le journal se lit.
-    session: Option<(u64, String)>,
+    /// Chaque ticket mené et l'identifiant de sa session, dont le journal se lit.
+    sessions: Vec<(u64, String)>,
     analyse: Option<AnalyseEnCours>,
+}
+
+impl Interne {
+    /// Lève la pause si un ticket a été mis dans « Prêt » depuis qu'elle est là.
+    fn lever_si_mis_dans_pret(&mut self, prets: &HashSet<(u64, Option<String>)>) {
+        self.pause.take_if(|pause| !prets.is_subset(&pause.avant));
+    }
 }
 
 /// L'état du traitement, partagé avec la page.
@@ -193,9 +207,11 @@ impl Etat {
         drop(reservation);
         // Un verdict donné entre-temps a gagné : la pause dit qui a renvoyé le ticket.
         let interne = self.interne();
-        match &interne.pause {
-            Some(pause) if pause.ticket == id && matches!(pause.genre, Arret::Demande) => Ok(()),
-            _ => Err(refus()),
+        let mut causes = interne.pause.iter().flat_map(|pause| &pause.causes);
+        if causes.any(|c| c.ticket == id && matches!(c.genre, Arret::Demande)) {
+            Ok(())
+        } else {
+            Err(refus())
         }
     }
 
@@ -254,14 +270,31 @@ impl Etat {
     }
 
     /// Met en pause jusqu'à « Continuer », ou un ticket mis dans « Prêt » à partir de maintenant.
+    /// La cause s'ajoute à celles des autres tickets, ou remplace celle de ce ticket.
     fn suspendre(&self, memoire: &Memoire, ticket: u64, genre: Arret, cause: &str) {
         let avant = prets(memoire);
-        self.interne().pause = Some(Pause {
+        let mut interne = self.interne();
+        // D'abord : un ticket mis depuis la cause précédente l'a levée, pas celle-ci.
+        interne.lever_si_mis_dans_pret(&avant);
+        let pause = interne.pause.get_or_insert_default();
+        pause.avant = avant;
+        let cause = Cause {
             ticket,
             genre,
             cause: cause.to_string(),
-            avant,
-        });
+        };
+        match pause.causes.iter_mut().find(|c| c.ticket == ticket) {
+            Some(ancienne) => *ancienne = cause,
+            None => pause.causes.push(cause),
+        }
+    }
+
+    /// Lève la pause si un ticket a été mis dans « Prêt », puis dit s'il en reste une.
+    fn en_pause(&self, memoire: &Memoire) -> bool {
+        let prets = prets(memoire);
+        let mut interne = self.interne();
+        interne.lever_si_mis_dans_pret(&prets);
+        interne.pause.is_some()
     }
 
     /// Lève la pause.
@@ -287,10 +320,9 @@ impl Etat {
 
     /// L'identifiant de la session qui mène ce ticket, s'il y en a une.
     pub fn session_de(&self, ticket: u64) -> Option<String> {
-        match &self.interne().session {
-            Some((mene, session)) if *mene == ticket => Some(session.clone()),
-            _ => None,
-        }
+        let interne = self.interne();
+        let menee = interne.sessions.iter().find(|(mene, _)| *mene == ticket);
+        menee.map(|(_, session)| session.clone())
     }
 
     /// L'identifiant de la session qui analyse ce ticket, s'il y en a une.
@@ -300,7 +332,7 @@ impl Etat {
         analyse.map(|a| a.session.clone())
     }
 
-    /// La pause, l'attente et le ticket dont la session tourne, tels que la page les montre ; un
+    /// La pause, l'attente et les tickets dont la session tourne, tels que la page les montre ; un
     /// kanban illisible est une erreur.
     pub fn vue(&self, memoire: &Memoire, activites: &Activites) -> Result<Value, Erreur> {
         // Lu d'abord : pendant un atelier, une construction ou un « Terminer », l'attente ne le
@@ -308,8 +340,19 @@ impl Etat {
         tickets::lire(memoire).map_err(|_| Erreur::refus(KANBAN_ILLISIBLE))?;
         let attente = self.attente(memoire, activites)?;
         let interne = self.interne();
-        let session = interne.session.as_ref().map(|(ticket, _)| ticket);
-        Ok(json!({"pause": interne.pause, "attente": attente, "session": session}))
+        let causes = interne
+            .pause
+            .as_ref()
+            .map_or(&[][..], |pause| &pause.causes);
+        let sessions: Vec<u64> = interne.sessions.iter().map(|(ticket, _)| *ticket).collect();
+        // La page lit encore la première pause et la première session seules.
+        Ok(json!({
+            "pause": causes.first(),
+            "pauses": causes,
+            "attente": attente,
+            "session": sessions.first(),
+            "sessions": sessions,
+        }))
     }
 
     /// Des choix de MCP illisibles passent avant tout, dès qu'aucune activité n'est menée. Sinon,
@@ -666,7 +709,8 @@ impl Traitement {
         let Ok(kanban) = tickets::lire(&self.memoire) else {
             return;
         };
-        let Some(ticket) = kanban.a_developper() else {
+        // La boucle mène un ticket à la fois : quand elle choisit, elle n'en mène aucun.
+        let Some(ticket) = kanban.a_developper(&[], PLACES) else {
             return;
         };
         let repris = ticket.statut == Statut::EnCours;
@@ -674,7 +718,7 @@ impl Traitement {
         // est relue une fois la réservation obtenue : un arrêt a pu se glisser entre les deux.
         let reserver = || {
             let reservation = match ticket.genre {
-                Genre::Demande => self.activites.reserver_une_demande(ticket.id, 1),
+                Genre::Demande => self.activites.reserver_une_demande(ticket.id, PLACES),
                 _ => self.activites.reserver(Sujet::Ticket(ticket.id)),
             };
             reservation.filter(|_| !self.en_pause())
@@ -843,7 +887,8 @@ impl Traitement {
         texte: &str,
         sans_verdict: impl Fn() -> bool,
     ) -> (Fin, bool) {
-        self.etat.interne().session = Some((id, session.to_string()));
+        let menee = (id, session.to_string());
+        self.etat.interne().sessions.push(menee);
         let lancer = |texte, reprise| {
             self.claude.session(Session {
                 travail,
@@ -862,7 +907,7 @@ impl Traitement {
             (fin, arretee) = reservation.mener(lancer(RELANCE, true)).await;
         }
         // Avant de publier l'issue : la page ne propose plus de lire le journal.
-        self.etat.interne().session = None;
+        self.etat.interne().sessions.retain(|(mene, _)| *mene != id);
         (fin, arretee)
     }
 
@@ -1029,18 +1074,13 @@ impl Traitement {
         self.etat.suspendre(&self.memoire, ticket, genre, cause);
     }
 
-    /// Lève la pause si un ticket a été mis dans « Prêt » depuis qu'elle est là.
     fn en_pause(&self) -> bool {
-        let prets = prets(&self.memoire);
-        let mut interne = self.etat.interne();
-        interne
-            .pause
-            .take_if(|pause| !prets.is_subset(&pause.avant));
-        interne.pause.is_some()
+        self.etat.en_pause(&self.memoire)
     }
 
     fn toujours_a_developper(&self, id: u64) -> bool {
-        tickets::lire(&self.memoire).is_ok_and(|k| k.a_developper().is_some_and(|t| t.id == id))
+        let premier = |k: tickets::Kanban| k.a_developper(&[], PLACES).is_some_and(|t| t.id == id);
+        tickets::lire(&self.memoire).is_ok_and(premier)
     }
 
     fn analyse_vide(&self) -> bool {
@@ -1151,5 +1191,139 @@ mod tests {
         assert_eq!(delai(None), 15);
         assert_eq!(delai(Some("2")), 2);
         assert_eq!(delai(Some("bientôt")), 15);
+    }
+
+    fn activites(memoire: &Memoire) -> Arc<Activites> {
+        let partagee = Arc::new(Memoire::de(memoire.projet()));
+        let claude = Claude::new(
+            "claude".into(),
+            "kabiri".into(),
+            memoire.projet().to_path_buf(),
+            partagee.clone(),
+            None,
+        );
+        Arc::new(Activites::new(partagee, Arc::new(claude)))
+    }
+
+    fn causes(etat: &Etat, memoire: &Memoire) -> Value {
+        etat.vue(memoire, &activites(memoire)).expect("vue")
+    }
+
+    fn mettre_dans_pret(memoire: &Memoire) {
+        let saisie = tickets::Saisie {
+            texte: Some("trier".to_string()),
+            statut: Some(Statut::Pret.nom().to_string()),
+            ..Default::default()
+        };
+        tickets::modifier(memoire, |kanban| kanban.creer(&saisie, memoire.projet()))
+            .expect("ticket");
+    }
+
+    fn cause(ticket: u64, genre: &str, cause: &str) -> Value {
+        json!({"ticket": ticket, "genre": genre, "cause": cause})
+    }
+
+    #[test]
+    fn REQ097_AC5_les_deux_causes_sont_gardees_et_une_seule_levee_suffit() {
+        let memoire = crate::memoire_de_test("pause-a-deux-causes");
+        let etat = Etat::default();
+        etat.suspendre(&memoire, 41, Arret::Echec, "test rouge");
+        etat.suspendre(&memoire, 43, Arret::Coupure, "limite");
+        let premiere = cause(41, "echec", "test rouge");
+        let seconde = cause(43, "coupure", "limite");
+        let vue = causes(&etat, &memoire);
+        assert_eq!(vue["pauses"], json!([premiere, seconde]));
+        assert_eq!(vue["pause"], premiere);
+        // Le même ticket remplace sa cause, à sa place.
+        etat.suspendre(&memoire, 41, Arret::Demande, "arrêté");
+        let remplacee = cause(41, "demande", "arrêté");
+        assert_eq!(
+            causes(&etat, &memoire)["pauses"],
+            json!([remplacee, seconde])
+        );
+        etat.continuer().expect("continuer");
+        let vue = causes(&etat, &memoire);
+        assert_eq!((&vue["pause"], &vue["pauses"]), (&Value::Null, &json!([])));
+        assert!(etat.continuer().is_err(), "levée en une fois");
+
+        // Au même instant.
+        let depart = std::sync::Barrier::new(2);
+        std::thread::scope(|portee| {
+            for id in [41, 43] {
+                let (etat, memoire, depart) = (&etat, &memoire, &depart);
+                portee.spawn(move || {
+                    depart.wait();
+                    etat.suspendre(memoire, id, Arret::Echec, "x");
+                });
+            }
+        });
+        let vue = causes(&etat, &memoire);
+        let tickets = vue["pauses"].as_array().expect("causes").iter();
+        let mut tickets: Vec<_> = tickets.filter_map(|c| c["ticket"].as_u64()).collect();
+        tickets.sort_unstable();
+        assert_eq!(tickets, [41, 43]);
+    }
+
+    #[test]
+    fn REQ014_AC2_la_pause_a_deux_causes_se_leve_en_une_fois() {
+        let memoire = crate::memoire_de_test("pause-levee");
+        let etat = Etat::default();
+        let deux_echecs = || {
+            etat.suspendre(&memoire, 41, Arret::Echec, "a");
+            etat.suspendre(&memoire, 43, Arret::Echec, "b");
+            assert!(etat.en_pause(&memoire));
+        };
+        deux_echecs();
+        etat.continuer().expect("continuer");
+        assert!(!etat.en_pause(&memoire), "« Continuer »");
+        deux_echecs();
+        mettre_dans_pret(&memoire);
+        assert!(!etat.en_pause(&memoire), "un ticket mis dans « Prêt »");
+        assert_eq!(causes(&etat, &memoire)["pauses"], json!([]));
+
+        // Mis entre deux échecs, il lève la première cause, pas la seconde.
+        etat.suspendre(&memoire, 41, Arret::Echec, "a");
+        mettre_dans_pret(&memoire);
+        etat.suspendre(&memoire, 43, Arret::Echec, "b");
+        assert!(etat.en_pause(&memoire));
+        assert_eq!(
+            causes(&etat, &memoire)["pauses"],
+            json!([cause(43, "echec", "b")])
+        );
+    }
+
+    #[test]
+    fn REQ014_AC6_REQ097_AC3_l_arret_trouve_sa_cause_derriere_une_autre() {
+        let memoire = crate::memoire_de_test("pause-arret");
+        mettre_dans_pret(&memoire);
+        tickets::modifier(&memoire, |kanban| {
+            kanban.trouver_mut(1)?.statut = Statut::EnCours;
+            Ok(())
+        })
+        .expect("en cours");
+        let etat = Etat::default();
+        etat.suspendre(&memoire, 43, Arret::Echec, "b");
+        etat.arreter_le_ticket(&memoire, &activites(&memoire), 1)
+            .expect("arrêt");
+        assert_eq!(
+            causes(&etat, &memoire)["pauses"],
+            json!([
+                cause(43, "echec", "b"),
+                cause(1, "demande", tickets::ARRETE)
+            ])
+        );
+    }
+
+    #[test]
+    fn REQ097_AC1_chaque_ticket_mene_a_sa_session() {
+        let memoire = crate::memoire_de_test("sessions-menees");
+        let etat = Etat::default();
+        etat.interne().sessions = vec![(41, "a".to_string()), (43, "b".to_string())];
+        assert_eq!(etat.session_de(41).as_deref(), Some("a"));
+        assert_eq!(etat.session_de(43).as_deref(), Some("b"));
+        assert_eq!(etat.session_de(42), None);
+        let vue = causes(&etat, &memoire);
+        assert_eq!(vue["sessions"], json!([41, 43]));
+        assert_eq!(vue["session"], 41);
     }
 }

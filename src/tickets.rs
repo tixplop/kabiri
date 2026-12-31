@@ -957,20 +957,35 @@ impl Kanban {
                 .is_none_or(|t| self.attend(t).is_empty())
     }
 
-    /// Le ticket à développer : celui en cours, sinon le premier de « Analyse » dont l'analyse
-    /// est finie et qui n'attend rien, sinon la tête de « Prêt » si elle part directement ou
-    /// reprend son travail.
-    pub(crate) fn a_developper(&self) -> Option<&Ticket> {
+    /// Le ticket à développer : un ticket de « Développement » que Kabiri ne mène pas encore
+    /// (`menes`). Sinon, s'il reste une des `places`, le premier de « Analyse » dont l'analyse
+    /// est finie et qui n'attend rien, puis la tête de « Prêt » si elle part directement ou
+    /// reprend son travail. À côté d'un autre, chacun a sa copie et ses dépendances établies.
+    pub(crate) fn a_developper(&self, menes: &[u64], places: usize) -> Option<&Ticket> {
+        let developpes = || self.tickets.iter().filter(|t| t.statut == Statut::EnCours);
+        if let Some(repris) = developpes().find(|t| !menes.contains(&t.id)) {
+            return Some(repris);
+        }
+        // Rien à côté d'un ticket sans copie : une livraison, une revue et un audit n'en ont pas.
+        if developpes().count() >= places || developpes().any(|t| t.travail.is_none()) {
+            return None;
+        }
+        let seul = developpes().next().is_none();
+        let peut_partir = |t: &&Ticket| seul || t.depend_de.is_some();
         let analyse = || {
             self.tickets.iter().find(|t| {
-                t.statut == Statut::Analyse && t.est_analyse() && self.attend(t).is_empty()
+                t.statut == Statut::Analyse
+                    && t.est_analyse()
+                    && self.attend(t).is_empty()
+                    && peut_partir(t)
             })
         };
         let tete = || {
             self.tete_de_pret()
                 .filter(|t| t.travail.is_some() || self.depart_direct())
+                .filter(peut_partir)
         };
-        self.premier(Statut::EnCours).or_else(analyse).or_else(tete)
+        analyse().or_else(tete)
     }
 
     /// La demande à analyser : d'abord une analyse interrompue, sinon la tête de « Prêt » mise
@@ -1436,7 +1451,11 @@ pub fn prendre(
     let dans_la_copie = memoire.chemin("") != principale.chemin("");
     let (genre, fini) = modifier(principale, |kanban| {
         kanban.trouver(id)?;
-        if let Some(autre) = kanban.premier(Statut::EnCours).filter(|t| t.id != id) {
+        // Deux tickets en cours ont chacun leur copie.
+        let gene = |t: &&Ticket| {
+            t.statut == Statut::EnCours && t.id != id && !(dans_la_copie && t.travail.is_some())
+        };
+        if let Some(autre) = kanban.tickets.iter().find(gene) {
             return Err(Erreur::refus(format!(
                 "le ticket #{} est déjà en cours",
                 autre.id
@@ -1871,7 +1890,7 @@ mod tests {
     }
 
     fn a_developper(kanban: &Kanban) -> Option<u64> {
-        kanban.a_developper().map(|t| t.id)
+        kanban.a_developper(&[], 1).map(|t| t.id)
     }
 
     fn a_analyser(kanban: &Kanban) -> Option<u64> {
@@ -1880,6 +1899,207 @@ mod tests {
 
     fn attend(kanban: &Kanban, id: u64) -> Vec<u64> {
         kanban.attend(kanban.trouver(id).expect("ticket"))
+    }
+
+    /// Comme `demandes`, où chaque ticket de « Développement » a sa copie et chaque autre ticket
+    /// sa liste de dépendances, vide s'il n'en donne pas.
+    fn menees(tickets: &[(Statut, &[u64])]) -> Kanban {
+        let listes: Vec<_> = tickets.iter().map(|&(s, liste)| (s, Some(liste))).collect();
+        let mut kanban = demandes(&listes);
+        for ticket in &mut kanban.tickets {
+            if ticket.statut == Statut::EnCours {
+                ticket.travail = Some(EtatTravail::EnCours);
+            }
+        }
+        kanban
+    }
+
+    fn du_ticket(kanban: &mut Kanban, id: u64) -> &mut Ticket {
+        kanban.trouver_mut(id).expect("ticket")
+    }
+
+    /// Le choix, à côté des tickets menés, sur deux places.
+    fn a_cote(kanban: &Kanban, menes: &[u64]) -> Option<u64> {
+        kanban.a_developper(menes, 2).map(|t| t.id)
+    }
+
+    #[test]
+    fn REQ096_AC2_la_seconde_demarre_analysee_sans_attente_et_avec_une_place() {
+        use Statut::{Analyse, EnCours, Fait};
+        let mut kanban = menees(&[(EnCours, &[]), (Analyse, &[3]), (Analyse, &[])]);
+        for etat in [EtatAnalyse::Terminee, EtatAnalyse::Echouee] {
+            du_ticket(&mut kanban, 3).analyse = Some(analyse_a(etat));
+            assert_eq!(a_cote(&kanban, &[1]), Some(3), "{etat:?}");
+        }
+        assert_eq!(
+            kanban.a_developper(&[1], 1).map(|t| t.id),
+            None,
+            "une place"
+        );
+        du_ticket(&mut kanban, 3).analyse = Some(analyse_a(EtatAnalyse::EnCours));
+        assert_eq!(a_cote(&kanban, &[1]), None, "analyse pas finie");
+        // Ce dont #2 dépend est dans « Fait ».
+        du_ticket(&mut kanban, 3).statut = Fait;
+        assert_eq!(a_cote(&kanban, &[1]), Some(2));
+        // Les deux places prises.
+        let pleine = menees(&[(EnCours, &[]), (EnCours, &[]), (Analyse, &[])]);
+        assert_eq!(a_cote(&pleine, &[1, 2]), None);
+        // Un ticket de « Développement » que personne ne mène est repris d'abord, dans l'ordre
+        // de la colonne, quel que soit le nombre de places.
+        assert_eq!(a_cote(&pleine, &[1]), Some(2));
+        assert_eq!(a_cote(&pleine, &[]), Some(1));
+        assert_eq!(pleine.a_developper(&[1], 1).map(|t| t.id), Some(2));
+    }
+
+    #[test]
+    fn REQ096_AC4_sans_dependances_etablies_une_demande_ne_demarre_pas_a_cote() {
+        use Statut::{Analyse, EnCours, Pret};
+        let mut kanban = menees(&[(EnCours, &[]), (Analyse, &[]), (Analyse, &[])]);
+        du_ticket(&mut kanban, 2).depend_de = None;
+        assert_eq!(a_cote(&kanban, &[1]), Some(3));
+        du_ticket(&mut kanban, 3).depend_de = None;
+        assert_eq!(a_cote(&kanban, &[1]), None);
+        // De même pour une demande au travail gardé.
+        let mut gardee = menees(&[(EnCours, &[]), (Pret, &[])]);
+        du_ticket(&mut gardee, 2).travail = Some(EtatTravail::Garde);
+        du_ticket(&mut gardee, 2).depend_de = None;
+        assert_eq!(a_cote(&gardee, &[1]), None);
+        // Plus aucun ticket en développement : elle part.
+        du_ticket(&mut gardee, 1).statut = Statut::Fait;
+        assert_eq!(a_cote(&gardee, &[]), Some(2));
+        du_ticket(&mut kanban, 1).statut = Statut::Fait;
+        assert_eq!(a_cote(&kanban, &[]), Some(2));
+    }
+
+    #[test]
+    fn REQ096_AC6_sans_copie_un_seul_ticket_est_en_developpement() {
+        use Statut::{Analyse, EnCours, Pret};
+        let mut kanban = menees(&[(EnCours, &[]), (Analyse, &[]), (Pret, &[])]);
+        du_ticket(&mut kanban, 3).travail = Some(EtatTravail::Garde);
+        assert_eq!(a_cote(&kanban, &[1]), Some(2), "à côté d'une copie");
+        // Commencé dans le dossier principal.
+        du_ticket(&mut kanban, 1).travail = None;
+        assert_eq!(a_cote(&kanban, &[1]), None);
+        du_ticket(&mut kanban, 2).statut = Statut::Fait;
+        assert_eq!(a_cote(&kanban, &[1]), None, "travail gardé");
+        du_ticket(&mut kanban, 1).travail = Some(EtatTravail::EnCours);
+        assert_eq!(a_cote(&kanban, &[1]), Some(3));
+        // Une livraison, une revue et un audit n'ont pas de copie.
+        du_ticket(&mut kanban, 1).travail = None;
+        for genre in [Genre::Livraison, Genre::Revue, Genre::Audit] {
+            du_ticket(&mut kanban, 1).genre = genre;
+            assert_eq!(a_cote(&kanban, &[1]), None, "{genre:?}");
+        }
+    }
+
+    #[test]
+    fn REQ096_AC6_un_second_ticket_n_est_pris_que_si_les_deux_ont_une_copie() {
+        let principale = crate::memoire_de_test("prendre-deux-principale");
+        let copie = crate::memoire_de_test("prendre-deux-copie");
+        let mut depart = menees(&[(Statut::EnCours, &[]), (Statut::Pret, &[])]);
+        du_ticket(&mut depart, 1).travail = None;
+        modifier(&principale, |kanban| {
+            *kanban = depart;
+            Ok(())
+        })
+        .expect("kanban");
+        let prendre = |du_ticket: &Memoire| {
+            let (scripts, kabiri) = (Path::new("scripts"), Path::new("kabiri"));
+            super::prendre(&principale, du_ticket, scripts, kabiri, 2, None).map(|_| ())
+        };
+        let refuse = |resultat: Result<(), Erreur>| {
+            assert!(
+                matches!(&resultat, Err(Erreur::Refus(m)) if m == "le ticket #1 est déjà en cours"),
+                "{resultat:?}"
+            );
+        };
+        // Le premier n'a pas de copie, puis c'est le second qui n'en aurait pas.
+        refuse(prendre(&copie));
+        modifier(&principale, |kanban| {
+            kanban.trouver_mut(1)?.travail = Some(EtatTravail::EnCours);
+            Ok(())
+        })
+        .expect("copie du premier");
+        refuse(prendre(&principale));
+        prendre(&copie).expect("chacun sa copie");
+        let kanban = lire(&principale).expect("kanban");
+        assert_eq!(kanban.trouver(2).expect("#2").statut, Statut::EnCours);
+    }
+
+    #[test]
+    fn REQ077_AC2_une_livraison_une_revue_ou_un_audit_ne_demarre_jamais_a_cote() {
+        use Statut::{Analyse, EnCours, Fait, Pret};
+        for genre in [Genre::Livraison, Genre::Revue, Genre::Audit] {
+            let mut kanban = menees(&[(EnCours, &[]), (Pret, &[]), (Pret, &[])]);
+            du_ticket(&mut kanban, 2).genre = genre;
+            // Il attend, et rien de placé dessous n'avance.
+            assert_eq!(a_cote(&kanban, &[1]), None, "{genre:?}");
+            du_ticket(&mut kanban, 1).statut = Analyse;
+            du_ticket(&mut kanban, 1).analyse = Some(analyse_a(EtatAnalyse::EnCours));
+            assert_eq!(a_cote(&kanban, &[]), None, "{genre:?} et « Analyse »");
+            du_ticket(&mut kanban, 1).statut = Fait;
+            assert_eq!(a_cote(&kanban, &[]), Some(2), "{genre:?} seul");
+        }
+    }
+
+    #[test]
+    fn REQ077_AC5_chaque_place_libre_prend_la_premiere_analysee_de_haut_en_bas() {
+        use Statut::{Analyse, EnCours, Fait, Pret};
+        let mut kanban = menees(&[
+            (EnCours, &[]),
+            (Analyse, &[]),
+            (Analyse, &[1]),
+            (Analyse, &[]),
+            (Analyse, &[]),
+            (Pret, &[]),
+        ]);
+        du_ticket(&mut kanban, 2).analyse = Some(analyse_a(EtatAnalyse::Interrompue));
+        assert_eq!(a_cote(&kanban, &[1]), Some(4));
+        // Close par son analyse, elle n'est pas prise.
+        du_ticket(&mut kanban, 4).statut = Fait;
+        assert_eq!(a_cote(&kanban, &[1]), Some(5));
+        // La tête de « Prêt » attend que « Analyse » soit vide, puis son analyse.
+        du_ticket(&mut kanban, 5).statut = Fait;
+        assert_eq!(a_cote(&kanban, &[1]), None);
+        for id in [2, 3] {
+            du_ticket(&mut kanban, id).statut = Fait;
+        }
+        assert_eq!(a_cote(&kanban, &[1]), None, "jamais sans analyse à côté");
+    }
+
+    #[test]
+    fn REQ077_AC22_le_travail_garde_attend_une_place_et_les_analyses_pretes() {
+        use Statut::{Analyse, EnCours, Fait, Pret};
+        let mut kanban = menees(&[
+            (EnCours, &[]),
+            (EnCours, &[]),
+            (Analyse, &[]),
+            (Pret, &[]),
+            (Pret, &[]),
+        ]);
+        du_ticket(&mut kanban, 4).travail = Some(EtatTravail::Garde);
+        du_ticket(&mut kanban, 5).travail = Some(EtatTravail::Garde);
+        assert_eq!(a_cote(&kanban, &[1, 2]), None, "aucune place");
+        du_ticket(&mut kanban, 2).statut = Fait;
+        assert_eq!(a_cote(&kanban, &[1]), Some(3), "l'analysée d'abord");
+        // Une demande de « Analyse » qui dépend d'elle ne la bloque pas.
+        du_ticket(&mut kanban, 3).depend_de = Some(vec![4]);
+        assert_eq!(a_cote(&kanban, &[1]), Some(4));
+        // Elle attend sa place : celle placée derrière attend aussi.
+        du_ticket(&mut kanban, 4).depend_de = None;
+        assert_eq!(a_cote(&kanban, &[1]), None);
+        // Elle attend une demande pas faite : celle placée derrière avance.
+        du_ticket(&mut kanban, 4).depend_de = Some(vec![1]);
+        assert_eq!(a_cote(&kanban, &[1]), Some(5));
+    }
+
+    #[test]
+    fn REQ084_AC2_une_demande_qui_attend_ne_retient_pas_celle_placee_derriere() {
+        use Statut::{Analyse, EnCours};
+        let kanban = menees(&[(EnCours, &[]), (Analyse, &[1]), (Analyse, &[])]);
+        assert_eq!(a_cote(&kanban, &[1]), Some(3));
+        // Le nombre de développements suit les places.
+        assert_eq!(kanban.a_developper(&[1], 1).map(|t| t.id), None);
     }
 
     /// La correction d'une liste, seule comme depuis « Analyse » ou avec le titre et la demande.
@@ -2465,7 +2685,7 @@ mod tests {
         let mut kanban = lire(&memoire).expect("kanban");
         // Les analyses en cours et interrompue en tête : la première finie passe.
         kanban.tickets.rotate_left(2);
-        assert_eq!(kanban.a_developper().map(|t| t.id), Some(1));
+        assert_eq!(kanban.a_developper(&[], 1).map(|t| t.id), Some(1));
         let mut tete = kanban.tickets[0].clone();
         tete.id = 5;
         tete.statut = Statut::Pret;
@@ -2475,10 +2695,14 @@ mod tests {
             // #3 et #4, pas finies, restent seules dans « Analyse ».
             kanban.tickets.truncate(2);
             kanban.tickets.push(tete.clone());
-            assert!(kanban.a_developper().is_none(), "{genre:?}");
+            assert!(kanban.a_developper(&[], 1).is_none(), "{genre:?}");
             assert_eq!(kanban.a_analyser("z").map(|t| t.id), Some(4), "{genre:?}");
             kanban.tickets.drain(..2);
-            assert_eq!(kanban.a_developper().map(|t| t.id), Some(5), "{genre:?}");
+            assert_eq!(
+                kanban.a_developper(&[], 1).map(|t| t.id),
+                Some(5),
+                "{genre:?}"
+            );
             assert!(kanban.a_analyser("z").is_none(), "{genre:?}");
             kanban = lire(&memoire).expect("kanban");
             kanban.tickets.rotate_left(2);
@@ -2505,7 +2729,7 @@ mod tests {
                 tickets: vec![modele.tickets[0].clone(), autre],
                 ..Kanban::default()
             };
-            let developpe = kanban.a_developper().map(|t| t.id);
+            let developpe = kanban.a_developper(&[], 1).map(|t| t.id);
             (developpe, kanban.a_analyser("z").map(|t| t.id))
         };
         for statut in [Statut::ATrier, Statut::Pret, Statut::Fait] {

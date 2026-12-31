@@ -447,7 +447,7 @@ fn arreter_et_verifier(projet: &Projet, id: u64, a_trier: &[u64]) {
     assert_eq!(corps["kanban"], kanban(projet));
     assert_eq!(
         corps["traitement"],
-        json!({"pause": arret, "attente": null, "session": null})
+        json!({"pause": arret, "pauses": [arret], "attente": null, "session": null, "sessions": []})
     );
     assert_eq!(donnees(projet, "traitement"), corps["traitement"]);
     assert_eq!(kanban(projet)["questions"][0], Value::Null);
