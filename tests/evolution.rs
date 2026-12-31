@@ -137,8 +137,12 @@ fn REQ018_AC2_creer_le_ticket_ajoute_a_la_fin_de_pret_une_demande_qui_cite_la_sp
     assert_eq!(
         (&vue["raison"], &vue["raison_commencer"]),
         (
-            &json!("Le ticket #1 est en cours. L'atelier pourra reprendre quand il sera fini."),
-            &json!("Le ticket #1 est en cours. L'atelier pourra commencer quand il sera fini.")
+            &json!(
+                "L'atelier pourra reprendre quand « Analyse » et « Développement » seront vides. Il y reste #1."
+            ),
+            &json!(
+                "L'atelier pourra commencer quand « Analyse » et « Développement » seront vides. Il y reste #1."
+            )
         )
     );
     reussie(projet.kanban(&["fait", "1"], ""));

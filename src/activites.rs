@@ -21,7 +21,8 @@ use crate::mcp;
 use crate::memoire::{self, Memoire, PRISE_EN_CHARGE};
 use crate::prise_en_charge;
 use crate::questions::{Activite, Sujet};
-use crate::tickets::{self, Erreur, Statut};
+use crate::retour;
+use crate::tickets::{self, Erreur, EtatAnalyse, Statut, Ticket};
 use crate::traitement::hors_des_requetes;
 
 const ATELIER: Sujet = Sujet::Activite(Activite::Atelier);
@@ -99,6 +100,10 @@ impl Occupation {
             Self::Seule(menee) => std::slice::from_ref(menee),
             Self::Demandes(menees) => menees,
         }
+    }
+
+    fn sujets(&self) -> Vec<Sujet> {
+        self.menees().iter().map(|m| m.sujet).collect()
     }
 
     fn menee(&self, sujet: Sujet) -> Option<&Menee> {
@@ -321,30 +326,37 @@ impl Activites {
     }
 
     /// Réserve pour ce sujet, sauf si les choix de MCP sont illisibles ou si `raison` dit, de
-    /// l'activité menée, pourquoi il ne peut pas.
+    /// ce qui est mené, pourquoi il ne peut pas.
     fn reserver_sauf(
         self: &Arc<Self>,
         sujet: Sujet,
-        raison: impl FnOnce(&Memoire, Option<Sujet>) -> Result<Option<String>, Erreur>,
+        raison: impl FnOnce(&Memoire, &[Sujet]) -> Result<Option<String>, Erreur>,
     ) -> Result<Reservation, Erreur> {
         mcp::lire(&self.memoire)?;
         let mut occupation = self.occupation();
-        let occupee = occupation.menees().first().map(|m| m.sujet);
-        match raison(&self.memoire, occupee)? {
+        match raison(&self.memoire, &occupation.sujets())? {
             Some(raison) => Err(Erreur::refus(raison)),
             None => Ok(self.prise(&mut occupation, sujet)),
         }
     }
 
     /// Réserve pour l'atelier, ou dit pourquoi il ne peut pas `verbe`.
-    fn reserver_l_atelier(self: &Arc<Self>, verbe: &str) -> Result<Reservation, Erreur> {
-        self.reserver_sauf(ATELIER, |memoire, occupee| raison(memoire, occupee, verbe))
+    fn reserver_l_atelier(
+        self: &Arc<Self>,
+        verbe: &str,
+        en_pause: bool,
+    ) -> Result<Reservation, Erreur> {
+        self.reserver_sauf(ATELIER, |memoire, menees| {
+            raison(memoire, menees, verbe, en_pause)
+        })
     }
 
     /// Construit le produit, ou reprend sa construction, depuis les spécifications de
     /// `.kabiri/specs/` ; le dépôt du projet est créé s'il manque.
-    pub fn construire(self: &Arc<Self>) -> Result<(), Erreur> {
-        let reservation = self.reserver_sauf(CONSTRUIRE, raison_de_construire)?;
+    pub fn construire(self: &Arc<Self>, en_pause: bool) -> Result<(), Erreur> {
+        let reservation = self.reserver_sauf(CONSTRUIRE, |memoire, menees| {
+            raison_de_construire(memoire, menees, en_pause)
+        })?;
         let projet = self.memoire.projet();
         if livre(&self.memoire)? {
             return Err(Erreur::refus(
@@ -385,9 +397,8 @@ impl Activites {
     /// Prend en charge le projet existant, ou reprend la prise en charge interrompue (`reprise`),
     /// dans une session neuve ; la commande déjà close, la reprise vérifie et finit sans session.
     pub fn prendre_en_charge(self: &Arc<Self>, reprise: bool) -> Result<(), Erreur> {
-        let reservation = self.reserver_sauf(PRENDRE, |memoire, occupee| {
-            let occupe = ce_qui_occupe(memoire, occupee)?;
-            Ok(occupe.map(|_| prise_en_charge::occupe(reprise)))
+        let reservation = self.reserver_sauf(PRENDRE, |memoire, menees| {
+            raison_de_prendre(memoire, menees, reprise)
         })?;
         let depart = prise_en_charge::preparer(&self.memoire, reprise)?;
         if reprise && prise_en_charge::close(&self.memoire)? {
@@ -493,14 +504,14 @@ impl Activites {
     }
 
     /// Commence un atelier sur cette idée, si aucun n'attend d'être validé.
-    pub fn commencer(self: &Arc<Self>, idee: &str) -> Result<(), Erreur> {
+    pub fn commencer(self: &Arc<Self>, idee: &str, en_pause: bool) -> Result<(), Erreur> {
         let idee = tickets::en_une_ligne(idee);
         if idee.is_empty() {
             return Err(Erreur::refus(
                 "Écris ton idée en une phrase avant de commencer.",
             ));
         }
-        let reservation = self.reserver_l_atelier("commencer")?;
+        let reservation = self.reserver_l_atelier("commencer", en_pause)?;
         if self.lu()?.is_some_and(|a| a.validee.is_none())
             || phase_inachevee(&self.memoire)?.is_some()
         {
@@ -512,8 +523,8 @@ impl Activites {
     }
 
     /// Reprend l'atelier qui n'est pas validé, à sa phase.
-    pub fn reprendre(self: &Arc<Self>) -> Result<(), Erreur> {
-        let reservation = self.reserver_l_atelier("reprendre")?;
+    pub fn reprendre(self: &Arc<Self>, en_pause: bool) -> Result<(), Erreur> {
+        let reservation = self.reserver_l_atelier("reprendre", en_pause)?;
         let mut lu = self.lu()?;
         let mut ecrite = phase_inachevee(&self.memoire)?.is_some();
         if let Some(spec) = lu.as_mut().and_then(|a| a.validee.take())
@@ -697,8 +708,9 @@ impl Activites {
     /// reprendre ; `specs` : les spécifications à construire sans atelier ; `raison_construire` :
     /// pourquoi la construction ne peut pas démarrer ; `raison_commencer` : pourquoi un autre
     /// atelier ne peut pas commencer. Livré, le produit n'a plus de spec à construire.
-    pub fn vue(&self) -> Result<Value, Erreur> {
-        let occupee = self.occupee();
+    pub fn vue(&self, en_pause: bool) -> Result<Value, Erreur> {
+        let menees = self.occupation().sujets();
+        let occupee = menees.first().copied();
         let lu = self.lu()?;
         let phase = phase_inachevee(&self.memoire)?;
         let livre = livre(&self.memoire)?;
@@ -715,12 +727,12 @@ impl Activites {
             ("aucun", Some("commencer"))
         };
         let raison = match verbe {
-            Some(verbe) => raison(&self.memoire, occupee, verbe)?,
+            Some(verbe) => raison(&self.memoire, &menees, verbe, en_pause)?,
             None => None,
         };
         // Sans atelier en cours, le formulaire en commence un, même sous une spec validée.
         let raison_commencer = match etat {
-            "aucun" => self::raison(&self.memoire, occupee, "commencer")?,
+            "aucun" => self::raison(&self.memoire, &menees, "commencer", en_pause)?,
             _ => None,
         };
         let a_construire = if etat == "aucun" && validee.is_none() && !livre {
@@ -736,10 +748,12 @@ impl Activites {
             "aucun" => validee,
             _ => None,
         };
-        let raison_construire = raison_de_construire(&self.memoire, occupee)?;
-        let occupe = ce_qui_occupe(&self.memoire, occupee)?.is_some();
-        let prise_en_charge =
-            prise_en_charge::vue(&self.memoire, occupe, || self.prend_en_charge())?;
+        let raison_construire = raison_de_construire(&self.memoire, &menees, en_pause)?;
+        let prise_en_charge = prise_en_charge::vue(
+            &self.memoire,
+            |reprise| raison_de_prendre(&self.memoire, &menees, reprise),
+            || self.prend_en_charge(),
+        )?;
         let spec = spec.map(|(chemin, texte)| json!({"fichier": nom_de(&chemin), "texte": texte}));
         // Validée pendant que la session finit : la dernière phase, pas la première.
         let phase = match (phase, lu.as_ref().filter(|a| a.validee.is_none())) {
@@ -766,47 +780,100 @@ impl Activites {
     }
 }
 
+/// La règle d'attente d'une activité seule.
+#[derive(Clone, Copy)]
+enum Regle {
+    /// « Analyse » et « Développement » vides ; `pause` : Kabiri y est.
+    Vides { pause: bool },
+    /// La fin des développements et de l'analyse en cours seulement.
+    Fin,
+}
+
+/// Les tickets qu'une activité seule attend : ceux de « Développement » puis ceux de « Analyse »,
+/// chacun dans l'ordre de sa colonne.
+fn tickets_attendus(tickets: &[Ticket], menees: &[Sujet], regle: Regle) -> Vec<u64> {
+    let mene = |t: &Ticket| menees.contains(&Sujet::Ticket(t.id));
+    let developpe = |t: &Ticket| match regle {
+        Regle::Vides { .. } => mene(t) || t.statut == Statut::EnCours,
+        // Un ticket à la session coupée reste dans « Développement », sans être mené.
+        Regle::Fin => mene(t),
+    };
+    let analyse = |t: &Ticket| match regle {
+        Regle::Vides { .. } => t.statut == Statut::Analyse,
+        Regle::Fin => t.en_analyse(EtatAnalyse::EnCours),
+    };
+    let developpes = tickets.iter().filter(|t| developpe(t));
+    let analyses = tickets.iter().filter(|t| !developpe(t) && analyse(t));
+    developpes.chain(analyses).map(|t| t.id).collect()
+}
+
+/// Pourquoi `action` (« La construction pourra commencer ») attend ces tickets.
+fn phrase(ids: &[u64], action: &str, regle: Regle) -> String {
+    let noms: Vec<String> = ids.iter().map(|id| format!("#{id}")).collect();
+    let liste = retour::cinq(&noms);
+    match regle {
+        Regle::Vides { pause } => {
+            let fin = if pause {
+                " Kabiri est en pause : ouvre « Kanban » pour continuer."
+            } else {
+                ""
+            };
+            format!(
+                "{action} quand « Analyse » et « Développement » seront vides. Il y reste {liste}.{fin}"
+            )
+        }
+        Regle::Fin if ids.len() == 1 => {
+            format!("{liste} est en cours. {action} quand il sera fini.")
+        }
+        Regle::Fin => format!("{liste} sont en cours. {action} quand ils seront finis."),
+    }
+}
+
 /// Ce qui occupe déjà Kabiri.
 enum Occupe {
-    Ticket(u64),
+    /// Les tickets attendus, jamais vide.
+    Tickets(Vec<u64>),
     Commande(String),
 }
 
-/// `occupee` : l'activité que Kabiri mène, sinon le kanban et le suivi disent ce qui tourne.
-fn ce_qui_occupe(memoire: &Memoire, occupee: Option<Sujet>) -> Result<Option<Occupe>, Erreur> {
-    let ticket = match occupee {
-        Some(Sujet::Ticket(id)) => Some(id),
-        _ => tickets::lire(memoire)?
-            .premier(Statut::EnCours)
-            .map(|t| t.id),
-    };
-    if let Some(id) = ticket {
-        return Ok(Some(Occupe::Ticket(id)));
+/// `menees` : ce que Kabiri mène. Une activité seule passe avant les tickets que `regle` fait
+/// attendre ; sans rien de mené, le suivi dit aussi ce qui tourne.
+fn ce_qui_occupe(
+    memoire: &Memoire,
+    menees: &[Sujet],
+    regle: Regle,
+) -> Result<Option<Occupe>, Erreur> {
+    if let Some(&Sujet::Activite(activite)) = menees.first() {
+        let commande = match activite {
+            Activite::Atelier => IDEATE,
+            Activite::Construction => BUILD,
+            Activite::PriseEnCharge => ADOPT,
+            _ => tickets::Genre::Demande.commande(),
+        };
+        return Ok(Some(Occupe::Commande(commande.to_string())));
     }
-    let commande = match occupee {
-        Some(ATELIER) => Some(IDEATE.to_string()),
-        Some(CONSTRUIRE) => Some(BUILD.to_string()),
-        Some(PRENDRE) => Some(ADOPT.to_string()),
-        Some(_) => Some(tickets::Genre::Demande.commande().to_string()),
-        None => tickets::commande_libre(memoire)?
-            .and_then(|suivi| suivi["commande"].as_str().map(String::from)),
-    };
+    let ids = tickets_attendus(&tickets::lire(memoire)?.tickets, menees, regle);
+    if !ids.is_empty() {
+        return Ok(Some(Occupe::Tickets(ids)));
+    }
+    let commande = tickets::commande_libre(memoire)?
+        .and_then(|suivi| suivi["commande"].as_str().map(String::from));
     Ok(commande.map(Occupe::Commande))
 }
 
 /// Pourquoi l'atelier ne peut pas `verbe` (« commencer » ou « reprendre »).
 fn raison(
     memoire: &Memoire,
-    occupee: Option<Sujet>,
+    menees: &[Sujet],
     verbe: &str,
+    en_pause: bool,
 ) -> Result<Option<String>, Erreur> {
-    let Some(occupe) = ce_qui_occupe(memoire, occupee)? else {
+    let regle = Regle::Vides { pause: en_pause };
+    let Some(occupe) = ce_qui_occupe(memoire, menees, regle)? else {
         return Ok(prise_inachevee(memoire));
     };
     Ok(Some(match occupe {
-        Occupe::Ticket(id) => {
-            format!("Le ticket #{id} est en cours. L'atelier pourra {verbe} quand il sera fini.")
-        }
+        Occupe::Tickets(ids) => phrase(&ids, &format!("L'atelier pourra {verbe}"), regle),
         Occupe::Commande(commande) => match commande.as_str() {
             IDEATE => {
                 "Un atelier est en cours. Finis-le ou arrête-le avant d'en commencer un autre."
@@ -823,18 +890,23 @@ fn raison(
     }))
 }
 
-/// Pourquoi la construction ne peut pas démarrer.
+/// Pourquoi la construction ne peut pas démarrer. La reprendre débloque des tickets : elle
+/// n'attend alors que ce qui est en cours.
 fn raison_de_construire(
     memoire: &Memoire,
-    occupee: Option<Sujet>,
+    menees: &[Sujet],
+    en_pause: bool,
 ) -> Result<Option<String>, Erreur> {
-    let Some(occupe) = ce_qui_occupe(memoire, occupee)? else {
+    let (regle, verbe) = if construction_interrompue(memoire)?.is_some() {
+        (Regle::Fin, "reprendre")
+    } else {
+        (Regle::Vides { pause: en_pause }, "commencer")
+    };
+    let Some(occupe) = ce_qui_occupe(memoire, menees, regle)? else {
         return Ok(prise_inachevee(memoire));
     };
     Ok(Some(match occupe {
-        Occupe::Ticket(id) => format!(
-            "Le ticket #{id} est en cours. La construction pourra commencer quand il sera fini."
-        ),
+        Occupe::Tickets(ids) => phrase(&ids, &format!("La construction pourra {verbe}"), regle),
         Occupe::Commande(commande) => match commande.as_str() {
             IDEATE => {
                 "Un atelier est en cours. Finis-le ou arrête-le avant de construire.".to_string()
@@ -847,6 +919,35 @@ fn raison_de_construire(
             }
         },
     }))
+}
+
+/// Pourquoi la prise en charge ne peut pas démarrer, ou reprendre.
+fn raison_de_prendre(
+    memoire: &Memoire,
+    menees: &[Sujet],
+    reprise: bool,
+) -> Result<Option<String>, Erreur> {
+    let verbe = if reprise { "reprendre" } else { "commencer" };
+    let occupe = ce_qui_occupe(memoire, menees, Regle::Fin)?;
+    Ok(occupe.map(|occupe| match occupe {
+        Occupe::Tickets(ids) => phrase(
+            &ids,
+            &format!("La prise en charge pourra {verbe}"),
+            Regle::Fin,
+        ),
+        Occupe::Commande(_) => prise_en_charge::occupe(reprise),
+    }))
+}
+
+/// Pourquoi « Terminer » ne peut pas finir l'évolution maintenant.
+pub(crate) fn raison_de_terminer(
+    memoire: &Memoire,
+    occupation: &Occupation,
+) -> Result<Option<String>, Erreur> {
+    let kanban = tickets::lire(memoire)?;
+    let ids = tickets_attendus(&kanban.tickets, &occupation.sujets(), Regle::Fin);
+    let attend = !ids.is_empty();
+    Ok(attend.then(|| phrase(&ids, "L'évolution pourra se terminer", Regle::Fin)))
 }
 
 /// Interrompue, la prise en charge retient l'atelier et la construction.
@@ -1131,5 +1232,65 @@ mod tests {
         // Une activité seule, elle, retient l'arrêt d'un ticket.
         let _construction = activites.reserver(CONSTRUIRE).expect("libre");
         assert!(activites.arreter_et_reserver(1).is_err());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ077_AC25_REQ017_AC5_REQ019_AC8_les_tickets_attendus_et_leurs_phrases() {
+        let ticket = |id: u64, statut: &str, analyse: Option<&str>| -> Ticket {
+            let analyse = analyse.map(|etat| json!({"etat": etat, "cause": null, "cout": null}));
+            serde_json::from_value(json!({
+                "id": id, "type": "demande", "texte": "x", "statut": statut,
+                "local": false, "cree": "2026-01-01T00:00:00Z", "analyse": analyse,
+            }))
+            .expect("ticket")
+        };
+        let kanban = [
+            ticket(42, "analyse", Some("terminée")),
+            ticket(7, "prêt", None),
+            ticket(41, "en-cours", None),
+            ticket(44, "analyse", Some("en-cours")),
+            ticket(43, "en-cours", None),
+        ];
+        let vides = Regle::Vides { pause: false };
+        // « Développement » d'abord, chacun dans l'ordre de sa colonne.
+        assert_eq!(tickets_attendus(&kanban, &[], vides), [41, 43, 42, 44]);
+        // Ni l'analysé ni la session coupée : seulement ce qui est mené et l'analyse en cours.
+        let menes = [Sujet::Ticket(43)];
+        assert_eq!(tickets_attendus(&kanban, &menes, Regle::Fin), [43, 44]);
+        assert_eq!(tickets_attendus(&kanban, &[], Regle::Fin), [44]);
+        // Réservé, pas encore passé dans « Développement » : compté une fois.
+        let reserve = [Sujet::Ticket(42)];
+        assert_eq!(tickets_attendus(&kanban, &reserve, vides), [42, 41, 43, 44]);
+
+        let construction = "La construction pourra commencer";
+        assert_eq!(
+            phrase(&[7], construction, vides),
+            "La construction pourra commencer quand « Analyse » et « Développement » seront vides. Il y reste #7."
+        );
+        assert_eq!(
+            phrase(&[41, 43, 42, 4, 5], construction, vides),
+            "La construction pourra commencer quand « Analyse » et « Développement » seront vides. Il y reste #41, #43, #42, #4, #5."
+        );
+        assert_eq!(
+            phrase(
+                &[1, 2, 3, 4, 5, 6, 7, 8],
+                "L'atelier pourra reprendre",
+                Regle::Vides { pause: true }
+            ),
+            "L'atelier pourra reprendre quand « Analyse » et « Développement » seront vides. Il y reste #1, #2, #3, #4, #5 et 3 autres. Kabiri est en pause : ouvre « Kanban » pour continuer."
+        );
+        assert_eq!(
+            phrase(&[41], "La construction pourra reprendre", Regle::Fin),
+            "#41 est en cours. La construction pourra reprendre quand il sera fini."
+        );
+        assert_eq!(
+            phrase(
+                &[41, 43, 42],
+                "La prise en charge pourra commencer",
+                Regle::Fin
+            ),
+            "#41, #43, #42 sont en cours. La prise en charge pourra commencer quand ils seront finis."
+        );
     }
 }

@@ -262,10 +262,11 @@ fn commencee(
     Ok(cause.map(|(_, cause)| ("interrompue", interruption(cause))))
 }
 
-/// `None` si elle n'est ni proposée ni commencée. `menee` : voir `commencee`.
+/// `None` si elle n'est ni proposée ni commencée. `menee` : voir `commencee` ; `raison` :
+/// pourquoi elle ne peut pas démarrer, ou reprendre (vrai).
 pub(crate) fn vue(
     memoire: &Memoire,
-    occupe_ailleurs: bool,
+    raison: impl FnOnce(bool) -> Result<Option<String>, Erreur>,
     menee: impl FnOnce() -> bool,
 ) -> Result<Option<PriseEnCharge>, Erreur> {
     let projet = memoire.projet();
@@ -287,13 +288,18 @@ pub(crate) fn vue(
         .parse()
         .map_err(|_| Erreur::Panne("git rev-list : nombre de commits illisible".to_string()))?;
     let suivis = tickets::git_reussi(projet, &["ls-files", "-z"])?;
+    let raison = if etat == "en-cours" {
+        None
+    } else {
+        raison(etat == "interrompue")?
+    };
     Ok(Some(PriseEnCharge {
         etat,
         commits,
         fichiers_suivis: suivis.iter().filter(|&&octet| octet == 0).count(),
         version: tickets::plus_grande(tickets::versions(projet)?),
         fichiers,
-        raison: (occupe_ailleurs && etat != "en-cours").then(|| occupe(etat == "interrompue")),
+        raison,
         cause,
     }))
 }

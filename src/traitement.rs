@@ -302,7 +302,7 @@ impl Etat {
     }
 
     /// Lève la pause si un ticket a été mis dans « Prêt », puis dit s'il en reste une.
-    fn en_pause(&self, memoire: &Memoire) -> bool {
+    pub fn en_pause(&self, memoire: &Memoire) -> bool {
         let prets = prets(memoire);
         let mut interne = self.interne();
         interne.lever_si_mis_dans_pret(&prets);
@@ -317,17 +317,24 @@ impl Etat {
         }
     }
 
-    /// Demande à finir l'évolution inachevée ; les tickets repartent ensuite.
+    /// Demande à finir l'évolution inachevée ; les tickets repartent ensuite. Refusé tant qu'un
+    /// développement ou une analyse est en cours.
     pub fn terminer(&self, memoire: &Memoire, activites: &Activites) -> Result<(), Erreur> {
         mcp::lire(memoire)?;
         let attente = self.attente(memoire, activites)?;
-        let mut interne = self.interne();
-        if interne.terminer || !matches!(attente, Some(Attente::Evolution { .. })) {
-            return Err(Erreur::refus("aucune évolution à finir"));
-        }
-        interne.terminer = true;
-        interne.pause = None;
-        Ok(())
+        // Sous le verrou des activités : aucune analyse ne commence entre-temps.
+        activites.sous_verrou(|occupation| {
+            let mut interne = self.interne();
+            if interne.terminer || !matches!(attente, Some(Attente::Evolution { .. })) {
+                return Err(Erreur::refus("aucune évolution à finir"));
+            }
+            if let Some(raison) = activites::raison_de_terminer(memoire, occupation)? {
+                return Err(Erreur::refus(raison));
+            }
+            interne.terminer = true;
+            interne.pause = None;
+            Ok(())
+        })
     }
 
     /// L'identifiant de la session qui mène ce ticket, s'il y en a une.

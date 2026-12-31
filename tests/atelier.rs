@@ -269,8 +269,9 @@ fn REQ017_AC3_un_ticket_ou_une_construction_en_cours_empeche_l_atelier_avec_la_r
         if verbe == "reprendre" {
             spec(&projet, "en cours · Phase: 2");
         }
-        let raison =
-            format!("Le ticket #1 est en cours. L'atelier pourra {verbe} quand il sera fini.");
+        let raison = format!(
+            "L'atelier pourra {verbe} quand « Analyse » et « Développement » seront vides. Il y reste #1."
+        );
         assert_eq!(atelier(&projet)["raison"], json!(raison));
         refus(faire(&projet), &raison);
     }

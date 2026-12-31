@@ -300,7 +300,9 @@ fn REQ019_AC6_aucune_construction_pendant_un_atelier_un_ticket_ou_une_constructi
     // Un ticket en cours.
     demande(&projet, "export");
     let ticket_en_cours = session(&projet, 1);
-    raison("Le ticket #1 est en cours. La construction pourra commencer quand il sera fini.");
+    raison(
+        "La construction pourra commencer quand « Analyse » et « Développement » seront vides. Il y reste #1.",
+    );
     reussie(projet.kanban(&["fait", "1"], ""));
     ticket_en_cours.finir(REUSSIE);
     attendre_que("ticket fini", || {

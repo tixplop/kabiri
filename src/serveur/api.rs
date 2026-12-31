@@ -294,8 +294,8 @@ async fn traitement(State((memoire, etat, _, activites)): State<Contexte>) -> Re
 }
 
 /// L'atelier : son état, sa phase et son coût.
-async fn atelier(State((.., activites)): State<Contexte>) -> Response {
-    repondre(hors_des_requetes(move || activites.vue()).await)
+async fn atelier(State((memoire, etat, _, activites)): State<Contexte>) -> Response {
+    repondre(hors_des_requetes(move || activites.vue(etat.en_pause(&memoire))).await)
 }
 
 /// Ce que la page demande du journal d'un ticket.
@@ -433,20 +433,21 @@ fn agir(
         }
         _ => {}
     }
+    let vue_de_l_atelier = || activites.vue(etat.en_pause(memoire));
     let atelier = match demande.action.as_str() {
-        "commencer-atelier" => Some(activites.commencer(&demande.idee)),
-        "reprendre-atelier" => Some(activites.reprendre()),
+        "commencer-atelier" => Some(activites.commencer(&demande.idee, etat.en_pause(memoire))),
+        "reprendre-atelier" => Some(activites.reprendre(etat.en_pause(memoire))),
         "arreter-atelier" => Some(activites.arreter()),
         _ => None,
     };
     if let Some(fait) = atelier {
         fait?;
-        return Ok(json!({"atelier": activites.vue()?}));
+        return Ok(json!({"atelier": vue_de_l_atelier()?}));
     }
     if demande.action == "construire" {
-        activites.construire()?;
+        activites.construire(etat.en_pause(memoire))?;
         return Ok(
-            json!({"atelier": activites.vue()?, "traitement": etat.vue(memoire, activites)?}),
+            json!({"atelier": vue_de_l_atelier()?, "traitement": etat.vue(memoire, activites)?}),
         );
     }
     let prise_en_charge = match demande.action.as_str() {
@@ -457,7 +458,7 @@ fn agir(
     if let Some(reprise) = prise_en_charge {
         activites.prendre_en_charge(reprise)?;
         return Ok(json!({
-            "atelier": activites.vue()?,
+            "atelier": vue_de_l_atelier()?,
             "traitement": etat.vue(memoire, activites)?,
             "projet": page::projet(memoire, remis.load(Ordering::Relaxed)),
             "kanban": tickets::lire(memoire)?,

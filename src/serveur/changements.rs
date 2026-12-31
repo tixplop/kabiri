@@ -74,7 +74,7 @@ impl Sources {
                 acces::reglage(memoire),
                 page::projet(memoire, self.remis.load(Ordering::Relaxed)),
                 lue(self.etat.vue(memoire, &self.activites)),
-                lue(self.activites.vue()),
+                lue(self.activites.vue(self.etat.en_pause(memoire))),
                 self.budget.vue(),
                 modeles::vue(memoire),
                 reglages::vue(memoire),

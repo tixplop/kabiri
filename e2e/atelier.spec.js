@@ -238,7 +238,8 @@ test('REQ017_AC5 : ticket #7 en cours, l’atelier attend et l’idée reste mod
   await page.goto(`${kabiri.adresse}/#/atelier`);
 
   const commencer = bouton(page, "Commencer l'atelier");
-  const raison = "Le ticket #7 est en cours. L'atelier pourra commencer quand il sera fini.";
+  const raison =
+    "L'atelier pourra commencer quand « Analyse » et « Développement » seront vides. Il y reste #7.";
   await expect(commencer).toBeDisabled();
   await expect(commencer).toHaveAccessibleDescription(raison);
   await expect(page.getByText(raison)).toBeVisible();

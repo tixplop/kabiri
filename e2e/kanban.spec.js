@@ -753,7 +753,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17
     'Livraison',
     '#43',
     'Livre tout ce qui est au-dessus.',
-    'Attend la fin des analyses et du développement.',
+    'Attend que «\u00a0Analyse\u00a0» et «\u00a0Développement\u00a0» soient vides.',
   ]);
   // 2 $ faits et 1,20 $ en cours, le reste de #38, puis les quatre demandes de « Analyse ».
   const prevu = page.locator('.chiffres > div').first().locator('small');
@@ -819,17 +819,19 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17
   await expect(lignes(45)).toHaveText(['Classer par saison', '#45', 'Attend #39']);
 
   // En tête de « Prêt », elle attend tant qu'une des deux colonnes a un ticket.
-  const attente = page.getByText('Attend la fin des analyses et du développement.');
+  const retenue =
+    'Attend que «\u00a0Analyse\u00a0» et «\u00a0Développement\u00a0» soient vides.';
+  const attente = page.getByText(retenue);
   const revue = { ...ticket(46, 'Revue', 'prêt'), type: 'revue', perimetre: 'tout' };
   const sansCout = { ...developpe, analyse: analyse('terminée') };
   ecrireKanban([sansCout, revue]);
   await expect(region('Analyse').locator('.liste > p')).toHaveText('Rien à analyser.');
-  await expect(numero(46)).toContainText('Attend la fin des analyses et du développement.');
+  await expect(numero(46)).toContainText(retenue);
   // Un coût inconnu n'est pas écrit.
   await expect(numero(38)).not.toContainText('Analyse :');
   ecrireKanban([finie, livraison]);
   await expect(region('Développement').locator('.ticket[data-id]')).toHaveCount(0);
-  await expect(numero(43)).toContainText('Attend la fin des analyses et du développement.');
+  await expect(numero(43)).toContainText(retenue);
   ecrireKanban([livraison]);
   await expect(region('Analyse').locator('.ticket')).toHaveCount(0);
   await expect(numero(43)).toBeVisible();
@@ -856,7 +858,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17
     'Livraison',
     '#43',
     'Livre tout ce qui est au-dessus.',
-    'Attend la fin des analyses et du développement.',
+    'Attend que «\u00a0Analyse\u00a0» et «\u00a0Développement\u00a0» soient vides.',
   ]);
   await expect(lignes(39)).toHaveText([
     'Copier la liste de courses',

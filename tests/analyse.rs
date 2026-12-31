@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 
 use commun::{
     Appel, CALME, CHOIX_MCP, Connexion, PLAN_A_FAIRE, PLAN_FAIT, Projet, REUSSIE, Relais,
-    accepter_les_recommandations, agir, analyse, attendre_que, attente, continuer, courant,
-    demande, depot, donnees, dossier_d_analyse, ecrire, evolution_inachevee, git, kanban, lancer,
-    lancer_et, lire_exige_la_connexion, page, pause, pret, projet_avec_analyses, reussie, revue,
-    session, texte, ticket, verdict, vit,
+    accepter_les_recommandations, agir, analyse, attendre_que, attente, avec_du_code, continuer,
+    courant, demande, depot, donnees, dossier_d_analyse, ecrire, evolution_inachevee, git, kanban,
+    lancer, lancer_et, lire_exige_la_connexion, page, pause, pret, projet_avec_analyses, refus,
+    reussie, revue, session, texte, ticket, verdict, vit,
 };
 
 /// Une analyse réussie, avec son coût.
@@ -494,30 +494,206 @@ fn REQ015_AC1_REQ077_AC9_ce_qui_retient_les_tickets_retient_un_depart_sans_analy
     assert!(analyse(&projet, 1).lire("entree").ends_with("\ntri"));
 }
 
+fn commencer_l_atelier(projet: &Projet) -> (u16, Value) {
+    let commencer = json!({"action": "commencer-atelier", "idee": "carnet"});
+    page(projet, &commencer.to_string())
+}
+
+fn agir_sur_la_page(projet: &Projet, action: &str) -> (u16, Value) {
+    page(projet, &json!({"action": action}).to_string())
+}
+
+/// Attend que l'atelier dise ceci : la session d'un ticket finit après son verdict.
+fn attendre_la_raison(projet: &Projet, champ: &str, raison: &Value) {
+    attendre_que(&format!("{champ} {raison}"), || {
+        commun::atelier(projet)[champ] == *raison
+    });
+}
+
+/// #1 en développement et #2 en cours d'analyse.
+fn occuper_les_deux(projet: &Projet) -> (Appel, Appel) {
+    let developpement = occuper_le_developpement(projet);
+    demande(projet, "export");
+    (developpement, analyse(projet, 1))
+}
+
 #[test]
-fn REQ015_AC1_REQ077_AC9_AC10_un_atelier_commence_pendant_une_analyse_et_retient_la_suivante() {
+fn REQ015_AC1_REQ077_AC9_AC10_un_atelier_attend_la_fin_des_analyses_et_des_developpements() {
     let projet = projet_avec_analyses();
     let _kabiri = lancer(&projet, "0");
-    let developpement = occuper_le_developpement(&projet);
-    demande(&projet, "export");
-    demande(&projet, "tri");
-    let en_cours = analyse(&projet, 1);
-
+    let (developpement, en_cours) = occuper_les_deux(&projet);
     verdict(&developpement, &["fait", "1"]);
-    let commencer = json!({"action": "commencer-atelier", "idee": "carnet"}).to_string();
-    // La session du ticket finie, l'atelier peut commencer.
-    attendre_que("atelier", || page(&projet, &commencer).0 == 200);
-    let atelier = session(&projet, 2);
-    assert!(atelier.lire("entree").starts_with("/factory:ideate"));
-    // L'analyse continue pendant l'atelier, et garde son résultat.
-    assert!(en_cours.processus().iter().all(|p| vit(p)));
+
+    // Il ne reste que l'analyse : l'atelier l'attend et le dit.
+    let raison = "L'atelier pourra commencer quand « Analyse » et « Développement » seront vides. Il y reste #2.";
+    attendre_la_raison(&projet, "raison", &json!(raison));
+    refus(commencer_l_atelier(&projet), raison);
+
+    finir(&en_cours, "Texte");
+    verdict(&session(&projet, 2), &["fait", "2"]);
+    attendre_que("atelier", || commencer_l_atelier(&projet).0 == 200);
+    assert!(
+        session(&projet, 3)
+            .lire("entree")
+            .starts_with("/factory:ideate")
+    );
+    // Ni analyse ni développement pendant l'atelier ; la page dit pourquoi.
+    demande(&projet, "tri");
+    assert_eq!(attente(&projet), json!({"genre": "atelier"}));
+    rien_de_plus(&projet, 3, 1);
+    assert_eq!(colonne(&projet, "prêt"), [3]);
+}
+
+#[test]
+fn REQ077_AC23_REQ017_AC5_en_pause_un_ticket_analyse_retient_l_atelier_qui_le_nomme() {
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    let (developpement, en_cours) = occuper_les_deux(&projet);
     finir(&en_cours, "Texte");
     attendre_etat(&projet, 2, "terminée");
-    // Ni analyse ni développement de plus ; la page dit pourquoi.
-    assert_eq!(attente(&projet), json!({"genre": "atelier"}));
-    rien_de_plus(&projet, 2, 1);
+    verdict(&developpement, &["bloqué", "1", "test rouge"]);
+    attendre_que("pause", || !pause(&projet).is_null());
     assert_eq!(colonne(&projet, "analyse"), [2]);
-    assert_eq!(colonne(&projet, "prêt"), [3]);
+
+    let raison = |debut: &str| {
+        format!(
+            "{debut} quand « Analyse » et « Développement » seront vides. Il y reste #2. Kabiri est en pause : ouvre « Kanban » pour continuer."
+        )
+    };
+    let commencer = raison("L'atelier pourra commencer");
+    attendre_la_raison(&projet, "raison", &json!(commencer));
+    let vue = commun::atelier(&projet);
+    assert_eq!(vue["raison"], json!(commencer));
+    assert_eq!(vue["raison_commencer"], json!(commencer));
+    refus(commencer_l_atelier(&projet), &commencer);
+    let construire = raison("La construction pourra commencer");
+    assert_eq!(vue["raison_construire"], json!(construire));
+    refus(agir_sur_la_page(&projet, "construire"), &construire);
+
+    let spec = "# Recettes\nAtelier: en cours · Phase: 2\n";
+    ecrire(&projet, ".kabiri/specs/produit.md", spec);
+    let reprendre = raison("L'atelier pourra reprendre");
+    assert_eq!(commun::atelier(&projet)["raison"], json!(reprendre));
+    refus(agir_sur_la_page(&projet, "reprendre-atelier"), &reprendre);
+}
+
+#[test]
+fn REQ077_AC24_AC25_REQ019_AC6_la_reprise_de_la_construction_n_attend_que_ce_qui_est_en_cours() {
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    let (developpement, en_cours) = occuper_les_deux(&projet);
+    ecrire(&projet, ".kabiri/factory/suivis/construction", "\ncoupée");
+
+    let refusee = |raison: &str| {
+        assert_eq!(commun::atelier(&projet)["raison_construire"], raison);
+        refus(agir_sur_la_page(&projet, "construire"), raison);
+    };
+    refusee("#1, #2 sont en cours. La construction pourra reprendre quand ils seront finis.");
+    verdict(&developpement, &["fait", "1"]);
+    let reste = "#2 est en cours. La construction pourra reprendre quand il sera fini.";
+    attendre_la_raison(&projet, "raison_construire", &json!(reste));
+    refusee(reste);
+
+    // Analysé et en attente dans « Analyse », #2 ne la retient plus.
+    finir(&en_cours, "Texte");
+    attendre_etat(&projet, 2, "terminée");
+    assert_eq!(commun::atelier(&projet)["raison_construire"], Value::Null);
+    let (statut_http, corps) = agir_sur_la_page(&projet, "construire");
+    assert_eq!(statut_http, 200, "{corps}");
+    assert_eq!(session(&projet, 2).lire("entree"), "/factory:build");
+    assert_eq!(colonne(&projet, "analyse"), [2]);
+}
+
+#[test]
+fn REQ077_AC24_un_ticket_a_la_session_coupee_ne_retient_pas_la_reprise_de_la_construction() {
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    occuper_le_developpement(&projet).finir(ERREUR);
+    attendre_que("pause", || !pause(&projet).is_null());
+    assert_eq!(statut(&projet, 1), "en-cours");
+    // L'atelier, lui, l'attend : « Développement » n'est pas vide.
+    let attend = "L'atelier pourra commencer quand « Analyse » et « Développement » seront vides. Il y reste #1. Kabiri est en pause : ouvre « Kanban » pour continuer.";
+    assert_eq!(commun::atelier(&projet)["raison"], attend);
+
+    ecrire(&projet, ".kabiri/factory/suivis/construction", "\ncoupée");
+    attendre_la_raison(&projet, "raison_construire", &Value::Null);
+    let (statut_http, corps) = agir_sur_la_page(&projet, "construire");
+    assert_eq!(statut_http, 200, "{corps}");
+    assert_eq!(session(&projet, 2).lire("entree"), "/factory:build");
+}
+
+#[test]
+fn REQ040_AC1_AC9_REQ077_AC24_AC25_la_prise_en_charge_attend_les_developpements_et_l_analyse() {
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    let (developpement, en_cours) = occuper_les_deux(&projet);
+    let refusee = |action: &str, raison: &str| {
+        let vue = commun::atelier(&projet);
+        assert_eq!(vue["prise_en_charge"]["raison"], raison);
+        refus(agir_sur_la_page(&projet, action), raison);
+    };
+
+    // Du code arrive, sans produit : elle est proposée.
+    avec_du_code(&projet);
+    refusee(
+        "prendre-en-charge",
+        "#1, #2 sont en cours. La prise en charge pourra commencer quand ils seront finis.",
+    );
+
+    // Interrompue, elle est à reprendre.
+    ecrire(
+        &projet,
+        ".kabiri/factory/suivis/prise-en-charge",
+        "abc\ncoupée",
+    );
+    let reprendre = "reprendre-la-prise-en-charge";
+    refusee(
+        reprendre,
+        "#1, #2 sont en cours. La prise en charge pourra reprendre quand ils seront finis.",
+    );
+    verdict(&developpement, &["fait", "1"]);
+    let reste = "#2 est en cours. La prise en charge pourra reprendre quand il sera fini.";
+    attendre_que("ticket rendu", || {
+        commun::atelier(&projet)["prise_en_charge"]["raison"] == reste
+    });
+    refusee(reprendre, reste);
+    finir(&en_cours, "Texte");
+    attendre_etat(&projet, 2, "terminée");
+    assert_eq!(
+        commun::atelier(&projet)["prise_en_charge"]["raison"],
+        Value::Null
+    );
+    let (statut_http, corps) = agir_sur_la_page(&projet, reprendre);
+    assert_eq!(statut_http, 200, "{corps}");
+    assert!(
+        session(&projet, 2)
+            .lire("entree")
+            .starts_with("/factory:adopt")
+    );
+}
+
+#[test]
+fn REQ077_AC24_AC25_terminer_est_refuse_pendant_une_analyse() {
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    let (developpement, en_cours) = occuper_les_deux(&projet);
+    evolution_inachevee(&projet);
+    verdict(&developpement, &["fait", "1"]);
+    attendre_que("évolution", || attente(&projet)["genre"] == "evolution");
+    // La session de #1 rendue : seule l'analyse reste.
+    let reste = "L'atelier pourra commencer quand « Analyse » et « Développement » seront vides. Il y reste #2.";
+    attendre_la_raison(&projet, "raison", &json!(reste));
+
+    refus(
+        agir_sur_la_page(&projet, "terminer"),
+        "#2 est en cours. L'évolution pourra se terminer quand il sera fini.",
+    );
+    // Analysé, #2 ne retient plus « Terminer ».
+    finir(&en_cours, "Texte");
+    attendre_etat(&projet, 2, "terminée");
+    let (statut_http, corps) = agir_sur_la_page(&projet, "terminer");
+    assert_eq!(statut_http, 200, "{corps}");
+    assert_eq!(session(&projet, 2).lire("entree"), "/factory:improve");
 }
 
 #[test]

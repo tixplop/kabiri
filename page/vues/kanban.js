@@ -375,7 +375,9 @@ function colonnePret(etat, redessiner) {
   const occupe = colonneDe(etat, 'analyse').length || colonneDe(etat, 'en-cours').length;
   const attend = (t, rang) => {
     if (rang || t.type === 'demande') return null;
-    const fin = occupe ? 'Attend la fin des analyses et du développement.' : null;
+    const fin = occupe
+      ? 'Attend que «\u00a0Analyse\u00a0» et «\u00a0Développement\u00a0» soient vides.'
+      : null;
     return retenue(ticketsDe(etat)) ?? fin;
   };
   return colonne(
