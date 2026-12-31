@@ -46,6 +46,8 @@ const TICKET_7: Travail = Travail::Ticket {
 const REUSSIE: &str = r#"{"is_error": false, "result": "fini"}"#;
 const DISCUSSION: &str = "5f1d2c7a-9b34-4e18-a0c6-83d4f5b21e97";
 const ANALYSE: &str = "7a2b9d10-3c41-4f8e-b6a2-1e9c5d4f8a63";
+/// La durée du cache demandée à Claude Code, pour la seule analyse.
+const DUREE_DU_CACHE: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
 /// La discussion visée par ses messages.
 const FIL_VISE: &str = "premiere";
 /// Ce qu'aucune session, discussion comprise, n'a le droit de toucher.
@@ -211,7 +213,7 @@ async fn REQ005_AC1_la_session_est_lancee_dans_le_mode_demande() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
+async fn REQ006_AC5_REQ078_AC10_la_session_recoit_la_factory_jointe_et_sa_consigne() {
     let projet = Projet::nouveau();
     let claude = lanceur(&projet, &[]);
     let session = demarrer(&claude, TICKET_7, false);
@@ -235,6 +237,7 @@ async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
         projet.dossier.canonicalize().expect("projet")
     );
     assert_eq!(appel.variable("KANBAN_TICKET").as_deref(), Some("7"));
+    assert_eq!(appel.variable(DUREE_DU_CACHE), None);
 
     // Une session sans terminal ne montre à l'humain que ses questions.
     let consigne = appel.option("--append-system-prompt");
@@ -264,6 +267,7 @@ async fn REQ006_AC5_la_session_recoit_la_factory_jointe_et_sa_consigne() {
     assert_eq!(appel.option("--resume"), *SESSION);
     assert!(appel.option("--plugin-dir") == factory.to_str().unwrap());
     assert_eq!(appel.variable("KANBAN_TICKET"), None);
+    assert_eq!(appel.variable(DUREE_DU_CACHE), None);
     let consigne = appel.option("--append-system-prompt");
     assert!(
         consigne.contains("dans la question elle-même"),
@@ -696,7 +700,7 @@ fn discuter(claude: &Arc<Claude>, reprise: bool, texte: &'static str) -> JoinHan
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn REQ053_AC5_REQ054_AC1_AC2_AC3_AC4_AC8_AC9_AC11_REQ056_AC7_AC8_la_discussion_est_lancee_en_lecture_seule()
+async fn REQ053_AC5_REQ054_AC1_AC2_AC3_AC4_AC8_AC9_AC11_REQ056_AC7_AC8_REQ078_AC10_la_discussion_est_lancee_en_lecture_seule()
  {
     let projet = commun::projet();
     // Le mode demandé ne vaut pas pour elle ; les choix de MCP, ici illisibles, ne lui en donnent
@@ -754,6 +758,7 @@ async fn REQ053_AC5_REQ054_AC1_AC2_AC3_AC4_AC8_AC9_AC11_REQ056_AC7_AC8_la_discus
         ] {
             assert_eq!(appel.variable(variable).as_deref(), Some(valeur));
         }
+        assert_eq!(appel.variable(DUREE_DU_CACHE), None);
         assert_eq!(
             Path::new(appel.lire("courant").trim()),
             projet.dossier.canonicalize().expect("projet")
@@ -966,7 +971,7 @@ fn analyser(claude: &Arc<Claude>, texte: &'static str) -> JoinHandle<Replique> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn REQ078_AC1_AC2_AC3_AC7_AC8_REQ083_AC3_l_analyse_est_lancee_en_lecture_seule_avec_sa_consigne()
+async fn REQ078_AC1_AC2_AC3_AC7_AC8_AC10_REQ083_AC3_l_analyse_est_lancee_en_lecture_seule_avec_sa_consigne()
  {
     let projet = projet_avec_analyses();
     let claude = lanceur(&projet, &["--mode", "acceptEdits"]);
@@ -1014,6 +1019,7 @@ async fn REQ078_AC1_AC2_AC3_AC7_AC8_REQ083_AC3_l_analyse_est_lancee_en_lecture_s
     for (variable, valeur) in [
         ("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", "0"),
         ("MCP_TOOL_TIMEOUT", "604800000"),
+        (DUREE_DU_CACHE, "5m"),
     ] {
         assert_eq!(appel.variable(variable).as_deref(), Some(valeur));
     }

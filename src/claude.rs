@@ -614,7 +614,9 @@ impl Claude {
         let mut commande = self.commande_de_session(sujet, None, session, false, &refus());
         commande
             .args(["--output-format", "json"])
-            .arg("--strict-mcp-config");
+            .arg("--strict-mcp-config")
+            // Ses appels se suivent de près : le cache d'une heure coûterait plus cher pour rien.
+            .env("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m");
         limiter_a_la_lecture(&mut commande, "WebSearch,WebFetch", POUR_ANALYSE);
         let entree = entree_d_analyse(precedentes, texte);
         let projet = self.memoire.projet();
