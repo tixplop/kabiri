@@ -191,6 +191,101 @@ fn REQ016_AC3_la_page_lit_les_phases_celle_en_cours_et_le_cout() {
     assert_eq!((&lu["etat"], &lu["phase"]), (&json!("en-cours"), &json!(7)));
 }
 
+/// Les tokens de l'appel que `depenser` écrit : 100 000 en entrée, 10 000 en sortie.
+const TOKENS_DEPENSES: u64 = 110_000;
+
+/// Un atelier commencé avant que Kabiri garde les tokens : arrêté, sa spec à la phase 3.
+fn atelier_d_avant(projet: &Projet) {
+    let etat = r#"{"idee":"x","debut":null,"cout":1.5,"cause":"","validees":[],"validee":null}"#;
+    ecrire(projet, ".kabiri/factory/suivis/atelier.json", etat);
+    spec(projet, "en cours · Phase: 3");
+}
+
+/// Les tokens de la vue, dont le champ est toujours là.
+fn tokens(vue: &Value) -> &Value {
+    vue.get("tokens").expect("champ tokens")
+}
+
+#[test]
+fn REQ107_AC7_un_atelier_garde_le_total_des_tokens_de_ses_sessions() {
+    let projet = projet();
+    let _kabiri = lancer(&projet, "0");
+    fait(commencer(&projet));
+    let premiere = session(&projet, 1);
+    assert_eq!(*tokens(&atelier(&projet)), json!(0));
+
+    antidater(&projet);
+    depenser(&projet, &premiere, "comportements");
+    assert_eq!(*tokens(&atelier(&projet)), json!(TOKENS_DEPENSES));
+
+    spec(&projet, "en cours · Phase: 3");
+    fait(arreter(&projet));
+    attendre_etat(&projet, "arrete");
+    assert_eq!(*tokens(&atelier(&projet)), json!(TOKENS_DEPENSES));
+
+    fait(reprendre(&projet));
+    let seconde = session(&projet, 2);
+    assert_eq!(*tokens(&atelier(&projet)), json!(TOKENS_DEPENSES));
+    antidater(&projet);
+    depenser(&projet, &seconde, "interface");
+    assert_eq!(*tokens(&atelier(&projet)), json!(2 * TOKENS_DEPENSES));
+    fait(arreter(&projet));
+    attendre_etat(&projet, "arrete");
+    assert_eq!(*tokens(&atelier(&projet)), json!(2 * TOKENS_DEPENSES));
+}
+
+#[test]
+fn REQ107_AC8_des_tokens_inconnus_sont_nuls_et_le_cout_reste() {
+    let projet = projet();
+    let _kabiri = lancer(&projet, "0");
+    // Aucun atelier : ni coût ni tokens.
+    let vue = atelier(&projet);
+    assert_eq!((&vue["cout"], tokens(&vue)), (&Value::Null, &Value::Null));
+
+    atelier_d_avant(&projet);
+    let vue = atelier(&projet);
+    assert_eq!((&vue["cout"], tokens(&vue)), (&json!(1.5), &Value::Null));
+}
+
+#[test]
+fn REQ107_AC9_un_atelier_d_avant_ou_un_cout_sans_tokens_n_a_pas_de_total() {
+    let projet = projet();
+    let _kabiri = lancer(&projet, "0");
+    atelier_d_avant(&projet);
+    fait(reprendre(&projet));
+    let premiere = session(&projet, 1);
+    antidater(&projet);
+    depenser(&projet, &premiere, "comportements");
+    let vue = atelier(&projet);
+    assert!(vue["cout"].as_f64().expect("coût") > 1.5, "{vue}");
+    assert_eq!(*tokens(&vue), Value::Null);
+    fait(arreter(&projet));
+    attendre_etat(&projet, "arrete");
+    let vue = atelier(&projet);
+    assert!(vue["cout"].as_f64().expect("coût") > 1.5, "{vue}");
+    assert_eq!(*tokens(&vue), Value::Null);
+    let fichier = projet.memoire("factory/suivis/atelier.json");
+    let garde = fs::read_to_string(fichier).expect("atelier.json");
+    assert!(!garde.contains("tokens"), "{garde}");
+
+    // Un atelier neuf, dont le suivi donne un coût sans ses tokens.
+    for fichier in ["factory/suivis/atelier.json", "specs/produit.md"] {
+        fs::remove_file(projet.memoire(fichier)).expect(fichier);
+    }
+    fait(commencer(&projet));
+    session(&projet, 2);
+    assert_eq!(*tokens(&atelier(&projet)), json!(0));
+    let mut sans_tokens = suivi(&projet);
+    sans_tokens["cout"] = json!({"usd": 2.0});
+    ecrire(
+        &projet,
+        ".kabiri/factory/suivis/suivi.json",
+        &sans_tokens.to_string(),
+    );
+    let vue = atelier(&projet);
+    assert_eq!((&vue["cout"], tokens(&vue)), (&json!(2.0), &Value::Null));
+}
+
 #[test]
 fn REQ017_AC1_arreter_libere_les_tickets_et_l_atelier_reprend_a_la_meme_phase() {
     let projet = projet();

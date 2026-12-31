@@ -70,6 +70,9 @@ struct Atelier {
     debut: Option<String>,
     /// Le coût estimé de ses sessions closes, en dollars.
     cout: f64,
+    /// Les tokens de ces sessions ; absents s'ils sont inconnus, et alors pour toujours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tokens: Option<u64>,
     /// Pourquoi sa dernière session s'est coupée ; vide sinon.
     cause: String,
     /// La limite d'usage qui a coupé sa dernière session ; `cause` est alors son nom.
@@ -377,6 +380,7 @@ impl Activites {
     fn neuf(&self, idee: String) -> Result<Atelier, Erreur> {
         Ok(Atelier {
             idee,
+            tokens: Some(0),
             validees: specs_validees(&self.memoire)?,
             ..Atelier::default()
         })
@@ -813,7 +817,9 @@ impl Activites {
             return Ok(self.memoire.supprimer(ETAT)?);
         }
         atelier.validee = spec.filter(|_| validee);
-        atelier.cout += self.cout_de_la_session(&atelier);
+        let (cout, tokens) = self.cout_de_la_session(&atelier);
+        atelier.cout += cout;
+        atelier.tokens = atelier.tokens.zip(tokens).map(|(avant, ici)| avant + ici);
         atelier.debut = None;
         if !validee && !arretee && !fin.reussie {
             atelier.cause.clone_from(&fin.cause);
@@ -832,11 +838,16 @@ impl Activites {
         Ok((validee, spec))
     }
 
-    fn cout_de_la_session(&self, atelier: &Atelier) -> f64 {
+    /// Le coût en dollars et les tokens, s'ils sont connus, de la session que le suivi compte ;
+    /// rien si ce suivi n'est pas le sien.
+    fn cout_de_la_session(&self, atelier: &Atelier) -> (f64, Option<u64>) {
         let suivi = tickets::suivi(&self.memoire);
         let sienne = atelier.debut.is_some() && suivi["debut"].as_str() == atelier.debut.as_deref();
-        let cout = suivi["cout"]["usd"].as_f64().filter(|_| sienne);
-        cout.unwrap_or_default()
+        if !sienne {
+            return (0.0, Some(0));
+        }
+        let usd = suivi["cout"]["usd"].as_f64().unwrap_or_default();
+        (usd, suivi::tokens_de(&suivi["cout"]))
     }
 
     fn lu(&self) -> Result<Option<Atelier>, Erreur> {
@@ -910,7 +921,9 @@ impl Activites {
         } else {
             Vec::new()
         };
-        let cout = lu.as_ref().map(|a| a.cout + self.cout_de_la_session(a));
+        let session = lu.as_ref().map(|a| (a, self.cout_de_la_session(a)));
+        let cout = session.map(|(a, (usd, _))| a.cout + usd);
+        let tokens = session.and_then(|(a, (_, ici))| Some(a.tokens? + ici?));
         let est_une_validee = etat == "aucun" && validee.is_some();
         // La spec que la page donne à lire, l'atelier arrêté ou validé.
         let spec = match etat {
@@ -940,6 +953,7 @@ impl Activites {
             "phases": PHASES,
             "phase": (etat != "aucun").then(|| phase.unwrap_or(1)),
             "cout": cout,
+            "tokens": tokens,
             "cause": lu.as_ref().map(|a| a.cause.as_str()).unwrap_or_default(),
             "raison": raison,
             "raison_commencer": raison_commencer,

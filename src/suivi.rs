@@ -7,6 +7,7 @@ use std::io;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use serde_json::ser::{Formatter, Serializer};
 
 use crate::copie;
@@ -37,6 +38,11 @@ const MESSAGES_GARDES: usize = 1000;
 const STATUTS_D_ETAPE: [&str; 5] = ["en-cours", "fait", "ignorée", "bloquée", "échec"];
 const PHASES_DE_TACHE: [&str; 4] = ["développement", "contrôles", "relecture", "correction"];
 const STATUTS_DE_FIN: [&str; 3] = ["terminé", "échec", "arrêté"];
+
+/// Le total des tokens du champ `cout` d'un suivi ; `None` s'il n'en donne pas les quatre nombres.
+pub(crate) fn tokens_de(cout: &Value) -> Option<u64> {
+    Cout::deserialize(cout).ok().map(|cout| cout.tokens())
+}
 
 /// Les étapes de chaque commande : identifiant, poids dans la progression, titre.
 type Catalogue = &'static [(&'static str, u64, &'static str)];
@@ -967,7 +973,7 @@ impl Suivi {
             ));
         }
         let cout = &self.cout;
-        let jetons = cout.entree + cout.cache_ecriture + cout.cache_lecture + cout.sortie;
+        let jetons = cout.tokens();
         let sans_tarif = match cout.sans_tarif {
             0 => String::new(),
             n => format!(" · {n} sans tarif"),

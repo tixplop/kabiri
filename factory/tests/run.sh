@@ -1457,7 +1457,7 @@ if t historique; then projet hi
   verifier "fin : une ligne valide, sans total" '[ "$(grep -c "^demande(" $HI)" = 1 ] && historique_valide && grep -q "^projet({.*\"produit\": \"demo\"});$" $HI && grep -q "\"arguments\": \"un ..export..\", \"statut\": \"terminé\"" $HI'
   verifier "temps de travail : pause de 30 min exclue (6 + 4 min)" 'grep -q "\"version\": null, \"actif\": 600," $HI'
   verifier "usage par agent et modèle" 'grep -q "\"agent\": \"developer\", \"modele\": \"claude-sonnet-5-6\", \"appels\": 1, .*\"usd\": 2.0000" $HI && grep -q "\"agent\": \"orchestrateur\", \"modele\": \"claude-opus-5-6\", \"appels\": 2, .*\"usd\": 8.0000" $HI'
-  verifier "seule la tâche travaillée, avec ses phases" 'grep -q "\"id\": \"T-002\", .*\"phases\": \[{\"phase\": \"développement\", \"duree\": 300, \"usd\": 2.0000}, {\"phase\": \"relecture\", \"duree\": 2100, \"usd\": 8.0000}\]" $HI && ! grep -q "T-001\|T-003" $HI'
+  verifier "seule la tâche travaillée, avec ses phases" 'grep -q "\"id\": \"T-002\", .*\"phases\": \[{\"phase\": \"développement\", \"duree\": 300, \"usd\": 2.0000, \"tokens\": 1000000}, {\"phase\": \"relecture\", \"duree\": 2100, \"usd\": 8.0000, \"tokens\": 2000000}\]" $HI && ! grep -q "T-001\|T-003" $HI'
   s 10:41 message info "après la fin"; s 10:42 fin terminé
   verifier "commande close de nouveau : sa ligne est remplacée" '[ "$(grep -c "^demande(" $HI)" = 1 ] && grep -q "\"fin\": \"2026-01-01T10:42:00Z\"" $HI'
   s 11:00 début release; s 11:10 début review
@@ -1491,7 +1491,7 @@ if t reprise; then projet re
   verifier "texte, version de la factory, fin" 'grep -q "\"fin\": \"2026-01-01T09:12:01Z\", \"commande\": \"improve\", \"arguments\": \"export ..csv.. en é\", \"statut\": \"terminé\", \"factory\": \[\"0.30.0\"\], \"version\": null" $HI'
   verifier "livraison enchaînée dans la même session, avec sa version" 'grep -q "\"commande\": \"release\", .*\"version\": \"v0.7.0\", .*\"usd\": 2.0000" $HI'
   verifier "sans fin : arrêtée" 'grep -q "\"arguments\": \"abandonnée\", \"statut\": \"arrêté\"" $HI'
-  verifier "tâche du commit, avec son agent et ses phases" 'grep -q "\"id\": \"T-001\", \"titre\": \"Le ..titre..\", .*\"debut\": \"2026-01-01T09:05:00Z\", \"fin\": \"2026-01-01T09:10:00Z\", .*\"agent\": \"developer\", \"modele\": \"claude-sonnet-5-6\", .*\"phase\": \"développement\", \"duree\": 180, \"usd\": 2.0000}, {\"phase\": \"relecture\", \"duree\": 120" $HI'
+  verifier "tâche du commit, avec son agent et ses phases" 'grep -q "\"id\": \"T-001\", \"titre\": \"Le ..titre..\", .*\"debut\": \"2026-01-01T09:05:00Z\", \"fin\": \"2026-01-01T09:10:00Z\", .*\"agent\": \"developer\", \"modele\": \"claude-sonnet-5-6\", .*\"phase\": \"développement\", \"duree\": 180, \"usd\": 2.0000, \"tokens\": 1000000}, {\"phase\": \"relecture\", \"duree\": 120" $HI'
   cp $HI "$TMP/hi.js"; lancer env CLAUDE_CONFIG_DIR="$CCD" CLAUDE_CODE_SESSION_ID=b2 "$X/suivi.sh" début improve z
   verifier "une seule fois" '! echo "$sortie" | grep -q HISTORIQUE && cmp -s $HI "$TMP/hi.js"'
   rm -r .kabiri/factory/suivis; lancer env CLAUDE_CONFIG_DIR="$TMP/rien" CLAUDE_CODE_SESSION_ID= "$X/suivi.sh" début improve z

@@ -7,7 +7,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{POSITIONS, Suivi, USAGE_LU, ajouter, nom, propre};
@@ -21,7 +21,7 @@ pub(super) fn releve() -> &'static str {
     releve.unwrap_or_default()
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Cout {
     pub(super) appels: u64,
     pub(super) entree: u64,
@@ -44,6 +44,11 @@ impl Cout {
             Some(usd) => self.usd += usd,
             None => self.sans_tarif += 1,
         }
+    }
+
+    /// Le total de ses tokens : entrée, écriture et lecture du cache, sortie.
+    pub(super) fn tokens(&self) -> u64 {
+        self.entree + self.cache_ecriture + self.cache_lecture + self.sortie
     }
 }
 

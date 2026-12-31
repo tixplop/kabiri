@@ -1063,9 +1063,9 @@ fn REQ031_AC1_AC3_REQ030_AC2_une_commande_finie_est_rangee() {
             concat!(
                 r#"projet({{"$schema": "https://raw.githubusercontent.com/tixplop/simple-factory/master/schemas/historique.schema.json", "format": 1, "produit": "demo"}});"#,
                 "\n",
-                r#"demande({{"debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:40:00Z", "commande": "improve", "arguments": "un \"export\"", "statut": "terminé", "factory": ["{version}"], "version": null, "actif": 600, "commits": 2, "agents": {agents}, "etapes": [{{"id": "boucle", "actif": 600, "usd": 10.0000}}], "#,
+                r#"demande({{"debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:40:00Z", "commande": "improve", "arguments": "un \"export\"", "statut": "terminé", "factory": ["{version}"], "version": null, "actif": 600, "commits": 2, "agents": {agents}, "etapes": [{{"id": "boucle", "actif": 600, "usd": 10.0000, "tokens": 3000000}}], "#,
                 r#""taches": [{{"id": "T-002", "titre": "ajouter la recherche", "statut": "fait", "corrections": 0, "relances": 0, "commit": "{premier}", "debut": "2026-01-01T10:00:00Z", "fin": "2026-01-01T10:40:00Z", "actif": 600, "agents": {agents}, "#,
-                r#""phases": [{{"phase": "développement", "duree": 300, "usd": 2.0000}}, {{"phase": "relecture", "duree": 2100, "usd": 8.0000}}]}}]}});"#,
+                r#""phases": [{{"phase": "développement", "duree": 300, "usd": 2.0000, "tokens": 1000000}}, {{"phase": "relecture", "duree": 2100, "usd": 8.0000, "tokens": 2000000}}]}}]}});"#,
                 "\n",
             ),
             version = VERSION,
@@ -1117,7 +1117,7 @@ fn REQ031_AC3_pauses_tache_sans_fin_etape_ignoree_et_modele_sans_tarif() {
     assert_eq!(demande["agents"], agents);
     assert_eq!(
         demande["etapes"],
-        json!([{"id": "specifier", "actif": 1019, "usd": 8.0}])
+        json!([{"id": "specifier", "actif": 1019, "usd": 8.0, "tokens": 2000005}])
     );
     assert_eq!(demande["taches"].as_array().map(Vec::len), Some(1));
     let tache = &demande["taches"][0];
@@ -1128,7 +1128,7 @@ fn REQ031_AC3_pauses_tache_sans_fin_etape_ignoree_et_modele_sans_tarif() {
     assert_eq!(tache["actif"], 1019);
     assert_eq!(
         tache["phases"],
-        json!([{"phase": "développement", "duree": 1920, "usd": 8.0}])
+        json!([{"phase": "développement", "duree": 1920, "usd": 8.0, "tokens": 2000005}])
     );
     historique_valide(&projet);
 }
@@ -1168,14 +1168,14 @@ fn REQ031_AC2_AC3_une_commande_remplacee_est_rangee_comme_arretee() {
     assert_eq!(rangee["actif"], 300);
     assert_eq!(
         rangee["etapes"],
-        json!([{"id": "boucle", "actif": 300, "usd": 4.0}])
+        json!([{"id": "boucle", "actif": 300, "usd": 4.0, "tokens": 1000000}])
     );
     let tache = &rangee["taches"][0];
     assert_eq!(tache["statut"], "en-cours");
     assert_eq!(tache["fin"], "2026-01-01T10:05:00Z");
     assert_eq!(
         tache["phases"],
-        json!([{"phase": "développement", "duree": 300, "usd": 4.0}])
+        json!([{"phase": "développement", "duree": 300, "usd": 4.0, "tokens": 1000000}])
     );
 
     // Une reprise ne range rien.
@@ -1336,6 +1336,49 @@ fn REQ031_AC5_un_historique_de_la_0_3_4_garde_ses_lignes() {
     );
 }
 
+#[test]
+fn REQ031_AC10_chaque_etape_et_chaque_phase_garde_ses_tokens() {
+    let projet = Projet::a_trois_taches();
+    projet.ecrire(&nom(historique::FICHIER), HISTORIQUE_0_3_4);
+    projet.a("12:00", &["début", "build"]);
+    projet.a("12:00", &["étape", "boucle", "en-cours"]);
+    projet.a("12:00", &["tâche", "T-002", "développement"]);
+    // Entrée, écriture du cache, lecture du cache et sortie : 1 234 en tout.
+    projet.transcrire(
+        "s1.jsonl",
+        r#"{"message":{"model":"claude-opus-5-5","id":"m1","usage":{"input_tokens":1000,"cache_creation_input_tokens":200,"cache_read_input_tokens":30,"output_tokens":4}},"timestamp":"2026-01-01T12:02:00Z"}
+"#,
+    );
+    projet.a("12:05", &["tâche", "T-002", "relecture"]);
+    projet.transcrire("s1.jsonl", &entree("12:06:00", "m2", 500));
+    projet.a("12:10", &["fin", "terminé"]);
+
+    let historique = projet.historique();
+    let ajoutee = historique
+        .strip_prefix(HISTORIQUE_0_3_4)
+        .expect("lignes d'avant gardées au même octet");
+    assert_eq!(ajoutee.lines().count(), 1, "{ajoutee}");
+    let demande = projet.demandes().pop().expect("demande");
+    assert_eq!(demande["etapes"][0]["tokens"], 1734);
+    let phases = &demande["taches"][0]["phases"];
+    assert_eq!(phases[0]["tokens"], 1234);
+    assert_eq!(phases[1]["tokens"], 500);
+    assert!(phases[0]["usd"].as_f64().is_some_and(|usd| usd > 0.0));
+
+    // Les lignes d'avant n'en ont pas : le schéma le permet.
+    let schema: Value =
+        serde_json::from_str(include_str!("../../factory/schemas/historique.schema.json"))
+            .expect("schéma");
+    let taches = &schema["properties"]["taches"]["items"]["properties"];
+    for liste in [&schema["properties"]["etapes"], &taches["phases"]] {
+        let element = &liste["items"];
+        assert_eq!(element["properties"]["tokens"]["type"], "integer");
+        let requis = element["required"].as_array().expect("required");
+        assert!(!requis.contains(&json!("tokens")), "{element}");
+    }
+    historique_valide(&projet);
+}
+
 /// Une heure du 1er janvier 2026.
 fn le(heure: &str) -> String {
     format!("2026-01-01T{heure}")
@@ -1476,7 +1519,7 @@ fn REQ031_AC6_AC7_REQ069_AC1_les_commandes_passees_sont_reprises_des_transcripti
     assert_eq!(agents, ["orchestrateur", "developer"]);
     assert_eq!(
         tache["phases"],
-        json!([{"phase": "développement", "duree": 180, "usd": 2.004}, {"phase": "relecture", "duree": 120, "usd": 0.004}])
+        json!([{"phase": "développement", "duree": 180, "usd": 2.004, "tokens": 1001000}, {"phase": "relecture", "duree": 120, "usd": 0.004, "tokens": 1000}])
     );
     historique_valide(&projet);
 }

@@ -169,6 +169,7 @@ struct Etape<'a> {
     id: &'a str,
     actif: i64,
     usd: f64,
+    tokens: u64,
 }
 
 #[derive(Serialize)]
@@ -191,6 +192,7 @@ struct Phase<'a> {
     phase: &'a str,
     duree: i64,
     usd: f64,
+    tokens: u64,
 }
 
 /// La ligne `demande(…)` d'une commande, telle que le suivi la laisse ; sans fin, elle est
@@ -220,6 +222,7 @@ pub(super) fn ligne(
             id: &e.id,
             actif: actif(appels, &e.suivie.debut, e.suivie.fin_ou(fin)),
             usd: e.suivie.cout.usd,
+            tokens: e.suivie.cout.tokens(),
         })
         .collect();
     // Les seules tâches travaillées pendant la commande.
@@ -344,10 +347,14 @@ fn phases_de<'a>(phases: &'a str, tache: &str, fin: &'a str, appels: &[Appel]) -
     notees
         .iter()
         .zip(fins)
-        .map(|(&(debut, phase), fin)| Phase {
-            phase,
-            duree: secondes(fin) - secondes(debut),
-            usd: couts::cumuler(appels, debut, fin).usd,
+        .map(|(&(debut, phase), fin)| {
+            let cout = couts::cumuler(appels, debut, fin);
+            Phase {
+                phase,
+                duree: secondes(fin) - secondes(debut),
+                usd: cout.usd,
+                tokens: cout.tokens(),
+            }
         })
         .collect()
 }

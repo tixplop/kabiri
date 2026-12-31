@@ -887,7 +887,8 @@ fn REQ104_AC1_AC15_une_prise_en_charge_deja_close_au_blocage_finit_sans_relance(
     bloquer_le_travail_fini(&projet, &appel);
     attendre_la_fin(&projet);
     assert_eq!(tickets(&projet), preparer_le_projet());
-    assert_eq!(suivi(&projet)["statut"], "terminé");
+    // La note part avant que le suivi soit fermé.
+    attendre_que("suivi fermé", || suivi(&projet)["statut"] == "terminé");
     assert_eq!(blocages(&projet), [""; 0]);
     aucune_session(&projet, 2);
 }
