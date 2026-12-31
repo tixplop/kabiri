@@ -1,18 +1,33 @@
 //! La veille d'une session : les lignes qui s'ajoutent à sa transcription principale, la
-//! limite d'usage que l'une d'elles peut dire, et le blocage que leur suite peut montrer.
+//! limite d'usage que l'une d'elles peut dire, et le blocage que montrent leur suite, ses
+//! sous-agents, ses commandes et ses questions.
 
 pub mod blocage;
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
-use crate::suivi::{lire_les_lignes, transcriptions};
-use crate::tickets::dater;
+use self::blocage::{Constat, Etat, Seuils, Signal};
+use crate::claude::porteurs;
+use crate::memoire::Memoire;
+use crate::questions::Sujet;
+use crate::suivi::{
+    dossier_de_claude, lire_les_lignes, note_de_sous_agent, sous_agents, transcriptions,
+};
+use crate::tickets::{self, dater};
+
+/// Les scripts de la factory qui lancent des tests, ou attendent leur tour (DEC-074).
+const SCRIPTS_DE_TESTS: [&str; 4] = ["suite.sh", "test-tache.sh", "tour.sh", "adopt.sh"];
+/// Claude Code écrit encore dans la transcription d'un sous-agent juste après sa note de fin,
+/// jusqu'à 140 ms mesurées : au-delà de cette marge, il a été relancé.
+const MARGE_APRES_LA_NOTE: Duration = Duration::from_secs(5);
 
 /// La limite d'usage qui a coupé une session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -124,6 +139,140 @@ impl Suite {
         }
         Ok(())
     }
+}
+
+/// La veille d'une session à la recherche d'un blocage, depuis son lancement.
+pub(crate) struct Observateur<'a> {
+    memoire: &'a Memoire,
+    sujet: Sujet,
+    session: String,
+    pub(crate) suite: Suite,
+    etat: Etat,
+    /// La taille de la transcription de chaque sous-agent au passage précédent.
+    tailles: HashMap<PathBuf, u64>,
+    /// Ceux qui ont écrit depuis le lancement.
+    actifs: HashSet<PathBuf>,
+}
+
+impl<'a> Observateur<'a> {
+    /// À créer avant le lancement : ce qui est déjà écrit ne compte pas. `racine` est le dossier
+    /// de travail de la session.
+    pub(crate) fn nouveau(
+        memoire: &'a Memoire,
+        sujet: Sujet,
+        session: &str,
+        racine: &Path,
+    ) -> Self {
+        let mut observateur = Self {
+            memoire,
+            sujet,
+            session: session.to_string(),
+            suite: Suite::nouvelle(racine, &dossier_de_claude(), session),
+            etat: Etat::nouveau(Seuils::regles(), Instant::now(), OffsetDateTime::now_utc()),
+            tailles: HashMap::new(),
+            actifs: HashSet::new(),
+        };
+        observateur.sous_agents_ont_ecrit();
+        observateur.actifs.clear();
+        observateur
+    }
+
+    /// Un passage : chaque nouvelle ligne de la transcription principale va à `lue`, puis ce que
+    /// le reste montre dit s'il y a un blocage.
+    pub(crate) fn passage(&mut self, mut lue: impl FnMut(&[u8])) -> Option<Signal> {
+        let etat = &mut self.etat;
+        let lecture = self.suite.nouvelles(|ligne| {
+            lue(ligne);
+            etat.ligne(ligne);
+        });
+        let constat = Constat {
+            // Illisible, elle ne dit rien : comme introuvable, elle n'arrête jamais la session.
+            trouvee: lecture.is_ok() && self.suite.fichier.is_some(),
+            sous_agents_ont_ecrit: self.sous_agents_ont_ecrit(),
+            sous_agent_ouvert: self.actifs.iter().any(|f| sous_agent_ouvert(f)),
+            commande: self.commande_en_cours(),
+            question: self.question_en_attente(),
+            horloge: Instant::now(),
+            heure: OffsetDateTime::now_utc(),
+        };
+        self.etat.passage(&constat)
+    }
+
+    /// Relève la taille des transcriptions des sous-agents : vrai si l'une a grandi.
+    fn sous_agents_ont_ecrit(&mut self) -> bool {
+        let Some(principale) = &self.suite.fichier else {
+            return false;
+        };
+        let base = principale.with_extension("");
+        let mut ecrit = false;
+        for chemin in sous_agents(&self.suite.racine, &base.to_string_lossy()) {
+            let fichier = self.suite.racine.join(chemin);
+            let Ok(taille) = fs::metadata(&fichier).map(|m| m.len()) else {
+                continue;
+            };
+            let avant = self.tailles.insert(fichier.clone(), taille);
+            if taille > avant.unwrap_or(0) {
+                ecrit = true;
+                self.actifs.insert(fichier);
+            }
+        }
+        ecrit
+    }
+
+    fn commande_en_cours(&self) -> bool {
+        porteurs(std::slice::from_ref(&self.session))
+            .into_iter()
+            .any(|processus| {
+                fs::read(format!("/proc/{processus}/cmdline"))
+                    .is_ok_and(|ligne| commande_de_tests(&ligne))
+            })
+    }
+
+    /// Un kanban illisible compte comme une question en attente.
+    fn question_en_attente(&self) -> bool {
+        tickets::lire(self.memoire).map_or(true, |kanban| {
+            kanban.tete.questions.iter().any(|q| q.sujet == self.sujet)
+        })
+    }
+}
+
+/// Cette ligne de commande de `/proc` est celle d'une commande limitée (`timeout -k`), ou d'un
+/// script des tests. Seuls des arguments entiers comptent, pas un texte qui les cite.
+fn commande_de_tests(ligne: &[u8]) -> bool {
+    let ligne = String::from_utf8_lossy(ligne);
+    let mut arguments = ligne.split_terminator('\0');
+    let nom = |argument: &str| argument.rsplit('/').next().unwrap_or(argument).to_string();
+    let Some(programme) = arguments.next().map(nom) else {
+        return false;
+    };
+    match programme.as_str() {
+        "timeout" => {
+            while let Some(option) = arguments.next().filter(|a| a.starts_with('-')) {
+                if option.starts_with("-k") || option.starts_with("--kill-after") {
+                    return true;
+                }
+                // Sa valeur n'est pas la durée.
+                if option == "-s" || option == "--signal" {
+                    arguments.next();
+                }
+            }
+            false
+        }
+        "bash" | "sh" => arguments
+            // Avec `-c`, la suite est un texte, pas le script lancé.
+            .find(|a| !a.starts_with('-') || (!a.starts_with("--") && a.contains('c')))
+            .is_some_and(|script| SCRIPTS_DE_TESTS.contains(&nom(script).as_str())),
+        programme => SCRIPTS_DE_TESTS.contains(&programme),
+    }
+}
+
+/// Un sous-agent est ouvert tant que sa note ne dit pas `finished`, ou si sa transcription a
+/// grandi nettement après elle : relancé, il travaille de nouveau.
+fn sous_agent_ouvert(transcription: &Path) -> bool {
+    let ecrit = |fichier: &Path| fs::metadata(fichier).and_then(|m| m.modified()).ok();
+    let note = ecrit(&transcription.with_extension("meta.json"));
+    note_de_sous_agent(transcription)["finished"] != true
+        || ecrit(transcription) > note.map(|note| note + MARGE_APRES_LA_NOTE)
 }
 
 #[cfg(test)]
@@ -256,6 +405,75 @@ mod tests {
         ajouter("neuve", "nie\n");
         assert_eq!(nouvelles(&mut neuve), ["deux, pas finie"]);
         assert_eq!(nouvelles(&mut neuve), Vec::<String>::new());
+    }
+
+    #[test]
+    fn REQ104_AC8_une_commande_limitee_ou_un_script_des_tests_compte() {
+        let ligne = |arguments: &[&str]| {
+            let ligne: String = arguments.iter().map(|a| format!("{a}\0")).collect();
+            commande_de_tests(ligne.as_bytes())
+        };
+        let comptent: [&[&str]; 8] = [
+            &["timeout", "-k", "10", "300", "cargo", "test"],
+            &["/usr/bin/timeout", "--foreground", "-k10", "300", "npm"],
+            &["timeout", "-s", "KILL", "--kill-after=5", "9", "make"],
+            &["bash", "/f/scripts/suite.sh"],
+            &["/bin/bash", "/f/scripts/test-tache.sh", "--e2e", "a.js"],
+            &["bash", "/f/scripts/tour.sh"],
+            &["sh", "-e", "adopt.sh"],
+            &["/f/scripts/suite.sh"],
+        ];
+        for arguments in comptent {
+            assert!(ligne(arguments), "{arguments:?}");
+        }
+        let ne_comptent_pas: [&[&str]; 10] = [
+            &["bash", "/f/scripts/surveillance.sh", "sortie"],
+            &["timeout", "300", "sleep", "1"],
+            &["timeout", "30", "grep", "-k", "x"],
+            &["bash", "-lc", "bash /f/scripts/suite.sh"],
+            &["bash", "-c", "timeout -k 1 2 x"],
+            &[
+                "claude",
+                "-p",
+                "--append-system-prompt",
+                "lance /f/suite.sh",
+            ],
+            &["grep", "-n", "x", "/f/scripts/suite.sh"],
+            &["kabiri", "mcp", "7"],
+            &["node", "serveur.js"],
+            &[],
+        ];
+        for arguments in ne_comptent_pas {
+            assert!(!ligne(arguments), "{arguments:?}");
+        }
+    }
+
+    #[test]
+    fn REQ104_AC8_un_sous_agent_est_ouvert_sans_fin_ou_s_il_a_ecrit_apres_elle() {
+        let dossier = dossier_de_test("veille-sous-agent");
+        let transcription = dossier.join("agent-a.jsonl");
+        let note = dossier.join("agent-a.meta.json");
+        let ecrire = |fichier: &Path, texte: &str, millisecondes: u64| {
+            fs::write(fichier, texte).expect("écriture");
+            let ouvert = fs::File::options().write(true).open(fichier);
+            let date = std::time::UNIX_EPOCH + std::time::Duration::from_millis(millisecondes);
+            ouvert.expect("fichier").set_modified(date).expect("date");
+        };
+        ecrire(&transcription, "une\n", 100_000);
+        assert!(sous_agent_ouvert(&transcription), "sans note");
+        for note_non_finie in ["{}", r#"{"finished": false}"#, "illisible"] {
+            ecrire(&note, note_non_finie, 200_000);
+            assert!(sous_agent_ouvert(&transcription), "{note_non_finie}");
+        }
+        ecrire(&note, r#"{"finished": true}"#, 200_000);
+        assert!(!sous_agent_ouvert(&transcription), "fini");
+        // Claude Code écrit une dernière ligne juste après la note.
+        for apres in [200_100, 201_000] {
+            ecrire(&transcription, "une\ndeux\n", apres);
+            assert!(!sous_agent_ouvert(&transcription), "fini, {apres}");
+        }
+        ecrire(&transcription, "une\ndeux\ntrois\n", 210_000);
+        assert!(sous_agent_ouvert(&transcription), "relancé");
     }
 
     #[test]

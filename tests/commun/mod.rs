@@ -478,7 +478,7 @@ impl Drop for Kabiri {
     }
 }
 
-fn arreter(processus: &mut Child) {
+pub fn arreter(processus: &mut Child) {
     let _ = processus.kill();
     let _ = processus.wait();
 }
@@ -1098,6 +1098,13 @@ pub fn ecrire_limite(projet: &Projet, session: &Appel, retour: i64) {
     let ligne = json!({"isSidechain": false, "type": "assistant", "apiError": "usage_limit_reached",
         "quotaLimits": {"status": "rejected", "resetsAt": retour, "rateLimitType": "five_hour"},
         "error": "rate_limit", "isApiErrorMessage": true});
+    ajouter_a_la_transcription(projet, session, ".jsonl", &ligne);
+}
+
+/// Écrit dans la conversation principale un tour que Claude a fini.
+pub fn ecrire_fin_de_tour(projet: &Projet, session: &Appel) {
+    let ligne = json!({"isSidechain": false, "type": "assistant",
+        "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Fini."}]}});
     ajouter_a_la_transcription(projet, session, ".jsonl", &ligne);
 }
 

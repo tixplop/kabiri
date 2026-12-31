@@ -97,6 +97,17 @@ pub enum Impossible {
     FormatInconnu,
 }
 
+impl Impossible {
+    /// Ce que Kabiri en dit.
+    pub fn message(self) -> String {
+        let raison = match self {
+            Self::Introuvable => "son journal est introuvable",
+            Self::FormatInconnu => "le format de son journal est inconnu",
+        };
+        format!("Kabiri ne peut pas surveiller cette session : {raison}.")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signal {
     Blocage(Blocage),

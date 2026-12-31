@@ -9,23 +9,24 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use kabiri::claude::{Claude, Fin, Replique, Session, Travail};
 use kabiri::cli::{self, Demande};
 use kabiri::factory;
 use kabiri::memoire::Memoire;
-use kabiri::questions::{Activite, Sujet};
+use kabiri::questions::{self, Activite, Sujet};
 use kabiri::tickets::Genre;
 use kabiri::veille::Limite;
+use kabiri::veille::blocage::Blocage;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use commun::{
     Appel, CHOIX_MCP, MCP_ILLISIBLE, Projet, RETOUR_LOINTAIN, Relais, accepter_les_recommandations,
-    analyse, attendre_que, avec_une_commande, ecrire, ecrire_limite, kanban, page,
-    projet_avec_analyses, reussie, session, texte, ticket, vit,
+    analyse, arreter, attendre_que, avec_une_commande, ecrire, ecrire_fin_de_tour, ecrire_limite,
+    ecrire_message, kanban, page, projet_avec_analyses, reussie, session, texte, ticket, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -88,6 +89,25 @@ fn demarrer_sous(
     id: String,
     reprise: bool,
 ) -> JoinHandle<Fin> {
+    demarrer_avec(
+        claude,
+        travail,
+        id,
+        reprise,
+        Box::new(kabiri::claude::au_terminal),
+    )
+}
+
+/// Ce qui reçoit les messages de Kabiri sur une session.
+type Dire = Box<dyn Fn(&str) + Send + Sync>;
+
+fn demarrer_avec(
+    claude: &Arc<Claude>,
+    travail: Travail,
+    id: String,
+    reprise: bool,
+    dire: Dire,
+) -> JoinHandle<Fin> {
     let claude = claude.clone();
     tokio::spawn(async move {
         let session = Session {
@@ -95,6 +115,7 @@ fn demarrer_sous(
             id: &id,
             reprise,
             texte: "/factory:improve -- exporter en CSV",
+            dire: &*dire,
         };
         claude.session(session).await
     })
@@ -1387,4 +1408,279 @@ async fn REQ014_AC19_AC20_une_session_finie_avant_le_passage_est_lue_une_dernier
     assert_eq!(fin.cause, "fini");
     assert!(vit(commande), "sa commande en tâche de fond est arrêtée");
     reussie(Command::new("kill").arg(commande).output().expect("kill"));
+}
+
+/// La « minute » de la veille des tests : assez longue pour une machine chargée.
+const MINUTE_DE_VEILLE: Duration = Duration::from_secs(2);
+const TOUR_FINI: &str = "Claude s'est arrêté avant la fin";
+
+/// Comme `projet_aux_transcriptions`, les délais d'un blocage raccourcis.
+fn projet_surveille() -> Projet {
+    let projet = projet_aux_transcriptions();
+    let minute = MINUTE_DE_VEILLE.as_millis().to_string();
+    // SAFETY: comme pour `CLAUDE_CONFIG_DIR`.
+    unsafe { std::env::set_var("KABIRI_MINUTE_DE_VEILLE", minute) };
+    projet
+}
+
+/// Le ticket de ce rang : arrêter la session d'un ticket ne touche pas les autres.
+fn ticket_de(rang: usize) -> Travail {
+    Travail::Ticket {
+        id: rang as u64,
+        genre: Genre::Demande,
+        repris: false,
+        analyse: false,
+        copie: false,
+    }
+}
+
+/// Un identifiant de session propre à ce rang.
+fn id_de(rang: usize) -> String {
+    format!("{}-{rang}", *SESSION)
+}
+
+/// Un programme lancé à côté de Claude Code avec la marque des commandes de la session `id`.
+fn marque(id: &str, programme: &str, arguments: &[&str]) -> Child {
+    let mut commande = Command::new(programme);
+    commande.args(arguments).env("KABIRI_COMMANDE", id);
+    commande.stdout(Stdio::null()).stderr(Stdio::null());
+    commande.spawn().expect("commande marquée")
+}
+
+/// La session est arrêtée pour un tour fini.
+async fn bloquee(menee: JoinHandle<Fin>) -> Fin {
+    let fin = tokio::time::timeout(Duration::from_secs(30), menee).await;
+    let fin = fin.expect("la session tourne encore").expect("session");
+    assert!(!fin.reussie, "{fin:?}");
+    assert_eq!(fin.blocage, Some(Blocage::TourFini), "{fin:?}");
+    assert_eq!(fin.cause, TOUR_FINI);
+    assert_eq!(fin.limite, None);
+    assert!(!fin.introuvable);
+    fin
+}
+
+/// Laisse passer largement le délai d'un tour fini.
+async fn laisser_passer_le_delai() {
+    tokio::time::sleep(MINUTE_DE_VEILLE * 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn REQ104_AC1_AC9_chaque_session_de_travail_bloquee_est_arretee_avec_ses_processus() {
+    let projet = projet_surveille();
+    let claude = lanceur(&projet, &[]);
+    let travaux = [
+        TICKET_7,
+        Travail::Atelier,
+        Travail::Construction,
+        Travail::PriseEnCharge,
+        Travail::Evolution,
+    ];
+    let mut sessions = Vec::new();
+    for (rang, travail) in (1..).zip(travaux) {
+        let menee = demarrer_sous(&claude, travail, id_de(rang), false);
+        let appel = session(&projet, rang);
+        // Une commande en tâche de fond, dans son propre groupe, qui n'est pas un test.
+        let processus = avec_une_commande(&appel);
+        sessions.push((menee, appel, processus));
+    }
+    let discussion = discuter(&claude, false, "Bonjour");
+    let appel = session(&projet, 6);
+    ecrire_fin_de_tour(&projet, &appel);
+    for (_, appel, _) in &sessions {
+        ecrire_fin_de_tour(&projet, appel);
+    }
+    for (menee, _, processus) in sessions {
+        bloquee(menee).await;
+        let vivants: Vec<&String> = processus.iter().filter(|p| vit(p)).collect();
+        assert_eq!(vivants, Vec::<&String>::new());
+    }
+    // Son délai est déjà passé : un passage de veille de plus suffit.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!discussion.is_finished(), "la discussion est surveillée");
+    assert!(vit(&appel.processus()[0]));
+    claude.arreter().await;
+    discussion.await.expect("discussion");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn REQ104_AC6_une_question_en_attente_retient_l_arret() {
+    let projet = projet_surveille();
+    let claude = lanceur(&projet, &[]);
+    let menee = demarrer(&claude, TICKET_7, false);
+    let appel = session(&projet, 1);
+    let memoire = Memoire::ouvrir(&projet.dossier).expect("mémoire");
+    let autorisation = json!({"command": "rm -rf /tmp/x"});
+    questions::poser(&memoire, Sujet::Ticket(7), "Bash", autorisation).expect("question");
+    ecrire_fin_de_tour(&projet, &appel);
+    laisser_passer_le_delai().await;
+    assert!(
+        !menee.is_finished(),
+        "arrêtée pendant qu'une question attend"
+    );
+    assert!(vit(&appel.processus()[0]));
+
+    // La réponse donnée, les délais repartent de zéro.
+    let repondue = tokio::time::Instant::now();
+    questions::oublier(&memoire, Some(Sujet::Ticket(7))).expect("réponse");
+    bloquee(menee).await;
+    let attente = repondue.elapsed();
+    assert!(
+        attente >= MINUTE_DE_VEILLE - Duration::from_secs(1),
+        "{attente:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn REQ104_AC8_un_sous_agent_ou_une_commande_de_tests_retient_le_tour_fini() {
+    let projet = projet_surveille();
+    let claude = lanceur(&projet, &[]);
+    let lancer = |rang| {
+        let menee = demarrer_sous(&claude, ticket_de(rang), id_de(rang), false);
+        (menee, session(&projet, rang))
+    };
+    let (au_travail, appel_au_travail) = lancer(1);
+    let (relance, appel_relance) = lancer(2);
+    let (teste, appel_teste) = lancer(3);
+    let (autre, appel_autre) = lancer(4);
+
+    let sous_agent =
+        |appel: &Appel| ecrire_message(&projet, appel, "/subagents/agent-a.jsonl", "au travail");
+    // La note dit la fin ; la dernière ligne de la transcription est plus récente de `apres`.
+    let finir = |transcription: &Path, apres: Duration| {
+        let note = transcription.with_extension("meta.json");
+        fs::write(&note, r#"{"finished": true}"#).expect("note");
+        let ecrite = fs::metadata(transcription).and_then(|m| m.modified());
+        let date = ecrite.expect("date") - apres;
+        let ouverte = fs::File::options().write(true).open(note);
+        ouverte.expect("note").set_modified(date).expect("date");
+    };
+    // Comme Claude Code, qui écrit une dernière ligne juste après la note.
+    let juste_apres = Duration::from_millis(100);
+    let au_travail_dans = sous_agent(&appel_au_travail);
+    // Relancé après une première fin : sa transcription grandit après la note.
+    let relance_dans = sous_agent(&appel_relance);
+    finir(&relance_dans, Duration::from_secs(60));
+    let mut tests = marque(&id_de(3), "timeout", &["-k", "5", "60", "sleep", "60"]);
+    // Ni `surveillance.sh`, ni la commande d'une autre session ne comptent.
+    ecrire(&projet, "surveillance.sh", "sleep 60\n");
+    let script = projet.dossier.join("surveillance.sh");
+    let mut surveillance = marque(&id_de(4), "bash", &[script.to_str().expect("chemin")]);
+    let mut etrangere = marque(
+        "autre-session",
+        "timeout",
+        &["-k", "5", "60", "sleep", "60"],
+    );
+    for appel in [
+        &appel_au_travail,
+        &appel_relance,
+        &appel_teste,
+        &appel_autre,
+    ] {
+        ecrire_fin_de_tour(&projet, appel);
+    }
+
+    bloquee(autre).await;
+    laisser_passer_le_delai().await;
+    assert!(!au_travail.is_finished(), "sous-agent au travail");
+    assert!(!relance.is_finished(), "sous-agent relancé");
+    assert!(!teste.is_finished(), "commande de tests");
+    assert!(vit(&etrangere.id().to_string()), "autre session arrêtée");
+
+    finir(&au_travail_dans, juste_apres);
+    finir(&relance_dans, juste_apres);
+    arreter(&mut tests);
+    for menee in [au_travail, relance, teste] {
+        bloquee(menee).await;
+    }
+    arreter(&mut surveillance);
+    arreter(&mut etrangere);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn REQ104_AC17_une_surveillance_impossible_est_dite_une_fois_sans_arret() {
+    let projet = projet_surveille();
+    let claude = lanceur(&projet, &[]);
+    let messages: Arc<Mutex<Vec<(usize, String)>>> = Arc::default();
+    let lancer = |rang| {
+        let messages = messages.clone();
+        let dire: Dire = Box::new(move |message| {
+            let mut messages = messages.lock().expect("messages");
+            messages.push((rang, message.to_string()));
+        });
+        let menee = demarrer_avec(&claude, ticket_de(rang), id_de(rang), false, dire);
+        (menee, session(&projet, rang))
+    };
+    let (introuvable, _) = lancer(1);
+    let (inconnu, appel) = lancer(2);
+    let fichier = ecrire_message(&projet, &appel, ".jsonl", "x");
+    fs::write(&fichier, "{\"type\": \"autre\"}\nrien\n").expect("transcription");
+
+    laisser_passer_le_delai().await;
+    let mut dits = messages.lock().expect("messages").clone();
+    dits.sort();
+    let attendus = [
+        (
+            1,
+            "Kabiri ne peut pas surveiller cette session : son journal est introuvable.",
+        ),
+        (
+            2,
+            "Kabiri ne peut pas surveiller cette session : le format de son journal est inconnu.",
+        ),
+    ];
+    assert_eq!(
+        dits,
+        attendus.map(|(rang, texte)| (rang, texte.to_string()))
+    );
+    assert!(!introuvable.is_finished() && !inconnu.is_finished());
+    claude.arreter().await;
+    for menee in [introuvable, inconnu] {
+        assert_eq!(menee.await.expect("session").blocage, None);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn REQ104_AC18_un_arret_demande_et_la_limite_passent_avant_le_blocage() {
+    let projet = projet_surveille();
+    let claude = lanceur(&projet, &[]);
+    // L'arrêt d'un lanceur ne touche que ses sessions : les trois cas vont ensemble.
+    let arrete = lanceur(&projet, &[]);
+    // Une commande qui refuse de s'arrêter fait durer l'arrêt d'une session bloquée.
+    let lancer = |claude: &Arc<Claude>, rang, travail| {
+        let menee = demarrer_sous(claude, travail, id_de(rang), false);
+        let appel = session(&projet, rang);
+        let tetue = marque(&id_de(rang), "bash", &["-c", "trap '' TERM; sleep 60"]);
+        ecrire_fin_de_tour(&projet, &appel);
+        (menee, appel, tetue)
+    };
+    // Le faux claude mort, le blocage est détecté et l'arrêt est en cours.
+    let detecte = |appel: &Appel| {
+        let claude = appel.processus()[0].clone();
+        attendre_que("blocage détecté", || !vit(&claude));
+    };
+    let (humain, appel_humain, tetue_humain) = lancer(&claude, 1, TICKET_7);
+    let (limitee, appel_limitee, tetue_limitee) = lancer(&claude, 2, Travail::Atelier);
+    let (construction, appel, tetue) = lancer(&arrete, 3, Travail::Construction);
+    detecte(&appel_humain);
+    detecte(&appel_limitee);
+    detecte(&appel);
+    assert!(!humain.is_finished() && !limitee.is_finished() && !construction.is_finished());
+    ecrire_limite(&projet, &appel_limitee, RETOUR_LOINTAIN);
+    // Un arrêt demandé, et l'arrêt de Kabiri.
+    tokio::join!(claude.arreter_session(Sujet::Ticket(7)), arrete.arreter());
+
+    let fin = humain.await.expect("session");
+    assert!(!fin.reussie);
+    assert_eq!((fin.blocage, fin.limite), (None, None));
+    let fin = limitee.await.expect("session");
+    assert_eq!(fin.blocage, None);
+    assert_eq!(fin.limite, limite_de_5_h());
+    assert_eq!(fin.cause, "Limite de 5 h atteinte");
+
+    let fin = construction.await.expect("session");
+    assert!(!fin.reussie);
+    assert_eq!((fin.blocage, fin.limite), (None, None));
+    for mut tetue in [tetue_humain, tetue_limitee, tetue] {
+        arreter(&mut tetue);
+    }
 }

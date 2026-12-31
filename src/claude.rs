@@ -25,9 +25,9 @@ use crate::mcp;
 use crate::memoire::{self, Memoire};
 use crate::questions::{self, Activite, Sujet};
 use crate::relais;
-use crate::suivi::dossier_de_claude;
 use crate::tickets::{self, Genre, Ticket, en_une_ligne};
-use crate::veille::{self, Limite, Suite};
+use crate::veille::blocage::{Blocage, Signal};
+use crate::veille::{self, Limite, Observateur, Suite};
 
 /// Propres à une session qui aurait lancé Kabiri : une session neuve ne doit pas en hériter.
 const HERITEES: [&str; 15] = [
@@ -214,6 +214,13 @@ pub struct Session<'a> {
     /// Ce qui est demandé ; passé par l'entrée : un texte qui commence par « - » n'est pas
     /// une option.
     pub texte: &'a str,
+    /// Dit un message de Kabiri sur cette session : sa surveillance est impossible.
+    pub dire: &'a (dyn Fn(&str) + Send + Sync),
+}
+
+/// Le message d'une session dit dans le terminal.
+pub fn au_terminal(message: &str) {
+    eprintln!("{message}");
 }
 
 /// La fin d'une session.
@@ -224,6 +231,10 @@ pub struct Fin {
     pub cause: String,
     /// La limite d'usage qui l'a coupée ; `cause` est alors son nom.
     pub limite: Option<Limite>,
+    /// Le blocage qui l'a fait arrêter, jamais avec `limite` ; `cause` est alors la sienne.
+    pub blocage: Option<Blocage>,
+    /// Claude Code n'a plus la conversation à reprendre.
+    pub introuvable: bool,
 }
 
 /// Ce que rend la discussion à un message.
@@ -303,6 +314,8 @@ struct Vivants {
     groupes: HashMap<u32, Option<Sujet>>,
     /// Identifiants des commandes en cours, avec leur ticket.
     commandes: HashMap<String, Sujet>,
+    /// Les sujets dont l'arrêt a été demandé depuis le lancement de leur session.
+    arretes: Vec<Sujet>,
     arrete: bool,
 }
 
@@ -336,16 +349,19 @@ impl Claude {
     }
 
     /// Lance une session dans le projet, ou dans sa copie, et attend sa fin ; ses questions
-    /// disparaissent avec elle. Une limite d'usage écrite dans sa transcription l'arrête.
+    /// disparaissent avec elle. Une limite d'usage écrite dans sa transcription l'arrête, et un
+    /// blocage aussi.
     pub async fn session(&self, session: Session<'_>) -> Fin {
         let sujet = session.travail.sujet();
+        self.vivants().arretes.retain(|&arrete| arrete != sujet);
         let mut limite = None;
+        let mut blocage = None;
         let lancee = match self.preparer(&session) {
             Ok(commande) => {
                 let racine = commande.as_std().get_current_dir();
                 let racine = racine.unwrap_or(self.memoire.projet());
                 // Avant le lancement : ce qui est déjà écrit ne compte pas.
-                let mut suite = Suite::nouvelle(racine, &dossier_de_claude(), session.id);
+                let mut veille = Observateur::nouveau(&self.memoire, sujet, session.id, racine);
                 let lancement = self.lancer(
                     commande,
                     session.texte,
@@ -359,12 +375,20 @@ impl Claude {
                     biased;
                     sortie = &mut lancement => {
                         // La limite a pu s'écrire depuis le dernier passage.
-                        limite = limite_nouvelle(&mut suite);
+                        limite = limite_nouvelle(&mut veille.suite);
                         sortie
                     }
-                    trouvee = attendre_la_limite(&mut suite) => {
-                        limite = Some(trouvee);
-                        tokio::join!(self.arreter_session(sujet), lancement).1
+                    arret = surveiller(&mut veille, session.dire) => {
+                        let sortie = tokio::join!(self.arreter_les_processus(sujet), lancement).1;
+                        match arret {
+                            Arret::Limite(trouvee) => limite = Some(trouvee),
+                            // Écrite pendant la détection ou l'arrêt, la limite l'emporte.
+                            Arret::Blocage(vu) => {
+                                limite = limite_nouvelle(&mut veille.suite);
+                                blocage = Some(vu);
+                            }
+                        }
+                        sortie
                     }
                 };
                 sortie.map_err(cause_de_lancement)
@@ -377,6 +401,8 @@ impl Claude {
                 reussie: false,
                 cause,
                 limite: None,
+                blocage: None,
+                introuvable: false,
             },
         };
         // Finie en réussissant, la session garde son issue.
@@ -385,6 +411,12 @@ impl Claude {
             terminer_les_commandes(&[session.id.to_string()]).await;
             fin.cause.clone_from(&limite.nom);
             fin.limite = Some(limite);
+        } else if let Some(blocage) =
+            // Un arrêt demandé, même pendant celui du blocage, passe avant lui.
+            blocage.filter(|_| !fin.reussie && !self.arret_demande(sujet))
+        {
+            fin.cause = blocage.cause();
+            fin.blocage = Some(blocage);
         }
         self.oublier_les_questions(sujet);
         fin
@@ -864,6 +896,21 @@ impl Claude {
 
     /// Arrête la session ou la commande de ce travail, et ses processus.
     pub async fn arreter_session(&self, sujet: Sujet) {
+        {
+            let mut vivants = self.vivants();
+            if !vivants.arretes.contains(&sujet) {
+                vivants.arretes.push(sujet);
+            }
+        }
+        self.arreter_les_processus(sujet).await;
+    }
+
+    fn arret_demande(&self, sujet: Sujet) -> bool {
+        let vivants = self.vivants();
+        vivants.arrete || vivants.arretes.contains(&sujet)
+    }
+
+    async fn arreter_les_processus(&self, sujet: Sujet) {
         let (groupes, marques) = {
             let vivants = self.vivants();
             let groupes: Vec<u32> = (vivants.groupes.iter())
@@ -895,12 +942,31 @@ fn limite_nouvelle(suite: &mut Suite) -> Option<Limite> {
     limite
 }
 
-/// Relit la transcription chaque `VEILLE` jusqu'à y trouver une limite d'usage.
-async fn attendre_la_limite(suite: &mut Suite) -> Limite {
+/// Ce qui fait arrêter une session de travail par sa veille.
+enum Arret {
+    Limite(Limite),
+    Blocage(Blocage),
+}
+
+/// Veille la session à chaque `VEILLE` jusqu'à une limite d'usage, qui passe d'abord, ou un
+/// blocage. Une surveillance impossible est dite, sans rien arrêter.
+async fn surveiller(veille: &mut Observateur<'_>, dire: &(dyn Fn(&str) + Send + Sync)) -> Arret {
     loop {
         tokio::time::sleep(VEILLE).await;
-        if let Some(limite) = limite_nouvelle(suite) {
-            return limite;
+        let maintenant = OffsetDateTime::now_utc();
+        let mut limite = None;
+        let signal = veille.passage(|ligne| {
+            limite = limite
+                .take()
+                .or_else(|| veille::limite_de(ligne, maintenant));
+        });
+        if let Some(limite) = limite {
+            return Arret::Limite(limite);
+        }
+        match signal {
+            Some(Signal::Blocage(blocage)) => return Arret::Blocage(blocage),
+            Some(Signal::Impossible(impossible)) => dire(&impossible.message()),
+            None => {}
         }
     }
 }
@@ -1040,7 +1106,7 @@ async fn terminer_les_commandes(marques: &[String]) {
 
 /// Les processus dont l'environnement porte l'identifiant d'une de ces commandes : le groupe ne
 /// suffit pas, `timeout` crée le sien. Un processus mort n'a plus d'environnement.
-fn porteurs(marques: &[String]) -> Vec<u32> {
+pub(crate) fn porteurs(marques: &[String]) -> Vec<u32> {
     if marques.is_empty() {
         return Vec::new();
     }
@@ -1124,7 +1190,14 @@ fn fin(sortie: &Output) -> Fin {
         reussie: sortie.status.success() && resultat["is_error"] != json!(true),
         cause: en_une_ligne(&cause).chars().take(300).collect(),
         limite: None,
+        blocage: None,
+        introuvable: conversation_introuvable(&resultat),
     }
+}
+
+/// Claude Code n'a plus la conversation à reprendre.
+fn conversation_introuvable(resultat: &Value) -> bool {
+    resultat["startup_failure_reason"] == "resume_target_not_found"
 }
 
 /// Le texte provisoire d'une réponse.
@@ -1233,7 +1306,7 @@ async fn lire_le_flux(
 /// Ce que dit la sortie JSON d'un message de la discussion.
 fn replique(sortie: &Output, mesure: &Mesure, mcp: Option<EtatsMcp>) -> Replique {
     let resultat: Value = serde_json::from_slice(&sortie.stdout).unwrap_or_default();
-    if resultat["startup_failure_reason"] == "resume_target_not_found" {
+    if conversation_introuvable(&resultat) {
         return Replique::SessionInconnue;
     }
     let cout = resultat["total_cost_usd"].as_f64();
@@ -1738,14 +1811,28 @@ mod tests {
 
     #[test]
     #[allow(non_snake_case)]
-    fn REQ053_AC1_la_reponse_entiere_est_rendue_avec_son_cout_ou_la_cause() {
+    fn REQ104_AC12_une_conversation_introuvable_a_la_reprise_est_dite() {
+        let lue = |resultat: Value| fin(&sortie(1, &resultat.to_string()));
+        let perdue = json!({"is_error": true, "startup_failure_reason": "resume_target_not_found"});
+        assert!(lue(perdue).introuvable);
+        let autre = json!({"is_error": true, "result": "No conversation found"});
+        assert!(!lue(autre).introuvable);
+    }
+
+    /// La sortie d'un `claude` fini avec ce code.
+    fn sortie(code: i32, stdout: &str) -> Output {
         use std::os::unix::process::ExitStatusExt;
 
-        let sortie = |code: i32, stdout: &str| Output {
+        Output {
             status: std::process::ExitStatus::from_raw(code << 8),
             stdout: stdout.into(),
             stderr: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ053_AC1_la_reponse_entiere_est_rendue_avec_son_cout_ou_la_cause() {
         let mesure = Mesure::default();
         // Plus long que la cause d'une erreur, et sur plusieurs lignes.
         let longue = format!("Un.\n\n- {}", "a".repeat(400));

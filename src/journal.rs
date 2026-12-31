@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 
 use crate::commandes;
 use crate::memoire::Memoire;
-use crate::suivi::{dossier_de_claude, lire_les_lignes, sous_agents, transcriptions};
+use crate::suivi::{
+    dossier_de_claude, lire_les_lignes, note_de_sous_agent, sous_agents, transcriptions,
+};
 use crate::tickets::{self, Erreur};
 
 /// Les entrées montrées à l'ouverture d'un journal.
@@ -123,8 +125,7 @@ fn lire(
 
 /// Un sous-agent, d'après son `.meta.json` ; absent ou illisible, il est en cours.
 fn sous_agent(id: String, fichier: &Path) -> Journal {
-    let meta = fs::read(fichier.with_extension("meta.json")).unwrap_or_default();
-    let meta: Value = serde_json::from_slice(&meta).unwrap_or_default();
+    let meta = note_de_sous_agent(fichier);
     Journal {
         id: Some(id),
         nom: meta["agentType"]

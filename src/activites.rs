@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-use crate::claude::{Claude, Fin, Session, Travail};
+use crate::claude::{Claude, Fin, Session, Travail, au_terminal};
 use crate::mcp;
 use crate::memoire::{self, Memoire, PRISE_EN_CHARGE};
 use crate::prise_en_charge;
@@ -452,6 +452,7 @@ impl Activites {
                 id: &id,
                 reprise: false,
                 texte: &texte,
+                dire: &au_terminal,
             })
             .await;
         // Kabiri s'arrête : l'interruption sera dite au lancement suivant.
@@ -611,6 +612,7 @@ impl Activites {
             id: &id,
             reprise: false,
             texte: &texte,
+            dire: &au_terminal,
         });
         let (fin, arretee) = reservation.mener(session).await;
         // Kabiri s'arrête : la session sera close au lancement suivant.
@@ -650,6 +652,8 @@ impl Activites {
             reussie: false,
             cause: String::new(),
             limite: None,
+            blocage: None,
+            introuvable: false,
         };
         self.clore(&fin, true)
     }

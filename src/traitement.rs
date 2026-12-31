@@ -32,7 +32,7 @@ use tokio::time::sleep;
 use crate::activites::{self, Activites, Menee, Occupation, Reservation, construction_interrompue};
 use crate::analyse;
 use crate::budget::duree_reglee;
-use crate::claude::{Claude, Fin, Replique, Session, Travail};
+use crate::claude::{Claude, Fin, Replique, Session, Travail, au_terminal};
 use crate::commandes;
 use crate::copie::{self, Copie};
 use crate::fusion;
@@ -1011,6 +1011,8 @@ impl Traitement {
                 reussie: true,
                 cause: String::new(),
                 limite: None,
+                blocage: None,
+                introuvable: false,
             };
             (fin, false)
         } else {
@@ -1081,6 +1083,7 @@ impl Traitement {
                 id: session,
                 reprise,
                 texte,
+                dire: &au_terminal,
             })
         };
         let (mut fin, mut arretee) = reservation.mener(lancer(texte, false)).await;
@@ -1180,6 +1183,7 @@ impl Traitement {
                 id: &session,
                 reprise: false,
                 texte: &texte,
+                dire: &au_terminal,
             })
             .await;
         // Arrêté pendant la session : « Terminer » sera proposé au lancement suivant.

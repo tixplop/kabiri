@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use serde::Serialize;
+use serde_json::Value;
 
 use super::{POSITIONS, Suivi, USAGE_LU, ajouter, nom, propre};
 use crate::memoire::Memoire;
@@ -227,6 +228,13 @@ pub(crate) fn sous_agents(racine: &Path, base: &str) -> Vec<String> {
         .filter(|n| n.ends_with(".jsonl"))
         .map(|n| format!("{base}/subagents/{n}"))
         .collect()
+}
+
+/// La note `.meta.json` du sous-agent dont `transcription` est le fichier ; nulle si elle est
+/// absente ou illisible.
+pub(crate) fn note_de_sous_agent(transcription: &Path) -> Value {
+    let note = fs::read(transcription.with_extension("meta.json")).unwrap_or_default();
+    serde_json::from_slice(&note).unwrap_or_default()
 }
 
 /// Passe à `lire` chaque ligne complète écrite après la position `notee`, sans son saut de ligne.
