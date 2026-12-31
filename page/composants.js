@@ -1729,28 +1729,49 @@ const pas = (max) => {
   const puissance = 10 ** Math.floor(Math.log10(max || 1));
   return [1, 2, 2.5, 5, 10].map((x) => x * puissance).find((x) => max / x <= 4);
 };
+// Les graduations jusqu'à `max`, à la hauteur de chacune et comme elles s'écrivent : autant de
+// décimales que le pas, « 0 » pour zéro. `abreger` : en « M » ou en « k », d'après le plus grand trait.
+function graduations(max, abreger) {
+  const ecart = pas(max);
+  const nombreDePas = Math.floor(max / ecart);
+  const unites = abreger
+    ? [
+        [1e6, '\u00a0M'],
+        [1e3, '\u00a0k'],
+      ]
+    : [];
+  const [unite, suffixe] = unites.find(([u]) => nombreDePas * ecart >= u) ?? [1, ''];
+  let decimales = 0;
+  while (!Number.isInteger(Number(((ecart / unite) * 10 ** decimales).toFixed(6)))) decimales++;
+  return Array.from({ length: nombreDePas + 1 }, (_, i) => [
+    i * ecart,
+    i ? `${nombre((i * ecart) / unite, decimales)}${suffixe}` : '0',
+  ]);
+}
 
-// Une barre par point. `points` : { valeur, nom (lu), bulle(), clic (facultatif) }.
+// Une barre par point. `points` : { valeur, nom (lu), bulle(), clic (facultatif) }. Une valeur
+// `null`, inconnue, n'a pas de barre : sa place garde le focus, la bulle et le lien.
 // `tendance` : les valeurs d'une courbe par-dessus, `null` où elle n'en a pas.
-export function graphique(points, { largeur, nom, ecrire, tendance = [] }) {
+export function graphique(points, { largeur, nom, abreger = false, tendance = [] }) {
   const H = 150;
   const pasX = (largeur - MARGE - 8) / points.length;
   const epaisseur = Math.min(24, Math.max(1.5, pasX - 2));
-  const max = Math.max(...points.map((p) => p.valeur)) * 1.05;
-  const y = (v) => H - (v / max) * (H - 8);
-  const graduations = [];
-  for (let v = 0; v <= max; v += pas(max)) {
-    graduations.push(
-      svg('line', { x1: MARGE, x2: largeur - 8, y1: y(v), y2: y(v), stroke: 'var(--trait)' }),
-      svg('text', { x: MARGE - 8, y: y(v) + 4, 'text-anchor': 'end' }, ecrire(v)),
-    );
-  }
-  const barres = points.map((p, i) => {
+  // `null` compte pour zéro dans `Math.max` : rien de connu laisse le seul trait du zéro.
+  const max = Math.max(0, ...points.map((p) => p.valeur)) * 1.05;
+  const y = (v) => H - (max && v / max) * (H - 8);
+  const traits = graduations(max, abreger).map(([v, texte]) => [
+    svg('line', { x1: MARGE, x2: largeur - 8, y1: y(v), y2: y(v), stroke: 'var(--trait)' }),
+    svg('text', { x: MARGE - 8, y: y(v) + 4, 'text-anchor': 'end' }, texte),
+  ]);
+  const barre = (i, valeur) => {
     const x = MARGE + i * pasX + (pasX - epaisseur) / 2;
-    const haut = y(p.valeur);
+    const haut = y(valeur);
     const r = Math.min(epaisseur / 2, 4, H - haut);
     const d = `M${x},${H}V${haut + r}Q${x},${haut} ${x + r},${haut}H${x + epaisseur - r}Q${x + epaisseur},${haut} ${x + epaisseur},${haut + r}V${H}Z`;
-    return svg(
+    return svg('path', { class: 'barre-g', d });
+  };
+  const barres = points.map((p, i) =>
+    svg(
       'g',
       {
         class: 'col',
@@ -1765,10 +1786,10 @@ export function graphique(points, { largeur, nom, ecrire, tendance = [] }) {
           keydown: p.clic && ((e) => e.key === 'Enter' && p.clic()),
         },
       },
-      svg('path', { class: 'barre-g', d }),
+      p.valeur === null ? null : barre(i, p.valeur),
       svg('rect', { class: 'zone', x: MARGE + i * pasX, y: 0, width: pasX, height: H }),
-    );
-  });
+    ),
+  );
   const trace = tendance
     .map((v, i) => (v === null ? null : [MARGE + i * pasX + pasX / 2, y(v)].join(',')))
     .filter(Boolean)
@@ -1785,7 +1806,7 @@ export function graphique(points, { largeur, nom, ecrire, tendance = [] }) {
   return svg(
     'svg',
     { viewBox: `0 0 ${largeur} ${H + 4}`, height: H + 4, role: 'group', 'aria-label': nom },
-    graduations,
+    traits,
     barres,
     trace ? [courbe('var(--carte)', 5), courbe('var(--texte)', 2)] : null,
   );

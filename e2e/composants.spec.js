@@ -3665,3 +3665,54 @@ test('C-013 répartition, variante tokens : la valeur et ses tokens sur une lign
   expect(await lignes()).toEqual([2, 2, 2, 2]);
   expect(await debordements()).toEqual([0, 0]);
 });
+
+test('REQ108_AC3 C-015 graphique : chaque graduation dit sa vraie valeur ; une valeur inconnue n’a pas de barre', async ({
+  page,
+}) => {
+  const tracer = (valeurs, abreger) =>
+    page.evaluate(
+      ([valeurs, abreger]) => {
+        const { C } = window.galerie;
+        const points = valeurs.map((valeur, i) => ({
+          valeur,
+          nom: `Barre ${i}`,
+          bulle: () => [],
+        }));
+        document
+          .querySelector('main')
+          .replaceChildren(C.graphique(points, { largeur: 400, nom: 'Essai', abreger }));
+      },
+      [valeurs, abreger],
+    );
+  const axe = page.locator('main svg text');
+  // Un pas de 2,5, puis de 0,25 et de 10 : autant de décimales que le pas.
+  await tracer([9, 4]);
+  await expect(axe).toHaveText(['0', '2,5', '5,0', '7,5']);
+  await tracer([0.9]);
+  await expect(axe).toHaveText(['0', '0,25', '0,50', '0,75']);
+  await tracer([20]);
+  await expect(axe).toHaveText(['0', '10', '20']);
+  // Des milliers sans `abreger` (les euros) restent en entier.
+  await tracer([9000]);
+  await expect(axe).toHaveText(['0', '2\u202f500', '5\u202f000', '7\u202f500']);
+  // L'unité vient du plus grand trait.
+  await tracer([9e6], true);
+  await expect(axe).toHaveText(['0', '2,5\u00a0M', '5,0\u00a0M', '7,5\u00a0M']);
+  await tracer([900_000], true);
+  await expect(axe).toHaveText(['0', '250\u00a0k', '500\u00a0k', '750\u00a0k']);
+  await tracer([3], true);
+  await expect(axe).toHaveText(['0', '1', '2', '3']);
+  // Une valeur inconnue : sa place reste, sans barre, et le maximum l'ignore.
+  await tracer([null, 9e6], true);
+  await expect(axe).toHaveText(['0', '2,5\u00a0M', '5,0\u00a0M', '7,5\u00a0M']);
+  const colonnes = page.getByRole('link');
+  await expect(colonnes).toHaveCount(2);
+  await expect(colonnes.locator('path')).toHaveCount(1);
+  await expect(colonnes.first().locator('path')).toHaveCount(0);
+  await colonnes.first().focus();
+  await expect(colonnes.first()).toBeFocused();
+  // Rien de connu : le seul zéro.
+  await tracer([null, null], true);
+  await expect(axe).toHaveText(['0']);
+  await expect(page.locator('main svg line')).toHaveAttribute('y1', '150');
+});

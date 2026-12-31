@@ -340,11 +340,12 @@ const vueReference = (reference) =>
 // Les deux côtés sont relus à chaque essai : les durées en cours avancent.
 const pareil = (lu, attendu, message) =>
   expect(async () => expect(await lu(), message).toEqual(await attendu())).toPass();
-// La vue de Kabiri sans ce que la référence n'a pas : les colonnes de tokens et, à côté des coûts,
-// leurs tokens (REQ-107).
+// La vue de Kabiri sans ce que la référence n'a pas : la liste « Coût en » (REQ-108), les colonnes
+// de tokens et, à côté des coûts, leurs tokens (REQ-107).
 async function lireVue(page) {
   const texte = await page.evaluate(() => {
     const vue = document.querySelector('.contenu').cloneNode(true);
+    vue.querySelector('[data-cle="filtre-en"]')?.closest('.filtres > *').remove();
     for (const table of vue.querySelectorAll('table')) {
       const rangees = [...table.rows].map((rangee) => {
         let colonne = 0;
@@ -549,7 +550,7 @@ test('REQ009_AC2_AC8 REQ101_AC8 REQ106_AC1_AC7 : avec la même mémoire, les mê
     const barre = (p) => p.locator('g.col').first();
     const bulles = () =>
       pareil(
-        () => texteDe(page.locator('#bulle')),
+        async () => sansTokens(await texteDe(page.locator('#bulle'))),
         () => texteDe(reference.locator('#bulle')),
       );
     for (const montrer of ['focus', 'hover']) {
@@ -1149,4 +1150,117 @@ test('REQ107_AC1_AC3_AC10_AC12_AC13_AC14_AC17 : les tokens dans « Statistiques 
       await page.getByRole('button', { name: theme }).click();
     }
   });
+});
+
+test('REQ108_AC1_AC2_AC4_AC5_AC6 : « Coût en » passe le graphique des euros aux tokens', async ({
+  page,
+}) => {
+  choisirTaux(kabiri);
+  // En millions, du 8 au 19 ; le 12 est inconnu. Les dix premières demandes ont pour médiane
+  // 5 M (et 4,5 M si l'inconnu comptait pour zéro), les dix dernières 6 M.
+  const millions = [20.1, 1, 2, 3, null, 4, 5, 6, 7, 8, 9, 9];
+  const demandes = millions.map((n, i) => {
+    const jour = String(i + 8).padStart(2, '0');
+    const appels = {
+      ...agent('developer', i ? 13 - i : 18.4),
+      entree: 0,
+      cache_ecriture: 0,
+      cache_lecture: n === null ? 0 : n * 1e6,
+      sortie: n === null ? undefined : 0,
+    };
+    return commande(jour, 'improve', {
+      arguments: `Demande ${jour}`,
+      actif: i ? 600 : 12720,
+      agents: [appels],
+      taches: i ? [] : Array.from({ length: 9 }, (_, t) => tache(`T-00${t + 1}`, 'Tâche', 0, 1)),
+    });
+  });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  kabiri.ecrire('factory/suivis/historique.js', historique(demandes));
+  await page.goto(`${kabiri.adresse}/#/statistiques`);
+
+  const titres = page.locator('.graphiques h3');
+  const graphe = (rang) => page.locator('.graphiques svg[role="group"]').nth(rang);
+  const axe = graphe(0).locator('text');
+  const barres = graphe(0).getByRole('link');
+  const courbe = () => graphe(0).locator('path[stroke="var(--texte)"]').getAttribute('d');
+  const sommets = () =>
+    barres.evaluateAll((cols) => cols.map((c) => c.querySelector('path')?.getBBox().y ?? null));
+  const hauteurs = async () => (await courbe()).match(/,[\d.]+/g).map((y) => Number(y.slice(1)));
+  const liste = page.getByRole('combobox', { name: 'Coût en' });
+  const bulle = page.locator('#bulle');
+
+  // À l'ouverture : la liste après « Une barre par », en euros.
+  const listes = page.locator('.filtres select');
+  await expect(listes).toHaveCount(4);
+  await expect(listes.nth(2)).toHaveAccessibleName('Une barre par');
+  await expect(listes.nth(3)).toHaveAccessibleName('Coût en');
+  await expect(liste.locator('option')).toHaveText(['euros', 'tokens']);
+  await expect(liste).toHaveValue('euros');
+  await expect(titres.first()).toHaveText('Coût par demande, en euros');
+  await expect(axe).toHaveText(['0', '10']);
+  await expect(barres.first()).toHaveAccessibleName('08/12 : 16,56 €, 3 h 32');
+  await expect(barres.nth(4)).toHaveAccessibleName('12/12 : 8,10 €, 10 min');
+  await expect(barres.locator('path')).toHaveCount(12);
+  const courbeEnEuros = await courbe();
+
+  await liste.focus();
+  await liste.selectOption('tokens');
+  await expect(titres.first()).toHaveText('Coût par demande, en tokens');
+  await expect(liste).toBeFocused();
+  await expect(axe).toHaveText(['0', '10 M', '20 M']);
+  await expect(barres.first()).toHaveAccessibleName('08/12 : 20,1 M tokens, 3 h 32');
+  await expect(graphe(1).getByRole('link').first()).toHaveAccessibleName(
+    '08/12 : 20,1 M tokens, 3 h 32',
+  );
+  // L'inconnu : pas de barre, mais sa place, sa bulle et son lien.
+  const inconnue = barres.nth(4);
+  await expect(inconnue).toHaveAccessibleName('12/12 : tokens inconnus, 10 min');
+  await expect(barres).toHaveCount(12);
+  await expect(barres.locator('path')).toHaveCount(11);
+  await expect(inconnue.locator('path')).toHaveCount(0);
+  await inconnue.focus();
+  await expect(bulle).toContainText('8,10 € · 10 min · 0 tâches');
+  await expect(bulle).not.toContainText('tokens');
+  await barres.first().focus();
+  await expect(bulle).toContainText('16,56 € · 20,1 M tokens · 3 h 32 · 9 tâches');
+  // La médiane des tokens, à part de celle des euros et sans l'inconnu.
+  const [hauts, medianes] = [await sommets(), await hauteurs()];
+  expect(medianes).toHaveLength(3);
+  for (const [i, rang] of [6, 6, 7].entries()) expect(medianes[i]).toBeCloseTo(hauts[rang], 1);
+  await inconnue.focus();
+  await inconnue.press('Enter');
+  await expect(page).toHaveURL(`${kabiri.adresse}/#/d/${demandes[4].debut}`);
+
+  // Le choix reste pendant la visite, et l'inconnu gagne sa semaine.
+  await page.goto(`${kabiri.adresse}/#/versions`);
+  await expect(page.getByRole('heading', { level: 2, name: 'Par modèles' })).toBeVisible();
+  await page.getByRole('link', { name: 'Statistiques' }).click();
+  await expect(liste).toHaveValue('tokens');
+  await expect(titres.first()).toHaveText('Coût par demande, en tokens');
+  await page.getByRole('combobox', { name: 'Une barre par' }).selectOption('semaine');
+  await expect(barres).toHaveCount(2);
+  await expect(barres.first()).toHaveAccessibleName('07/12 : tokens inconnus, 4 h 22');
+  await expect(barres.last()).toHaveAccessibleName('14/12 : 44,0 M tokens, 1 h 00');
+  await expect(barres.locator('path')).toHaveCount(1);
+  await barres.first().focus();
+  await expect(bulle).not.toContainText('tokens');
+  await page.getByRole('combobox', { name: 'Une barre par' }).selectOption('demande');
+
+  // Une seule demande de 9 M : l'axe au pas de 2,5.
+  await page.getByRole('searchbox', { name: 'Chercher une demande' }).fill('Demande 19');
+  await expect(axe).toHaveText(['0', '2,5 M', '5,0 M', '7,5 M']);
+  await page.getByRole('searchbox', { name: 'Chercher une demande' }).fill('');
+
+  // Retour aux euros, puis nouvelle visite : en euros.
+  await liste.selectOption('euros');
+  await expect(titres.first()).toHaveText('Coût par demande, en euros');
+  await expect(axe).toHaveText(['0', '10']);
+  await expect(barres.first()).toHaveAccessibleName('08/12 : 16,56 €, 3 h 32');
+  expect(await courbe()).toBe(courbeEnEuros);
+  await liste.selectOption('tokens');
+  await expect(titres.first()).toHaveText('Coût par demande, en tokens');
+  await page.reload();
+  await expect(liste).toHaveValue('euros');
+  await expect(titres.first()).toHaveText('Coût par demande, en euros');
 });

@@ -19,6 +19,7 @@ import {
   enEuros,
   eurosPourUnDollar,
   jourCourt,
+  nTokens,
   nombre,
   pluriel,
   prix,
@@ -26,6 +27,7 @@ import {
   quand,
   tauxUtilise,
   tokens,
+  tokensDits,
   total,
 } from '../format.js';
 import { DELAIS, commandesDe, delai, precision, texteCommande as nom } from './ticket.js';
@@ -108,7 +110,15 @@ const aller = (vers) => () => {
 };
 
 // Les choix, gardés d'une lecture à l'autre.
-const choisi = { per: '0', cmd: 'demandes', gran: 'demande', q: '', tri: 'debut', sens: -1 };
+const choisi = {
+  per: '0',
+  cmd: 'demandes',
+  gran: 'demande',
+  en: 'euros',
+  q: '',
+  tri: 'debut',
+  sens: -1,
+};
 
 function filtrees(commandes) {
   const fin = commandes.length ? Date.parse(commandes.at(-1).fin) : 0;
@@ -151,6 +161,14 @@ const FILTRES = [
       ['demande', 'demande'],
       ['jour', 'jour'],
       ['semaine', 'semaine'],
+    ],
+  ],
+  [
+    'en',
+    'Coût en',
+    [
+      ['euros', 'euros'],
+      ['tokens', 'tokens'],
     ],
   ],
 ];
@@ -231,32 +249,23 @@ function lesChiffres(etat, liste) {
 
 // Un point par demande, par jour ou par semaine.
 function points(liste) {
-  if (choisi.gran === 'demande') {
-    return liste.map((c) => ({
-      date: c.debut,
-      usd: c.usd,
-      sans: c.sans,
-      actif: c.actif,
-      commandes: [c],
-    }));
-  }
-  const groupes = new Map();
-  for (const c of liste) {
+  if (choisi.gran === 'demande') return liste.map((c) => ({ ...c, date: c.debut, commandes: [c] }));
+  const groupes = grouper(liste, (c) => {
     const debut = new Date(c.debut);
     debut.setHours(0, 0, 0, 0);
     if (choisi.gran === 'semaine') debut.setDate(debut.getDate() - ((debut.getDay() + 6) % 7));
-    const date = debut.toISOString();
-    const point = groupes.get(date) ?? { date, usd: 0, sans: 0, actif: 0, commandes: [] };
-    point.usd += c.usd;
-    point.sans += c.sans;
-    point.actif += c.actif;
-    point.commandes.push(c);
-    groupes.set(date, point);
-  }
-  return [...groupes.values()];
+    return debut.toISOString();
+  });
+  return [...groupes].map(([date, commandes]) => ({
+    ...sommeDesCouts(commandes),
+    date,
+    actif: somme(commandes, (c) => c.actif),
+    commandes,
+  }));
 }
 
-function bulle({ date, usd, sans, actif, commandes }) {
+function bulle(point) {
+  const { date, actif, commandes } = point;
   const seule = commandes.length === 1;
   const jourLong = new Date(date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
   const quandPoint =
@@ -270,8 +279,9 @@ function bulle({ date, usd, sans, actif, commandes }) {
     h(
       'div',
       null,
-      h('b', null, cumul({ usd, sans })),
+      h('b', null, cumul(point)),
       ' · ',
+      tokensDits(point) ? [h('b', null, tokensDits(point)), ' · '] : null,
       h('b', null, dureeActive(actif)),
       ` · ${somme(commandes, (c) => c.taches.length)} tâches`,
     ),
@@ -287,21 +297,32 @@ function lesGraphiques(liste) {
   if (!P.length) return null;
   const tendance = choisi.gran === 'demande' && P.length >= LEGENDE_A_PARTIR;
   const largeur = Math.min(1360, document.documentElement.clientWidth) - 66;
-  const trace = (unite, valeur, ecrire, titre) => [
+  const enTokens = choisi.en === 'tokens';
+  // Le coût d'une barre tel qu'il est lu, dans l'unité choisie.
+  const coutLu = (p) => {
+    if (!enTokens) return cumul(p);
+    return p.tokens === null ? 'tokens inconnus' : nTokens(p.tokens);
+  };
+  // La médiane des valeurs connues, `null` s'il n'y en a aucune.
+  const medianeConnue = (valeurs) => {
+    const connues = valeurs.filter((v) => v !== null);
+    return connues.length ? mediane(connues) : null;
+  };
+  const trace = (unite, valeur, titre, abreger = false) => [
     h('h3', null, `${titre} par ${choisi.gran}, en ${unite}`),
     graphique(
       P.map((p) => ({
         valeur: valeur(p),
-        nom: `${jourCourt(p.date)} : ${cumul(p)}, ${dureeActive(p.actif)}`,
+        nom: `${jourCourt(p.date)} : ${coutLu(p)}, ${dureeActive(p.actif)}`,
         bulle: () => bulle(p),
         clic: p.commandes.length === 1 ? aller(adresse(p.commandes[0])) : null,
       })),
       {
         largeur,
-        ecrire,
+        abreger,
         nom: `${titre} dans l'ordre des demandes ; mêmes valeurs dans la liste`,
         tendance: tendance
-          ? P.map((_, i) => (i < 9 ? null : mediane(P.slice(i - 9, i + 1).map(valeur))))
+          ? P.map((_, i) => (i < 9 ? null : medianeConnue(P.slice(i - 9, i + 1).map(valeur))))
           : [],
       },
     ),
@@ -326,8 +347,8 @@ function lesGraphiques(liste) {
           h('span', null, h('i', { class: 'mediane-l' }), 'médiane des 10 dernières'),
         )
       : null,
-    trace('euros', (p) => enEuros(p.usd), (v) => nombre(v), 'Coût'),
-    trace('heures', (p) => p.actif / 3600, (v) => nombre(v, v % 1 ? 1 : 0), 'Temps de travail'),
+    trace(choisi.en, (p) => (enTokens ? p.tokens : enEuros(p.usd)), 'Coût', enTokens),
+    trace('heures', (p) => p.actif / 3600, 'Temps de travail'),
     bandes(
       P.map((p) => jourCourt(p.date)),
       [
