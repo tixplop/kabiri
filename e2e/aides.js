@@ -432,11 +432,14 @@ export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } =
     await demarrer();
     expect(sortie).toContain(`Kabiri tourne : ${adresseComplete}\n`);
   };
-  // Écrit un fichier de la mémoire du projet, comme les scripts de la factory.
+  // Écrit un fichier de la mémoire du projet, d'un seul coup comme Kabiri : il lit pendant ce temps,
+  // et un fichier à moitié écrit serait « illisible ».
+  const provisoire = join(base, 'provisoire');
   const ecrire = (chemin, contenu) => {
     const fichier = join(dossier, '.kabiri', chemin);
     mkdirSync(dirname(fichier), { recursive: true });
-    writeFileSync(fichier, typeof contenu === 'string' ? contenu : JSON.stringify(contenu));
+    writeFileSync(provisoire, typeof contenu === 'string' ? contenu : JSON.stringify(contenu));
+    renameSync(provisoire, fichier);
   };
   // Fait relire les pages ouvertes : un suivi change de date, son contenu reste.
   let touches = 0;
