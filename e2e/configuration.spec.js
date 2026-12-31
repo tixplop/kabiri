@@ -20,7 +20,8 @@ const RECETTES = [
 const NOMS = ['claude.ai Notion', 'context7', 'playwright', 'plugin:figma:figma', 'postgres-recettes'];
 
 // Les titres des cartes au-dessus des MCP.
-const CARTES = ['Questions des sessions', 'Modèles de tickets'];
+const DEVELOPPEMENTS = 'Développements en même temps';
+const CARTES = ['Questions des sessions', DEVELOPPEMENTS, 'Modèles de tickets'];
 const REGLAGE = 'Accepter automatiquement les recommandations';
 
 let kabiri;
@@ -145,9 +146,11 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_AC26_AC27_REQ047_AC1_AC7_AC8_AC9_REQ0
   await expect(carte.getByText(DESIGNER, { exact: true })).toBeVisible();
   await expect(carte.getByRole('button')).toHaveCount(0);
 
-  // Chaque case s'atteint avec Tab, après le réglage des questions et le bouton des modèles.
+  // Chaque case s'atteint avec Tab, après les deux réglages et le bouton des modèles.
   await page.keyboard.press('Tab');
   await expect(caseReglage(page)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('radio', { name: '2 développements', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(bouton(page, 'Nouveau modèle')).toBeFocused();
   for (const nom of NOMS) {
@@ -257,7 +260,7 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22_REQ073_AC9 : aucun MCP, choix refusé, fic
   await expect(page.getByRole('table')).toHaveCount(0);
   // Les seules cartes sont celles des questions et des modèles.
   await expect(page.locator('.contenu .carte h3')).toHaveText(CARTES);
-  await expect(page.locator('.contenu .carte')).toHaveCount(2);
+  await expect(page.locator('.contenu .carte')).toHaveCount(3);
 
   const long = 'recettes-'.padEnd(60, 'x');
   faux('liste', [mcp('context7'), mcp('notion'), mcp(long)]);
@@ -387,7 +390,7 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22_REQ073_AC9 : aucun MCP, choix refusé, fic
   await onglet(page, 'Kanban').click();
   await onglet(page, 'Configuration').click();
   await expect(titre(page)).toBeVisible();
-  // Le titre et les deux cartes, rien des MCP : leur partie, sous les cartes, est vide.
+  // Le titre et les trois cartes, rien des MCP : leur partie, sous les cartes, est vide.
   await expect(page.locator('.contenu section > .pile > :not(.carte)')).toBeEmpty();
   await kabiri.relancer();
   await expect(lignes(page)).toHaveCount(3);
@@ -1030,4 +1033,132 @@ test('REQ050_AC8_AC13_AC14_AC15_AC16 : choix refusé, fichier illisible, Kabiri 
   await carte.scrollIntoViewIfNeeded();
   await expect(carte).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+// Le nombre de développements en même temps (REQ-099).
+const DEV_ILLISIBLE =
+  'Le fichier de ce réglage est illisible : un seul développement à la fois. Choisis 1 ou 2 : le fichier sera remplacé.';
+const UN = 'Choix enregistré : 1 développement à la fois.';
+const DEUX = 'Choix enregistré : 2 développements en même temps.';
+
+test('REQ099_AC1_AC8_AC9_AC10 : régler le nombre de développements en même temps', async ({ page }) => {
+  faux('liste', [mcp('context7')]);
+  await page.goto(`${kabiri.adresse}/#/configuration`);
+  // Juste sous « Questions des sessions ».
+  await expect(page.locator('.contenu .carte h3')).toHaveText(CARTES);
+  const groupe = page.getByRole('radiogroup', { name: DEVELOPPEMENTS, exact: true });
+  await expect(groupe).toBeVisible();
+  const un = groupe.getByRole('radio', { name: '1 développement', exact: true });
+  const deux = groupe.getByRole('radio', { name: '2 développements', exact: true });
+  const confirmation = groupe.getByRole('status');
+  const alerte = groupe.getByRole('alert');
+
+  // Sans choix enregistré : 2, rien d'écrit, sans message.
+  await expect(groupe.getByRole('radio')).toHaveCount(2);
+  await expect(deux).toBeChecked();
+  await expect(un).not.toBeChecked();
+  await expect(un).toHaveAccessibleDescription("Les demandes sont développées l'une après l'autre.");
+  await expect(deux).toHaveAccessibleDescription(
+    "Deux demandes avancent ensemble si aucune n'attend l'autre. Le budget Claude part plus vite.",
+  );
+  await expect(groupe.locator('p.aide:not([role])')).toHaveText([
+    "Ce choix vaut pour ce projet. Il est enregistré tout de suite et s'applique au prochain départ. Les tickets en cours vont jusqu'au bout.",
+    "Sans dépôt git, sans commit ou avec des sous-modules, Kabiri n'en développe qu'une, quel que soit ton choix.",
+  ]);
+  await expect(confirmation).toHaveText('');
+  await expect(alerte).toHaveCount(0);
+  await expect(groupe.getByRole('button')).toHaveCount(0);
+  expect(existsSync(join(kabiri.dossier, '.kabiri', REGLAGES))).toBe(false);
+
+  // Au clavier : Tab entre dans le groupe, les flèches changent le choix, seul envoyé.
+  const { retenus, envoye } = await retenirEnvois(page, '**/api/reglages');
+  await caseReglage(page).focus();
+  await page.keyboard.press('Tab');
+  await expect(deux).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(un).toBeFocused();
+  await expect(un).toBeChecked();
+  expect(await envoye(0)).toEqual({ developpements: 1 });
+  await retenus[0].continue();
+  await expect(confirmation).toHaveText(UN);
+  await expect(un).toBeFocused();
+  expect(reglageEcrit()).toEqual({ accepterRecommandations: false, developpements: 1 });
+  await page.keyboard.press('ArrowDown');
+  await expect(deux).toBeFocused();
+  expect(await envoye(1)).toEqual({ developpements: 2 });
+  await retenus[1].continue();
+  await expect(confirmation).toHaveText(DEUX);
+  expect(reglageEcrit()).toEqual({ accepterRecommandations: false, developpements: 2 });
+
+  // Refusé, puis sans réponse : le choix d'avant est de nouveau coché.
+  await un.click();
+  await envoye(2);
+  await retenus[2].fulfill({ status: 500, json: { erreur: 'disque plein.' } });
+  await expect(alerte).toHaveText('Choix non enregistré : disque plein. Réessaie.');
+  await expect(deux).toBeChecked();
+  await expect(un).not.toBeChecked();
+  await expect(confirmation).toHaveText('');
+  await un.click();
+  await expect(alerte).toHaveCount(0);
+  await envoye(3);
+  await retenus[3].abort();
+  await expect(alerte).toHaveText('Choix non enregistré : Kabiri ne répond pas. Réessaie.');
+  await expect(deux).toBeChecked();
+  await page.unroute('**/api/reglages');
+  await un.click();
+  await expect(confirmation).toHaveText(UN);
+  await expect(alerte).toHaveCount(0);
+
+  // Kabiri arrêté : désactivés. Le choix reste après un redémarrage.
+  await kabiri.couper();
+  await expect(un).toHaveAttribute('disabled', '');
+  await expect(deux).toHaveAttribute('disabled', '');
+  await expect(un).toBeChecked();
+  await kabiri.relancer();
+  await page.reload();
+  await expect(un).toBeChecked();
+  await expect(un).toBeEnabled();
+  await expect(deux).toBeEnabled();
+
+  // Changé ailleurs : suivi, sans message.
+  await un.click();
+  await deux.click();
+  await expect(confirmation).toHaveText(DEUX);
+  kabiri.ecrire(REGLAGES, { accepterRecommandations: false, developpements: 1 });
+  await expect(un).toBeChecked();
+  await expect(confirmation).toHaveText('');
+
+  // Fichier illisible : aucun coché, utilisables ; les messages des deux cartes partent ensemble.
+  const questions = carteQuestions(page).getByRole('alert');
+  const illisible = async () => {
+    kabiri.ecrire(REGLAGES, 'abîmé');
+    await expect(alerte).toHaveText(DEV_ILLISIBLE);
+    await expect(questions).toHaveText(ILLISIBLE);
+    for (const radio of [un, deux]) {
+      await expect(radio).not.toBeChecked();
+      await expect(radio).toBeEnabled();
+    }
+  };
+  const repare = async () => {
+    await expect(alerte).toHaveCount(0);
+    await expect(questions).toHaveCount(0);
+  };
+  await illisible();
+  await un.click();
+  await expect(confirmation).toHaveText(UN);
+  await repare();
+  expect(reglageEcrit()).toEqual({ accepterRecommandations: false, developpements: 1 });
+  await illisible();
+  await caseReglage(page).click();
+  await repare();
+  await expect(deux).toBeChecked();
+  // Ou le fichier réparé, puis supprimé, sans recharger la page.
+  await illisible();
+  kabiri.ecrire(REGLAGES, { accepterRecommandations: false, developpements: 1 });
+  await repare();
+  await expect(un).toBeChecked();
+  await illisible();
+  retirer(REGLAGES);
+  await repare();
+  await expect(deux).toBeChecked();
 });

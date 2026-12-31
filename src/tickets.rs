@@ -39,6 +39,9 @@ const TITRE_COURT: usize = 50;
 pub(crate) const TEXTE_MAX: usize = 4000;
 const PERIMETRES: &str = "périmètre attendu : tout, non-livré, ou une version vX.Y.Z";
 
+/// Le refus d'un envoi que Kabiri ne comprend pas.
+pub(crate) const REQUETE_ILLISIBLE: &str = "requête illisible";
+
 #[derive(Debug)]
 pub enum Erreur {
     /// La demande est refusée : rien n'a été écrit.

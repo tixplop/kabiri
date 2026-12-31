@@ -16,6 +16,10 @@ use commun::{
 
 const FICHIER: &str = ".kabiri/reglages.json";
 
+fn lu(accepter: bool, developpements: u8) -> Value {
+    json!({"etat": "lu", "accepterRecommandations": accepter, "developpements": developpements})
+}
+
 #[test]
 fn REQ050_AC1_AC8_AC9_le_reglage_du_projet() {
     let projet = projet();
@@ -26,7 +30,7 @@ fn REQ050_AC1_AC8_AC9_le_reglage_du_projet() {
         ("GIT_CEILING_DIRECTORIES", env!("CARGO_MANIFEST_DIR")),
     ];
     let kabiri = projet.lancer_avec(&environnement);
-    let lu = |accepter: bool| json!({"etat": "lu", "accepterRecommandations": accepter});
+    let lu = |accepter: bool| lu(accepter, 2);
     let choix = |accepter: Value| json!({"accepterRecommandations": accepter}).to_string();
     let enregistrer = |corps: &str| poster(&projet, "/api/reglages", corps);
     let fichier = projet.dossier.join(FICHIER);
@@ -96,4 +100,40 @@ fn REQ050_AC1_AC8_AC9_le_reglage_du_projet() {
         assert_eq!(ecrit(), "{\"accepterRecommandations\":true}\n");
     });
     assert_eq!(ecrit(), "{\"accepterRecommandations\":false}\n");
+}
+
+#[test]
+fn REQ099_AC1_AC5_le_nombre_de_developpements() {
+    let projet = projet();
+    let kabiri = projet.lancer(&[]);
+    let enregistrer = |corps: &str| poster(&projet, "/api/reglages", corps);
+    let fichier = projet.dossier.join(FICHIER);
+    let ecrit = || fs::read_to_string(&fichier).expect("reglages.json");
+
+    assert_eq!(donnees(&projet, "reglages"), lu(false, 2));
+    for valeur in ["0", "3", "\"1\"", "null"] {
+        let corps = format!("{{\"developpements\": {valeur}}}");
+        refus(enregistrer(&corps), "requête illisible");
+    }
+    assert!(!fichier.exists());
+    assert_eq!(enregistrer(r#"{"developpements": 1}"#), (200, lu(false, 1)));
+    let un = "{\"accepterRecommandations\":false,\"developpements\":1}\n";
+    assert_eq!(ecrit(), un);
+    refus(enregistrer(r#"{"developpements": 3}"#), "requête illisible");
+    assert_eq!(ecrit(), un);
+
+    drop(kabiri);
+    let _kabiri = projet.lancer(&[]);
+    assert_eq!(donnees(&projet, "reglages"), lu(false, 1));
+
+    let lus = "/donnees/reglages.json";
+    let voulu = r#"{"developpements": 2}"#;
+    let present = r#""developpements":1"#;
+    exiger_la_connexion(&projet, lus, "/api/reglages", voulu, present, || {
+        assert_eq!(ecrit(), un);
+    });
+    assert_eq!(
+        ecrit(),
+        "{\"accepterRecommandations\":false,\"developpements\":2}\n"
+    );
 }

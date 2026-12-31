@@ -35,7 +35,7 @@ use crate::modeles;
 use crate::proposition::Demande;
 use crate::questions::{self, Reponse};
 use crate::reglages;
-use crate::tickets::{self, Erreur, Saisie};
+use crate::tickets::{self, Erreur, REQUETE_ILLISIBLE, Saisie};
 use crate::traitement::{Etat, hors_des_requetes};
 
 /// Au-delà, une requête de la page est refusée sans être lue.
@@ -273,13 +273,13 @@ async fn lire_les_reglages(State(memoire): State<Arc<Memoire>>) -> Response {
 /// Enregistre les réglages et les rend.
 async fn enregistrer_les_reglages(
     State(memoire): State<Arc<Memoire>>,
-    corps: Result<Json<Objet<reglages::Reglages>>, JsonRejection>,
+    corps: Result<Json<Objet<reglages::Envoi>>, JsonRejection>,
 ) -> Response {
-    let reglages = match lire_le_corps(corps) {
-        Ok(Objet(reglages)) => reglages,
+    let envoi = match lire_le_corps(corps) {
+        Ok(Objet(envoi)) => envoi,
         Err(refus) => return refus,
     };
-    let fait = hors_des_requetes(move || reglages::enregistrer(&memoire, reglages)).await;
+    let fait = hors_des_requetes(move || reglages::enregistrer(&memoire, envoi)).await;
     repondre(fait.map(|vue| json!(vue)))
 }
 
@@ -324,7 +324,7 @@ async fn lire_le_journal(
         analyse,
     })) = lecture
     else {
-        return repondre(Err(Erreur::refus("requête illisible")));
+        return repondre(Err(Erreur::refus(REQUETE_ILLISIBLE)));
     };
     let session = if analyse {
         etat.session_de_l_analyse(ticket)
@@ -360,7 +360,7 @@ async fn lire_l_analyse(
     demande: Result<Query<Analysee>, QueryRejection>,
 ) -> Response {
     let Ok(Query(Analysee { ticket })) = demande else {
-        return repondre(Err(Erreur::refus("requête illisible")));
+        return repondre(Err(Erreur::refus(REQUETE_ILLISIBLE)));
     };
     let lue = hors_des_requetes(move || {
         if tickets::lire(&memoire)?.trouver(ticket).is_err() {
@@ -392,7 +392,7 @@ fn lire_le_corps<T>(corps: Result<Json<T>, JsonRejection>) -> Result<T, Response
         Ok(Json(demande)) => Ok(demande),
         // Corps non reçu : la réponse d'axum garde le 413 au-delà de la limite.
         Err(JsonRejection::BytesRejection(refus)) => Err(refus.into_response()),
-        Err(_) => Err(repondre(Err(Erreur::refus("requête illisible")))),
+        Err(_) => Err(repondre(Err(Erreur::refus(REQUETE_ILLISIBLE)))),
     }
 }
 

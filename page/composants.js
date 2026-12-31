@@ -262,9 +262,23 @@ export function choixListe({ legende, aide, suite, vide, options }) {
   };
 }
 
+// Sous les options d'un réglage : `suite` (l'aide de la vue), puis le message du dernier choix.
+// `dire` reçoit `{ texte, echec }`, confirmation ou erreur, ou rien.
+function piedDeReglage(suite) {
+  const confirmation = h('p', { class: 'aide', role: 'status' });
+  const erreur = zoneErreur();
+  return {
+    elements: [...suite, confirmation, erreur],
+    dire: (message) => {
+      confirmation.textContent = message?.echec ? '' : (message?.texte ?? '');
+      erreur.textContent = message?.echec ? message.texte : '';
+    },
+  };
+}
+
 // C-003, variante `réglage` : une case à cocher seule. `surChoix` reçoit son nouvel état au clic.
-// `message` : `{ texte, echec }`, confirmation ou erreur. `elements` se pose tel quel dans la
-// carte, `suite` (l'aide de la vue) entre la case et le message.
+// `elements` se pose tel quel dans la carte. Mise à jour en place, la case garde le focus : ce qui
+// n'est pas donné à `maj` (`coche`, `desactive`, `message`) ne change pas.
 export function reglage({
   libelle,
   description,
@@ -281,20 +295,42 @@ export function reglage({
     'aria-describedby': idDescription,
     on: { change: surChoix && ((e) => surChoix(e.target.checked)) },
   });
-  const confirmation = h('p', { class: 'aide', role: 'status' });
-  const erreur = zoneErreur();
-  // Mise à jour en place, la case garde le focus : ce qui n'est pas donné ne change pas.
+  const pied = piedDeReglage(suite);
   const maj = ({ coche, desactive, message }) => {
     if (coche !== undefined) saisie.checked = coche;
     if (desactive !== undefined) saisie.disabled = desactive;
-    if (message !== undefined) {
-      confirmation.textContent = message?.echec ? '' : (message?.texte ?? '');
-      erreur.textContent = message?.echec ? message.texte : '';
-    }
+    if (message !== undefined) pied.dire(message);
   };
   maj({ coche, desactive, message });
   const ligne = option(saisie, { libelle, description, idDescription });
-  return { elements: [ligne, ...suite, confirmation, erreur], maj };
+  return { elements: [ligne, ...pied.elements], maj };
+}
+
+// C-003, variante `réglage`, choix unique : comme `reglage`, avec un bouton radio par option
+// (`{ valeur, libelle, description }`). Un `choix` de `null` n'en coche aucun. La carte qui reçoit
+// `elements` est le `radiogroup`.
+export function reglageUnique({ options, suite = [], surChoix }) {
+  const nom = identifiant('reglage');
+  const boutons = options.map(({ valeur, libelle, description }) => {
+    const idDescription = identifiant('description');
+    const saisie = h('input', {
+      type: 'radio',
+      name: nom,
+      'aria-label': libelle,
+      'aria-describedby': idDescription,
+      on: { change: () => surChoix(valeur) },
+    });
+    return { valeur, saisie, ligne: option(saisie, { libelle, description, idDescription }) };
+  });
+  const pied = piedDeReglage(suite);
+  const maj = ({ choix, desactive, message }) => {
+    for (const { valeur, saisie } of boutons) {
+      if (choix !== undefined) saisie.checked = valeur === choix;
+      if (desactive !== undefined) saisie.disabled = desactive;
+    }
+    if (message !== undefined) pied.dire(message);
+  };
+  return { elements: [...boutons.map((b) => b.ligne), ...pied.elements], maj };
 }
 
 // C-017. `capture` : la variante du guide, dont le lien dit quelle image il ouvre.

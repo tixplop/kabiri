@@ -265,7 +265,8 @@ async function remplacer(cle, chemin, corps) {
 export const enregistrerModele = (corps) => remplacer('modeles', '/api/modeles', corps);
 export const supprimerModele = (nom) => remplacer('modeles', '/api/modeles/supprimer', { nom });
 
-// Les réglages du projet : `{ accepterRecommandations }`.
+// Les réglages du projet : les seuls champs changés, `{ accepterRecommandations }` ou
+// `{ developpements }`.
 export const enregistrerReglages = (corps) => remplacer('reglages', '/api/reglages', corps);
 
 // Une action d'une discussion : envoyer, renvoyer, arrêter, répondre, créer les tickets. La vue

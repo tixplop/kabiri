@@ -1,5 +1,5 @@
-// V-014 — Configuration : les recommandations que Kabiri suit seul, les modèles de tickets du
-// projet, puis les MCP chargés dans ses sessions, ceux des agents et ceux de la discussion.
+// V-014 — Configuration : les recommandations que Kabiri suit seul, le nombre de développements en
+// même temps, les modèles de tickets du projet, puis les MCP chargés dans ses sessions, ceux des agents et ceux de la discussion.
 import {
   attente,
   avis,
@@ -8,6 +8,7 @@ import {
   indisponible,
   listeElements,
   reglage,
+  reglageUnique,
   tableauChoix,
 } from '../composants.js';
 import { choisirMcp, enregistrerReglages, lireMcp, SANS_REPONSE } from '../donnees.js';
@@ -146,11 +147,10 @@ function choix(mcp, figees) {
   };
 }
 
-const ILLISIBLE =
-  'Le fichier de ce réglage est illisible\u00a0: toutes les questions te sont posées. Coche la case pour activer de nouveau le réglage\u00a0: le fichier sera remplacé.';
-
-// La carte des questions, toujours là. La case montre le réglage lu, sauf pendant un envoi.
-function carteQuestions() {
+// La carte d'un réglage, toujours là. `monter` pose son contrôle (`reglage` ou `reglageUnique`),
+// qui montre le champ `champ` des réglages lus, sauf pendant un envoi ; `illisible` et `confirmer`
+// donnent ses messages.
+function carteReglage({ champ, illisible, confirmer, monter }) {
   // `echecs` : voir `envoyerChoix` ; `attendus` : les choix pas encore enregistrés.
   const suivi = { echecs: 0, attendus: 0 };
   let lu;
@@ -159,57 +159,32 @@ function carteQuestions() {
   let echec = '';
   // Le message affiché : réécrit à chaque dessin, il serait annoncé de nouveau.
   let affiche = 'null';
-  const { elements, maj } = reglage({
-    libelle: 'Accepter automatiquement les recommandations',
-    description:
-      'Kabiri choisit pour toi la réponse marquée «\u00a0(Recommandé)\u00a0», sans te montrer la question. Cela vaut aussi pour les choix techniques et les maquettes.',
-    suite: [
-      h(
-        'p',
-        { class: 'aide' },
-        "Les questions sans recommandation claire et les demandes d'autorisation te sont toujours posées.",
-      ),
-    ],
-    surChoix: choisir,
-  });
-  const element = h(
-    'div',
-    { class: 'carte' },
-    h('h3', null, 'Questions des sessions'),
-    h(
-      'p',
-      { class: 'aide' },
-      "Ce choix vaut pour toutes les sessions du projet. Il est enregistré tout de suite et s'applique dès la prochaine question, même dans une session en cours.",
-    ),
-    ...elements,
-  );
+  const { element, maj } = monter(choisir);
 
-  function message(illisible) {
+  function message(abime) {
     if (echec) return { texte: echec, echec: true };
-    if (illisible) return { texte: ILLISIBLE, echec: true };
+    if (abime) return { texte: illisible, echec: true };
     if (confirme === null || suivi.attendus) return null;
-    const texte = confirme
-      ? 'Réglage activé. Kabiri suit les recommandations dès la prochaine question.'
-      : 'Réglage désactivé. Kabiri te pose toutes les prochaines questions.';
-    return { texte };
+    return { texte: confirmer(confirme) };
   }
 
   function dessiner() {
-    const illisible = lu.reglages?.etat === 'illisible';
-    const coche = lu.reglages?.accepterRecommandations === true;
+    const abime = lu.reglages?.etat === 'illisible';
+    // `null` : illisible, ou pas encore lu.
+    const choix = lu.reglages?.[champ] ?? null;
     // Changé ailleurs, le choix confirmé ici n'est plus vrai.
-    if (!suivi.attendus && (illisible || coche !== confirme)) confirme = null;
-    const neuf = message(illisible);
+    if (!suivi.attendus && choix !== confirme) confirme = null;
+    const neuf = message(abime);
     const cle = JSON.stringify(neuf);
     maj({
-      coche: suivi.attendus ? undefined : coche,
+      choix: suivi.attendus ? undefined : choix,
       desactive: lu.arrete,
       message: cle === affiche ? undefined : neuf,
     });
     affiche = cle;
   }
 
-  function choisir(coche) {
+  function choisir(choix) {
     suivi.attendus += 1;
     confirme = null;
     echec = '';
@@ -217,9 +192,9 @@ function carteQuestions() {
     envoyerChoix(
       suivi,
       async () => {
-        await enregistrerReglages({ accepterRecommandations: coche });
+        await enregistrerReglages({ [champ]: choix });
         suivi.attendus -= 1;
-        confirme = coche;
+        confirme = choix;
         dessiner();
       },
       (texte) => {
@@ -238,6 +213,95 @@ function carteQuestions() {
 
   return { element, suivre };
 }
+
+const carteQuestions = () =>
+  carteReglage({
+    champ: 'accepterRecommandations',
+    illisible:
+      'Le fichier de ce réglage est illisible\u00a0: toutes les questions te sont posées. Coche la case pour activer de nouveau le réglage\u00a0: le fichier sera remplacé.',
+    confirmer: (accepte) =>
+      accepte
+        ? 'Réglage activé. Kabiri suit les recommandations dès la prochaine question.'
+        : 'Réglage désactivé. Kabiri te pose toutes les prochaines questions.',
+    monter: (surChoix) => {
+      const { elements, maj } = reglage({
+        libelle: 'Accepter automatiquement les recommandations',
+        description:
+          'Kabiri choisit pour toi la réponse marquée «\u00a0(Recommandé)\u00a0», sans te montrer la question. Cela vaut aussi pour les choix techniques et les maquettes.',
+        suite: [
+          h(
+            'p',
+            { class: 'aide' },
+            "Les questions sans recommandation claire et les demandes d'autorisation te sont toujours posées.",
+          ),
+        ],
+        surChoix,
+      });
+      const element = h(
+        'div',
+        { class: 'carte' },
+        h('h3', null, 'Questions des sessions'),
+        h(
+          'p',
+          { class: 'aide' },
+          "Ce choix vaut pour toutes les sessions du projet. Il est enregistré tout de suite et s'applique dès la prochaine question, même dans une session en cours.",
+        ),
+        ...elements,
+      );
+      // La case est cochée ou non ; illisible ou pas encore lue, elle ne l'est pas.
+      const montrer = ({ choix, ...reste }) =>
+        maj({ coche: choix === undefined ? undefined : choix === true, ...reste });
+      return { element, maj: montrer };
+    },
+  });
+
+const carteDeveloppements = () =>
+  carteReglage({
+    champ: 'developpements',
+    illisible:
+      'Le fichier de ce réglage est illisible\u00a0: un seul développement à la fois. Choisis 1 ou 2\u00a0: le fichier sera remplacé.',
+    confirmer: (nombre) =>
+      nombre === 1
+        ? 'Choix enregistré\u00a0: 1 développement à la fois.'
+        : 'Choix enregistré\u00a0: 2 développements en même temps.',
+    monter: (surChoix) => {
+      const { elements, maj } = reglageUnique({
+        options: [
+          {
+            valeur: 1,
+            libelle: '1 développement',
+            description: "Les demandes sont développées l'une après l'autre.",
+          },
+          {
+            valeur: 2,
+            libelle: '2 développements',
+            description:
+              "Deux demandes avancent ensemble si aucune n'attend l'autre. Le budget Claude part plus vite.",
+          },
+        ],
+        suite: [
+          h(
+            'p',
+            { class: 'aide' },
+            "Sans dépôt git, sans commit ou avec des sous-modules, Kabiri n'en développe qu'une, quel que soit ton choix.",
+          ),
+        ],
+        surChoix,
+      });
+      const element = h(
+        'div',
+        { class: 'carte', role: 'radiogroup', 'aria-labelledby': 'titre-developpements' },
+        h('h3', { id: 'titre-developpements' }, 'Développements en même temps'),
+        h(
+          'p',
+          { class: 'aide' },
+          "Ce choix vaut pour ce projet. Il est enregistré tout de suite et s'applique au prochain départ. Les tickets en cours vont jusqu'au bout.",
+        ),
+        ...elements,
+      );
+      return { element, maj };
+    },
+  });
 
 // La carte des modèles, toujours là. `suivre` la redessine quand ce qu'elle montre change.
 function carteModeles() {
@@ -332,14 +396,22 @@ function carteModeles() {
 function ouvrir() {
   const titre = h('h2', { tabindex: '-1' }, 'Configuration du projet');
   const questions = carteQuestions();
+  const developpements = carteDeveloppements();
   const modeles = carteModeles();
-  // Tout ce qui concerne les MCP, sous les deux cartes.
+  // Tout ce qui concerne les MCP, sous les autres cartes.
   const zone = h('div');
   const element = h(
     'section',
     null,
     titre,
-    h('div', { class: 'pile' }, questions.element, modeles.element, zone),
+    h(
+      'div',
+      { class: 'pile' },
+      questions.element,
+      developpements.element,
+      modeles.element,
+      zone,
+    ),
   );
   let arrete = false;
   // `à lire`, `lecture`, `perdue` (Kabiri n'a pas répondu) ou `montrée`.
@@ -396,6 +468,7 @@ function ouvrir() {
   // pas encore lue, il n'en reste que le titre et elle part à son retour.
   function suivre(etat) {
     questions.suivre(etat);
+    developpements.suivre(etat);
     modeles.suivre(etat);
     const arretee = etat.arrete;
     const change = arretee !== arrete;

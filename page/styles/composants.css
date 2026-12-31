@@ -362,6 +362,8 @@ ul.elements select.saisie { min-height:var(--h-controle); padding:var(--e-8) var
    reste dans la page, pour être annoncée quand elle arrive, sans prendre de place. */
 .option:has(:disabled) { cursor:default; }
 .carte > .option { margin-top:var(--e-16); }
+/* REQ-099 (C-003, variante réglage, choix unique). */
+.carte > .option + .option { margin-top:var(--e-8); }
 /* Le contour de focus sur la case seule, pas sur la ligne. */
 .carte > .option:has(:focus-visible) { outline:none; }
 .carte > .option input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
