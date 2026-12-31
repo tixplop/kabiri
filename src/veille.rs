@@ -1,5 +1,7 @@
-//! La veille d'une session : les lignes qui s'ajoutent à sa transcription principale, et la
-//! limite d'usage que l'une d'elles peut dire.
+//! La veille d'une session : les lignes qui s'ajoutent à sa transcription principale, la
+//! limite d'usage que l'une d'elles peut dire, et le blocage que leur suite peut montrer.
+
+pub mod blocage;
 
 use std::fs;
 use std::io;
