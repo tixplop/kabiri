@@ -113,7 +113,7 @@ fn REQ090_AC4_les_maquettes_de_la_copie_sont_servies_dans_les_memes_limites() {
     ecrire(&projet, &format!("{DOSSIER}/principale.png"), "principale");
     let _kabiri = projet.lancer(&[]);
 
-    let reponse = lire(&projet, "v.png");
+    let reponse = lire(&projet, "v.png?ticket=1");
     assert_eq!(
         (reponse.statut, reponse.corps.as_str()),
         (200, "de la copie")
@@ -128,11 +128,30 @@ fn REQ090_AC4_les_maquettes_de_la_copie_sont_servies_dans_les_memes_limites() {
         "%2e%2e/%2e%2e/secret.png",
         "principale.png",
     ] {
-        assert_eq!(lire(&projet, chemin).statut, 404, "{chemin}");
+        let chemin = format!("{chemin}?ticket=1");
+        assert_eq!(lire(&projet, &chemin).statut, 404, "{chemin}");
     }
+    // Sans ticket, ou sans un numéro du kanban, c'est le dossier principal.
+    for suite in ["", "?ticket=9", "?ticket=../1", "?ticket="] {
+        let chemin = format!("principale.png{suite}");
+        assert_eq!(lire(&projet, &chemin).corps, "principale", "{chemin}");
+        let chemin = format!("v.png{suite}");
+        assert_eq!(lire(&projet, &chemin).statut, 404, "{chemin}");
+    }
+
+    // Deux développements : chaque ticket a les siennes.
+    depot::en_developpement(&projet, 2);
+    let (seconde, _verrou) = copie_du_serveur(&projet)
+        .reserver(2, true, None)
+        .expect("seconde copie");
+    let dossier = seconde.code().join(".kabiri").join(DOSSIER);
+    depot::poser(dossier.join("v.png"), "de la seconde");
+    assert_eq!(lire(&projet, "v.png?ticket=1").corps, "de la copie");
+    assert_eq!(lire(&projet, "v.png?ticket=2").corps, "de la seconde");
 
     // Le ticket parti de « Développement », la page relit le dossier principal.
     noter_le_travail(&projet, 1, Statut::ATrier, Some(EtatTravail::Garde));
-    assert_eq!(lire(&projet, "principale.png").corps, "principale");
-    assert_eq!(lire(&projet, "v.png").statut, 404);
+    assert_eq!(lire(&projet, "principale.png?ticket=1").corps, "principale");
+    assert_eq!(lire(&projet, "v.png?ticket=1").statut, 404);
+    assert_eq!(lire(&projet, "v.png?ticket=2").corps, "de la seconde");
 }

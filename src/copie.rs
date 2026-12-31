@@ -15,8 +15,8 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::memoire::{self, Memoire};
-use crate::tickets::{self, Erreur, Statut};
-use crate::{analyse, factory, fusion, proposition, rapports};
+use crate::tickets::{self, Erreur, Statut, Ticket};
+use crate::{analyse, claude, factory, fusion, proposition, rapports};
 
 /// Les seuls fichiers de la mémoire du projet que la copie reçoit, avec ceux de `DOSSIERS`,
 /// l'analyse du ticket et la note de discussion dont il est né. Tout autre reste dehors.
@@ -129,22 +129,58 @@ pub fn memoire_principale(ici: &Path) -> Memoire {
     Memoire::de(ici)
 }
 
-/// La mémoire où la page lit le suivi et les maquettes : celle de la copie du seul ticket de
-/// « Développement » qui y a un travail, sinon la principale, comme avec deux tickets.
-pub(crate) fn memoire_lue(principale: &Memoire) -> Memoire {
-    let projet = principale.projet();
-    let seul = tickets::lire(principale).ok().and_then(|kanban| {
-        let mut en_cours = kanban
-            .tickets
-            .iter()
-            .filter(|t| t.statut == Statut::EnCours);
-        let seul = en_cours.next().filter(|_| en_cours.next().is_none())?;
-        seul.travail.is_some().then_some(seul.id)
-    });
-    match seul.and_then(|id| du_ticket(projet, id)) {
+/// La mémoire où le suivi et les maquettes du ticket s'écrivent pendant son développement : celle
+/// de la copie qui a son travail, sinon la principale.
+fn memoire_du_ticket(projet: &Path, ticket: &Ticket) -> Memoire {
+    match ticket.travail.and_then(|_| du_ticket(projet, ticket.id)) {
         Some(copie) => Memoire::de(&copie.code()),
         None => Memoire::de(projet),
     }
+}
+
+/// Les tickets de « Développement », chacun avec sa mémoire.
+pub(crate) fn en_developpement(principale: &Memoire) -> Result<Vec<(u64, Memoire)>, Erreur> {
+    let kanban = tickets::lire(principale)?;
+    let tickets = kanban.tickets.iter();
+    Ok(tickets
+        .filter(|t| t.statut == Statut::EnCours)
+        .map(|t| (t.id, memoire_du_ticket(principale.projet(), t)))
+        .collect())
+}
+
+/// La mémoire où la page lit `suivi.json` et `tests.js` : celle du seul ticket en développement,
+/// sinon la principale, comme avec deux tickets.
+pub(crate) fn memoire_lue(principale: &Memoire) -> Memoire {
+    match en_developpement(principale).map(<[_; 1]>::try_from) {
+        Ok(Ok([(_, seule)])) => seule,
+        _ => Memoire::de(principale.projet()),
+    }
+}
+
+/// Le dossier où se rouvre la session de chaque ticket qui a un travail : la copie de son dernier
+/// emplacement, si elle est là.
+pub(crate) fn dossiers(principale: &Memoire) -> BTreeMap<u64, String> {
+    let (Some(copie), Ok(kanban)) = (du_projet(principale.projet()), tickets::lire(principale))
+    else {
+        return BTreeMap::new();
+    };
+    let avec_travail = kanban.tickets.iter().filter(|t| t.travail.is_some());
+    avec_travail
+        .filter_map(|t| {
+            let code = copie.dernier(t.id).code();
+            code.is_dir()
+                .then(|| (t.id, code.to_string_lossy().into_owned()))
+        })
+        .collect()
+}
+
+/// Les tests de cette copie attendent leur tour (DEC-070) : la marque de `lib.sh`, d'un processus
+/// vivant.
+pub(crate) fn attend_son_tour(memoire: &Memoire) -> bool {
+    let marque = memoire.lire("factory/.tests.attente").ok().flatten();
+    let processus = marque.and_then(|texte| texte.trim().parse::<u32>().ok());
+    // Le processus 0 désigne le groupe de l'appelant.
+    processus.is_some_and(|processus| processus > 0 && claude::vit(processus))
 }
 
 pub(crate) const SANS_DOSSIER_D_ETAT: &str =
@@ -237,6 +273,17 @@ impl Copie {
         Ok(None)
     }
 
+    /// Le dernier emplacement du ticket, d'après sa note ; sans elle, le premier.
+    fn dernier(&self, id: u64) -> Self {
+        let note = self.tenue().lire(&note_de_l_emplacement(id)).ok().flatten();
+        let note = note.unwrap_or_default();
+        let note_est = |copie: &Self| copie.nom("code") == note;
+        self.emplacements().find(note_est).unwrap_or_else(|| Self {
+            suffixe: EMPLACEMENTS[0],
+            ..self.clone()
+        })
+    }
+
     /// Celui qui a son travail en place, sinon celui-ci.
     pub(crate) fn celle_de(&self, id: u64) -> Self {
         let sienne = self.du_ticket(id).ok().flatten();
@@ -319,9 +366,8 @@ impl Copie {
             None => self.reprendre(id, occupant == Some(id)),
         }
         .map_err(panne)?;
-        let note = format!("tickets/{id}/emplacement");
         self.tenue()
-            .ecrire(&note, &self.nom("code"), 0o600)
+            .ecrire(&note_de_l_emplacement(id), &self.nom("code"), 0o600)
             .map_err(|e| panne(e.into()))?;
         Ok(verrou)
     }
@@ -1005,6 +1051,11 @@ impl Copie {
         }
         Ok(())
     }
+}
+
+/// La note, à côté des copies, du dernier emplacement du ticket.
+fn note_de_l_emplacement(id: u64) -> String {
+    format!("tickets/{id}/emplacement")
 }
 
 fn non_preparee(cause: Erreur) -> Erreur {

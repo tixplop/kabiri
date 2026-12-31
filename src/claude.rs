@@ -1007,6 +1007,11 @@ fn signaler(signal: &str, groupe: u32) -> bool {
     tuer(signal, [format!("-{groupe}")])
 }
 
+/// Ce processus existe encore.
+pub(crate) fn vit(processus: u32) -> bool {
+    tuer("0", [processus.to_string()])
+}
+
 /// La bibliothèque standard ne sait pas envoyer de signal : `kill` de bash, dont la factory a
 /// déjà besoin.
 fn tuer(signal: &str, cibles: impl IntoIterator<Item = String>) -> bool {

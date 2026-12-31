@@ -32,14 +32,15 @@ export function quandEnvoyable(etat, element) {
   return element;
 }
 
-function imagesDe({ question, options = [] }) {
+// `ticket` : celui de la question ; ses images se lisent là où il se développe.
+function imagesDe({ question, options = [] }, ticket) {
   const textes = [question, ...options.flatMap((o) => [o.label, o.description, o.preview])];
   const chemins = textes.join(' ').match(IMAGES) ?? [];
   return [...new Set(chemins)].map((chemin) => {
     const parties = chemin.split('/');
     return {
       nom: parties.at(-1),
-      url: `/donnees/${parties.map(encodeURIComponent).join('/')}`,
+      url: `/donnees/${parties.map(encodeURIComponent).join('/')}${ticket ? `?ticket=${ticket}` : ''}`,
     };
   });
 }
@@ -49,12 +50,13 @@ const reponseEcrite = ({ choix, libre }) => {
   return coches && libre ? `${coches}. Précisions\u00a0: ${libre}` : coches || libre;
 };
 
-function contenuQuestion(etat, { id, entree }, envoyeur, libelle, repondreAvec) {
+function contenuQuestion(etat, demande, envoyeur, libelle, repondreAvec) {
+  const { id, entree } = demande;
   const blocs = entree.questions.map((q) =>
     blocQuestion({
       sujet: q.header || 'Question',
       question: q.question,
-      images: imagesDe(q),
+      images: imagesDe(q, ticketDe(demande)),
       options: (q.options ?? []).map((o) => ({
         libelle: o.label,
         description: o.description,

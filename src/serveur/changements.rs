@@ -67,8 +67,16 @@ impl Sources {
         let _ = page::publier_les_rapports(memoire);
         let lue =
             |vue: Result<Value, tickets::Erreur>| vue.unwrap_or_else(|e| json!(e.to_string()));
-        // La copie pendant qu'un ticket s'y développe : le choix compte, à dates égales.
-        let developpement = copie::memoire_lue(memoire);
+        // Les tickets en développement : où chacun écrit, ce qui compte à dates égales, et s'il
+        // attend les tests de l'autre.
+        let lus = copie::en_developpement(memoire).unwrap_or_default();
+        let marques: Vec<_> = lus
+            .iter()
+            .map(|(id, sienne)| {
+                let attend = copie::attend_son_tour(sienne);
+                (id, sienne.projet().to_string_lossy(), attend)
+            })
+            .collect();
         Apercu {
             donnees: json!([
                 acces::reglage(memoire),
@@ -79,19 +87,15 @@ impl Sources {
                 modeles::vue(memoire),
                 reglages::vue(memoire),
                 lue(self.discussion.liste()),
-                developpement.projet().to_string_lossy(),
+                marques,
             ]),
             fichiers: page::SUIVIS
                 .iter()
-                .map(|(nom, _)| {
-                    let de_la_copie = page::DE_LA_COPIE.contains(nom);
-                    let source = if de_la_copie {
-                        &developpement
-                    } else {
-                        &**memoire
-                    };
-                    source.signature(&format!("{}/{nom}", tickets::DOSSIER))
-                })
+                .map(|(nom, _)| memoire.signature(&format!("{}/{nom}", tickets::DOSSIER)))
+                .chain(lus.iter().flat_map(|(_, sienne)| {
+                    page::DE_LA_COPIE
+                        .map(|nom| sienne.signature(&format!("{}/{nom}", tickets::DOSSIER)))
+                }))
                 .chain(
                     [modeles::FICHIER, reglages::FICHIER, mcp::FICHIER]
                         .map(|nom| memoire.signature(nom)),

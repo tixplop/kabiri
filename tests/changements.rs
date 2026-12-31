@@ -4,6 +4,7 @@
 mod commun;
 
 use std::fs;
+use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -251,8 +252,12 @@ fn REQ090_AC1_le_suivi_et_les_tests_de_la_copie_sont_lus_et_annonces() {
     let tests = (200, "testsRecus('copie');".to_string());
     assert_eq!(recu(&projet, "tests.js"), tests);
     assert_eq!(
-        donnees(&projet, "projet")["copie"],
-        code.to_str().expect("chemin")
+        donnees(&projet, "projet")["copies"],
+        json!({"1": code.to_str().expect("chemin")})
+    );
+    assert_eq!(
+        donnees(&projet, "suivis"),
+        json!({"1": {"suivi": {"qui": "copie"}, "attend_tests": null}})
     );
 
     attendre_que("budget lu", || {
@@ -320,5 +325,123 @@ fn REQ090_AC2_fini_bloque_ou_arrete_la_page_relit_le_principal() {
     for nom in ["suivi.json", "tests.js"] {
         assert_eq!(recu(&projet, nom), (204, String::new()), "{nom}");
     }
-    assert_eq!(donnees(&projet, "projet").get("copie"), None);
+    assert_eq!(donnees(&projet, "projet")["copies"], json!({}));
+    let vide = json!({"1": {"suivi": null, "attend_tests": null}});
+    assert_eq!(donnees(&projet, "suivis"), vide);
+}
+
+/// Comme `avec_une_copie`, puis une demande #2 dans le second emplacement, les deux en
+/// développement.
+fn avec_deux_copies() -> (Projet, [std::path::PathBuf; 2]) {
+    let (projet, une) = avec_une_copie();
+    noter_le_travail(&projet, 1, Statut::EnCours, Some(EtatTravail::EnCours));
+    depot::en_developpement(&projet, 2);
+    let (seconde, _verrou) = copie_du_serveur(&projet)
+        .reserver(2, true, None)
+        .expect("seconde copie");
+    let deux = seconde.code().canonicalize().expect("copie");
+    assert_ne!(une, deux);
+    let suivis = deux.join(".kabiri/factory/suivis");
+    poser(suivis.join("suivi.json"), r#"{"qui":"seconde"}"#);
+    (projet, [une, deux])
+}
+
+/// Ce que `suivis.json` doit donner des deux tickets : leur suivi et qui ils attendent.
+fn les_deux(un: (&str, Option<u64>), deux: (&str, Option<u64>)) -> serde_json::Value {
+    let ticket =
+        |(qui, attend): (&str, Option<u64>)| json!({"suivi": {"qui": qui}, "attend_tests": attend});
+    json!({"1": ticket(un), "2": ticket(deux)})
+}
+
+#[test]
+fn REQ101_AC6_REQ090_AC1_les_deux_copies_sont_lues_et_annoncees() {
+    let (projet, codes) = avec_deux_copies();
+    let _kabiri = lancer(&projet, &[("KABIRI_SURVEILLANCE", PERIODE)]);
+
+    let attendus = les_deux(("copie", None), ("seconde", None));
+    assert_eq!(donnees(&projet, "suivis"), attendus);
+    let dossiers = json!({"1": codes[0].to_str(), "2": codes[1].to_str()});
+    assert_eq!(donnees(&projet, "projet")["copies"], dossiers);
+    // Deux tickets : `suivi.json` est celui du dossier principal.
+    let principal = (200, r#"{"qui":"principal"}"#.to_string());
+    assert_eq!(recu(&projet, "suivi.json"), principal);
+
+    attendre_que("budget lu", || {
+        donnees(&projet, "budget")["etat"] != "lecture"
+    });
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    page.calme(SILENCE);
+    for code in &codes {
+        for fichier in ["suivi.json", "tests.js"] {
+            let chemin = code.join(".kabiri/factory/suivis").join(fichier);
+            poser(chemin, "{\"qui\":\"plus tard\"}");
+            assert!(page.message(DELAI), "{fichier} : {}", page.recu());
+            page.calme(SILENCE);
+        }
+    }
+    let attendus = les_deux(("plus tard", None), ("plus tard", None));
+    assert_eq!(donnees(&projet, "suivis"), attendus);
+}
+
+#[test]
+fn REQ090_AC2_un_des_deux_tickets_fini_l_autre_ne_change_pas() {
+    let (projet, codes) = avec_deux_copies();
+    let _kabiri = lancer(&projet, &[]);
+    noter_le_travail(&projet, 2, Statut::ATrier, Some(EtatTravail::Garde));
+
+    let seul = json!({"1": {"suivi": {"qui": "copie"}, "attend_tests": null}});
+    assert_eq!(donnees(&projet, "suivis"), seul);
+    let de_la_copie = (200, r#"{"qui":"copie"}"#.to_string());
+    assert_eq!(recu(&projet, "suivi.json"), de_la_copie);
+    // Son travail gardé se rouvre toujours depuis son dernier emplacement.
+    let dossiers = json!({"1": codes[0].to_str(), "2": codes[1].to_str()});
+    assert_eq!(donnees(&projet, "projet")["copies"], dossiers);
+}
+
+#[test]
+fn REQ098_AC8_le_suivi_dit_qui_attend_la_fin_des_tests_de_l_autre() {
+    let (projet, codes) = avec_deux_copies();
+    let _kabiri = lancer(&projet, &[("KABIRI_SURVEILLANCE", PERIODE)]);
+    attendre_que("budget lu", || {
+        donnees(&projet, "budget")["etat"] != "lecture"
+    });
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    page.calme(SILENCE);
+    let libres = les_deux(("copie", None), ("seconde", None));
+    let marque = |code: &std::path::Path| code.join(".kabiri/factory/.tests.attente");
+
+    for (rang, attendus) in [
+        les_deux(("copie", Some(2)), ("seconde", None)),
+        les_deux(("copie", None), ("seconde", Some(1))),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut attente = Command::new("sleep").arg("30").spawn().expect("sleep");
+        poser(marque(&codes[rang]), &format!("{}\n", attente.id()));
+        assert!(page.message(DELAI), "attente : {}", page.recu());
+        page.calme(SILENCE);
+        assert_eq!(donnees(&projet, "suivis"), attendus);
+
+        // Le processus mort, sa marque ne compte plus, même restée là.
+        attente.kill().expect("arrêt");
+        attente.wait().expect("fin");
+        assert!(page.message(DELAI), "fin : {}", page.recu());
+        page.calme(SILENCE);
+        assert_eq!(donnees(&projet, "suivis"), libres);
+    }
+
+    // La mention part avec la marque, dès que les tests commencent.
+    poser(marque(&codes[0]), &format!("{}\n", std::process::id()));
+    assert!(page.message(DELAI), "attente : {}", page.recu());
+    page.calme(SILENCE);
+    fs::remove_file(marque(&codes[0])).expect("marque");
+    assert!(page.message(DELAI), "tour pris : {}", page.recu());
+    assert_eq!(donnees(&projet, "suivis"), libres);
+
+    // Une marque illisible ne compte pas.
+    for illisible in ["", "0", "-1", "abc"] {
+        poser(marque(&codes[0]), illisible);
+        assert_eq!(donnees(&projet, "suivis"), libres, "{illisible:?}");
+    }
 }

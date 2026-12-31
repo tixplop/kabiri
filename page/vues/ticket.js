@@ -631,7 +631,7 @@ function texteTicket(t) {
 // seul mot du shell.
 function session(etat, t) {
   if (!t.session) return null;
-  const copie = t.travail && etat.projet.copie;
+  const copie = t.travail && etat.projet.copies[t.id];
   const dossier = copie ? `cd '${copie.replaceAll("'", "'\\''")}' && ` : '';
   return h(
     'p',

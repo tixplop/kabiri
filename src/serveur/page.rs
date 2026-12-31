@@ -1,13 +1,14 @@
 //! La page et ce qu'elle lit de `.kabiri/` : une liste fixe de fichiers et les images des
 //! maquettes, jamais l'accès, le certificat ni le jeton.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path as Chemin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use axum::extract::Path;
+use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use axum::response::IntoResponse;
@@ -16,6 +17,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 
 use crate::memoire::{self, Memoire};
+use crate::traitement::hors_des_requetes;
 use crate::{copie, import, rapports, tickets};
 
 const HTML: &str = "text/html; charset=utf-8";
@@ -221,16 +223,42 @@ pub(super) fn projet(memoire: &Memoire, remis: bool) -> Value {
         import["remis"] = json!(remis);
         import
     });
-    let mut vue = json!({
+    json!({
         "nom": nom.to_string_lossy(),
         "produit": memoire.a_un_produit(),
         "import": import,
+        "copies": copie::dossiers(memoire),
+    })
+}
+
+/// Le suivi de chaque ticket de « Développement », lu dans sa mémoire, et le ticket dont il attend
+/// la fin des tests.
+fn suivis(memoire: &Memoire) -> Result<Value, tickets::Erreur> {
+    let lus = copie::en_developpement(memoire)?;
+    let suivis = lus.iter().map(|(id, sienne)| {
+        let suivi = sienne.lire(&format!("{}/suivi.json", tickets::DOSSIER));
+        let suivi = suivi.ok().flatten();
+        let suivi = suivi.and_then(|texte| serde_json::from_str::<Value>(&texte).ok());
+        let autre = lus
+            .iter()
+            .map(|(autre, _)| autre)
+            .find(|&autre| autre != id);
+        let attend_tests = autre.filter(|_| copie::attend_son_tour(sienne));
+        let vue = json!({"suivi": suivi, "attend_tests": attend_tests});
+        (id.to_string(), vue)
     });
-    let copie = copie::du_projet(memoire.projet()).map(|copie| copie.code());
-    if let Some(code) = copie.filter(|code| code.is_dir()) {
-        vue["copie"] = json!(code.to_string_lossy());
-    }
-    vue
+    Ok(Value::Object(suivis.collect()))
+}
+
+/// L'image demandée pour le ticket `ticket` : celles de sa mémoire s'il est en développement,
+/// sinon celles du projet. Le numéro n'est que cherché parmi les tickets.
+fn memoire_des_maquettes(principale: &Memoire, ticket: Option<&str>) -> Memoire {
+    let demande = ticket.and_then(|ticket| ticket.parse::<u64>().ok());
+    let lus = demande.and_then(|demande| {
+        let lus = copie::en_developpement(principale).ok()?;
+        lus.into_iter().find(|(id, _)| *id == demande)
+    });
+    lus.map_or_else(|| Memoire::de(principale.projet()), |(_, sienne)| sienne)
 }
 
 /// Met `revues.json` à jour ; rien n'est écrit dans ce que l'import va remplacer.
@@ -261,17 +289,32 @@ pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
         );
     }
     let projet = memoire.clone();
+    routes =
+        routes.route(
+            "/donnees/maquettes/{*chemin}",
+            get(
+                move |Path(chemin): Path<String>,
+                      Query(demande): Query<HashMap<String, String>>| async move {
+                    let ticket = demande.get("ticket").map(String::as_str);
+                    match maquette(memoire_des_maquettes(&projet, ticket).projet(), &chemin) {
+                        // Ouverte seule, elle ne peut rien faire sur Kabiri.
+                        Some((genre, image)) => (
+                            [(CONTENT_TYPE, genre), (CONTENT_SECURITY_POLICY, "sandbox")],
+                            image,
+                        )
+                            .into_response(),
+                        None => StatusCode::NOT_FOUND.into_response(),
+                    }
+                },
+            ),
+        );
+    let principale = memoire.clone();
     routes = routes.route(
-        "/donnees/maquettes/{*chemin}",
-        get(move |Path(chemin): Path<String>| async move {
-            match maquette(copie::memoire_lue(&projet).projet(), &chemin) {
-                // Ouverte seule, elle ne peut rien faire sur Kabiri.
-                Some((genre, image)) => (
-                    [(CONTENT_TYPE, genre), (CONTENT_SECURITY_POLICY, "sandbox")],
-                    image,
-                )
-                    .into_response(),
-                None => StatusCode::NOT_FOUND.into_response(),
+        "/donnees/suivis.json",
+        get(move || async move {
+            match hors_des_requetes(move || suivis(&principale)).await {
+                Ok(suivis) => Json(suivis).into_response(),
+                Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             }
         }),
     );

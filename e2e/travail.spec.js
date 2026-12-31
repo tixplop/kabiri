@@ -196,7 +196,7 @@ test('REQ088_AC10_AC11_AC12_AC13_AC14_AC15 REQ088_AC9 REQ090_AC5 : « Repartir d
   // Une apostrophe dans le chemin reste valide dans un shell.
   await page.route('**/donnees/projet.json', async (route) => {
     const reponse = await route.fetch();
-    await route.fulfill({ json: { ...(await reponse.json()), copie: "/tmp/l'été/code" } });
+    await route.fulfill({ json: { ...(await reponse.json()), copies: { 1: "/tmp/l'été/code" } } });
   });
   await page.goto(kabiri.adresse);
   const panneau = page.getByRole('dialog');

@@ -111,7 +111,7 @@ test('REQ007_AC4_AC6_AC7_AC8_AC9 REQ011_AC3 : questions et autorisations sur ord
   const manquante = new Promise((resoudre) => {
     manquer = resoudre;
   });
-  await page.route('**/absente.png', async (route) => {
+  await page.route('**/absente.png*', async (route) => {
     await manquante;
     await route.continue();
   });
@@ -119,7 +119,7 @@ test('REQ007_AC4_AC6_AC7_AC8_AC9 REQ011_AC3 : questions et autorisations sur ord
   await expect(panneau).toContainText(`Ticket #7 · ${TITRE}`);
   await expect(panneau.getByRole('radio')).toHaveCount(2);
   await expect(panneau.getByRole('radio', { checked: true })).toHaveCount(0);
-  const lienAbsent = panneau.locator('a[href$="absente.png"]').last();
+  const lienAbsent = panneau.locator('a[href*="absente.png"]').last();
   await lienAbsent.focus();
   await expect(lienAbsent).toBeFocused();
   manquer();
@@ -153,7 +153,7 @@ test('REQ007_AC4_AC6_AC7_AC8_AC9 REQ011_AC3 : questions et autorisations sur ord
   const [onglet] = await Promise.all([page.context().waitForEvent('page'), grand.click()]);
   await onglet.waitForLoadState();
   expect(onglet.url()).toBe(
-    `${kabiri.adresse}/donnees/maquettes/atelier/recettes/accueil.png`,
+    `${kabiri.adresse}/donnees/maquettes/atelier/recettes/accueil.png?ticket=7`,
   );
   expect((await page.request.get(onglet.url())).headers()['content-security-policy']).toContain(
     'sandbox',

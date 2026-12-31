@@ -260,3 +260,38 @@ fn REQ090_AC1_le_journal_d_un_ticket_developpe_dans_la_copie_est_lu_depuis_elle(
     let reponse = journal(&projet, "ticket=1");
     assert_eq!(textes(&reponse), ["dans la copie"]);
 }
+
+#[test]
+fn REQ101_AC5_REQ045_AC7_AC19_avec_deux_developpements_chaque_journal_est_celui_du_ticket_demande()
+{
+    let projet = depot::projet();
+    ecrire(&projet, ".kabiri/factory/plan.md", "Produit: demo\n");
+    fs::create_dir_all(projet.memoire("sessions")).expect("faux claude");
+    let _kabiri = lancer_et(&projet, "0", &[("CLAUDE_CONFIG_DIR", "claude-relatif")]);
+    demande(&projet, "un");
+    let premiere = session(&projet, 1);
+    demande(&projet, "deux");
+    let seconde = session(&projet, 2);
+    let codes = [courant(&premiere), courant(&seconde)];
+    assert_ne!(codes[0], codes[1]);
+    for (appel, (code, texte)) in [premiere, seconde]
+        .iter()
+        .zip(codes.iter().zip(["du premier", "du second"]))
+    {
+        let id = appel.option("--session-id");
+        let ligne = json!({"type": "assistant", "timestamp": "2026-01-02T10:00:00Z",
+            "message": {"content": [{"type": "text", "text": texte}]}});
+        let transcription = format!("claude-relatif/projects/p/{id}.jsonl");
+        depot::poser(code.join(transcription), &format!("{ligne}\n"));
+    }
+
+    assert_eq!(textes(&journal(&projet, "ticket=1")), ["du premier"]);
+    assert_eq!(textes(&journal(&projet, "ticket=2")), ["du second"]);
+    // Un numéro, jamais un chemin, et seulement d'un ticket en développement.
+    let pas_de_session = json!({"erreur": "Ce ticket n'a pas de session qui tourne."});
+    assert_eq!(lire(&projet, "ticket=3"), (404, pas_de_session));
+    for parametres in ["ticket=../1", "ticket=code-2", "ticket=2%2F.."] {
+        let illisible = json!({"erreur": "requête illisible"});
+        assert_eq!(lire(&projet, parametres), (400, illisible), "{parametres}");
+    }
+}
