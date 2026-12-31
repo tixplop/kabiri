@@ -49,14 +49,32 @@ export function jour(date) {
   });
 }
 
-// « 14:02 » ; un autre jour : « 26 déc., 14:02 ». À l'heure de l'appareil.
-export function heureMessage(iso) {
+// L'heure à celle de l'appareil, et avant elle le jour, vide pour aujourd'hui.
+function jourEtHeure(iso) {
   const date = new Date(iso);
   const heure = date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  if (date.toDateString() === new Date().toDateString()) return heure;
+  const aujourdhui = date.toDateString() === new Date().toDateString();
   // « fr-CA » écrit AAAA-MM-JJ.
-  return `${jour(date.toLocaleDateString('fr-CA'))}, ${heure}`;
+  return [aujourdhui ? '' : jour(date.toLocaleDateString('fr-CA')), heure];
 }
+
+// « 14:02 » ; un autre jour : « 26 déc., 14:02 ».
+export function heureMessage(iso) {
+  const [autreJour, heure] = jourEtHeure(iso);
+  return autreJour ? `${autreJour}, ${heure}` : heure;
+}
+
+// « à 20:00 » ; un autre jour : « le 2 janv. à 09:00 ».
+export function heureDeRetour(iso) {
+  const [autreJour, heure] = jourEtHeure(iso);
+  return autreJour ? `le ${autreJour} à ${heure}` : `à ${heure}`;
+}
+
+// La limite d'usage d'une activité coupée : son nom, et la fin quand elle est connue.
+export const finDeLimite = ({ nom, fin }) => (fin ? `${nom}, fin ${heureDeRetour(fin)}` : nom);
+
+// Ce qui a interrompu une activité que seul un clic reprend.
+export const rienNeReprend = (constat) => `${constat}. Rien ne reprend sans toi.`;
 
 export const dateHeure = (iso, second) =>
   new Date(iso).toLocaleString('fr-FR', {

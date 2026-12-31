@@ -217,6 +217,70 @@ test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)'
   await expect(arreter).toBeDisabled();
 });
 
+test('REQ014_AC34 : les cartes de l’Atelier disent la limite d’usage et son heure', async ({
+  page,
+  context,
+}) => {
+  kabiri = await lancerKabiri();
+  await kabiri.connecter(context);
+  await page.clock.setFixedTime(new Date(2026, 11, 30, 18, 10));
+  await page.setViewportSize({ width: 390, height: 844 });
+  const limite = (heure) => ({
+    nom: 'Limite de 5 h atteinte',
+    fin: new Date(2026, 11, 30, heure, 0).toISOString(),
+  });
+  let atelier = {
+    etat: 'arrete',
+    phases: ['Problème', 'Périmètre'],
+    phase: 2,
+    validee: false,
+    cout: null,
+    idee: IDEE,
+    cause: 'Limite de 5 h atteinte',
+    limite: limite(20),
+    raison: null,
+    specs: [],
+  };
+  await page.route('**/donnees/atelier.json', (route) => route.fulfill({ json: atelier }));
+  await page.goto(`${kabiri.adresse}/#/atelier`);
+  const carte = page.locator('section.carte').filter({ has: page.getByRole('heading', { level: 2 }) });
+  const dite = (heure) => `Limite de 5 h atteinte, fin à ${heure}. Rien ne reprend sans toi.`;
+  const sansDefilement = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  await expect(page.getByRole('heading', { name: 'Atelier arrêté' })).toBeVisible();
+  await expect(carte.getByText(dite('20:00'), { exact: true })).toBeVisible();
+  await expect(carte).not.toContainText("La session s'est coupée");
+  expect(await sansDefilement()).toBe(0);
+  // La limite revient avec une autre heure : la carte suit.
+  atelier = { ...atelier, limite: limite(21) };
+  kabiri.relire();
+  await expect(carte.getByText(dite('21:00'), { exact: true })).toBeVisible();
+
+  const priseEnCharge = (heure) => ({
+    ...atelier,
+    etat: 'aucun',
+    prise_en_charge: {
+      etat: 'interrompue',
+      commits: 3,
+      fichiers_suivis: 12,
+      version: null,
+      fichiers: [],
+      raison: null,
+      cause: 'Limite de 5 h atteinte',
+      limite: limite(heure),
+    },
+  });
+  atelier = priseEnCharge(20);
+  kabiri.relire();
+  await expect(page.getByRole('heading', { name: 'Prise en charge interrompue' })).toBeVisible();
+  await expect(carte.getByText(dite('20:00'), { exact: true })).toBeVisible();
+  await expect(carte).not.toContainText("La session s'est coupée");
+  expect(await sansDefilement()).toBe(0);
+  atelier = priseEnCharge(21);
+  kabiri.relire();
+  await expect(carte.getByText(dite('21:00'), { exact: true })).toBeVisible();
+});
+
 test('REQ017_AC5 : ticket #7 en cours, l’atelier attend et l’idée reste modifiable', async ({
   page,
   context,

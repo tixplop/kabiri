@@ -480,3 +480,48 @@ test('REQ010_AC29 : arrêt, interruption, erreur, nouvelle discussion et créati
   // Créée ailleurs avant d'avoir été lue ici.
   assert.deepEqual(aAnnoncer(fil([message('repondu')]), fil([message('repondu')], creee)), []);
 });
+
+const limite = (ticket, fin, nom = 'Limite de 5 h atteinte') => ({
+  ticket,
+  genre: 'limite',
+  cause: nom,
+  fin: fin.toISOString(),
+});
+const annonceDeLimite = (texte) => ({ titre: 'En pause', texte, attend: true });
+
+test('REQ014_AC28 : la pause d’une limite s’annonce une seule fois par ticket arrêté', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 30, 18, 10) });
+  const premiere = limite(130, new Date(2026, 11, 30, 20, 0));
+  const avant = lu([ticket('en-cours', { id: 130 })]);
+  const apres = lu([ticket('en-cours', { id: 130 })], [], premiere);
+  assert.deepEqual(aAnnoncer(avant, apres), [
+    annonceDeLimite('Limite de 5 h atteinte. #130 reprendra seul à 20:00'),
+  ]);
+  // La même pause relue, même une fois l'heure passée : rien.
+  t.mock.timers.setTime(new Date(2026, 11, 30, 20, 1).getTime());
+  assert.deepEqual(aAnnoncer(apres, apres), []);
+  // Un second ticket arrêté : sa seule cause.
+  const deux = lu([], [], premiere);
+  deux.traitement.pauses.push(limite(131, new Date(2026, 11, 30, 21, 0)));
+  assert.deepEqual(aAnnoncer(apres, deux), [
+    annonceDeLimite('Limite de 5 h atteinte. #131 reprendra seul à 21:00'),
+  ]);
+});
+
+test('REQ014_AC30 : le nom de la limite et l’heure, avec le jour et l’année s’ils changent', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2027, 0, 1, 18, 10) });
+  const texte = (pause) => aAnnoncer(lu(), lu([], [], pause))[0].texte;
+  const semaine = 'Limite de la semaine atteinte';
+  assert.equal(
+    texte(limite(130, new Date(2027, 0, 2, 9, 0), semaine)),
+    'Limite de la semaine atteinte. #130 reprendra seul le 2 janv. à 09:00',
+  );
+  assert.equal(
+    texte(limite(130, new Date(2027, 0, 1, 20, 0), 'Limite d’usage atteinte')),
+    'Limite d’usage atteinte. #130 reprendra seul à 20:00',
+  );
+  assert.equal(
+    texte(limite(130, new Date(2028, 0, 2, 9, 0))),
+    'Limite de 5 h atteinte. #130 reprendra seul le 2 janv. 2028 à 09:00',
+  );
+});

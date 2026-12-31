@@ -1,7 +1,7 @@
 // V-003 — la carte d'un projet existant : prise en charge proposée, en cours ou interrompue.
 import { bouton, chiffres, h, indisponible, zoneErreur } from '../composants.js';
 import { agir } from '../donnees.js';
-import { abreger, pluriel } from '../format.js';
+import { abreger, finDeLimite, pluriel, rienNeReprend } from '../format.js';
 import { envoyeur } from './ticket.js';
 
 const PROPOSEE = {
@@ -97,14 +97,22 @@ function carteAEnvoyer(textes) {
   let avaitDesFichiers = false;
   function remplir(etat) {
     lu = etat;
-    const { commits, fichiers_suivis, version, fichiers, raison, cause } =
+    const { commits, fichiers_suivis, version, fichiers, raison, cause, limite } =
       etat.atelier.prise_en_charge;
-    const nouvelle = JSON.stringify([commits, fichiers_suivis, version, fichiers, raison, cause]);
+    const nouvelle = JSON.stringify([
+      commits,
+      fichiers_suivis,
+      version,
+      fichiers,
+      raison,
+      cause,
+      limite,
+    ]);
     if (agit.hasAttribute('aria-busy')) return;
     focusARendre ||= document.activeElement === agit;
     if (nouvelle !== signature) {
       signature = nouvelle;
-      dite.textContent = cause;
+      dite.textContent = limite ? rienNeReprend(finDeLimite(limite)) : cause;
       faits.replaceChildren(
         chiffres([
           ['Commits', commits],

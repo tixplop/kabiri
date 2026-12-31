@@ -12,7 +12,7 @@ import {
   zoneErreur,
 } from '../composants.js';
 import { agir } from '../donnees.js';
-import { montant, pluriel, sansPoint } from '../format.js';
+import { finDeLimite, montant, pluriel, rienNeReprend, sansPoint } from '../format.js';
 import { contenuDe, DEMANDER, IMAGES, libelleDEnvoi, quandEnvoyable } from './question.js';
 import { laPriseEnCharge } from './prise-en-charge.js';
 import { envoyeur, montrer, ouvrirTicket, ticketsDe } from './ticket.js';
@@ -231,7 +231,10 @@ const construire = (etat, envoyer) =>
   );
 
 function arrete(etat, droite) {
-  const { phases, phase, idee, cause, spec } = etat.atelier;
+  const { phases, phase, idee, cause, limite, spec } = etat.atelier;
+  let coupure = null;
+  if (limite) coupure = rienNeReprend(finDeLimite(limite));
+  else if (cause) coupure = `La session s'est coupée\u00a0: ${sansPoint(cause)}.`;
   const erreur = zoneErreur();
   const envoyer = envoyeur(droite, erreur);
   return [
@@ -242,7 +245,7 @@ function arrete(etat, droite) {
       }),
     ),
     idee ? h('p', null, idee) : null,
-    cause ? h('p', null, `La session s'est coupée\u00a0: ${sansPoint(cause)}.`) : null,
+    coupure ? h('p', null, coupure) : null,
     h(
       'p',
       { class: 'doux' },
@@ -398,7 +401,7 @@ function leDeroule(etat) {
   if (evolution) vue = evolutionValidee;
   else if (atelier.validee) vue = validee;
   else if (atelier.etat === 'arrete') vue = arrete;
-  const { phase, idee, cause, raison, raison_construire, spec } = atelier;
+  const { phase, idee, cause, limite, raison, raison_construire, spec } = atelier;
   siChange(
     droite,
     [
@@ -407,6 +410,7 @@ function leDeroule(etat) {
       questions.map((q) => q.id),
       idee,
       cause,
+      limite,
       raison,
       raison_construire,
       spec,

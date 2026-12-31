@@ -15,6 +15,7 @@ import {
   lancerKabiri,
   lancerTraitement,
   occuperLAnalyse,
+  ticket,
 } from './aides.js';
 
 let kabiri;
@@ -83,6 +84,127 @@ test('REQ014_AC5 : en pause, l’avis cite le ticket et sa cause, puis « Contin
   await expect(texte(pause)).toHaveText(
     "En pause. #3 n'est pas livré, à ta demande. Il reste dans « Prêt ». Rien ne démarre avant que tu mettes un ticket dans « Prêt » ou que tu continues.",
   );
+});
+
+test('REQ014_AC5_AC21_AC31_AC32_AC33_AC35 REQ097_AC8_AC9_AC10 : une limite d’usage sur le kanban (P-029)', async ({
+  page,
+  context,
+}) => {
+  kabiri = await lancerKabiri();
+  await kabiri.connecter(context);
+  await page.clock.setFixedTime(new Date(2026, 11, 30, 18, 10));
+  await page.setViewportSize({ width: 390, height: 844 });
+  const heure = (h, jour = 30) => new Date(2026, 11, jour, h, 0).toISOString();
+  const NOM = 'Limite de 5 h atteinte';
+  const limite = (id) => ({ ticket: id, genre: 'limite', cause: NOM, fin: heure(20) });
+  const interrompu = (id, titre) => ticket(id, titre, 'en-cours', { cause: NOM });
+  let kanban = contenuKanban([
+    interrompu(41, 'Convertir les mesures'),
+    ticket(43, 'Trier les notes', 'en-cours', { commande: '2026-12-30T17:00:00Z' }),
+  ]);
+  let traitement = { pauses: [limite(41)], attente: null };
+  await page.route('**/donnees/kanban.json', (route) => route.fulfill({ json: kanban }));
+  await page.route('**/donnees/traitement.json', (route) => route.fulfill({ json: traitement }));
+  await page.goto(`${kabiri.adresse}/#/`);
+  const montrer = (pauses, attente = null) => {
+    traitement = { pauses, attente };
+    kabiri.relire();
+  };
+  const sansDefilement = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+  const pause = avis(page, 'En pause.');
+  const seule = 'En pause. Limite de 5 h atteinte. #41 reprendra seul à 20:00.';
+  await expect(texte(pause)).toHaveText(`${seule} #43 continue pendant la pause.`);
+  await expect(pause.getByRole('button', { name: 'Continuer' })).toBeEnabled();
+  const carte = colonne(page, 'Développement').locator('.ticket[data-id="41"]');
+  await expect(carte).toContainText('Interrompu');
+  await expect(carte).toContainText(NOM);
+  await expect(carte).toContainText('Kabiri le reprendra en premier.');
+  expect(await sansDefilement()).toBe(0);
+  // #43 a fini : sa phrase part.
+  kanban = contenuKanban([interrompu(41, 'Convertir les mesures')]);
+  kabiri.relire();
+  await expect(texte(pause)).toHaveText(seule);
+
+  // Heure inconnue : la pause d'une session coupée.
+  montrer([{ ticket: 41, genre: 'coupure', cause: 'limite de 5 h atteinte' }]);
+  await expect(texte(pause)).toHaveText(
+    "En pause. La session de #41 s'est coupée : limite de 5 h atteinte. Il sera repris en premier quand tu continueras.",
+  );
+
+  // Deux causes sans limite, le premier arrêté en haut.
+  kanban = contenuKanban([
+    ticket(41, 'Convertir les mesures', 'à-trier', {
+      cause: 'tests rouges',
+      bloque: '2026-12-30T10:00:00Z',
+    }),
+    interrompu(43, 'Trier les notes'),
+  ]);
+  const echec = { ticket: 41, genre: 'echec', cause: 'tests rouges' };
+  montrer([echec, { ticket: 43, genre: 'coupure', cause: 'erreur' }]);
+  const phrases = pause.getByRole('listitem');
+  const phraseEchec = "#41 n'a pas abouti : tests rouges. Il est revenu dans « À trier ».";
+  const phraseCoupure =
+    "La session de #43 s'est coupée : erreur. Il sera repris en premier quand tu continueras.";
+  await expect(phrases).toHaveText([phraseEchec, phraseCoupure]);
+  // Le texte entier : la phrase d'ouverture, sans espace avant la liste.
+  const deux = (ouverture, ...liste) =>
+    ['En pause. Deux tickets se sont arrêtés.', ouverture].join('') + liste.join('');
+  const geste = ' Rien ne démarre avant que tu mettes un ticket dans « Prêt » ou que tu continues.';
+  await expect(texte(pause)).toHaveText(deux(geste, phraseEchec, phraseCoupure));
+  await expect(pause.getByRole('button')).toHaveText(['Continuer']);
+  await expect(colonne(page, 'À trier').locator('.ticket[data-id="41"]')).toContainText(
+    'Non réalisé : tests rouges',
+  );
+
+  // L'un des deux arrêté par une limite.
+  montrer([echec, limite(43)]);
+  const phraseLimite = (id) => `Limite de 5 h atteinte. #${id} reprendra seul à 20:00.`;
+  await expect(phrases).toHaveText([phraseEchec, phraseLimite(43)]);
+  await expect(texte(pause)).toHaveText(
+    deux(' À part #43, rien ne démarre avant que tu continues.', phraseEchec, phraseLimite(43)),
+  );
+  await expect(pause.getByRole('button')).toHaveText(['Continuer']);
+  expect(await sansDefilement()).toBe(0);
+
+  // Les deux.
+  montrer([limite(41), limite(43)]);
+  await expect(phrases).toHaveText([phraseLimite(41), phraseLimite(43)]);
+  await expect(texte(pause)).toHaveText(deux('', phraseLimite(41), phraseLimite(43)));
+  await expect(pause.getByRole('button')).toHaveText(['Continuer']);
+
+  // Construction, prise en charge et évolution.
+  const interruptions = [
+    ['interrompue', 'Construction interrompue.', 'Reprendre la construction'],
+    ['prise-en-charge-interrompue', 'Prise en charge interrompue.', "Ouvrir l'Atelier"],
+  ];
+  const fins = [
+    [{ nom: NOM, fin: heure(20) }, `${NOM}, fin à 20:00`],
+    [
+      { nom: 'Limite de la semaine atteinte', fin: new Date(2027, 0, 2, 9, 0).toISOString() },
+      'Limite de la semaine atteinte, fin le 2 janv. 2027 à 09:00',
+    ],
+    [{ nom: NOM, fin: heure(9, 31) }, `${NOM}, fin le 31 déc. à 09:00`],
+    [{ nom: NOM }, NOM],
+  ];
+  for (const [genre, debut, action] of interruptions) {
+    for (const [lue, dite] of fins) {
+      montrer([], { genre, cause: lue.nom, limite: lue });
+      await expect(texte(avis(page, debut))).toHaveText(`${debut} ${dite}. Rien ne reprend sans toi.`);
+    }
+    await expect(avis(page, debut).getByRole('button')).toHaveText([action]);
+    expect(await sansDefilement()).toBe(0);
+  }
+  const evolution = avis(page, 'Évolution inachevée.');
+  for (const [lue, dite] of fins) {
+    montrer([], { genre: 'evolution', demande: 'Trier par durée', ouverte: false, limite: lue });
+    await expect(texte(evolution)).toHaveText(
+      `Évolution inachevée. « Trier par durée » n'est pas finie. ${dite}. Les tickets attendent. Rien ne reprend sans toi.`,
+    );
+  }
+  await expect(evolution.getByRole('button')).toHaveText(['Terminer']);
+  expect(await sansDefilement()).toBe(0);
 });
 
 test('REQ015_AC4_AC9_AC10 : les avis d’attente des tickets et leurs débuts', async ({ page, context }) => {

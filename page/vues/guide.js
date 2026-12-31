@@ -193,6 +193,13 @@ const texte = () =>
       "Si la session s'est coupée, « Continuer » reprend le même ticket en premier. Pour une construction interrompue, clique sur « Reprendre la construction ».",
     ),
     p(
+      gras("Limite d'usage atteinte."),
+      " Quand tu atteins une limite de ton abonnement Claude, Kabiri se met en pause. Si l'avis donne une heure, le ticket reprend seul à ce moment-là : laisse Kabiri tourner, tu peux fermer la page. « Continuer » essaie tout de suite. Un ticket mis dans « Prêt » attend son tour.",
+    ),
+    p(
+      "Un atelier, une construction ou une prise en charge ne reprend pas seul : il faut un clic, même après l'heure affichée.",
+    ),
+    p(
       gras('Arrêter un ticket en cours.'),
       " Ouvre-le dans « Kanban », clique sur « Arrêter et remettre à trier », puis confirme. Kabiri se met en pause et le ticket revient dans « À trier ». Une demande garde son travail, et rien n'arrive dans ton projet.",
     ),

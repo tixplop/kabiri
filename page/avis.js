@@ -2,7 +2,15 @@
 // activité interrompue, ou à leur place ce que Kabiri ne peut pas lire, puis arrêt.
 import { avis, bouton, chargement, h } from './composants.js';
 import { agir } from './donnees.js';
-import { abreger, COMMANDES, quand, sansPoint } from './format.js';
+import {
+  abreger,
+  COMMANDES,
+  finDeLimite,
+  heureDeRetour,
+  quand,
+  rienNeReprend,
+  sansPoint,
+} from './format.js';
 import { DEMANDER, ouvrirQuestion, quandEnvoyable, resume, ticketDe } from './vues/question.js';
 import { analyseEnCours, colonneDe } from './vues/ticket.js';
 
@@ -65,11 +73,13 @@ const PAUSES = {
   ],
   refus: [(n) => `#${n} n'est pas livré, à ta demande`, `Il reste dans ${PRET}.`],
   demande: [(n) => `#${n} est arrêté à ta demande`, REVENU],
+  // Sans suite : la limite dit elle-même quand le ticket reprend.
+  limite: [(n, cause, fin) => `${cause}. #${n} reprendra seul ${heureDeRetour(fin)}`],
   retour: [(n, cause) => `#${n} est fini, mais pas encore dans le projet\u00a0: ${cause}`],
 };
 
-export const constatPause = ({ ticket, genre, cause }) =>
-  PAUSES[genre][0](ticket, sansPoint(cause));
+export const constatPause = ({ ticket, genre, cause, fin }) =>
+  PAUSES[genre][0](ticket, sansPoint(cause), fin);
 
 // Ouvrir l'Atelier ne modifie rien : le bouton reste actif quand Kabiri est arrêté.
 function versAtelier() {
@@ -86,20 +96,28 @@ function versAtelier() {
 const phrasePause = (pause) =>
   [`${constatPause(pause)}.`, PAUSES[pause.genre][1]].filter(Boolean).join(' ');
 
+// Ce qui attend un geste ; une limite dit elle-même que son ticket repart seul.
+function repriseDeDeux(pauses) {
+  const limites = pauses.filter((p) => p.genre === 'limite');
+  if (!limites.length) return REPRISE;
+  if (limites.length === pauses.length) return null;
+  return `À part #${limites[0].ticket}, rien ne démarre avant que tu continues.`;
+}
+
 // Une cause : sa phrase, la reprise, et l'autre ticket s'il travaille. Deux : une liste.
 function avisPause(etat, pauses, redessiner) {
   const action = duTraitement(etat, 'Continuer', 'continuer', redessiner);
   const debut = 'En pause.';
   if (pauses.length > 1) {
-    const texte = `Deux tickets se sont arrêtés. ${REPRISE}`;
+    const texte = ['Deux tickets se sont arrêtés.', repriseDeDeux(pauses)].filter(Boolean).join(' ');
     return avis({ debut, texte, causes: pauses.map(phrasePause), action });
   }
   const [pause] = pauses;
   const autre = colonneDe(etat, 'en-cours').find((t) => !t.cause && t.id !== pause.ticket);
   const texte = [
     phrasePause(pause),
-    // La phrase d'une coupure dit déjà quand le ticket reprend.
-    pause.genre === 'coupure' ? null : REPRISE,
+    // La phrase d'une coupure ou d'une limite dit déjà quand le ticket reprend.
+    ['coupure', 'limite'].includes(pause.genre) ? null : REPRISE,
     autre ? `#${autre.id} continue pendant la pause.` : null,
   ];
   return avis({ debut, texte: texte.filter(Boolean).join(' '), action });
@@ -110,9 +128,13 @@ function avisAttente(etat, attente, redessiner) {
     const ouverte = attente.ouverte
       ? ' Si elle tourne encore dans un terminal, attends sa fin.'
       : '';
+    const tickets = 'Les tickets attendent';
+    const suite = attente.limite
+      ? `${finDeLimite(attente.limite)}. ${rienNeReprend(tickets)}`
+      : `${tickets}.`;
     return avis({
       debut: 'Évolution inachevée.',
-      texte: `«\u00a0${attente.demande}\u00a0» n'est pas finie. Les tickets attendent.${ouverte}`,
+      texte: `«\u00a0${attente.demande}\u00a0» n'est pas finie. ${suite}${ouverte}`,
       action: duTraitement(etat, 'Terminer', 'terminer', redessiner),
     });
   }
@@ -191,11 +213,11 @@ const INTERRUPTIONS = {
 };
 
 // Une activité interrompue : en plus du kanban, dans la commande en cours.
-function avisInterruption(etat, { genre, cause }, redessiner) {
+function avisInterruption(etat, { genre, cause, limite }, redessiner) {
   const [debut, action] = INTERRUPTIONS[genre];
   return avis({
     debut,
-    texte: `${sansPoint(cause)}. Rien ne reprend sans toi.`,
+    texte: rienNeReprend(limite ? finDeLimite(limite) : sansPoint(cause)),
     action: action(etat, redessiner),
   });
 }
