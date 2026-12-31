@@ -1450,6 +1450,19 @@ pub fn analyse(projet: &Projet, rang: usize) -> Appel {
     Appel::attendre(dossier_d_analyse(projet, rang))
 }
 
+/// Finit cette analyse, la demande dépendant de `depend_de`.
+pub fn conclure_l_analyse(appel: &Appel, depend_de: &str) {
+    let reponse = format!("Fait.\nDépend de: {depend_de}");
+    appel.finir(&json!({"is_error": false, "result": reponse}).to_string());
+}
+
+/// Attend le résultat de l'analyse du ticket.
+pub fn attendre_analyse(projet: &Projet, id: u64, etat: &str) {
+    attendre_que(&format!("analyse de #{id} {etat}"), || {
+        ticket(projet, id)["analyse"]["etat"] == etat
+    });
+}
+
 /// Un plan avec une tâche à faire, et l'évolution « Trier par durée » dans l'historique.
 pub fn evolution_inachevee(projet: &Projet) {
     ecrire(projet, ".kabiri/factory/plan.md", PLAN_A_FAIRE);
@@ -1464,5 +1477,11 @@ pub fn evolution_inachevee(projet: &Projet) {
 
 /// Règle « Développements en même temps » sur 1, pour les tests qui n'en mènent qu'un à la fois.
 pub fn un_seul_developpement(projet: &Projet) {
-    ecrire(projet, ".kabiri/reglages.json", "{\"developpements\":1}\n");
+    regler_les_developpements(projet, 1);
+}
+
+/// Écrit ce réglage de « Développements en même temps » dans le fichier du projet.
+pub fn regler_les_developpements(projet: &Projet, places: u8) {
+    let reglages = json!({"accepterRecommandations": false, "developpements": places});
+    ecrire(projet, ".kabiri/reglages.json", &format!("{reglages}\n"));
 }

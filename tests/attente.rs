@@ -8,11 +8,13 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
+use commun::depot::projet_git_avec_analyses;
 use commun::{
     FICHIER_KANBAN, KANBAN_ILLISIBLE, MCP_ILLISIBLE, PLAN_A_FAIRE, PLAN_FAIT, Projet, REUSSIE,
-    agir, attendre_que, attente, aucune_session, continuer, demande, donnees, ecrire,
-    evolution_inachevee, fichiers, git, lancer, lire_traitement, page, pas_de_session, poster,
-    projet, refus, reussie, session, suivi, suivi_sh, texte, ticket, vit,
+    agir, analyse, attendre_analyse, attendre_que, attente, aucune_session, conclure_l_analyse,
+    continuer, demande, donnees, ecrire, evolution_inachevee, fichiers, git, lancer,
+    lire_traitement, page, pas_de_session, poster, projet, refus, regler_les_developpements,
+    reussie, session, suivi, suivi_sh, texte, ticket, un_seul_developpement, vit,
 };
 
 /// Ce que la page lit du traitement.
@@ -190,6 +192,46 @@ fn REQ015_AC3_des_fichiers_non_commites_retiennent_les_tickets_jusqu_au_commit()
         session(&projet, 1).lire("entree"),
         "/factory:improve export"
     );
+    assert_eq!(attente(&projet), Value::Null);
+}
+
+#[test]
+fn REQ015_AC3_pendant_un_developpement_les_fichiers_non_commites_sont_dits() {
+    let projet = projet_git_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    demande(&projet, "un");
+    let une = session(&projet, 1);
+    ecrire(&projet, "humain.txt", "à moi");
+    assert_eq!(attente(&projet), Value::Null, "rien d'autre à faire partir");
+
+    // « deux » attend #1 : aucune demande ne pourrait partir.
+    demande(&projet, "deux");
+    conclure_l_analyse(&analyse(&projet, 1), "#1");
+    attendre_analyse(&projet, 2, "terminée");
+    assert_eq!(attente(&projet), Value::Null);
+
+    // « trois » n'attend rien : la page dit ce qui le retient.
+    demande(&projet, "trois");
+    conclure_l_analyse(&analyse(&projet, 2), "aucun");
+    attendre_analyse(&projet, 3, "terminée");
+    let fichiers = json!({"genre": "fichiers", "fichiers": ["humain.txt"]});
+    assert_eq!(attente(&projet), fichiers);
+    aucune_session(&projet, 2);
+    assert_eq!(ticket(&projet, 3)["statut"], "analyse");
+    assert!(
+        une.processus().iter().all(|p| vit(p)),
+        "le développement continue"
+    );
+
+    // Aucune place libre : rien à dire.
+    un_seul_developpement(&projet);
+    assert_eq!(attente(&projet), Value::Null);
+    regler_les_developpements(&projet, 2);
+    assert_eq!(attente(&projet), fichiers);
+
+    git(&projet, &["add", "humain.txt"]);
+    git(&projet, &["commit", "--quiet", "-m", "à la main"]);
+    assert_eq!(session(&projet, 2).lire("entree"), "/factory:improve trois");
     assert_eq!(attente(&projet), Value::Null);
 }
 

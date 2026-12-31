@@ -11,15 +11,25 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use commun::depot::{
-    coder, commiter, depenser_dans_la_copie, lu, poser, projet_a_fusionner, projet_git, sortie,
-    tete,
+    coder, commiter, commiter_en_copie, depenser_dans_la_copie, lu, poser, projet_a_fusionner,
+    projet_git, projet_git_avec_analyses, sortie, tete,
 };
 use commun::{
-    Appel, Projet, REUSSIE, Relais, agir, analyse, attendre_que, attendre_statut, aucune_session,
-    continuer, courant, dans_la_session, demande, donnees, dossier_d_analyse, dossier_de_session,
-    ecrire, ecrire_message, git, kanban, lancer, lever_la_pause, pas_de_session, pause, projet,
-    reussie, script, session, ticket, verdict, vit,
+    Appel, Projet, REUSSIE, Relais, agir, analyse, attendre_analyse, attendre_la_fin, attendre_que,
+    attendre_statut, aucune_session, conclure_l_analyse, continuer, courant, dans_la_session,
+    demande, donnees, dossier_d_analyse, dossier_de_session, ecrire, ecrire_message, git, kanban,
+    lancer, lancer_et, lever_la_pause, pas_de_session, pause, projet, regler_les_developpements,
+    remettre_dans_pret, reussie, script, session, ticket, verdict, vit,
 };
+
+/// Mène « un » puis « deux », chacun dans sa copie ; le faux claude tient leurs analyses.
+fn deux_en_developpement(projet: &Projet) -> [Appel; 2] {
+    demande(projet, "un");
+    let une = session_de(projet, "un");
+    demande(projet, "deux");
+    analyser(projet, 1, "deux", "aucun");
+    [une, session_de(projet, "deux")]
+}
 
 const COUPEE: &str = r#"{"is_error": true, "result": "limite"}"#;
 
@@ -30,7 +40,8 @@ fn session_de(projet: &Projet, texte: &str) -> Appel {
     attendre_que(&format!("session de « {texte} »"), || {
         let trouvee = (1..20).find(|&r| {
             let dossier = dossier_de_session(projet, r);
-            dossier.join("pid").exists()
+            // Tuée avec Kabiri, une session n'a pas écrit sa fin.
+            fs::read_to_string(dossier.join("pid")).is_ok_and(|pid| vit(pid.trim()))
                 && !dossier.join("fin").exists()
                 && fs::read_to_string(dossier.join("entree")).is_ok_and(|e| e == attendu)
         });
@@ -44,13 +55,6 @@ fn session_de(projet: &Projet, texte: &str) -> Appel {
 fn lancees(projet: &Projet) -> usize {
     let sessions = fs::read_dir(projet.memoire("sessions")).expect("sessions");
     sessions.count()
-}
-
-/// Attend le résultat de l'analyse du ticket.
-fn attendre_analyse(projet: &Projet, id: u64, etat: &str) {
-    attendre_que(&format!("analyse de #{id} {etat}"), || {
-        ticket(projet, id)["analyse"]["etat"] == etat
-    });
 }
 
 /// Attend la seconde qui suit le départ du ticket : un autre départ n'est plus retenu par son
@@ -73,8 +77,7 @@ fn analyser(projet: &Projet, rang: usize, texte: &str, depend_de: &str) {
     let appel = analyse(projet, rang);
     let entree = appel.lire("entree");
     assert!(entree.contains(texte), "{entree}");
-    let reponse = format!("Fait.\nDépend de: {depend_de}");
-    appel.finir(&json!({"is_error": false, "result": reponse}).to_string());
+    conclure_l_analyse(&appel, depend_de);
 }
 
 fn en_developpement(projet: &Projet) -> Vec<u64> {
@@ -91,8 +94,7 @@ fn en_developpement(projet: &Projet) -> Vec<u64> {
 #[test]
 fn REQ096_AC1_AC2_AC9_REQ077_AC3_AC21_REQ013_AC1_deux_demandes_avancent_la_troisieme_est_analysee()
 {
-    let projet = projet_git();
-    fs::create_dir_all(projet.memoire("faux-analyses")).expect("faux claude");
+    let projet = projet_git_avec_analyses();
     for texte in ["un", "deux", "trois"] {
         reussie(projet.kanban(&["soumettre", "prêt"], texte));
     }
@@ -280,14 +282,9 @@ fn REQ097_AC1_AC2_AC4_AC7_REQ096_AC3_AC8_REQ014_AC1_deux_tickets_separes_jusqu_a
 
 #[test]
 fn REQ097_AC2_AC3_AC6_REQ014_AC1_AC3_l_echec_la_coupure_et_l_arret_d_un_ticket_laissent_l_autre() {
-    let projet = projet_git();
-    fs::create_dir_all(projet.memoire("faux-analyses")).expect("faux claude");
+    let projet = projet_git_avec_analyses();
     let _kabiri = lancer(&projet, "0");
-    demande(&projet, "un");
-    let une = session_de(&projet, "un");
-    demande(&projet, "deux");
-    analyser(&projet, 1, "deux", "aucun");
-    let deux = session_de(&projet, "deux");
+    let [une, deux] = deux_en_developpement(&projet);
 
     // #1 n'aboutit pas : pause. Rien ne démarre ni ne s'analyse, #2 va jusqu'à « Fait ».
     verdict(&une, &["bloqué", "1", "test rouge"]);
@@ -366,8 +363,7 @@ fn REQ097_AC2_AC3_AC6_REQ014_AC1_AC3_l_echec_la_coupure_et_l_arret_d_un_ticket_l
 #[test]
 fn REQ079_AC5_REQ001_AC4_l_analyse_arretee_laisse_le_developpement_et_l_arret_de_kabiri_les_arrete_tous()
  {
-    let projet = projet_git();
-    fs::create_dir_all(projet.memoire("faux-analyses")).expect("faux claude");
+    let projet = projet_git_avec_analyses();
     let mut kabiri = lancer(&projet, "0");
     demande(&projet, "un");
     let une = session_de(&projet, "un");
@@ -447,4 +443,190 @@ fn REQ096_AC6_sans_copie_possible_un_seul_ticket_est_en_developpement() {
     pas_de_session(&avec_module, 3);
     assert_eq!(pause(&avec_module), Value::Null);
     assert_eq!(ticket(&avec_module, 2)["statut"], "analyse");
+}
+
+#[test]
+fn REQ100_AC1_REQ001_AC8_REQ014_AC4_deux_tickets_reprennent_chacun_dans_sa_copie() {
+    let projet = projet_git_avec_analyses();
+    let mut kabiri = lancer(&projet, "0");
+    let mut appels = deux_en_developpement(&projet);
+    let codes = appels.each_ref().map(courant);
+    assert_ne!(codes[0], codes[1]);
+    for (code, nom) in codes.iter().zip(["un", "deux"]) {
+        poser(code.join(format!("{nom}.rs")), nom);
+        commiter_en_copie(code, nom);
+        poser(code.join("neuf.rs"), nom);
+        poser(
+            code.join(".kabiri/factory/plan.md"),
+            &format!("plan {nom}\n"),
+        );
+    }
+
+    // Tué, puis arrêté normalement.
+    for (signal, deja) in [("KILL", 2), ("TERM", 4)] {
+        let mut anciens = Vec::new();
+        for appel in &appels {
+            fs::write(appel.0.join("commande"), "").expect("commande demandée");
+            attendre_que("commande lancée", || appel.0.join("commande.pid").exists());
+            anciens.extend(appel.processus());
+            anciens.push(appel.lire("commande.pid").trim().to_string());
+        }
+        kabiri.arreter_par(signal);
+        if signal == "KILL" {
+            assert!(anciens.iter().all(|p| vit(p)), "{anciens:?}");
+        }
+        kabiri = lancer(&projet, "0");
+        let reprises = ["un", "deux"].map(|texte| session_de(&projet, texte));
+        assert!(!anciens.iter().any(|p| vit(p)), "{signal} {anciens:?}");
+        for ((reprise, ancienne), (code, nom)) in reprises
+            .iter()
+            .zip(&appels)
+            .zip(codes.iter().zip(["un", "deux"]))
+        {
+            assert_eq!(&courant(reprise), code);
+            assert_ne!(
+                reprise.option("--session-id"),
+                ancienne.option("--session-id")
+            );
+            assert_eq!(sortie(code, &["log", "-1", "--format=%s"]), nom);
+            assert_eq!(sortie(code, &["status", "--porcelain"]), "?? neuf.rs");
+            assert_eq!(lu(code.join("neuf.rs")), nom);
+            let plan = lu(code.join(".kabiri/factory/plan.md"));
+            assert_eq!(plan, format!("plan {nom}\n"));
+        }
+        aucune_session(&projet, deja + 3);
+        assert_eq!(en_developpement(&projet), [1, 2]);
+        appels = reprises;
+    }
+}
+
+#[test]
+fn REQ100_AC2_les_sessions_restees_puis_le_retour_coupe_puis_les_tickets() {
+    let projet = projet_git_avec_analyses();
+    let mut kabiri = lancer_et(&projet, "0", &[("KABIRI_ARRET_DU_RETOUR", "note")]);
+    let [une, deux] = deux_en_developpement(&projet);
+    let code = courant(&une);
+    let anciens = une.processus();
+    coder(&deux, "deux.rs", "// deux\n");
+    verdict(&deux, &["fait", "2"]);
+    attendre_la_fin(&mut kabiri);
+    assert!(anciens.iter().all(|p| vit(p)), "{anciens:?}");
+    assert_eq!(en_developpement(&projet), [1, 2]);
+    assert!(!projet.dossier.join("deux.rs").exists());
+
+    let _kabiri = lancer(&projet, "0");
+    // Arrêtées dès avant l'annonce de la page, que le retour et les tickets suivent.
+    assert!(!anciens.iter().any(|p| vit(p)), "{anciens:?}");
+    let reprise = session_de(&projet, "un");
+    assert_eq!(ticket(&projet, 2)["statut"], "fait");
+    assert_eq!(lu(projet.dossier.join("deux.rs")), "// deux\n");
+    assert_eq!(courant(&reprise), code);
+    aucune_session(&projet, 4);
+}
+
+#[test]
+fn REQ100_AC3_REQ099_AC3_le_reglage_vaut_a_la_reprise_et_a_chaque_depart() {
+    let projet = projet_git_avec_analyses();
+    let mut kabiri = lancer(&projet, "0");
+    deux_en_developpement(&projet);
+    assert_eq!(kabiri.arreter_par("TERM"), Some(0));
+
+    // Réglé sur 1 : l'un après l'autre, et « trois » ne passe pas devant.
+    regler_les_developpements(&projet, 1);
+    let _kabiri = lancer(&projet, "0");
+    let une = session_de(&projet, "un");
+    demande(&projet, "trois");
+    analyser(&projet, 2, "trois", "aucun");
+    attendre_analyse(&projet, 3, "terminée");
+    passer_son_heure(&projet, 1);
+    aucune_session(&projet, 4);
+    verdict(&une, &["fait", "1"]);
+    let deux = session_de(&projet, "deux");
+    passer_son_heure(&projet, 2);
+    aucune_session(&projet, 5);
+
+    // De 1 à 2 sans relancer : la demande prête démarre.
+    regler_les_developpements(&projet, 2);
+    let trois = session_de(&projet, "trois");
+    assert_eq!(en_developpement(&projet), [2, 3]);
+
+    // De 2 à 1 : les deux finissent, et aucune autre ne démarre avant.
+    regler_les_developpements(&projet, 1);
+    demande(&projet, "quatre");
+    analyser(&projet, 3, "quatre", "aucun");
+    attendre_analyse(&projet, 4, "terminée");
+    verdict(&deux, &["fait", "2"]);
+    attendre_statut(&projet, 2, "fait");
+    aucune_session(&projet, 6);
+    assert!(trois.processus().iter().all(|p| vit(p)));
+    verdict(&trois, &["fait", "3"]);
+    attendre_statut(&projet, 3, "fait");
+    session_de(&projet, "quatre");
+}
+
+#[test]
+fn REQ100_AC4_le_travail_d_avant_la_mise_a_jour_est_retrouve() {
+    let projet = projet_git();
+    let mut kabiri = lancer(&projet, "0");
+    demande(&projet, "gardé");
+    let garde = session_de(&projet, "gardé");
+    coder(&garde, "garde.rs", "// gardé\n");
+    verdict(&garde, &["bloqué", "1", "test rouge"]);
+    attendre_statut(&projet, 1, "à-trier");
+    lever_la_pause(&projet);
+    demande(&projet, "en cours");
+    let en_cours = session_de(&projet, "en cours");
+    let code = courant(&en_cours);
+    coder(&en_cours, "cours.rs", "// cours\n");
+    poser(code.join("neuf.rs"), "// neuf\n");
+    assert_eq!(kabiri.arreter_par("TERM"), Some(0));
+    // Une version précédente ne notait pas l'emplacement d'un ticket.
+    let etat = code.parent().expect("dossier des copies");
+    for id in [1, 2] {
+        fs::remove_file(etat.join(format!("tickets/{id}/emplacement"))).expect("note");
+    }
+
+    let _kabiri = lancer(&projet, "0");
+    let reprise = session_de(&projet, "en cours");
+    assert_eq!(courant(&reprise), code);
+    assert_eq!(lu(code.join("cours.rs")), "// cours\n");
+    assert_eq!(lu(code.join("neuf.rs")), "// neuf\n");
+    coder(&reprise, "neuf.rs", "// neuf\n");
+    verdict(&reprise, &["fait", "2"]);
+    attendre_statut(&projet, 2, "fait");
+    remettre_dans_pret(&projet, 1);
+    let reprise = session_de(&projet, "gardé");
+    assert_eq!(lu(courant(&reprise).join("garde.rs")), "// gardé\n");
+}
+
+#[test]
+fn REQ100_AC2_REQ014_AC1_AC4_REQ097_AC2_un_retour_bloque_au_lancement_laisse_reprendre_l_autre() {
+    let projet = projet_git_avec_analyses();
+    let mut kabiri = lancer_et(&projet, "0", &[("KABIRI_ARRET_DU_RETOUR", "note")]);
+    let [une, deux] = deux_en_developpement(&projet);
+    let code = courant(&une);
+    // « trois » est prête à partir, « quatre » en cours d'analyse.
+    demande(&projet, "trois");
+    analyser(&projet, 2, "trois", "aucun");
+    attendre_analyse(&projet, 3, "terminée");
+    demande(&projet, "quatre");
+    analyse(&projet, 3);
+    coder(&deux, "deux.rs", "// deux\n");
+    verdict(&deux, &["fait", "2"]);
+    attendre_la_fin(&mut kabiri);
+    ecrire(&projet, "deux.rs", "// à moi\n");
+
+    let _kabiri = lancer(&projet, "0");
+    let reprise = session_de(&projet, "un");
+    assert_eq!(courant(&reprise), code);
+    assert_eq!(ticket(&projet, 2)["statut"], "à-trier");
+    let cause = ticket(&projet, 2)["cause"].to_string();
+    assert!(cause.contains("deux.rs"), "{cause}");
+    assert_eq!(lu(projet.dossier.join("deux.rs")), "// à moi\n");
+    // Sans « Continuer » : la pause reste, et rien d'autre ne démarre ni ne s'analyse.
+    assert_eq!(pause(&projet)["ticket"], 2);
+    aucune_session(&projet, 4);
+    assert!(!dossier_d_analyse(&projet, 4).exists());
+    assert_eq!(ticket(&projet, 3)["statut"], "analyse");
+    assert_eq!(en_developpement(&projet), [1]);
 }

@@ -141,6 +141,13 @@ pub fn projet_git() -> Projet {
     projet
 }
 
+/// Comme `projet_git`, le faux claude tenant les analyses en cours.
+pub fn projet_git_avec_analyses() -> Projet {
+    let projet = projet_git();
+    fs::create_dir_all(projet.memoire("faux-analyses")).expect("faux claude");
+    projet
+}
+
 /// La session écrit ce fichier dans sa copie et le commite.
 pub fn coder(appel: &Appel, nom: &str, contenu: &str) {
     let code = courant(appel);

@@ -304,6 +304,13 @@ impl Etat {
         }
     }
 
+    /// Les tickets qui ont mis en pause : aucun ne repart avant qu'elle soit levée.
+    fn retenus(&self) -> Vec<u64> {
+        let interne = self.interne();
+        let causes = interne.pause.iter().flat_map(|pause| &pause.causes);
+        causes.map(|c| c.ticket).collect()
+    }
+
     /// Lève la pause si un ticket a été mis dans « Prêt », puis dit s'il en reste une.
     pub fn en_pause(&self, memoire: &Memoire) -> bool {
         let prets = prets(memoire);
@@ -378,7 +385,8 @@ impl Etat {
     }
 
     /// Des choix de MCP illisibles passent avant tout, dès qu'aucune activité n'est menée. Sinon,
-    /// aucune attente tant qu'un ticket est en cours, ou pendant qu'une évolution se finit.
+    /// aucune attente pendant qu'une évolution se finit ; pendant un développement, les seuls
+    /// fichiers non commités, et si une autre demande pourrait partir.
     fn attente(&self, memoire: &Memoire, activites: &Activites) -> Result<Option<Attente>, Erreur> {
         if activites.libre()
             && let Err(e) = mcp::lire(memoire)
@@ -396,14 +404,33 @@ impl Etat {
         if activites.prend_en_charge() {
             return Ok(Some(Attente::PriseEnCharge));
         }
-        if self.interne().terminer || tickets::lire(memoire)?.premier(Statut::EnCours).is_some() {
+        if self.interne().terminer {
+            return Ok(None);
+        }
+        let kanban = tickets::lire(memoire)?;
+        let developpement = kanban.premier(Statut::EnCours).is_some();
+        if developpement && !pourrait_partir_a_cote(memoire, &kanban)? {
             return Ok(None);
         }
         // Pendant un retour, les fichiers qu'il écrit passeraient pour ceux de l'humain.
         let lisible = self.projet.try_read();
         let attente = empechement(memoire)?;
-        Ok(attente.filter(|a| lisible.is_ok() || !matches!(a, Attente::Fichiers { .. })))
+        Ok(attente.filter(|a| match a {
+            Attente::Fichiers { .. } => lisible.is_ok(),
+            _ => !developpement,
+        }))
     }
+}
+
+/// Pendant un développement : il reste une place, et une demande partirait dans sa copie.
+fn pourrait_partir_a_cote(memoire: &Memoire, kanban: &tickets::Kanban) -> Result<bool, Erreur> {
+    let developpes = kanban
+        .tickets
+        .iter()
+        .filter(|t| t.statut == Statut::EnCours);
+    let developpes: Vec<u64> = developpes.map(|t| t.id).collect();
+    let places = reglages::developpements(memoire);
+    Ok(kanban.a_developper(&developpes, places).is_some() && copie::possible(memoire.projet())?)
 }
 
 /// Les tickets de « Prêt », chacun avec la date où il y a été mis.
@@ -711,9 +738,10 @@ impl Traitement {
         }
     }
 
-    /// Finit l'évolution si « Terminer » l'a demandé. Sinon, hors pause et s'il reste une place,
-    /// confie à une tâche de `menes` un ticket en cours que rien ne mène, ou le suivant de
-    /// « Analyse » ou de « Prêt » si rien ne le retient.
+    /// Finit l'évolution si « Terminer » l'a demandé. Sinon, s'il reste une place, confie à une
+    /// tâche de `menes` un ticket en cours que rien ne mène, ou le suivant de « Analyse » ou de
+    /// « Prêt » si rien ne le retient. En pause, seul repart un ticket en cours qui n'en est pas la
+    /// cause.
     async fn avancer(&self, menes: &mut JoinSet<()>) {
         // Tant que l'import est proposé, aucun ticket n'est traité.
         if import::possible(&self.memoire) {
@@ -732,9 +760,7 @@ impl Traitement {
             self.etat.interne().terminer = false;
             return;
         }
-        if self.en_pause() {
-            return;
-        }
+        let pause = self.en_pause();
         // Jusqu'à la prise du ticket, aucun retour ne change le projet : il part d'avant ou
         // d'après.
         let depart = self.etat.projet.read().await;
@@ -745,7 +771,12 @@ impl Traitement {
             return;
         };
         let places = reglages::developpements(&self.memoire);
-        let Some(ticket) = kanban.a_developper(&occupes, places) else {
+        let choisi = if pause {
+            kanban.a_reprendre(&occupes, &self.etat.retenus(), places)
+        } else {
+            kanban.a_developper(&occupes, places)
+        };
+        let Some(ticket) = choisi else {
             return;
         };
         // L'historique et la page retrouvent une commande par son heure (DEC-068) : celle d'un
@@ -758,12 +789,14 @@ impl Traitement {
         let repris = ticket.statut == Statut::EnCours;
         // Une livraison, une revue, un audit et l'atelier ne tournent à côté de rien. La pause
         // est relue une fois la réservation obtenue : un arrêt a pu se glisser entre les deux.
+        // Seul un ticket en cours qui n'en est pas la cause repart malgré elle.
         let reserver = || {
             let reservation = match ticket.genre {
                 Genre::Demande => self.activites.reserver_une_demande(ticket.id, places),
                 _ => self.activites.reserver(Sujet::Ticket(ticket.id)),
             };
-            reservation.filter(|_| !self.en_pause())
+            reservation
+                .filter(|_| !self.en_pause() || repris && !self.etat.retenus().contains(&ticket.id))
         };
         let reservation = if repris {
             let Some(reservation) = reserver() else {

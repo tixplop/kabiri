@@ -988,6 +988,22 @@ impl Kanban {
         analyse().or_else(tete)
     }
 
+    /// En pause, le ticket de « Développement » à reprendre quand même : ni mené (`menes`), ni
+    /// retenu par la pause (`retenus`). Un ticket retenu garde sa place parmi les `places`.
+    pub(crate) fn a_reprendre(
+        &self,
+        menes: &[u64],
+        retenus: &[u64],
+        places: usize,
+    ) -> Option<&Ticket> {
+        let developpes = || self.tickets.iter().filter(|t| t.statut == Statut::EnCours);
+        let pris = |t: &&Ticket| menes.contains(&t.id) || retenus.contains(&t.id);
+        if developpes().filter(pris).count() >= places {
+            return None;
+        }
+        developpes().find(|t| !pris(t))
+    }
+
     /// La demande à analyser : d'abord une analyse interrompue, sinon la tête de « Prêt » mise
     /// là avant `seuil`, si elle ne part pas directement et n'a pas de travail gardé.
     pub(crate) fn a_analyser(&self, seuil: &str) -> Option<&Ticket> {
@@ -1912,6 +1928,27 @@ mod tests {
             }
         }
         kanban
+    }
+
+    #[test]
+    fn REQ014_AC3_REQ097_AC2_en_pause_ne_repart_qu_un_ticket_que_la_pause_ne_retient_pas() {
+        let kanban = menees(&[
+            (Statut::EnCours, &[]),
+            (Statut::EnCours, &[]),
+            (Statut::Pret, &[]),
+        ]);
+        let repris = |menes: &[u64], retenus: &[u64], places| {
+            kanban.a_reprendre(menes, retenus, places).map(|t| t.id)
+        };
+        assert_eq!(repris(&[], &[3], 2), Some(1));
+        // Un ticket coupé attend « Continuer » ; l'autre repart.
+        assert_eq!(repris(&[], &[1], 2), Some(2));
+        assert_eq!(repris(&[], &[1, 2], 2), None);
+        // Il garde sa place : réglé sur 1, l'autre ne la prend pas.
+        assert_eq!(repris(&[], &[1], 1), None);
+        assert_eq!(repris(&[2], &[], 1), None);
+        // Aucun nouveau départ.
+        assert_eq!(repris(&[1, 2], &[], 2), None);
     }
 
     fn du_ticket(kanban: &mut Kanban, id: u64) -> &mut Ticket {
