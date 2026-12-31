@@ -22,6 +22,13 @@ export const ecrireTaux = (valeur) =>
   valeur.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 20 });
 export const eurosPourUnDollar = () => `${ecrireTaux(taux.valeur)}\u00a0€ pour 1 dollar`;
 export const enEuros = (usd) => usd * taux.valeur;
+// Le taux saisi ; `null` quand ce n'est pas un nombre plus grand que 0.
+export const lireTaux = (texte) => {
+  const saisi = texte.trim();
+  // Chiffres et virgule ou point seulement : « 1e3 », « 0x1 » et « Infinity » sont du texte.
+  const valeur = /^\d*[.,]?\d+$/.test(saisi) ? Number(saisi.replace(',', '.')) : 0;
+  return valeur > 0 && Number.isFinite(valeur) ? valeur : null;
+};
 
 export const montant = (usd) => {
   const euros = enEuros(usd);

@@ -2,7 +2,17 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { annonces, AVIS_MCP_ILLISIBLE, bouton, espionner, lancerKabiri } from './aides.js';
+import { dateEntiere, ecrireTaux, montant, tauxUtilise } from '../page/format.js';
+import {
+  annonces,
+  AVIS_MCP_ILLISIBLE,
+  bouton,
+  choisirTaux,
+  commande,
+  espionner,
+  historique,
+  lancerKabiri,
+} from './aides.js';
 
 const MESSAGE = AVIS_MCP_ILLISIBLE.replace('Aucun ticket ne démarre. ', '');
 const LECTURE = 'Lecture des MCP dans Claude Code…';
@@ -21,7 +31,8 @@ const NOMS = ['claude.ai Notion', 'context7', 'playwright', 'plugin:figma:figma'
 
 // Les titres des cartes au-dessus des MCP.
 const DEVELOPPEMENTS = 'Développements en même temps';
-const CARTES = ['Questions des sessions', DEVELOPPEMENTS, 'Modèles de tickets'];
+const TAUX = 'Taux de l\'euro';
+const CARTES = ['Questions des sessions', DEVELOPPEMENTS, TAUX, 'Modèles de tickets'];
 const REGLAGE = 'Accepter automatiquement les recommandations';
 
 let kabiri;
@@ -151,6 +162,11 @@ test('REQ046_AC10_AC11_AC12_AC14_AC15_AC16_AC26_AC27_REQ047_AC1_AC7_AC8_AC9_REQ0
   await expect(caseReglage(page)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('radio', { name: '2 développements', exact: true })).toBeFocused();
+  // La carte du taux : « Revenir au taux de Kabiri », désactivé, n'est pas sur le chemin.
+  await page.keyboard.press('Tab');
+  await expect(carteTaux(page).champ).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(carteTaux(page).enregistrer).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(bouton(page, 'Nouveau modèle')).toBeFocused();
   for (const nom of NOMS) {
@@ -258,9 +274,9 @@ test('REQ046_AC13_AC14_AC17_AC18_AC22_REQ073_AC9 : aucun MCP, choix refusé, fic
     }),
   ).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(0);
-  // Les seules cartes sont celles des questions et des modèles.
+  // Les seules cartes sont celles des réglages et des modèles.
   await expect(page.locator('.contenu .carte h3')).toHaveText(CARTES);
-  await expect(page.locator('.contenu .carte')).toHaveCount(3);
+  await expect(page.locator('.contenu .carte')).toHaveCount(4);
 
   const long = 'recettes-'.padEnd(60, 'x');
   faux('liste', [mcp('context7'), mcp('notion'), mcp(long)]);
@@ -1161,4 +1177,230 @@ test('REQ099_AC1_AC8_AC9_AC10 : régler le nombre de développements en même te
   retirer(REGLAGES);
   await repare();
   await expect(deux).toBeChecked();
+});
+
+// Le taux de l'euro (REQ-109).
+const NOUVEAU_TAUX = 'Nouveau taux, en euros pour 1 dollar';
+const SAISIE_REFUSEE = 'Écris un nombre plus grand que 0, par exemple 0,92.';
+const ENREGISTRE = 'Taux enregistré. Tous les coûts sont à jour.';
+const RETABLI = 'Taux de Kabiri rétabli. Tous les coûts sont à jour.';
+const DEJA = 'Le taux de Kabiri est déjà utilisé.';
+const TAUX_ILLISIBLE =
+  'Le fichier de ce réglage est illisible : Kabiri utilise son propre taux. Enregistre un taux : le fichier sera remplacé.';
+// Sans choix dans ce processus : le taux de Kabiri.
+const KABIRI = tauxUtilise();
+const DE_KABIRI = `Taux utilisé : ${ecrireTaux(KABIRI.valeur)} € pour 1 dollar, relevé le ${dateEntiere(KABIRI.date)} par la Banque centrale européenne.`;
+const choisiLe = (valeur, date) =>
+  `Taux utilisé : ${valeur} € pour 1 dollar, choisi le ${dateEntiere(date)}.`;
+
+const carteTaux = (page) => {
+  const carte = page
+    .locator('.contenu .carte')
+    .filter({ has: page.getByRole('heading', { name: TAUX, exact: true }) });
+  return {
+    carte,
+    utilise: carte.locator('p.taux'),
+    champ: carte.getByLabel(NOUVEAU_TAUX, { exact: true }),
+    enregistrer: bouton(carte, 'Enregistrer le taux'),
+    revenir: bouton(carte, 'Revenir au taux de Kabiri'),
+    confirmation: carte.getByRole('status'),
+    alerte: carte.getByRole('alert'),
+  };
+};
+
+test('REQ109_AC2_AC5_AC6_AC11_AC12_AC13_AC14_AC15 : choisir son taux (P-031)', async ({
+  page,
+  context,
+}) => {
+  const demande = commande('08', 'improve', {
+    version: 'v0.1.0',
+    agents: [{ agent: 'developer', modele: 'claude-opus-5-6', appels: 1, usd: 10 }],
+  });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  kabiri.ecrire('factory/suivis/historique.js', historique([demande]));
+  faux('liste', [mcp('context7')]);
+  await page.goto(`${kabiri.adresse}/#/configuration`);
+  const ici = carteTaux(page);
+
+  // La carte, au taux de Kabiri.
+  await expect(page.locator('.contenu .carte h3')).toHaveText(CARTES);
+  await expect(ici.carte.locator('p.aide:not([role])').first()).toHaveText(
+    'Claude donne les coûts en dollars. Kabiri les montre en euros, avec ce taux. Un nouveau taux change tout de suite tous les coûts du projet, même les anciens.',
+  );
+  await expect(ici.utilise).toHaveText(DE_KABIRI);
+  await expect(ici.utilise.locator('b')).toHaveText(
+    `${ecrireTaux(KABIRI.valeur)} € pour 1 dollar`,
+  );
+  await expect(ici.champ).toHaveValue('');
+  await expect(ici.champ).toHaveAttribute('placeholder', 'Par exemple 0,92');
+  await expect(ici.champ).toHaveAttribute('inputmode', 'decimal');
+  await expect(ici.champ).toHaveAttribute('type', 'text');
+  await expect(ici.enregistrer).toBeEnabled();
+  await expect(ici.revenir).toHaveAttribute('disabled', '');
+  await expect(ici.revenir).toHaveAccessibleDescription(DEJA);
+  await expect(ici.carte.getByText(DEJA)).toBeVisible();
+
+  // Une saisie invalide ne part pas.
+  const { retenus, envoye } = await retenirEnvois(page, '**/api/reglages');
+  for (const saisie of ['zéro', '', '1e3']) {
+    await ici.champ.fill(saisie);
+    await ici.champ.press('Enter');
+    await expect(ici.alerte).toHaveText(SAISIE_REFUSEE);
+    await expect(ici.champ).toHaveValue(saisie);
+    await expect(ici.champ).toHaveAttribute('aria-invalid', 'true');
+    await expect(ici.champ).toHaveAccessibleDescription(SAISIE_REFUSEE);
+    await expect(ici.champ).toBeFocused();
+    await expect(ici.confirmation).toHaveText('');
+  }
+  expect(retenus).toHaveLength(0);
+
+  // Une seconde page reste ouverte sur un coût.
+  const autre = await context.newPage();
+  await autre.goto(`${kabiri.adresse}/#/`);
+  const livree = autre.locator('.col-k .ticket', { hasText: 'v0.1.0' });
+  await expect(livree).toContainText(montant(10));
+  // À l'arrière-plan, chaque clic attendrait le dessin suivant pendant une seconde.
+  await page.bringToFront();
+
+  // « Enregistrer le taux » : les deux boutons attendent la réponse.
+  await ici.champ.fill('0,90');
+  await ici.enregistrer.click();
+  expect(await envoye(0)).toEqual({ taux: 0.9 });
+  const envoi = bouton(ici.carte, 'Envoi…');
+  await expect(envoi).toHaveAttribute('type', 'submit');
+  await expect(envoi).toBeDisabled();
+  await expect(ici.revenir).toBeDisabled();
+  await expect(ici.alerte).toHaveCount(0);
+  await expect(ici.champ).not.toHaveAttribute('aria-invalid');
+  await retenus[0].continue();
+  await expect(ici.confirmation).toHaveText(ENREGISTRE);
+  const { date } = reglageEcrit().taux;
+  await expect(ici.utilise).toHaveText(choisiLe('0,90', date));
+  await expect(ici.champ).toHaveValue('');
+  await expect(ici.champ).toBeFocused();
+  await expect(ici.enregistrer).toBeEnabled();
+  await expect(ici.revenir).toBeEnabled();
+  await expect(ici.revenir).toHaveAccessibleDescription('');
+  await expect(ici.carte.getByText(DEJA)).toBeHidden();
+  await expect(livree).toContainText('9,00 €');
+  await page.unroute('**/api/reglages');
+
+  // Quitter l'onglet retire la confirmation, pas le choix.
+  await onglet(page, 'Kanban').click();
+  await onglet(page, 'Configuration').click();
+  await expect(ici.utilise).toHaveText(choisiLe('0,90', date));
+  await expect(ici.confirmation).toHaveText('');
+  // Entrée enregistre aussi.
+  await ici.champ.fill('0.85');
+  await ici.champ.press('Enter');
+  await expect(ici.confirmation).toHaveText(ENREGISTRE);
+  await expect(ici.champ).toBeFocused();
+
+  // Changé sur l'autre page : le taux suit et la confirmation part.
+  await onglet(autre, 'Configuration').click();
+  const ailleurs = carteTaux(autre);
+  await ailleurs.champ.fill('0,8');
+  await ailleurs.champ.press('Enter');
+  await expect(ailleurs.confirmation).toHaveText(ENREGISTRE);
+  await expect(ici.utilise).toHaveText(choisiLe('0,80', reglageEcrit().taux.date));
+  await expect(ici.confirmation).toHaveText('');
+
+  // Une saisie en cours sur l'autre page : rien ne la touche.
+  await ailleurs.champ.fill('0,75');
+  await ailleurs.champ.evaluate((saisie) => saisie.setSelectionRange(1, 1));
+  await autre.setViewportSize({ width: 1280, height: 400 });
+  await autre.evaluate(() => window.scrollTo(0, 250));
+  const defilement = () => autre.evaluate(() => window.scrollY);
+  expect(await defilement()).toBe(250);
+  await page.bringToFront();
+  await ici.revenir.click();
+  await expect(ici.confirmation).toHaveText(RETABLI);
+  await expect(ici.utilise).toHaveText(DE_KABIRI);
+  await expect(ici.champ).toBeFocused();
+  await expect(ici.revenir).toHaveAttribute('disabled', '');
+  await expect(ici.revenir).toHaveAccessibleDescription(DEJA);
+  expect(reglageEcrit()).not.toHaveProperty('taux');
+  await expect(ailleurs.utilise).toHaveText(DE_KABIRI);
+  await expect(ailleurs.confirmation).toHaveText('');
+  await expect(ailleurs.champ).toHaveValue('0,75');
+  await expect(ailleurs.champ).toBeFocused();
+  expect(await ailleurs.champ.evaluate((saisie) => saisie.selectionStart)).toBe(1);
+  expect(await defilement()).toBe(250);
+  await autre.close();
+
+  // Sur téléphone, dans les deux thèmes.
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const theme of ['Passer au thème clair', 'Passer au thème sombre']) {
+    await bouton(page, theme).click();
+    await ici.carte.scrollIntoViewIfNeeded();
+    await expect(ici.carte).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  }
+});
+
+test('REQ109_AC7_AC16 : échec, fichier de réglages illisible et Kabiri arrêté', async ({ page }) => {
+  choisirTaux(kabiri);
+  faux('liste', [mcp('context7')]);
+  await page.goto(`${kabiri.adresse}/#/configuration`);
+  const { carte, utilise, champ, enregistrer, revenir, confirmation, alerte } = carteTaux(page);
+  const choisi = choisiLe('0,90', '2026-12-31');
+  await expect(utilise).toHaveText(choisi);
+
+  // Échec : la saisie et le taux restent, le focus revient au bouton.
+  await page.route('**/api/reglages', (route) =>
+    route.fulfill({ status: 500, json: { erreur: 'disque plein.' } }),
+  );
+  await champ.fill('0,8');
+  await enregistrer.click();
+  await expect(alerte).toHaveText('Taux non enregistré : disque plein. Réessaie.');
+  await expect(champ).toHaveValue('0,8');
+  await expect(champ).not.toHaveAttribute('aria-invalid');
+  await expect(utilise).toHaveText(choisi);
+  await expect(enregistrer).toBeFocused();
+  await expect(confirmation).toHaveText('');
+  await page.unroute('**/api/reglages');
+  await page.route('**/api/reglages', (route) => route.abort());
+  await revenir.click();
+  await expect(alerte).toHaveText('Taux non enregistré : Kabiri ne répond pas. Réessaie.');
+  await expect(champ).toHaveValue('0,8');
+  await expect(utilise).toHaveText(choisi);
+  await expect(revenir).toBeFocused();
+  await page.unroute('**/api/reglages');
+
+  // Fichier illisible : le taux de Kabiri sert, et la carte le dit.
+  await champ.fill('');
+  await revenir.click();
+  await expect(confirmation).toHaveText(RETABLI);
+  kabiri.ecrire(REGLAGES, 'abîmé');
+  await expect(alerte).toHaveText(TAUX_ILLISIBLE);
+  await expect(utilise).toHaveText(DE_KABIRI);
+  await expect(confirmation).toHaveText('');
+  // Le choix suivant remplace le fichier.
+  await champ.fill('0,9');
+  await champ.press('Enter');
+  await expect(confirmation).toHaveText(ENREGISTRE);
+  await expect(alerte).toHaveCount(0);
+  expect(reglageEcrit().taux.valeur).toBe(0.9);
+  // Un choix sur une autre carte retire aussi l'erreur.
+  kabiri.ecrire(REGLAGES, 'abîmé');
+  await expect(alerte).toHaveText(TAUX_ILLISIBLE);
+  await page.getByRole('radio', { name: '1 développement', exact: true }).check();
+  await expect(alerte).toHaveCount(0);
+
+  // Kabiri arrêté : les boutons sont désactivés, le champ reste modifiable.
+  choisirTaux(kabiri);
+  await expect(utilise).toHaveText(choisi);
+  await kabiri.couper();
+  await expect(enregistrer).toHaveAttribute('disabled', '');
+  await expect(revenir).toHaveAttribute('disabled', '');
+  await expect(carte.getByText(DEJA)).toBeHidden();
+  await expect(champ).toBeEditable();
+  await champ.fill('0,7');
+  await champ.press('Enter');
+  await expect(champ).toHaveValue('0,7');
+  await expect(confirmation).toHaveText('');
+  await kabiri.relancer();
+  await expect(enregistrer).toBeEnabled();
+  await expect(revenir).toBeEnabled();
+  await expect(champ).toHaveValue('0,7');
 });

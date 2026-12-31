@@ -520,3 +520,6 @@ a.ticket[aria-current=true] { border-color:var(--accent); background:var(--fond-
 .liste-choix { display:flex; flex-direction:column; gap:var(--e-8); max-height:240px; overflow-y:auto; overflow-wrap:anywhere; }
 .liste-choix .option { flex:none; padding:var(--e-8) var(--e-12); } .liste-choix .option:has(:focus-visible) { outline-offset:-2px; }
 .panneau fieldset > .aide { margin:0; }
+/* REQ-109 (V-014) — la carte du taux de l'euro. */
+.taux { font-size:var(--t-m); margin:var(--e-12) 0 var(--e-16); }
+.taux + form input.saisie { max-width:320px; }

@@ -278,7 +278,7 @@ export function choixListe({ legende, aide, suite, vide, options }) {
 
 // Sous les options d'un réglage : `suite` (l'aide de la vue), puis le message du dernier choix.
 // `dire` reçoit `{ texte, echec }`, confirmation ou erreur, ou rien.
-function piedDeReglage(suite) {
+export function piedDeReglage(suite = []) {
   const confirmation = h('p', { class: 'aide', role: 'status' });
   const erreur = zoneErreur();
   return {

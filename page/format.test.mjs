@@ -6,6 +6,7 @@ import {
   ecrireTaux,
   enEuros,
   eurosPourUnDollar,
+  lireTaux,
   montant,
   nTokens,
   prix,
@@ -97,6 +98,15 @@ test('REQ109_AC7 : réglages illisibles, sans taux, celui de Kabiri sert', () =>
   assert.equal(tauxUtilise().choisi, false);
   assert.equal(tauxUtilise().date, '2026-12-30');
   assert.notEqual(montant(10), '9,00\u00a0€');
+});
+
+test('REQ109_AC3 : « 0,92 » et « 0.92 » sont acceptés ; vide, zéro, négatif ou texte sont refusés', () => {
+  for (const texte of ['0,92', '0.92', ' 0,92 ']) assert.equal(lireTaux(texte), 0.92, texte);
+  assert.equal(lireTaux('1'), 1);
+  assert.equal(lireTaux(',5'), 0.5);
+  const refuses = ['', '  ', '0', '0,0', '-0,9', 'zéro', '0,92 €', '1 000', '0,9,2', '1e3', '0x1'];
+  for (const texte of [...refuses, 'Infinity', '9'.repeat(400)])
+    assert.equal(lireTaux(texte), null, texte);
 });
 
 test('un taux s’écrit avec deux décimales au moins, sans en perdre', () => {

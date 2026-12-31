@@ -1,18 +1,29 @@
 // V-014 — Configuration : les recommandations que Kabiri suit seul, le nombre de développements en
-// même temps, les modèles de tickets du projet, puis les MCP chargés dans ses sessions, ceux des agents et ceux de la discussion.
+// même temps, le taux de l'euro, les modèles de tickets du projet, puis les MCP chargés dans ses
+// sessions, ceux des agents et ceux de la discussion.
 import {
   attente,
   avis,
   bouton,
+  champ,
+  chargement,
   h,
   indisponible,
   listeElements,
+  piedDeReglage,
   reglage,
   reglageUnique,
   tableauChoix,
 } from '../composants.js';
 import { choisirMcp, enregistrerReglages, lireMcp, SANS_REPONSE } from '../donnees.js';
-import { pluriel, sansPoint } from '../format.js';
+import {
+  dateEntiere,
+  eurosPourUnDollar,
+  lireTaux,
+  pluriel,
+  sansPoint,
+  tauxUtilise,
+} from '../format.js';
 import { parNom } from '../modeles.js';
 import { ouvrirModeleDeTicket } from './modele.js';
 
@@ -43,7 +54,7 @@ let envois = Promise.resolve();
 // Envoie un choix de `suivi` (une ligne des MCP, ou le réglage) après les précédents. Refusé ou
 // sans réponse, `echoue` reçoit le message, et ses choix demandés avant l'échec sont abandonnés :
 // ce qui les montre est revenu en arrière.
-function envoyerChoix(suivi, envoi, echoue) {
+function envoyerChoix(suivi, envoi, echoue, debut = 'Choix non enregistré') {
   const { echecs } = suivi;
   envois = envois.then(async () => {
     if (echecs !== suivi.echecs) return;
@@ -52,7 +63,7 @@ function envoyerChoix(suivi, envoi, echoue) {
     } catch (erreur) {
       const cause = erreur.sansReponse ? SANS_REPONSE : sansPoint(erreur.message);
       suivi.echecs += 1;
-      echoue(`Choix non enregistré\u00a0: ${cause}. Réessaie.`);
+      echoue(`${debut}\u00a0: ${cause}. Réessaie.`);
     }
   });
 }
@@ -303,6 +314,150 @@ const carteDeveloppements = () =>
     },
   });
 
+const TAUX_REFUSE = 'Écris un nombre plus grand que 0, par exemple 0,92.';
+const TAUX_ILLISIBLE =
+  'Le fichier de ce réglage est illisible\u00a0: Kabiri utilise son propre taux. Enregistre un taux\u00a0: le fichier sera remplacé.';
+// Le taux choisi que montrent des réglages, à comparer.
+const choixDeTaux = (reglages) => JSON.stringify(reglages?.taux ?? null);
+
+// La carte du taux de l'euro (REQ-109), toujours là. Une lecture ne touche pas au champ.
+function carteTaux() {
+  const utilise = h('p', { class: 'taux' });
+  const saisie = champ({
+    libelle: 'Nouveau taux, en euros pour 1 dollar',
+    exemple: 'Par exemple 0,92',
+  });
+  saisie.saisie.inputMode = 'decimal';
+  saisie.saisie.autocomplete = 'off';
+  const enregistrer = h('button', { type: 'submit', class: 'bouton' }, 'Enregistrer le taux');
+  const revenir = bouton('Revenir au taux de Kabiri', { action: () => envoyer(null, revenir) });
+  const raison = h(
+    'p',
+    { class: 'aide', id: 'raison-taux' },
+    'Le taux de Kabiri est déjà utilisé.',
+  );
+  const pied = piedDeReglage();
+  const formulaire = h(
+    'form',
+    {
+      on: {
+        submit: (e) => {
+          e.preventDefault();
+          const valeur = lireTaux(saisie.saisie.value);
+          if (valeur === null) {
+            oublier();
+            saisie.signaler(TAUX_REFUSE);
+          } else envoyer(valeur, enregistrer);
+        },
+      },
+    },
+    saisie.element,
+    h('div', { class: 'actions' }, enregistrer, revenir),
+    raison,
+  );
+  const element = h(
+    'div',
+    { class: 'carte' },
+    h('h3', null, 'Taux de l\'euro'),
+    h(
+      'p',
+      { class: 'aide' },
+      'Claude donne les coûts en dollars. Kabiri les montre en euros, avec ce taux. Un nouveau taux change tout de suite tous les coûts du projet, même les anciens.',
+    ),
+    utilise,
+    formulaire,
+    pied.elements,
+  );
+  // `echecs` : voir `envoyerChoix`.
+  const suivi = { echecs: 0 };
+  let lu;
+  let enCours = false;
+  // Le dernier choix fait ici : sa confirmation et le taux qu'elle annonce, ou son échec.
+  let confirme = null;
+  let echec = '';
+  // Ce qui est affiché : réécrit à chaque dessin, un message serait annoncé de nouveau.
+  let montre = '';
+  let affiche = 'null';
+
+  // Les messages du choix précédent partent.
+  function oublier() {
+    confirme = null;
+    echec = '';
+    saisie.montrer();
+    dessiner();
+  }
+
+  function message() {
+    if (echec) return { texte: echec, echec: true };
+    if (lu.reglages?.etat === 'illisible') return { texte: TAUX_ILLISIBLE, echec: true };
+    return confirme && { texte: confirme.texte };
+  }
+
+  function dessiner() {
+    const { valeur, date, choisi } = tauxUtilise();
+    const fin = choisi
+      ? `, choisi le ${dateEntiere(date)}.`
+      : `, relevé le ${dateEntiere(date)} par la Banque centrale européenne.`;
+    const cle = `${valeur} ${fin}`;
+    if (cle !== montre) {
+      utilise.replaceChildren('Taux utilisé\u00a0: ', h('b', null, eurosPourUnDollar()), fin);
+      montre = cle;
+    }
+    // Pendant l'envoi, les boutons sont à `chargement`.
+    if (!enCours) {
+      enregistrer.disabled = lu.arrete;
+      revenir.disabled = lu.arrete || !choisi;
+    }
+    raison.hidden = choisi;
+    if (choisi) revenir.removeAttribute('aria-describedby');
+    else revenir.setAttribute('aria-describedby', raison.id);
+    // Changé ailleurs, le taux confirmé ici n'est plus celui utilisé.
+    if (!enCours && confirme && confirme.taux !== choixDeTaux(lu.reglages)) confirme = null;
+    const neuf = message();
+    if (JSON.stringify(neuf) !== affiche) {
+      pied.dire(neuf);
+      affiche = JSON.stringify(neuf);
+    }
+  }
+
+  // `taux` : un nombre, ou `null` pour revenir à celui de Kabiri.
+  function envoyer(taux, clique) {
+    enCours = true;
+    oublier();
+    const remettre = chargement(clique);
+    (clique === enregistrer ? revenir : enregistrer).disabled = true;
+    const finir = () => {
+      enCours = false;
+      remettre();
+      dessiner();
+    };
+    envoyerChoix(
+      suivi,
+      async () => {
+        const recu = await enregistrerReglages({ taux });
+        const texte = taux === null ? 'Taux de Kabiri rétabli.' : 'Taux enregistré.';
+        confirme = { texte: `${texte} Tous les coûts sont à jour.`, taux: choixDeTaux(recu) };
+        finir();
+        saisie.saisie.value = '';
+        saisie.saisie.focus();
+      },
+      (texte) => {
+        echec = texte;
+        finir();
+        clique.focus();
+      },
+      'Taux non enregistré',
+    );
+  }
+
+  function suivre(etat) {
+    lu = etat;
+    dessiner();
+  }
+
+  return { element, suivre };
+}
+
 // La carte des modèles, toujours là. `suivre` la redessine quand ce qu'elle montre change.
 function carteModeles() {
   const corps = h('div');
@@ -397,6 +552,7 @@ function ouvrir() {
   const titre = h('h2', { tabindex: '-1' }, 'Configuration du projet');
   const questions = carteQuestions();
   const developpements = carteDeveloppements();
+  const taux = carteTaux();
   const modeles = carteModeles();
   // Tout ce qui concerne les MCP, sous les autres cartes.
   const zone = h('div');
@@ -409,6 +565,7 @@ function ouvrir() {
       { class: 'pile' },
       questions.element,
       developpements.element,
+      taux.element,
       modeles.element,
       zone,
     ),
@@ -469,6 +626,7 @@ function ouvrir() {
   function suivre(etat) {
     questions.suivre(etat);
     developpements.suivre(etat);
+    taux.suivre(etat);
     modeles.suivre(etat);
     const arretee = etat.arrete;
     const change = arretee !== arrete;
