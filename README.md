@@ -95,8 +95,9 @@ dans le dossier du projet.
 - `kabiri --version` affiche la version installée.
 
 L'onglet « Configuration » garde les réglages propres au projet : réponses automatiques aux
-questions qui ont une recommandation, modèles de tickets et choix des MCP. Le guide, présenté
-ci-dessous, explique comment t'en servir.
+questions qui ont une recommandation, modèles de tickets, choix des MCP et taux de l'euro. Les
+coûts sont des estimations en euros, avec le taux de Kabiri ou celui choisi dans « Configuration ».
+Le guide, présenté ci-dessous, explique comment t'en servir.
 
 Le guide utilisateur explique, avec des captures, comment construire un projet, suivre ses tickets,
 répondre à Kabiri et reprendre après une pause. Ouvre-le avec le bouton « ? », en haut à droite de
@@ -171,6 +172,10 @@ elle échoue, l'autre continue.
 Les tests des deux passent l'un après l'autre. Deux développements consomment le budget Claude plus
 vite. Pour revenir à un seul, ouvre « Configuration ». Sous « Développements en même temps »,
 choisis « 1 développement ».
+
+**Coûts et tokens.** Les coûts sont des estimations, en euros. À côté, la page montre le total des
+tokens. Avec un abonnement, rien n'est facturé à l'appel. Pour changer le taux qui convertit les
+dollars en euros, ouvre « Configuration », puis va à « Taux de l'euro ».
 
 ### Reprendre un travail arrêté
 

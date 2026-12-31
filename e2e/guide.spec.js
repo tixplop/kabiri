@@ -86,6 +86,9 @@ const TRAVAIL = [
 ];
 const BUDGET =
   'Budget Claude restant. En haut de chaque onglet, ce qui te reste pour chaque limite de ton abonnement Claude, comme la session ou la semaine. La jauge se vide avec le budget et devient rouge sous 20 %.';
+// Les coûts et leurs tokens (AC-034-62, AC-034-63), juste après le budget.
+const COUTS =
+  "Coûts et tokens. Les coûts sont des estimations, en euros. À côté, la page montre le total des tokens. Avec un abonnement, rien n'est facturé à l'appel. Pour changer le taux qui convertit les dollars en euros, ouvre « Configuration », puis va à « Taux de l'euro ».";
 const JOURNAL =
   "Le journal d'un ticket. Dans « Kanban », ouvre le ticket en cours, puis clique sur « Lire le journal ». Tu y vois ce que font la session et ses agents, sans les déranger. Il se lit seulement pendant que la session tourne.";
 const DUREE =
@@ -132,6 +135,7 @@ const GRAS = [
   ['Limite d\'usage atteinte.', 'Session bloquée.', 'Arrêter un ticket en cours.', 'Reprendre ou repartir de zéro.', 'Fini, pas encore dans le projet.'],
   [
     'Budget Claude restant.',
+    'Coûts et tokens.',
     'Revues.',
     'Statistiques.',
     'Versions.',
@@ -216,7 +220,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49_AC50_AC51_AC52_AC53_AC54_AC55_AC56_AC57_AC58_AC59_AC60_AC61 : le guide depuis les dix onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49_AC50_AC51_AC52_AC53_AC54_AC55_AC56_AC57_AC58_AC59_AC60_AC61_AC62_AC63 : le guide depuis les dix onglets (P-007)', async ({
   page,
   context,
   request,
@@ -341,6 +345,8 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   expect(lignes[3].slice(-fin.length)).toEqual(fin);
   expect(lignes[3].at(-fin.length - 1)).toMatch(/^Si la session s'est coupée/);
   expect(lignes[4][0]).toBe(BUDGET);
+  expect(lignes[4][1]).toBe(COUTS);
+  expect(lignes[4][2]).toMatch(/^Revues\./);
   expect(lignes[4].at(-4)).toBe(ONGLET_ANALYSE);
   expect(lignes[4].at(-3)).toBe(DEVELOPPEMENT);
   expect(parties.join('')).not.toContain('un ticket à la fois');

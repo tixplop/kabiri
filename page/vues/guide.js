@@ -228,6 +228,10 @@ const texte = () =>
       ' En haut de chaque onglet, ce qui te reste pour chaque limite de ton abonnement Claude, comme la session ou la semaine. La jauge se vide avec le budget et devient rouge sous 20 %.',
     ),
     p(
+      gras('Coûts et tokens.'),
+      " Les coûts sont des estimations, en euros. À côté, la page montre le total des tokens. Avec un abonnement, rien n'est facturé à l'appel. Pour changer le taux qui convertit les dollars en euros, ouvre « Configuration », puis va à « Taux de l'euro ».",
+    ),
+    p(
       gras('Revues.'),
       " Les rapports sur la qualité et la sécurité du code. Tu peux en demander un, puis créer des tickets pour corriger ce qu'il signale.",
     ),

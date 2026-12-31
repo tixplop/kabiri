@@ -332,7 +332,7 @@ fn REQ022_AC6_le_readme_presente_le_guide_et_son_bouton() {
 }
 
 #[test]
-fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_AC51_AC53_AC55_AC56_le_readme_dit_comment_demander_un_changement()
+fn REQ022_AC14_REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_AC51_AC53_AC55_AC56_le_readme_dit_comment_demander_un_changement()
  {
     let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
     let blocs: Vec<String> = section(&readme, "Premier lancement")
@@ -396,7 +396,10 @@ fn REQ034_AC22_AC35_AC37_AC39_AC41_AC44_AC47_AC51_AC53_AC55_AC56_le_readme_dit_c
         "Les tests des deux passent l'un après l'autre. Deux développements consomment le budget \
          Claude plus vite. Pour revenir à un seul, ouvre « Configuration ». Sous « Développements \
          en même temps », choisis « 1 développement ».",
-        // Les deux demandes finissent la section.
+        // Les coûts et leurs tokens (AC-034-63), qui finissent la section.
+        "**Coûts et tokens.** Les coûts sont des estimations, en euros. À côté, la page montre le \
+         total des tokens. Avec un abonnement, rien n'est facturé à l'appel. Pour changer le taux \
+         qui convertit les dollars en euros, ouvre « Configuration », puis va à « Taux de l'euro ».",
         "### Reprendre un travail arrêté",
     ];
     assert_eq!(
@@ -512,10 +515,20 @@ fn REQ022_AC9_le_readme_cite_les_reglages_du_projet() {
         "réponses automatiques aux questions qui ont une recommandation",
         "modèles de tickets",
         "choix des MCP",
+        "taux de l'euro",
         "guide",
     ] {
         assert!(reglages.contains(attendu), "{attendu} : {reglages}");
     }
+}
+
+#[test]
+fn REQ022_AC13_le_readme_dit_que_les_couts_sont_des_estimations_en_euros() {
+    let readme = std::fs::read_to_string(Path::new(DEPOT).join("README.md")).expect("README.md");
+    let texte = une_ligne(section(&readme, "Premier lancement"));
+    let attendu = "Les coûts sont des estimations en euros, avec le taux de Kabiri ou celui \
+                   choisi dans « Configuration ».";
+    assert!(texte.contains(attendu), "{texte}");
 }
 
 #[test]
