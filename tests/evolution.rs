@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 
 use commun::{
     ARRETEE, Kabiri, PLAN_A_FAIRE, PLAN_FAIT, Projet, RELANCEE, REUSSIE, SANS_MARGE, agir, atelier,
-    attendre_que, attente, aucune_session, blocages, bloquer_deux_fois, bloquer_le_travail_fini,
-    couper_a_la_limite, demande, ecrire, evolution_inachevee, git, lancer, lancer_et,
-    lancer_surveille, livrer, page, projet, refus, reussie, rien_apres_le_retour, session, suivi,
-    suivi_sh, ticket,
+    attendre_analyse, attendre_que, attente, aucune_session, blocages, bloquer_deux_fois,
+    bloquer_le_travail_fini, couper_a_la_limite, demande, ecrire, evolution_inachevee, git, lancer,
+    lancer_et, lancer_surveille, livrer, page, projet, refus, reussie, rien_apres_le_retour,
+    session, suivi, suivi_sh, ticket,
 };
 
 const EVOLUTION: &str = ".kabiri/specs/evolution-tri.md";
@@ -135,16 +135,18 @@ fn REQ018_AC2_creer_le_ticket_ajoute_a_la_fin_de_pret_une_demande_qui_cite_la_sp
     // Traité comme les autres, à son tour.
     let export = session(&projet, 2);
     assert_eq!(export.lire("entree"), "/factory:improve export");
+    // À côté de « #1 », « #2 » part à l'analyse, sans attendre.
+    attendre_analyse(&projet, 2, "terminée");
     // Pendant un ticket, chaque bouton de la carte et du formulaire a sa raison.
     let vue = atelier(&projet);
     assert_eq!(
         (&vue["raison"], &vue["raison_commencer"]),
         (
             &json!(
-                "L'atelier pourra reprendre quand « Analyse » et « Développement » seront vides. Il y reste #1."
+                "L'atelier pourra reprendre quand « Analyse » et « Développement » seront vides. Il y reste #1, #2."
             ),
             &json!(
-                "L'atelier pourra commencer quand « Analyse » et « Développement » seront vides. Il y reste #1."
+                "L'atelier pourra commencer quand « Analyse » et « Développement » seront vides. Il y reste #1, #2."
             )
         )
     );
