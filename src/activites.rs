@@ -24,6 +24,7 @@ use crate::questions::{Activite, Sujet};
 use crate::retour;
 use crate::tickets::{self, Erreur, EtatAnalyse, Statut, Ticket};
 use crate::traitement::hors_des_requetes;
+use crate::veille::{Interruption, Limite};
 
 const ATELIER: Sujet = Sujet::Activite(Activite::Atelier);
 const CONSTRUIRE: Sujet = Sujet::Activite(Activite::Construction);
@@ -69,6 +70,9 @@ struct Atelier {
     cout: f64,
     /// Pourquoi sa dernière session s'est coupée ; vide sinon.
     cause: String,
+    /// La limite d'usage qui a coupé sa dernière session ; `cause` est alors son nom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limite: Option<Limite>,
     /// Les specs validées avant lui : elles ne le valident pas.
     validees: Vec<PathBuf>,
     /// Sa spec, une fois validé : la page la montre jusqu'à l'atelier suivant.
@@ -470,10 +474,13 @@ impl Activites {
         let cause = if fin.reussie {
             prise_en_charge::finir(&self.memoire, &depart)
         } else {
-            Ok(Some(format!(
-                "La session s'est coupée : {}.",
-                fin.cause.trim_end_matches('.')
-            )))
+            let coupee = || {
+                format!(
+                    "La session s'est coupée : {}.",
+                    fin.cause.trim_end_matches('.')
+                )
+            };
+            Ok(Some(fin.limite.as_ref().map_or_else(coupee, Limite::notee)))
         };
         let statut = match (&cause, fin.reussie) {
             (_, false) => "échec",
@@ -503,7 +510,8 @@ impl Activites {
         let cause = if fin.reussie {
             "La session s'est terminée sans livrer de version".to_string()
         } else {
-            format!("La session s'est coupée : {}", fin.cause)
+            let coupee = || format!("La session s'est coupée : {}", fin.cause);
+            fin.limite.as_ref().map_or_else(coupee, Limite::notee)
         };
         let avant = self
             .memoire
@@ -586,6 +594,7 @@ impl Activites {
             .as_str()
             .map(String::from);
         atelier.cause.clear();
+        atelier.limite = None;
         self.ecrire(&atelier)?;
         let mut texte = format!("/factory:{IDEATE}");
         if let Some(idee) = idee.filter(|_| !ecrite) {
@@ -624,7 +633,7 @@ impl Activites {
             (
                 PRISE_EN_CHARGE,
                 ADOPT,
-                prise_en_charge::interruption(String::new()),
+                prise_en_charge::interruption(String::new()).cause,
             ),
         ] {
             if let Some((tete, cause)) = self.memoire.lire_note(note)?
@@ -670,6 +679,7 @@ impl Activites {
         atelier.debut = None;
         if !validee && !arretee && !fin.reussie {
             atelier.cause.clone_from(&fin.cause);
+            atelier.limite.clone_from(&fin.limite);
         }
         self.ecrire(&atelier)
     }
@@ -774,7 +784,7 @@ impl Activites {
             }
             _ => phase,
         };
-        Ok(json!({
+        let mut vue = json!({
             "etat": etat,
             "validee": est_une_validee,
             "spec": spec,
@@ -782,13 +792,18 @@ impl Activites {
             "phases": PHASES,
             "phase": (etat != "aucun").then(|| phase.unwrap_or(1)),
             "cout": cout,
-            "cause": lu.map(|a| a.cause).unwrap_or_default(),
+            "cause": lu.as_ref().map(|a| a.cause.as_str()).unwrap_or_default(),
             "raison": raison,
             "raison_commencer": raison_commencer,
             "specs": a_construire,
             "raison_construire": raison_construire,
             "prise_en_charge": prise_en_charge,
-        }))
+        });
+        // Absente sans limite.
+        if let Some(limite) = lu.and_then(|a| a.limite) {
+            vue["limite"] = json!(limite);
+        }
+        Ok(vue)
     }
 }
 
@@ -984,7 +999,7 @@ pub(crate) fn livre(memoire: &Memoire) -> Result<bool, Erreur> {
 /// Pourquoi la construction est à reprendre : celle que Kabiri a lancée sans rien livrer, ou,
 /// hors évolution, le plan inachevé d'un dépôt sans version. `None` si aucune, ou si elle tourne
 /// encore hors de Kabiri.
-pub(crate) fn construction_interrompue(memoire: &Memoire) -> Result<Option<String>, Erreur> {
+pub(crate) fn construction_interrompue(memoire: &Memoire) -> Result<Option<Interruption>, Erreur> {
     let projet = memoire.projet();
     let cause = match memoire.lire_note(CONSTRUCTION)? {
         // Vide : sa session tourne, ou son suivi n'a pas pu être fermé au lancement.
@@ -999,7 +1014,7 @@ pub(crate) fn construction_interrompue(memoire: &Memoire) -> Result<Option<Strin
     if cause.is_none() || livre(memoire)? {
         return Ok(None);
     }
-    Ok(cause)
+    Ok(cause.map(Interruption::lue))
 }
 
 /// Un atelier ou une construction a été commencé depuis la page.

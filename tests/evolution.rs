@@ -8,8 +8,9 @@ use std::fs;
 use serde_json::{Value, json};
 
 use commun::{
-    Kabiri, Projet, REUSSIE, agir, atelier, attendre_que, demande, ecrire, git, lancer, livrer,
-    page, projet, refus, reussie, session, ticket,
+    Kabiri, PLAN_A_FAIRE, PLAN_FAIT, Projet, REUSSIE, SANS_MARGE, agir, atelier, attendre_que,
+    attente, couper_a_la_limite, demande, ecrire, evolution_inachevee, git, lancer, lancer_et,
+    livrer, page, projet, refus, reussie, rien_apres_le_retour, session, ticket,
 };
 
 const EVOLUTION: &str = ".kabiri/specs/evolution-tri.md";
@@ -170,4 +171,43 @@ fn REQ018_AC2_un_titre_de_spec_trop_long_n_empeche_pas_le_ticket() {
         (&cree["statut"], &cree["titre"]),
         (&json!("prêt"), &Value::Null)
     );
+}
+
+#[test]
+fn REQ014_AC29_l_evolution_coupee_par_la_limite_donne_son_heure_et_ne_reprend_pas() {
+    let projet = projet();
+    evolution_inachevee(&projet);
+    let _kabiri = lancer_et(&projet, "0", SANS_MARGE);
+    let inachevee = json!({"genre": "evolution", "demande": "Trier par durée"});
+    let terminer = || assert_eq!(page(&projet, r#"{"action":"terminer"}"#).0, 200);
+    terminer();
+    let (limite, retour) = couper_a_la_limite(&projet, &session(&projet, 1));
+    let mut coupee = inachevee.clone();
+    coupee["limite"] = limite;
+    attendre_que("limite", || attente(&projet) == coupee);
+
+    demande(&projet, "export");
+    rien_apres_le_retour(&projet, retour, 2);
+    assert_eq!(attente(&projet), coupee);
+    assert_eq!(ticket(&projet, 1)["statut"], "prêt");
+
+    // Le « Terminer » suivant l'oublie : sa coupure ordinaire n'en montre aucune.
+    terminer();
+    session(&projet, 2).finir(r#"{"is_error": true, "result": "erreur"}"#);
+    attendre_que("sans limite", || attente(&projet) == inachevee);
+
+    // Un ticket qui démarre aussi : elle ne se montre pas sur une autre évolution.
+    terminer();
+    couper_a_la_limite(&projet, &session(&projet, 3));
+    attendre_que("limite", || attente(&projet)["limite"].is_object());
+    // Le plan fini à la main, le ticket part.
+    ecrire(&projet, ".kabiri/factory/plan.md", PLAN_FAIT);
+    let export = session(&projet, 4);
+    assert_eq!(export.lire("entree"), "/factory:improve export");
+    reussie(projet.kanban(&["fait", "1"], ""));
+    export.finir(REUSSIE);
+    attendre_que("ticket fait", || ticket(&projet, 1)["statut"] == "fait");
+    ecrire(&projet, ".kabiri/factory/plan.md", PLAN_A_FAIRE);
+    let autre = json!({"genre": "evolution", "demande": "export"});
+    attendre_que("autre évolution", || attente(&projet) == autre);
 }

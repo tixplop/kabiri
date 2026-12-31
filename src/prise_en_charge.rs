@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::memoire::{Memoire, PRISE_EN_CHARGE};
 use crate::tickets::{self, Erreur, Saisie};
+use crate::veille::Interruption;
 use crate::{activites, import, projet};
 
 const NON_COMMITES: &str = "La prise en charge n'a pas démarré : des fichiers ne sont pas commités. Commite-les ou retire-les, puis réessaie.";
@@ -33,12 +34,12 @@ pub(crate) fn occupe(reprise: bool) -> String {
 
 /// La cause dite d'une note que plus aucune session ne mène : sans cause écrite, Kabiri s'est
 /// arrêté, ou sa clôture a échoué.
-pub(crate) fn interruption(cause: String) -> String {
-    if cause.is_empty() {
+pub(crate) fn interruption(cause: String) -> Interruption {
+    Interruption::lue(if cause.is_empty() {
         "Kabiri s'est arrêté pendant la prise en charge.".to_string()
     } else {
         cause
-    }
+    })
 }
 
 /// Ce que la page montre de la prise en charge.
@@ -51,7 +52,8 @@ pub(crate) struct PriseEnCharge {
     version: Option<String>,
     /// Les fichiers non commités, qui l'empêchent de démarrer.
     fichiers: Vec<String>,
-    cause: String,
+    #[serde(flatten)]
+    interruption: Interruption,
     raison: Option<String>,
 }
 
@@ -253,9 +255,11 @@ fn exclure_les_donnees_de_test(projet: &Path) -> Result<(), Erreur> {
 fn commencee(
     memoire: &Memoire,
     menee: impl FnOnce() -> bool,
-) -> Result<Option<(&'static str, String)>, Erreur> {
+) -> Result<Option<(&'static str, Interruption)>, Erreur> {
     let cause = match memoire.lire_note(PRISE_EN_CHARGE)? {
-        Some((_, cause)) if cause.is_empty() && menee() => return Ok(Some(("en-cours", cause))),
+        Some((_, cause)) if cause.is_empty() && menee() => {
+            return Ok(Some(("en-cours", Interruption::lue(cause))));
+        }
         Some(_) => memoire.lire_note(PRISE_EN_CHARGE)?,
         None => None,
     };
@@ -270,15 +274,15 @@ pub(crate) fn vue(
     menee: impl FnOnce() -> bool,
 ) -> Result<Option<PriseEnCharge>, Erreur> {
     let projet = memoire.projet();
-    let (etat, cause, fichiers) = match commencee(memoire, menee)? {
-        Some((etat, cause)) => (
+    let (etat, interruption, fichiers) = match commencee(memoire, menee)? {
+        Some((etat, interruption)) => (
             etat,
-            cause,
+            interruption,
             tickets::suivis_modifies_sans_programmes(projet)?,
         ),
         None if proposee(memoire)? => {
             let fichiers = tickets::non_commites_sans_programmes(projet)?;
-            ("proposee", String::new(), fichiers)
+            ("proposee", Interruption::lue(String::new()), fichiers)
         }
         None => return Ok(None),
     };
@@ -300,7 +304,7 @@ pub(crate) fn vue(
         version: tickets::plus_grande(tickets::versions(projet)?),
         fichiers,
         raison,
-        cause,
+        interruption,
     }))
 }
 
@@ -332,12 +336,13 @@ mod tests {
         let lue = |menee: &dyn Fn() -> bool| commencee(&memoire, menee).expect("note lue");
 
         noter("");
-        assert_eq!(lue(&|| true), Some(("en-cours", String::new())));
+        let dite = |cause: &str| Interruption::lue(cause.to_string());
+        assert_eq!(lue(&|| true), Some(("en-cours", dite(""))));
         let close = lue(&|| {
             noter("La session s'est coupée : limite.");
             false
         });
-        let cause = "La session s'est coupée : limite.".to_string();
+        let cause = dite("La session s'est coupée : limite.");
         assert_eq!(close, Some(("interrompue", cause)));
         noter("");
         let finie = lue(&|| {

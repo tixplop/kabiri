@@ -11,11 +11,11 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use commun::{
-    Projet, RETOUR_LOINTAIN, REUSSIE, Relais, agir, attendre_que, attendre_statut, aucune_session,
-    avec_une_commande, continuer, demande, donnees, dossier_de_session, ecrire_limite, git, kanban,
-    kanban_sh, lancer, lancer_et, lever_la_pause, page, pas_de_session, pause, pret, projet, refus,
-    retour_dans, reussie, revue, script, session, suivi, texte, ticket, un_seul_developpement,
-    verdict, vit,
+    Projet, RETOUR_LOINTAIN, REUSSIE, Relais, SANS_MARGE, agir, attendre_que, attendre_statut,
+    aucune_session, avec_une_commande, continuer, demande, donnees, dossier_de_session,
+    ecrire_limite, git, kanban, kanban_sh, lancer, lancer_et, lever_la_pause, page, pas_de_session,
+    pause, pret, projet, refus, retour_dans, reussie, revue, script, session, suivi, texte, ticket,
+    un_seul_developpement, verdict, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -301,9 +301,6 @@ fn REQ014_AC3_une_session_coupee_laisse_le_ticket_en_cours_repris_en_premier() {
     assert!(consigne.contains("s'est interrompue"), "{consigne}");
     assert_eq!(ticket(&projet, 1)["cause"], Value::Null);
 }
-
-/// La marge après l'heure de retour, réduite à une milliseconde.
-const SANS_MARGE: &[(&str, &str)] = &[("KABIRI_MARGE_DE_REPRISE", "1")];
 
 /// La pause d'une limite de 5 h sur ce ticket.
 fn pause_de_limite(id: u64, fin: &str) -> Value {

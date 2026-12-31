@@ -8,9 +8,10 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use commun::{
-    Appel, FICHIER_KANBAN, Projet, REUSSIE, Relais, atelier, attendre_que, attente, aucune_session,
-    avec_du_code, demande, donnees, ecrire, git, kanban, lancer, lancer_et, page, pas_de_session,
-    projet, refus, session, suivi, ticket, version,
+    Appel, FICHIER_KANBAN, Projet, REUSSIE, Relais, SANS_MARGE, atelier, attendre_que, attente,
+    aucune_session, avec_du_code, couper_a_la_limite, demande, donnees, ecrire, git, kanban,
+    lancer, lancer_et, page, pas_de_session, projet, refus, rien_apres_le_retour, session, suivi,
+    ticket, version,
 };
 use serde_json::{Value, json};
 
@@ -828,4 +829,31 @@ fn REQ042_AC1_une_cloture_en_echec_laisse_la_carte_interrompue() {
         attente(&projet),
         json!({"genre": "prise-en-charge-interrompue", "cause": cause})
     );
+}
+
+#[test]
+fn REQ014_AC29_la_prise_en_charge_coupee_par_la_limite_donne_son_heure_et_ne_reprend_pas() {
+    let projet = projet();
+    avec_du_code(&projet);
+    let _kabiri = lancer_et(&projet, "0", SANS_MARGE);
+    let depart = head(&projet);
+    assert_eq!(prendre(&projet).0, 200);
+    let appel = adoption(&projet, 1);
+    let (limite, retour) = couper_a_la_limite(&projet, &appel);
+    let coupee = json!({"genre": "prise-en-charge-interrompue", "cause": limite["nom"],
+        "limite": limite});
+    attendre_que("limite", || attente(&projet) == coupee);
+    let donnee = |vue: Value| {
+        assert_eq!(
+            (&vue["etat"], &vue["cause"], &vue["limite"]),
+            (&json!("interrompue"), &limite["nom"], &limite),
+            "{vue}"
+        );
+    };
+    donnee(prise_en_charge(&projet));
+    assert!(note(&projet).starts_with(&format!("{depart}\n")));
+
+    rien_apres_le_retour(&projet, retour, 2);
+    assert_eq!(attente(&projet), coupee);
+    donnee(prise_en_charge(&projet));
 }

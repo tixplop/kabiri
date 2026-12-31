@@ -1131,6 +1131,25 @@ pub fn retour_dans(secondes: u64) -> (i64, String) {
     (retour.unix_timestamp(), date)
 }
 
+/// La marge de reprise d'une limite, réduite à une milliseconde.
+pub const SANS_MARGE: &[(&str, &str)] = &[("KABIRI_MARGE_DE_REPRISE", "1")];
+
+/// Coupe cette session par la limite de 5 h, qui finit dans moins de 3 s : la limite telle que
+/// la page la donne, et son retour en secondes Unix.
+pub fn couper_a_la_limite(projet: &Projet, session: &Appel) -> (Value, i64) {
+    let (retour, fin) = retour_dans(3);
+    ecrire_limite(projet, session, retour);
+    (json!({"nom": "Limite de 5 h atteinte", "fin": fin}), retour)
+}
+
+/// Laisse passer l'heure de retour : la session de ce rang n'est pas lancée.
+pub fn rien_apres_le_retour(projet: &Projet, retour: i64, rang: usize) {
+    while time::OffsetDateTime::now_utc().unix_timestamp() <= retour {
+        sleep(Duration::from_millis(50));
+    }
+    aucune_session(projet, rang);
+}
+
 /// Fait lancer à cette session une commande, dans son propre groupe : ses trois processus.
 pub fn avec_une_commande(appel: &Appel) -> Vec<String> {
     fs::write(appel.0.join("commande"), "").expect("commande demandée");

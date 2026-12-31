@@ -45,7 +45,7 @@ use crate::questions::{self, Activite, DEMANDER, Sujet};
 use crate::reglages;
 use crate::retour::{self, Reprise};
 use crate::tickets::{self, Analyse, Erreur, EtatAnalyse, EtatTravail, Genre, Statut, Ticket};
-use crate::veille::Limite;
+use crate::veille::{Interruption, Limite};
 
 /// Intervalle entre deux lectures du kanban.
 const PAS: Duration = Duration::from_millis(200);
@@ -137,13 +137,9 @@ enum Attente {
     #[serde(rename = "prise-en-charge")]
     PriseEnCharge,
     #[serde(rename = "prise-en-charge-interrompue")]
-    PriseEnChargeInterrompue {
-        cause: String,
-    },
+    PriseEnChargeInterrompue(Interruption),
     /// La construction interrompue, à reprendre.
-    Interrompue {
-        cause: String,
-    },
+    Interrompue(Interruption),
     /// Une autre commande lancée hors du kanban.
     Commande {
         commande: String,
@@ -154,6 +150,9 @@ enum Attente {
         /// Sa commande est encore ouverte : elle tourne peut-être dans un terminal.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         ouverte: bool,
+        /// La limite d'usage qui a coupé le dernier « Terminer ».
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limite: Option<Limite>,
     },
     Fichiers {
         fichiers: Vec<String>,
@@ -174,6 +173,9 @@ struct Interne {
     pause: Option<Pause>,
     /// « Terminer » demandé ; vrai jusqu'à la fin de sa session.
     terminer: bool,
+    /// La limite d'usage qui a coupé le dernier « Terminer » : oubliée au suivant, et quand un
+    /// ticket démarre.
+    limite_de_l_evolution: Option<Limite>,
     /// Chaque ticket mené et l'identifiant de sa session, dont le journal se lit.
     sessions: Vec<(u64, String)>,
     analyse: Option<AnalyseEnCours>,
@@ -399,6 +401,7 @@ impl Etat {
                 return Err(Erreur::refus(raison));
             }
             interne.terminer = true;
+            interne.limite_de_l_evolution = None;
             interne.pause = None;
             Ok(())
         })
@@ -464,7 +467,10 @@ impl Etat {
         }
         // Pendant un retour, les fichiers qu'il écrit passeraient pour ceux de l'humain.
         let lisible = self.projet.try_read();
-        let attente = empechement(memoire)?;
+        let mut attente = empechement(memoire)?;
+        if let Some(Attente::Evolution { limite, .. }) = &mut attente {
+            limite.clone_from(&self.interne().limite_de_l_evolution);
+        }
         Ok(attente.filter(|a| match a {
             Attente::Fichiers { .. } => lisible.is_ok(),
             _ => !developpement,
@@ -498,8 +504,8 @@ fn prets(memoire: &Memoire) -> HashSet<(u64, Option<String>)> {
 fn empechement(memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
     if let Some((_, cause)) = memoire.lire_note(PRISE_EN_CHARGE)? {
         // Sa session en cours retient les tickets avant d'en arriver là.
-        let cause = prise_en_charge::interruption(cause);
-        return Ok(Some(Attente::PriseEnChargeInterrompue { cause }));
+        let interruption = prise_en_charge::interruption(cause);
+        return Ok(Some(Attente::PriseEnChargeInterrompue(interruption)));
     }
     let libre = tickets::commande_libre(memoire)?;
     let champ = |nom: &str| libre.as_ref().and_then(|suivi| suivi[nom].as_str());
@@ -511,14 +517,18 @@ fn empechement(memoire: &Memoire) -> Result<Option<Attente>, Erreur> {
     if prise_en_charge::proposee(memoire)? {
         return Ok(Some(Attente::APrendreEnCharge));
     }
-    if let Some(cause) = construction_interrompue(memoire)? {
-        return Ok(Some(Attente::Interrompue { cause }));
+    if let Some(interruption) = construction_interrompue(memoire)? {
+        return Ok(Some(Attente::Interrompue(interruption)));
     }
     // Avant la commande hors du kanban : une évolution coupée laisse son suivi ouvert, parfois
     // après sa dernière tâche.
     let ouverte = champ("commande") == Some(Genre::Demande.commande());
     if let Some(demande) = evolution_inachevee(memoire, ouverte)? {
-        return Ok(Some(Attente::Evolution { demande, ouverte }));
+        return Ok(Some(Attente::Evolution {
+            demande,
+            ouverte,
+            limite: None,
+        }));
     }
     if let Some(commande) = champ("commande") {
         return Ok(Some(Attente::Commande {
@@ -964,6 +974,7 @@ impl Traitement {
             Ok(pris) => pris,
             Err(e) => return self.non_pris(id, &e).await,
         };
+        self.etat.interne().limite_de_l_evolution = None;
         let reservation = Arc::new(reservation);
         let (traitement, sienne) = (self.clone(), reservation.clone());
         let suite = async move { traitement.mener(&sienne, id, chantier, pris).await };
@@ -1179,6 +1190,7 @@ impl Traitement {
             "terminé"
         } else {
             eprintln!("L'évolution n'est pas finie : {}", fin.cause);
+            self.etat.interne().limite_de_l_evolution = fin.limite;
             "échec"
         };
         // Resté ouvert, le suivi de la session retiendrait les tickets.

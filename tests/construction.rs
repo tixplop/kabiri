@@ -10,9 +10,10 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, KABIRI, Kabiri, PLAN_FAIT, Projet, REUSSIE, atelier, attendre_que, attente,
-    aucune_session, demande, depenser, ecrire, git, lancer, livrer, page, pas_de_session, projet,
-    reussie, session, suivi, suivi_sh, ticket, version, vit,
+    Appel, KABIRI, Kabiri, PLAN_FAIT, Projet, REUSSIE, SANS_MARGE, atelier, attendre_que, attente,
+    aucune_session, couper_a_la_limite, demande, depenser, ecrire, git, lancer, lancer_et, livrer,
+    page, pas_de_session, projet, reussie, rien_apres_le_retour, session, suivi, suivi_sh, ticket,
+    version, vit,
 };
 
 const SPEC: &str = "# Recettes\n\n## But\n";
@@ -342,4 +343,29 @@ fn REQ019_AC6_aucune_construction_pendant_un_atelier_un_ticket_ou_une_constructi
     raison("Une construction est en cours.");
     assert_eq!(attente(&projet), json!({"genre": "construction"}));
     aucune_session(&projet, 4);
+}
+
+#[test]
+fn REQ014_AC29_la_construction_coupee_par_la_limite_donne_son_heure_et_ne_reprend_pas() {
+    let projet = projet();
+    specs(&projet);
+    git(&projet, &["init", "--quiet", "--initial-branch=main"]);
+    version(&projet, "v1.2.0");
+    let kabiri = lancer_et(&projet, "0", SANS_MARGE);
+    lancee(&projet);
+    let appel = construction(&projet, 1);
+    demande(&projet, "export");
+    let (limite, retour) = couper_a_la_limite(&projet, &appel);
+    let coupee = json!({"genre": "interrompue", "cause": limite["nom"], "limite": limite});
+    attendre_que("limite", || attente(&projet) == coupee);
+
+    rien_apres_le_retour(&projet, retour, 2);
+    assert_eq!(attente(&projet), coupee);
+    assert_eq!(ticket(&projet, 1)["statut"], "prêt");
+
+    // La note garde la limite d'un lancement à l'autre, sous la ligne que `etat.sh` lit.
+    let note = fs::read_to_string(projet.memoire("factory/suivis/construction")).expect("note");
+    assert_eq!(note.lines().next(), Some("v1.2.0"));
+    let _kabiri = relancer(&projet, kabiri, "INT");
+    assert_eq!(attente(&projet), coupee);
 }

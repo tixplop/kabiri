@@ -5,20 +5,52 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::suivi::{lire_les_lignes, transcriptions};
 use crate::tickets::dater;
 
 /// La limite d'usage qui a coupé une session.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Limite {
     pub nom: String,
     /// L'heure de retour, si elle est connue et à venir, au format des dates des tickets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fin: Option<String>,
+}
+
+impl Limite {
+    /// La forme qu'une note de construction ou de prise en charge garde à la place de la cause
+    /// (DEC-073).
+    pub(crate) fn notee(&self) -> String {
+        json!(self).to_string()
+    }
+}
+
+/// Pourquoi un travail s'est interrompu, tel que la page le lit.
+#[derive(Debug, PartialEq, Serialize)]
+pub(crate) struct Interruption {
+    pub(crate) cause: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) limite: Option<Limite>,
+}
+
+impl Interruption {
+    /// Lit la cause d'une note : une limite, ou un texte.
+    pub(crate) fn lue(cause: String) -> Self {
+        match serde_json::from_str::<Limite>(&cause) {
+            Ok(limite) => Self {
+                cause: limite.nom.clone(),
+                limite: Some(limite),
+            },
+            Err(_) => Self {
+                cause,
+                limite: None,
+            },
+        }
+    }
 }
 
 /// La limite que dit cette ligne de transcription, lue `maintenant`. Seuls ses champs d'erreur
@@ -222,5 +254,24 @@ mod tests {
         ajouter("neuve", "nie\n");
         assert_eq!(nouvelles(&mut neuve), ["deux, pas finie"]);
         assert_eq!(nouvelles(&mut neuve), Vec::<String>::new());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ014_AC29_une_note_rend_la_limite_avec_ou_sans_heure_et_tout_autre_texte_tel_quel() {
+        for fin in [Some("2100-01-01T00:00:00Z".to_string()), None] {
+            let limite = Limite {
+                nom: "Limite de 5 h atteinte".to_string(),
+                fin,
+            };
+            let lue = Interruption::lue(limite.notee());
+            assert_eq!(lue.cause, "Limite de 5 h atteinte");
+            assert_eq!(lue.limite, Some(limite));
+        }
+        // Une ancienne note, et une session en cours.
+        for texte in ["La session s'est coupée : limite.", ""] {
+            let lue = Interruption::lue(texte.to_string());
+            assert_eq!((lue.cause.as_str(), lue.limite), (texte, None));
+        }
     }
 }

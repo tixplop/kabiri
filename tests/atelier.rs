@@ -8,10 +8,10 @@ use std::fs;
 use serde_json::{Value, json};
 
 use commun::{
-    FICHIER_KANBAN, KANBAN_ILLISIBLE, MCP_ILLISIBLE, Projet, REUSSIE, Relais, atelier,
-    attendre_que, attente, aucune_session, demande, depenser, ecrire, kanban, lancer,
-    lire_traitement, page, pas_de_session, projet, refus, reussie, session, suivi, suivi_sh, texte,
-    ticket, vit,
+    FICHIER_KANBAN, KANBAN_ILLISIBLE, MCP_ILLISIBLE, Projet, REUSSIE, Relais, SANS_MARGE, atelier,
+    attendre_que, attente, aucune_session, couper_a_la_limite, demande, depenser, ecrire, kanban,
+    lancer, lancer_et, lire_traitement, page, pas_de_session, projet, refus, reussie,
+    rien_apres_le_retour, session, suivi, suivi_sh, texte, ticket, vit,
 };
 
 const IDEE: &str = "un carnet de recettes pour retrouver vite ce que je cuisine";
@@ -422,4 +422,31 @@ fn REQ046_AC19_AC21_des_choix_de_mcp_illisibles_refusent_de_commencer_et_de_repr
     fs::remove_file(projet.dossier.join(".kabiri/mcp.json")).expect("choix");
     fait(reprendre(&projet));
     session(&projet, 1);
+}
+
+#[test]
+fn REQ014_AC29_l_atelier_coupe_par_la_limite_donne_son_heure_et_ne_reprend_pas() {
+    let projet = projet();
+    let _kabiri = lancer_et(&projet, "0", SANS_MARGE);
+    fait(commencer(&projet));
+    let premiere = session(&projet, 1);
+    spec(&projet, "en cours · Phase: 2");
+    let (limite, retour) = couper_a_la_limite(&projet, &premiere);
+    attendre_etat(&projet, "arrete");
+    let lu = atelier(&projet);
+    assert_eq!(
+        (&lu["cause"], &lu["limite"]),
+        (&limite["nom"], &limite),
+        "{lu}"
+    );
+
+    rien_apres_le_retour(&projet, retour, 2);
+    assert_eq!(atelier(&projet)["etat"], "arrete");
+    assert_eq!(atelier(&projet)["limite"], limite);
+
+    // Reprise sur un clic : la limite est oubliée.
+    fait(reprendre(&projet));
+    session(&projet, 2);
+    let lu = atelier(&projet);
+    assert_eq!((&lu["cause"], lu.get("limite")), (&json!(""), None));
 }
