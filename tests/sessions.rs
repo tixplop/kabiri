@@ -23,9 +23,9 @@ use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use commun::{
-    Appel, CHOIX_MCP, MCP_ILLISIBLE, Projet, Relais, accepter_les_recommandations, analyse,
-    attendre_que, avec_une_commande, ecrire, ecrire_limite, kanban, page, projet_avec_analyses,
-    reussie, session, texte, ticket, vit,
+    Appel, CHOIX_MCP, MCP_ILLISIBLE, Projet, RETOUR_LOINTAIN, Relais, accepter_les_recommandations,
+    analyse, attendre_que, avec_une_commande, ecrire, ecrire_limite, kanban, page,
+    projet_avec_analyses, reussie, session, texte, ticket, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -1305,9 +1305,6 @@ fn deux_faux_claude_lances_en_meme_temps_prennent_deux_numeros() {
     }
 }
 
-/// Le retour d'une limite, loin dans l'avenir : le 2100-01-01 à 00:00:00 UTC.
-const RETOUR: i64 = 4_102_444_800;
-
 fn limite_de_5_h() -> Option<Limite> {
     Some(Limite {
         nom: "Limite de 5 h atteinte".into(),
@@ -1344,7 +1341,7 @@ async fn REQ014_AC19_la_limite_arrete_chaque_session_de_travail_et_ses_processus
         sessions.push((menee, appel, processus));
     }
     for (_, appel, _) in &sessions {
-        ecrire_limite(&projet, appel, RETOUR);
+        ecrire_limite(&projet, appel, RETOUR_LOINTAIN);
     }
     let limite = tokio::time::Instant::now() + Duration::from_secs(5);
     for (rang, (menee, _, processus)) in (1..).zip(sessions) {
@@ -1369,7 +1366,7 @@ async fn REQ014_AC19_AC20_une_session_finie_avant_le_passage_est_lue_une_dernier
     let menee = demarrer(&claude, Travail::Atelier, false);
     let appel = session(&projet, 1);
     let processus = avec_une_commande(&appel);
-    ecrire_limite(&projet, &appel, RETOUR);
+    ecrire_limite(&projet, &appel, RETOUR_LOINTAIN);
     appel.finir(r#"{"is_error": true, "result": "limite"}"#);
     let fin = menee.await.expect("session");
     assert_eq!(fin.limite, limite_de_5_h());
@@ -1382,7 +1379,7 @@ async fn REQ014_AC19_AC20_une_session_finie_avant_le_passage_est_lue_une_dernier
     let appel = session(&projet, 2);
     let processus = avec_une_commande(&appel);
     let commande = processus.last().expect("commande");
-    ecrire_limite(&projet, &appel, RETOUR);
+    ecrire_limite(&projet, &appel, RETOUR_LOINTAIN);
     appel.finir(REUSSIE);
     let fin = menee.await.expect("session");
     assert!(fin.reussie);

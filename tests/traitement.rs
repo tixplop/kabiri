@@ -11,10 +11,11 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use commun::{
-    Projet, REUSSIE, Relais, agir, attendre_que, attendre_statut, aucune_session,
-    avec_une_commande, continuer, demande, donnees, dossier_de_session, git, kanban, kanban_sh,
-    lancer, lancer_et, lever_la_pause, page, pas_de_session, pause, pret, projet, refus, reussie,
-    revue, script, session, suivi, texte, ticket, un_seul_developpement, verdict, vit,
+    Projet, RETOUR_LOINTAIN, REUSSIE, Relais, agir, attendre_que, attendre_statut, aucune_session,
+    avec_une_commande, continuer, demande, donnees, dossier_de_session, ecrire_limite, git, kanban,
+    kanban_sh, lancer, lancer_et, lever_la_pause, page, pas_de_session, pause, pret, projet, refus,
+    retour_dans, reussie, revue, script, session, suivi, texte, ticket, un_seul_developpement,
+    verdict, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -299,6 +300,120 @@ fn REQ014_AC3_une_session_coupee_laisse_le_ticket_en_cours_repris_en_premier() {
     let consigne = reprise.option("--append-system-prompt");
     assert!(consigne.contains("s'est interrompue"), "{consigne}");
     assert_eq!(ticket(&projet, 1)["cause"], Value::Null);
+}
+
+/// La marge après l'heure de retour, réduite à une milliseconde.
+const SANS_MARGE: &[(&str, &str)] = &[("KABIRI_MARGE_DE_REPRISE", "1")];
+
+/// La pause d'une limite de 5 h sur ce ticket.
+fn pause_de_limite(id: u64, fin: &str) -> Value {
+    json!({"ticket": id, "genre": "limite", "cause": "Limite de 5 h atteinte", "fin": fin})
+}
+
+fn attendre_la_limite(projet: &Projet) {
+    attendre_que("limite", || pause(projet)["genre"] == "limite");
+}
+
+/// Attend que l'heure de retour soit passée, et le temps qu'un départ se ferait.
+fn passer_le_retour(projet: &Projet, retour: i64, rang: usize) {
+    attendre_que("l'heure de retour", || {
+        time::OffsetDateTime::now_utc().unix_timestamp() > retour
+    });
+    aucune_session(projet, rang);
+}
+
+#[test]
+fn REQ014_AC3_AC21_AC22_AC23_a_l_heure_de_retour_le_ticket_est_repris_seul() {
+    let projet = projet();
+    let _kabiri = lancer_et(&projet, "0", SANS_MARGE);
+    demande(&projet, "export");
+    demande(&projet, "tri");
+    let premiere = session(&projet, 1);
+    let mut identifiants = vec![premiere.option("--session-id")];
+
+    // Deux fois de suite : la limite tient encore au retour.
+    let mut appel = premiere;
+    for rang in [2, 3] {
+        let (retour, fin) = retour_dans(3);
+        ecrire_limite(&projet, &appel, retour);
+        attendre_la_limite(&projet);
+        assert_eq!(
+            donnees(&projet, "traitement")["pauses"],
+            json!([pause_de_limite(1, &fin)])
+        );
+        assert_eq!(ticket(&projet, 1)["statut"], "en-cours");
+        assert_eq!(ticket(&projet, 1)["cause"], "Limite de 5 h atteinte");
+        pas_de_session(&projet, rang);
+
+        appel = session(&projet, rang);
+        let heure = time::OffsetDateTime::now_utc().unix_timestamp();
+        assert!(heure >= retour, "repris avant l'heure");
+        assert_eq!(appel.lire("entree"), "/factory:improve export");
+        let identifiant = appel.option("--session-id");
+        assert!(!identifiants.contains(&identifiant), "session neuve");
+        identifiants.push(identifiant);
+        assert_eq!(ticket(&projet, 1)["cause"], Value::Null);
+        assert_eq!(donnees(&projet, "traitement")["pauses"], json!([]));
+    }
+    // Une seule fois : ni un autre départ, ni le ticket suivant.
+    aucune_session(&projet, 4);
+    verdict(&appel, &["fait", "1"]);
+    assert_eq!(session(&projet, 4).lire("entree"), "/factory:improve tri");
+}
+
+#[test]
+fn REQ014_AC24_continuer_reprend_tout_de_suite_et_l_arret_annule_la_reprise() {
+    let projet = projet();
+    let _kabiri = lancer_et(&projet, "0", SANS_MARGE);
+    demande(&projet, "export");
+    demande(&projet, "tri");
+    ecrire_limite(&projet, &session(&projet, 1), RETOUR_LOINTAIN);
+    attendre_la_limite(&projet);
+    assert_eq!(continuer(&projet).0, 200);
+    let reprise = session(&projet, 2);
+    assert_eq!(reprise.lire("entree"), "/factory:improve export");
+
+    let (retour, _) = retour_dans(3);
+    ecrire_limite(&projet, &reprise, retour);
+    attendre_la_limite(&projet);
+    // Mis dans « Prêt » pendant l'attente.
+    demande(&projet, "filtre");
+    assert_eq!(arreter_le_ticket(&projet, 1).0, 200);
+    let arret = json!([{"ticket": 1, "genre": "demande", "cause": "arrêté à ta demande"}]);
+    assert_eq!(donnees(&projet, "traitement")["pauses"], arret);
+
+    passer_le_retour(&projet, retour, 3);
+    assert_eq!(donnees(&projet, "traitement")["pauses"], arret);
+    assert_eq!(ticket(&projet, 1)["statut"], "à-trier");
+    assert_eq!(ticket(&projet, 3)["statut"], "prêt");
+}
+
+#[test]
+fn REQ014_AC27_une_heure_deja_passee_donne_la_pause_d_une_session_coupee() {
+    let projet = projet();
+    let _kabiri = lancer_et(&projet, "0", SANS_MARGE);
+    demande(&projet, "export");
+    demande(&projet, "tri");
+    let premiere = session(&projet, 1);
+    let processus = avec_une_commande(&premiere);
+    ecrire_limite(&projet, &premiere, 1_000);
+
+    attendre_que("coupure", || pause(&projet)["genre"] == "coupure");
+    assert_eq!(
+        donnees(&projet, "traitement")["pauses"],
+        json!([{"ticket": 1, "genre": "coupure", "cause": "limite de 5 h atteinte"}])
+    );
+    assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
+    assert_eq!(ticket(&projet, 1)["statut"], "en-cours");
+    assert_eq!(ticket(&projet, 1)["cause"], "Limite de 5 h atteinte");
+    // Sans reprise automatique.
+    aucune_session(&projet, 2);
+    assert_eq!(pause(&projet)["genre"], "coupure");
+    lever_la_pause(&projet);
+    assert_eq!(
+        session(&projet, 2).lire("entree"),
+        "/factory:improve export"
+    );
 }
 
 #[test]

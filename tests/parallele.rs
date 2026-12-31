@@ -15,11 +15,12 @@ use commun::depot::{
     projet_git, projet_git_avec_analyses, sortie, tete,
 };
 use commun::{
-    Appel, Projet, REUSSIE, Relais, agir, analyse, attendre_analyse, attendre_la_fin, attendre_que,
-    attendre_statut, aucune_session, avec_une_commande, conclure_l_analyse, continuer, courant,
-    dans_la_session, demande, donnees, dossier_d_analyse, dossier_de_session, ecrire,
-    ecrire_message, git, kanban, lancer, lancer_et, lever_la_pause, pas_de_session, pause, projet,
-    regler_les_developpements, remettre_dans_pret, reussie, script, session, ticket, verdict, vit,
+    Appel, Projet, RETOUR_LOINTAIN, REUSSIE, Relais, agir, analyse, attendre_analyse,
+    attendre_la_fin, attendre_que, attendre_statut, aucune_session, avec_une_commande,
+    conclure_l_analyse, continuer, courant, dans_la_session, demande, donnees, dossier_d_analyse,
+    dossier_de_session, ecrire, ecrire_limite, ecrire_message, git, kanban, lancer, lancer_et,
+    lever_la_pause, pas_de_session, pause, projet, regler_les_developpements, remettre_dans_pret,
+    reussie, script, session, ticket, verdict, vit,
 };
 
 /// Mène « un » puis « deux », chacun dans sa copie ; le faux claude tient leurs analyses.
@@ -594,6 +595,24 @@ fn REQ100_AC4_le_travail_d_avant_la_mise_a_jour_est_retrouve() {
     remettre_dans_pret(&projet, 1);
     let reprise = session_de(&projet, "gardé");
     assert_eq!(lu(courant(&reprise).join("garde.rs")), "// gardé\n");
+}
+
+#[test]
+fn REQ097_AC2_la_limite_d_un_ticket_laisse_l_autre_aller_jusqu_a_fait() {
+    let projet = projet_git_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    let [une, deux] = deux_en_developpement(&projet);
+    ecrire_limite(&projet, &une, RETOUR_LOINTAIN);
+    attendre_que("limite", || pause(&projet)["genre"] == "limite");
+    assert!(deux.processus().iter().all(|p| vit(p)));
+
+    coder(&deux, "deux.rs", "// deux\n");
+    verdict(&deux, &["fait", "2"]);
+    attendre_statut(&projet, 2, "fait");
+    assert_eq!(lu(projet.dossier.join("deux.rs")), "// deux\n");
+    assert_eq!(ticket(&projet, 1)["statut"], "en-cours");
+    assert_eq!(pause(&projet)["ticket"], 1);
+    assert_eq!(pause(&projet)["fin"], "2100-01-01T00:00:00Z");
 }
 
 #[test]

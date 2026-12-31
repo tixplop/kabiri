@@ -22,6 +22,7 @@ use crate::memoire::{self, Memoire};
 use crate::retour::{self, Retour};
 use crate::suivi::{self, Contexte};
 use crate::tickets::{self, Erreur, Statut};
+use crate::veille::Limite;
 
 /// Le code de `suite.sh` quand une autre suite tient la copie.
 const SUITE_OCCUPEE: i32 = 75;
@@ -41,8 +42,9 @@ enum Issue {
     /// L'humain a arrêté le ticket, ou Kabiri s'arrête.
     Arret,
     Bloque(String),
-    /// La session de fusion s'est coupée, ou a fini sans verdict.
-    Coupee(String),
+    /// La session de fusion s'est coupée, à la limite d'usage dite ou non, ou a fini sans
+    /// verdict.
+    Coupee(String, Option<Limite>),
 }
 
 /// La cause d'un échec technique de la fusion.
@@ -235,7 +237,7 @@ impl Traitement {
                 return self.ranger(&copie, id);
             }
             // Le suivi reste ouvert : le ticket sera repris.
-            Err(Issue::Coupee(cause)) => self.interrompre(id, &cause).await,
+            Err(Issue::Coupee(cause, limite)) => self.couper(id, &cause, limite).await,
             Err(Issue::Arret) => {
                 // Le suivi reste ouvert : l'arrêt le ferme.
                 if let Some(du_ticket) = copie.memoire_de(id) {
@@ -444,11 +446,12 @@ impl Traitement {
         if resolu() {
             return Ok(());
         }
-        Err(Issue::Coupee(if fin.reussie {
+        let cause = if fin.reussie {
             SANS_VERDICT.to_string()
         } else {
             fin.cause
-        }))
+        };
+        Err(Issue::Coupee(cause, fin.limite))
     }
 
     /// Version alignée, dépendances installées, suite complète et lint verts sur le commit exact

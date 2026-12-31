@@ -1117,6 +1117,20 @@ fn ajouter_a_la_transcription(
     fichier
 }
 
+/// Le retour d'une limite, loin dans l'avenir : le 2100-01-01 à 00:00:00 UTC.
+pub const RETOUR_LOINTAIN: i64 = 4_102_444_800;
+
+/// Le retour d'une limite dans ces secondes : en secondes Unix, et tel que la pause l'écrit.
+pub fn retour_dans(secondes: u64) -> (i64, String) {
+    let retour = time::OffsetDateTime::now_utc() + Duration::from_secs(secondes);
+    let date = Command::new("date")
+        .args(["-u", "-d", &format!("@{}", retour.unix_timestamp())])
+        .arg("+%Y-%m-%dT%H:%M:%SZ")
+        .output();
+    let date = reussie(date.expect("date")).trim().to_string();
+    (retour.unix_timestamp(), date)
+}
+
 /// Fait lancer à cette session une commande, dans son propre groupe : ses trois processus.
 pub fn avec_une_commande(appel: &Appel) -> Vec<String> {
     fs::write(appel.0.join("commande"), "").expect("commande demandée");

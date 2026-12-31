@@ -16,10 +16,11 @@ use commun::depot::{
     projet_a_fusionner, references, sortie, tete,
 };
 use commun::{
-    Appel, Projet, REUSSIE, Relais, accepter_les_recommandations, agir, attendre_la_fin,
-    attendre_que, attendre_statut, avec_une_commande, courant, dans_la_session, demande, donnees,
-    ecrire, ecrire_limite, kanban, kanban_sh, lancer, lancer_et, lever_la_pause, pas_de_session,
-    pause, remettre_dans_pret, reussie, script, session, ticket, transcrire, verdict, vit,
+    Appel, Projet, RETOUR_LOINTAIN, REUSSIE, Relais, accepter_les_recommandations, agir,
+    attendre_la_fin, attendre_que, attendre_statut, avec_une_commande, courant, dans_la_session,
+    demande, donnees, ecrire, ecrire_limite, kanban, kanban_sh, lancer, lancer_et, lever_la_pause,
+    pas_de_session, pause, remettre_dans_pret, reussie, script, session, ticket, transcrire,
+    verdict, vit,
 };
 use kabiri::tickets::{EtatTravail, Statut};
 
@@ -853,14 +854,14 @@ fn REQ014_AC19_la_limite_arrete_la_session_de_fusion_dans_la_copie_en_5_s() {
     assert_eq!(courant(&fusion), code);
     let processus = avec_une_commande(&fusion);
 
-    // Le 2100-01-01.
-    ecrire_limite(&projet, &fusion, 4_102_444_800);
+    ecrire_limite(&projet, &fusion, RETOUR_LOINTAIN);
     let ecrite = Instant::now();
     attendre_que("processus arrêtés", || !processus.iter().any(|p| vit(p)));
     let duree = ecrite.elapsed();
     assert!(duree < Duration::from_secs(5), "{duree:?}");
-    attendre_que("coupure", || pause(&projet)["genre"] == "coupure");
+    attendre_que("limite", || pause(&projet)["genre"] == "limite");
     assert_eq!(pause(&projet)["cause"], "Limite de 5 h atteinte");
+    assert_eq!(pause(&projet)["fin"], "2100-01-01T00:00:00Z");
     assert_eq!(ticket(&projet, 1)["statut"], "en-cours");
 }
 

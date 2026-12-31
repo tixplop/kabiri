@@ -3,9 +3,11 @@
 //! Pendant un développement, les demandes suivantes sont analysées une à une. Sans rien en
 //! développement ni dans « Analyse », la demande part sans analyse.
 //! Un ticket qui n'aboutit pas met en pause, levée par « Continuer » ou par un ticket mis dans
-//! « Prêt ». La pause ne survit pas à l'arrêt de Kabiri. Une commande hors du kanban, une
-//! évolution inachevée ou des fichiers non commités font attendre les tickets. Un ticket en cours
-//! s'arrête à la demande de l'humain : il revient dans « À trier », et le traitement se met en pause.
+//! « Prêt » ; celle d'une limite d'usage dont l'heure de retour est connue se lève à cette heure,
+//! et pas par « Prêt ». La pause ne survit pas à l'arrêt de Kabiri.
+//! Une commande hors du kanban, une évolution inachevée ou des fichiers non commités font attendre
+//! les tickets. Un ticket en cours s'arrête à la demande de l'humain : il revient dans « À trier »,
+//! et le traitement se met en pause.
 //! Quand le projet s'y prête, une demande se développe dans la copie de travail, d'où son travail
 //! fini est amené dans le projet.
 
@@ -22,12 +24,14 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use tokio::sync::{Notify, RwLock, RwLockReadGuard};
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 
 use crate::activites::{self, Activites, Menee, Occupation, Reservation, construction_interrompue};
 use crate::analyse;
+use crate::budget::duree_reglee;
 use crate::claude::{Claude, Fin, Replique, Session, Travail};
 use crate::commandes;
 use crate::copie::{self, Copie};
@@ -41,6 +45,7 @@ use crate::questions::{self, Activite, DEMANDER, Sujet};
 use crate::reglages;
 use crate::retour::{self, Reprise};
 use crate::tickets::{self, Analyse, Erreur, EtatAnalyse, EtatTravail, Genre, Statut, Ticket};
+use crate::veille::Limite;
 
 /// Intervalle entre deux lectures du kanban.
 const PAS: Duration = Duration::from_millis(200);
@@ -57,6 +62,10 @@ const KANBAN_ILLISIBLE: &str = "Le fichier .kabiri/factory/suivis/kanban.json es
 const SANS_VERDICT: &str = "session terminée sans verdict";
 const ERREUR_INTERNE: &str = "Kabiri a rencontré une erreur interne";
 const LIVRER: &str = "Livrer quand même";
+/// Après l'heure de retour d'une limite, avant de reprendre : plus tôt, Claude redirait la même
+/// heure, déjà passée. La variable d'environnement la remplace dans les tests.
+const MARGE: Duration = Duration::from_secs(30);
+const REGLAGE_MARGE: &str = "KABIRI_MARGE_DE_REPRISE";
 
 /// La réponse à la confirmation d'une livraison.
 enum Accord {
@@ -90,6 +99,8 @@ enum Arret {
     Demande,
     /// Le travail fini n'a pas pu entrer dans le projet : le ticket est revenu dans « À trier ».
     Retour,
+    /// Une limite d'usage a coupé la session : le ticket repart seul à son heure de retour.
+    Limite,
 }
 
 #[derive(Serialize)]
@@ -97,6 +108,9 @@ struct Cause {
     ticket: u64,
     genre: Arret,
     cause: String,
+    /// L'heure de retour d'une limite, pour ce seul genre.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fin: Option<String>,
 }
 
 #[derive(Default)]
@@ -166,9 +180,26 @@ struct Interne {
 }
 
 impl Interne {
-    /// Lève la pause si un ticket a été mis dans « Prêt » depuis qu'elle est là.
+    /// Lève la pause si un ticket a été mis dans « Prêt » depuis qu'elle est là. Tant qu'une
+    /// limite attend son heure, il ne lève rien, ni alors ni plus tard.
     fn lever_si_mis_dans_pret(&mut self, prets: &HashSet<(u64, Option<String>)>) {
+        let limite = |c: &Cause| matches!(c.genre, Arret::Limite);
+        if let Some(pause) = &mut self.pause
+            && pause.causes.iter().any(limite)
+        {
+            pause.avant.extend(prets.iter().cloned());
+        }
         self.pause.take_if(|pause| !prets.is_subset(&pause.avant));
+    }
+
+    /// Retire les limites dont l'heure de retour n'est pas après `seuil`, et la pause avec la
+    /// dernière cause.
+    fn lever_les_limites(&mut self, seuil: &str) {
+        if let Some(pause) = &mut self.pause {
+            let passee = |c: &Cause| c.fin.as_deref().is_some_and(|fin| fin <= seuil);
+            pause.causes.retain(|c| !passee(c));
+        }
+        self.pause.take_if(|pause| pause.causes.is_empty());
     }
 }
 
@@ -286,6 +317,32 @@ impl Etat {
     /// Met en pause jusqu'à « Continuer », ou un ticket mis dans « Prêt » à partir de maintenant.
     /// La cause s'ajoute à celles des autres tickets, ou remplace celle de ce ticket.
     fn suspendre(&self, memoire: &Memoire, ticket: u64, genre: Arret, cause: &str) {
+        let cause = Cause {
+            ticket,
+            genre,
+            cause: cause.to_string(),
+            fin: None,
+        };
+        self.ajouter(memoire, cause);
+    }
+
+    /// Met en pause pour une limite d'usage : jusqu'à son heure de retour si elle est connue,
+    /// sinon comme pour une session coupée.
+    fn suspendre_a_la_limite(&self, memoire: &Memoire, ticket: u64, limite: Limite) {
+        let (genre, cause) = match limite.fin {
+            Some(_) => (Arret::Limite, limite.nom),
+            None => (Arret::Coupure, limite.nom.to_lowercase()),
+        };
+        let cause = Cause {
+            ticket,
+            genre,
+            cause,
+            fin: limite.fin,
+        };
+        self.ajouter(memoire, cause);
+    }
+
+    fn ajouter(&self, memoire: &Memoire, cause: Cause) {
         let avant = prets(memoire);
         let mut interne = self.interne();
         // D'abord : un ticket mis depuis la cause précédente l'a levée, pas celle-ci.
@@ -293,12 +350,7 @@ impl Etat {
         let pause = interne.pause.get_or_insert_default();
         // `avant` est lu hors du verrou : il n'efface pas une liste plus récente.
         pause.avant.extend(avant);
-        let cause = Cause {
-            ticket,
-            genre,
-            cause: cause.to_string(),
-        };
-        match pause.causes.iter_mut().find(|c| c.ticket == ticket) {
+        match pause.causes.iter_mut().find(|c| c.ticket == cause.ticket) {
             Some(ancienne) => *ancienne = cause,
             None => pause.causes.push(cause),
         }
@@ -311,11 +363,16 @@ impl Etat {
         causes.map(|c| c.ticket).collect()
     }
 
-    /// Lève la pause si un ticket a été mis dans « Prêt », puis dit s'il en reste une.
+    /// Lève la pause si un ticket a été mis dans « Prêt », et les limites dont l'heure est venue,
+    /// puis dit s'il reste une pause.
     pub fn en_pause(&self, memoire: &Memoire) -> bool {
         let prets = prets(memoire);
+        let marge = duree_reglee(REGLAGE_MARGE, MARGE);
+        let seuil = tickets::dater(OffsetDateTime::now_utc() - marge);
         let mut interne = self.interne();
+        // D'abord : un ticket mis dans « Prêt » pendant l'attente ne lève pas les autres causes.
         interne.lever_si_mis_dans_pret(&prets);
+        interne.lever_les_limites(&seuil);
         interne.pause.is_some()
     }
 
@@ -977,7 +1034,7 @@ impl Traitement {
                 } else {
                     &fin.cause
                 };
-                self.interrompre(id, cause).await;
+                self.couper(id, cause, fin.limite).await;
             }
             _ => {
                 let kanban = tickets::lire(&self.memoire).unwrap_or_default();
@@ -1171,6 +1228,11 @@ impl Traitement {
     /// Note sur le ticket pourquoi il s'est arrêté, puis met en pause. Encore dans « Prêt » ou
     /// « Analyse », il revient dans « À trier » : resté en tête, il bloquerait la file.
     async fn interrompre(&self, id: u64, cause: &str) {
+        self.couper(id, cause, None).await;
+    }
+
+    /// Comme `interrompre`, avec la limite d'usage qui a coupé sa session.
+    async fn couper(&self, id: u64, cause: &str, limite: Option<Limite>) {
         let note = tickets::modifier(&self.memoire, |kanban| {
             if matches!(kanban.trouver(id)?.statut, Statut::Pret | Statut::Analyse) {
                 return kanban.renvoyer(id, cause);
@@ -1181,11 +1243,13 @@ impl Traitement {
         if let Err(e) = note {
             eprintln!("Impossible de noter pourquoi le ticket #{id} s'est arrêté : {e}");
         }
-        let arret = match self.statut(id) {
-            Some(Statut::EnCours) => Arret::Coupure,
-            _ => Arret::Echec,
-        };
-        self.suspendre(id, arret, cause);
+        match (self.statut(id), limite) {
+            (Some(Statut::EnCours), Some(limite)) => {
+                self.etat.suspendre_a_la_limite(&self.memoire, id, limite);
+            }
+            (Some(Statut::EnCours), None) => self.suspendre(id, Arret::Coupure, cause),
+            _ => self.suspendre(id, Arret::Echec, cause),
+        }
     }
 
     fn suspendre(&self, ticket: u64, genre: Arret, cause: &str) {
@@ -1412,6 +1476,97 @@ mod tests {
             causes(&etat, &memoire)["pauses"],
             json!([cause(43, "echec", "b")])
         );
+    }
+
+    fn limiter(etat: &Etat, memoire: &Memoire, ticket: u64, fin: Option<&str>) {
+        let limite = Limite {
+            nom: "Limite de 5 h atteinte".to_string(),
+            fin: fin.map(str::to_string),
+        };
+        etat.suspendre_a_la_limite(memoire, ticket, limite);
+    }
+
+    fn cause_de_limite(ticket: u64, fin: &str) -> Value {
+        json!({"ticket": ticket, "genre": "limite", "cause": "Limite de 5 h atteinte", "fin": fin})
+    }
+
+    const LOIN: &str = "2100-01-01T00:00:00Z";
+
+    #[test]
+    fn REQ014_AC2_AC25_un_ticket_mis_dans_pret_ne_leve_rien_tant_qu_une_limite_attend() {
+        let memoire = crate::memoire_de_test("pause-limite");
+        let etat = Etat::default();
+        etat.suspendre(&memoire, 41, Arret::Echec, "a");
+        limiter(&etat, &memoire, 43, Some(LOIN));
+        mettre_dans_pret(&memoire);
+        assert!(etat.en_pause(&memoire));
+        let toutes = json!([cause(41, "echec", "a"), cause_de_limite(43, LOIN)]);
+        assert_eq!(causes(&etat, &memoire)["pauses"], toutes);
+        // Mis avant une autre cause, il ne lève rien non plus.
+        mettre_dans_pret(&memoire);
+        etat.suspendre(&memoire, 44, Arret::Echec, "b");
+        assert_eq!(etat.retenus(), [41, 43, 44]);
+        etat.continuer().expect("« Continuer » lève la limite");
+        assert!(!etat.en_pause(&memoire));
+
+        // Ni après la reprise : l'heure venue, l'autre cause reste.
+        etat.suspendre(&memoire, 41, Arret::Echec, "a");
+        limiter(&etat, &memoire, 43, Some(&tickets::il_y_a(60)));
+        mettre_dans_pret(&memoire);
+        assert!(etat.en_pause(&memoire));
+        assert_eq!(etat.retenus(), [41]);
+        assert!(etat.en_pause(&memoire));
+        // Un ticket mis depuis la lève, comme d'habitude.
+        mettre_dans_pret(&memoire);
+        assert!(!etat.en_pause(&memoire));
+    }
+
+    #[test]
+    fn REQ014_AC26_chaque_limite_part_seule_a_son_heure_apres_30_secondes() {
+        let memoire = crate::memoire_de_test("pause-limite-heure");
+        let etat = Etat::default();
+        let (passee, trop_tot) = (tickets::il_y_a(31), tickets::il_y_a(10));
+        limiter(&etat, &memoire, 41, Some(&trop_tot));
+        assert!(etat.en_pause(&memoire), "30 secondes après l'heure");
+        assert_eq!(etat.retenus(), [41]);
+
+        // L'autre cause garde la pause ; le ticket de la limite n'est plus retenu.
+        etat.suspendre(&memoire, 43, Arret::Echec, "b");
+        limiter(&etat, &memoire, 41, Some(&passee));
+        assert!(etat.en_pause(&memoire));
+        assert_eq!(
+            causes(&etat, &memoire)["pauses"],
+            json!([cause(43, "echec", "b")])
+        );
+        etat.continuer().expect("continuer");
+
+        // Deux limites : seule l'échue part, puis la pause avec la dernière cause.
+        limiter(&etat, &memoire, 41, Some(&passee));
+        limiter(&etat, &memoire, 43, Some(LOIN));
+        assert!(etat.en_pause(&memoire));
+        assert_eq!(etat.retenus(), [43]);
+        limiter(&etat, &memoire, 43, Some(&passee));
+        assert!(!etat.en_pause(&memoire), "plus aucune cause");
+    }
+
+    #[test]
+    fn REQ097_AC5_une_limite_garde_sa_cause_a_cote_de_l_autre() {
+        let memoire = crate::memoire_de_test("pause-limite-deux-causes");
+        let etat = Etat::default();
+        limiter(&etat, &memoire, 41, Some(LOIN));
+        limiter(&etat, &memoire, 43, None);
+        // Sans heure : la pause d'une session coupée, qui ne porte pas de fin.
+        let coupure = cause(43, "coupure", "limite de 5 h atteinte");
+        assert_eq!(
+            causes(&etat, &memoire)["pauses"],
+            json!([cause_de_limite(41, LOIN), coupure])
+        );
+        etat.continuer().expect("continuer");
+        assert_eq!(causes(&etat, &memoire)["pauses"], json!([]));
+        // Sans heure seule, un ticket mis dans « Prêt » la lève.
+        limiter(&etat, &memoire, 43, None);
+        mettre_dans_pret(&memoire);
+        assert!(!etat.en_pause(&memoire));
     }
 
     #[test]
