@@ -74,6 +74,11 @@ const LIMITE = [
   "Limite d'usage atteinte. Quand tu atteins une limite de ton abonnement Claude, Kabiri se met en pause. Si l'avis donne une heure, le ticket reprend seul à ce moment-là : laisse Kabiri tourner, tu peux fermer la page. « Continuer » essaie tout de suite. Un ticket mis dans « Prêt » attend son tour.",
   'Un atelier, une construction ou une prise en charge ne reprend pas seul : il faut un clic, même après l\'heure affichée.',
 ];
+// La session bloquée (AC-034-61), entre la limite d'usage et « Arrêter un ticket en cours. ».
+const BLOQUEE = [
+  "Session bloquée. Si une session n'avance plus, Kabiri l'arrête, puis la relance une fois tout seul. Si elle se bloque encore, il se met en pause. « Continuer » reprend alors le ticket en premier.",
+  "Une question qui attend ta réponse n'est jamais un blocage. Une analyse bloquée est arrêtée sans relance : le ticket est développé sans elle.",
+];
 const TRAVAIL = [
   'Arrêter un ticket en cours. Ouvre-le dans « Kanban », clique sur « Arrêter et remettre à trier », puis confirme. Kabiri se met en pause et le ticket revient dans « À trier ». Une demande garde son travail, et rien n\'arrive dans ton projet.',
   'Reprendre ou repartir de zéro. Une demande arrêtée ou bloquée garde son travail. Ouvre-la, puis clique sur « Mettre dans Prêt » : elle reprend là où elle en était. « Repartir de zéro » efface ce travail et la refait depuis le projet à jour.',
@@ -124,7 +129,7 @@ const GRAS = [
   ['Les MCP.', 'Un projet qui a déjà du code.'],
   ['Discussion.', 'Atelier.', 'Nouveau ticket.', 'Se servir de la discussion.', 'Retrouver une discussion.', 'Analyse.', 'Voie directe.', 'Copie de travail.', 'Fusion.', 'Deux demandes en même temps.', 'Modèles de tickets.'],
   ['Être prévenu.', 'Une question.', 'Une autorisation.', 'Suivre les recommandations.'],
-  ['Limite d\'usage atteinte.', 'Arrêter un ticket en cours.', 'Reprendre ou repartir de zéro.', 'Fini, pas encore dans le projet.'],
+  ['Limite d\'usage atteinte.', 'Session bloquée.', 'Arrêter un ticket en cours.', 'Reprendre ou repartir de zéro.', 'Fini, pas encore dans le projet.'],
   [
     'Budget Claude restant.',
     'Revues.',
@@ -211,7 +216,7 @@ async function ouvrirAuClavier(page) {
   await expect(guide(page)).toBeVisible();
 }
 
-test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49_AC50_AC51_AC52_AC53_AC54_AC55_AC56_AC57_AC58_AC59 : le guide depuis les dix onglets (P-007)', async ({
+test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17_AC18_AC19_AC20_AC21_AC23_AC24_AC25_AC26_AC27_AC28_AC29_AC30_AC32_AC33_AC34_AC36_AC38_AC40_AC42_AC43_AC45_AC46_AC49_AC50_AC51_AC52_AC53_AC54_AC55_AC56_AC57_AC58_AC59_AC60_AC61 : le guide depuis les dix onglets (P-007)', async ({
   page,
   context,
   request,
@@ -332,7 +337,7 @@ test('REQ034_AC1_AC2_AC3_AC5_AC6_AC8_AC9_AC10_AC11_AC12_AC13_AC14_AC15_AC16_AC17
   expect(lignes[2][1]).toBe(PREVENU);
   expect(lignes[2][2]).toMatch(/^Une question\./);
   expect(lignes[2].slice(-RECOMMANDATIONS.length)).toEqual(RECOMMANDATIONS);
-  const fin = [...LIMITE, ...TRAVAIL];
+  const fin = [...LIMITE, ...BLOQUEE, ...TRAVAIL];
   expect(lignes[3].slice(-fin.length)).toEqual(fin);
   expect(lignes[3].at(-fin.length - 1)).toMatch(/^Si la session s'est coupée/);
   expect(lignes[4][0]).toBe(BUDGET);

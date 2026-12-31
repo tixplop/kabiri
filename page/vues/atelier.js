@@ -231,10 +231,12 @@ const construire = (etat, envoyer) =>
   );
 
 function arrete(etat, droite) {
-  const { phases, phase, idee, cause, limite, spec } = etat.atelier;
+  const { phases, phase, idee, cause, bloquee, limite, spec } = etat.atelier;
   let coupure = null;
   if (limite) coupure = rienNeReprend(finDeLimite(limite));
-  else if (cause) coupure = `La session s'est coupée\u00a0: ${sansPoint(cause)}.`;
+  else if (cause) {
+    coupure = `La session s'est ${bloquee ? 'bloquée' : 'coupée'}\u00a0: ${sansPoint(cause)}.`;
+  }
   const erreur = zoneErreur();
   const envoyer = envoyeur(droite, erreur);
   return [
@@ -401,7 +403,7 @@ function leDeroule(etat) {
   if (evolution) vue = evolutionValidee;
   else if (atelier.validee) vue = validee;
   else if (atelier.etat === 'arrete') vue = arrete;
-  const { phase, idee, cause, limite, raison, raison_construire, spec } = atelier;
+  const { phase, idee, cause, bloquee, limite, raison, raison_construire, spec } = atelier;
   siChange(
     droite,
     [
@@ -410,6 +412,7 @@ function leDeroule(etat) {
       questions.map((q) => q.id),
       idee,
       cause,
+      bloquee,
       limite,
       raison,
       raison_construire,

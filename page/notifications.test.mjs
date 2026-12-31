@@ -481,6 +481,29 @@ test('REQ010_AC29 : arrêt, interruption, erreur, nouvelle discussion et créati
   assert.deepEqual(aAnnoncer(fil([message('repondu')]), fil([message('repondu')], creee)), []);
 });
 
+test('REQ104_AC16 : un blocage et sa relance ne s’annoncent pas, seule la pause, une fois', () => {
+  const message = (texte) => ({ date: '2026-12-30T17:00:00Z', niveau: 'alerte', texte });
+  const suivi = (...messages) => ({ commande: 'improve', statut: 'en-cours', messages });
+  const tickets = [ticket('en-cours', { id: 41 })];
+  const relance = message('Session bloquée : aucune activité depuis 15 min. Kabiri la relance.');
+  const arret = message(
+    'Session bloquée : aucune activité depuis 15 min, même après une relance. Kabiri l’a arrêtée.',
+  );
+  const avant = { ...lu(tickets), suivi: suivi(), suivis: { 41: { suivi: suivi() } } };
+  const relancee = { ...lu(tickets), suivi: suivi(relance), suivis: { 41: { suivi: suivi(relance) } } };
+  assert.deepEqual(aAnnoncer(avant, relancee), []);
+  const cause = 'aucune activité depuis 15 min, même après une relance';
+  const enPause = {
+    ...lu(tickets, [], { ticket: 41, genre: 'blocage', cause }),
+    suivi: suivi(relance, arret),
+    suivis: { 41: { suivi: suivi(relance, arret) } },
+  };
+  assert.deepEqual(aAnnoncer(relancee, enPause), [
+    { titre: 'En pause', texte: `#41 est bloqué\u00a0: ${cause}`, attend: true },
+  ]);
+  assert.deepEqual(aAnnoncer(enPause, enPause), []);
+});
+
 const limite = (ticket, fin, nom = 'Limite de 5 h atteinte') => ({
   ticket,
   genre: 'limite',

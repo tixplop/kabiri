@@ -246,7 +246,7 @@ textarea.saisie.haute { min-height:190px; }
 .jeton { border-radius:var(--r-s); }
 .attente { display:flex; align-items:center; gap:var(--e-12); color:var(--doux); margin:var(--e-16) 0 0; }
 .attente::before { content:""; width:10px; height:10px; flex:none; border-radius:50%; background:var(--accent); animation:pulse 1.6s ease-in-out infinite; }
-.carte.dense { padding:var(--e-24); } .carte > :first-child { margin-top:0; } .carte.dense > h2 { margin:0 0 var(--e-8); }
+.carte.dense { padding:var(--e-24); } .carte > :first-child { margin-top:0; } .carte > p { overflow-wrap:anywhere; } .carte.dense > h2 { margin:0 0 var(--e-8); }
 .pile { display:flex; flex-direction:column; gap:var(--e-16); }
 .fichiers { margin:var(--e-8) 0 0; padding:0; list-style:none; font:var(--t-s)/1.6 var(--mono); overflow-wrap:anywhere; }
 .panneau pre, .journal .entree pre { white-space:pre-wrap; overflow-wrap:anywhere; }

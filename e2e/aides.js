@@ -52,6 +52,33 @@ export const contenuKanban = (tickets = [], questions = []) => ({
   tickets,
 });
 
+// Ce qui dépasse de la largeur de la page, en pixels : 0 sans défilement horizontal.
+export const debordement = (page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+export const COUT = { appels: 1, entree: 1, cache_ecriture: 1, cache_lecture: 1, sortie: 1, usd: 1 };
+
+// Le suivi d'un ticket en développement : une étape, une tâche faite, un message et son coût.
+export const suiviDe = (t, progression, etape, usd) => ({
+  commande: 'improve',
+  statut: 'en-cours',
+  arguments: t.titre,
+  debut: t.commande,
+  mise_a_jour: '2026-12-10T10:00:00Z',
+  fin: null,
+  progression,
+  etape_courante: 'e',
+  activite: null,
+  compteurs: { info: 1, alerte: 0, erreur: 0 },
+  cout: { ...COUT, usd },
+  etapes: [{ id: 'e', titre: etape, statut: 'en-cours' }],
+  taches: [{ id: `T-${t.id}`, titre: `Tâche de ${t.titre}`, statut: 'fait' }],
+  modeles: [],
+  messages: [
+    { date: '2026-12-10T10:00:00Z', niveau: 'info', texte: `Message de ${t.titre}` },
+  ],
+});
+
 // Un ticket de demande de `kanban.json`.
 export const ticket = (id, titre, statut = 'à-trier', autres) => ({
   id,

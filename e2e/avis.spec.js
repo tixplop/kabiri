@@ -11,10 +11,12 @@ import {
   boutonsDe,
   colonne,
   contenuKanban,
+  debordement,
   garderDansPret,
   lancerKabiri,
   lancerTraitement,
   occuperLAnalyse,
+  suiviDe,
   ticket,
 } from './aides.js';
 
@@ -110,8 +112,6 @@ test('REQ014_AC5_AC21_AC31_AC32_AC33_AC35 REQ097_AC8_AC9_AC10 : une limite d’u
     traitement = { pauses, attente };
     kabiri.relire();
   };
-  const sansDefilement = () =>
-    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
   const pause = avis(page, 'En pause.');
   const seule = 'En pause. Limite de 5 h atteinte. #41 reprendra seul à 20:00.';
@@ -121,7 +121,7 @@ test('REQ014_AC5_AC21_AC31_AC32_AC33_AC35 REQ097_AC8_AC9_AC10 : une limite d’u
   await expect(carte).toContainText('Interrompu');
   await expect(carte).toContainText(NOM);
   await expect(carte).toContainText('Kabiri le reprendra en premier.');
-  expect(await sansDefilement()).toBe(0);
+  expect(await debordement(page)).toBe(0);
   // #43 a fini : sa phrase part.
   kanban = contenuKanban([interrompu(41, 'Convertir les mesures')]);
   kabiri.relire();
@@ -166,7 +166,7 @@ test('REQ014_AC5_AC21_AC31_AC32_AC33_AC35 REQ097_AC8_AC9_AC10 : une limite d’u
     deux(' À part #43, rien ne démarre avant que tu continues.', phraseEchec, phraseLimite(43)),
   );
   await expect(pause.getByRole('button')).toHaveText(['Continuer']);
-  expect(await sansDefilement()).toBe(0);
+  expect(await debordement(page)).toBe(0);
 
   // Les deux.
   montrer([limite(41), limite(43)]);
@@ -194,7 +194,7 @@ test('REQ014_AC5_AC21_AC31_AC32_AC33_AC35 REQ097_AC8_AC9_AC10 : une limite d’u
       await expect(texte(avis(page, debut))).toHaveText(`${debut} ${dite}. Rien ne reprend sans toi.`);
     }
     await expect(avis(page, debut).getByRole('button')).toHaveText([action]);
-    expect(await sansDefilement()).toBe(0);
+    expect(await debordement(page)).toBe(0);
   }
   const evolution = avis(page, 'Évolution inachevée.');
   for (const [lue, dite] of fins) {
@@ -204,7 +204,138 @@ test('REQ014_AC5_AC21_AC31_AC32_AC33_AC35 REQ097_AC8_AC9_AC10 : une limite d’u
     );
   }
   await expect(evolution.getByRole('button')).toHaveText(['Terminer']);
-  expect(await sansDefilement()).toBe(0);
+  expect(await debordement(page)).toBe(0);
+});
+
+test('REQ014_AC5 REQ104_AC21_AC22_AC23_AC26 REQ077_AC26 : une session bloquée sur la page (P-030)', async ({
+  page,
+  context,
+}) => {
+  kabiri = await lancerKabiri();
+  await kabiri.connecter(context);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const CAUSE = 'aucune activité depuis 15 min, même après une relance';
+  // La plus longue erreur, sans un espace où couper la ligne.
+  const LONGUE = `erreur de Claude (${'x'.repeat(200)}…), et la session n'a pas pu être reprise`;
+  const bloque = (cause) =>
+    ticket(41, 'Convertir les mesures', 'en-cours', { cause, commande: '2026-12-30T17:00:00Z' });
+  const analyse = (cause) => ({
+    ...ticket(45, 'Imprimer une fiche', 'analyse'),
+    analyse: { etat: 'échouée', cause, cout: null },
+  });
+  const blocage = (id, cause) => ({ ticket: id, genre: 'blocage', cause });
+  let kanban = contenuKanban([bloque(null), analyse('Aucune activité depuis 15 min')]);
+  let traitement = { pauses: [], attente: null };
+  let suivi = suiviDe(bloque(null), 40, 'Réalisation', 0.5);
+  await page.route('**/donnees/kanban.json', (route) => route.fulfill({ json: kanban }));
+  await page.route('**/donnees/traitement.json', (route) => route.fulfill({ json: traitement }));
+  await page.route('**/donnees/suivi.json', (route) => route.fulfill({ json: suivi }));
+  await page.goto(`${kabiri.adresse}/#/`);
+  const montrer = (pauses, attente = null) => {
+    traitement = { pauses, attente };
+    kabiri.relire();
+  };
+  const carte = colonne(page, 'Développement').locator('.ticket[data-id="41"]');
+  await expect(carte).toBeVisible();
+
+  // Le ticket bloqué malgré sa relance : l'avis, la carte et l'annonce.
+  kanban = contenuKanban([bloque(CAUSE), analyse('Aucune activité depuis 15 min')]);
+  montrer([blocage(41, CAUSE)]);
+  const pause = avis(page, 'En pause.');
+  const phrase = (id, cause) =>
+    `#${id} est bloqué : ${cause}. Il sera repris en premier quand tu continueras.`;
+  await expect(texte(pause)).toHaveText(`En pause. ${phrase(41, CAUSE)}`);
+  await expect(pause.getByRole('button')).toHaveText(['Continuer']);
+  await expect(pause.getByRole('button', { name: 'Continuer' })).toBeEnabled();
+  const annonce = page.locator('.toast');
+  await expect(annonce).toHaveCount(1);
+  await expect(annonce.locator('b')).toHaveText('En pause');
+  await expect(annonce).toContainText(`#41 est bloqué : ${CAUSE}`);
+  await expect(carte).toContainText('Interrompu');
+  await expect(carte).toContainText(CAUSE);
+  await expect(carte).toContainText('Kabiri le reprendra en premier.');
+
+  // L'analyse bloquée : sa carte et son panneau, sans parler de relance.
+  const analysee = colonne(page, 'Analyse').locator('.ticket[data-id="45"]');
+  await expect(analysee).toContainText('Analyse échouée');
+  await expect(analysee).toContainText(
+    'Aucune activité depuis 15 min. Il sera développé sans cette analyse.',
+  );
+  await expect(analysee).not.toContainText('relance');
+  expect(await debordement(page)).toBe(0);
+  const panneau = page.getByRole('dialog');
+  const debordementDuPanneau = () => panneau.evaluate((e) => e.scrollWidth - e.clientWidth);
+  // Au clavier : à 390 px, l’annonce couvre les cartes tant qu’elle reste.
+  await analysee.press('Enter');
+  await expect(panneau).toContainText(
+    'Analyse échouée. Aucune activité depuis 15 min. Le ticket sera développé sans cette analyse.',
+  );
+  await expect(panneau.locator('.avis')).not.toContainText('relance');
+  await bouton(panneau, 'Fermer').press('Enter');
+
+  // Deux tickets en pause : une phrase chacun.
+  kanban = contenuKanban([
+    ticket(41, 'Convertir les mesures', 'à-trier', {
+      cause: 'tests rouges',
+      bloque: '2026-12-30T10:00:00Z',
+    }),
+    ticket(43, 'Trier les notes', 'en-cours', { cause: CAUSE }),
+  ]);
+  montrer([{ ticket: 41, genre: 'echec', cause: 'tests rouges' }, blocage(43, CAUSE)]);
+  await expect(pause.getByRole('listitem')).toHaveText([
+    "#41 n'a pas abouti : tests rouges. Il est revenu dans « À trier ».",
+    phrase(43, CAUSE),
+  ]);
+  await expect(texte(pause)).toContainText(
+    'Rien ne démarre avant que tu mettes un ticket dans « Prêt » ou que tu continues.',
+  );
+  await expect(colonne(page, 'À trier').locator('.ticket[data-id="41"]')).toContainText(
+    'Non réalisé : tests rouges',
+  );
+
+  // Une longue erreur passe à la ligne : avis, carte, panneaux et messages de « Développement ».
+  kanban = contenuKanban([bloque(LONGUE), analyse(`Erreur de Claude (${'x'.repeat(200)}…)`)]);
+  suivi = {
+    ...suivi,
+    compteurs: { info: 0, alerte: 2, erreur: 0 },
+    messages: [
+      `Session bloquée : ${LONGUE.split(', et')[0]}. Kabiri la relance.`,
+      `Session bloquée : ${LONGUE}.`,
+    ].map((t) => ({ date: '2026-12-30T17:00:00Z', niveau: 'alerte', texte: t })),
+  };
+  montrer([blocage(41, LONGUE)]);
+  await expect(texte(pause)).toHaveText(`En pause. ${phrase(41, LONGUE)}`);
+  await expect(carte).toContainText(LONGUE);
+  await expect(analysee).toContainText('Il sera développé sans cette analyse.');
+  expect(await debordement(page)).toBe(0);
+  for (const ouverte of [carte, analysee]) {
+    await ouverte.press('Enter');
+    await expect(panneau).toContainText('x'.repeat(200));
+    expect(await debordementDuPanneau()).toBe(0);
+    await bouton(panneau, 'Fermer').press('Enter');
+  }
+  await page.goto(`${kabiri.adresse}/#/en-cours`);
+  const messages = page.locator('.messages .msg.alerte');
+  // Le plus récent en haut.
+  await expect(messages).toContainText([
+    `Session bloquée : ${LONGUE}.`,
+    'Kabiri la relance.',
+  ]);
+  expect(await debordement(page)).toBe(0);
+  await page.goto(`${kabiri.adresse}/#/`);
+
+  // Construction et prise en charge : la cause vient entière du serveur.
+  const dite = `La session s'est bloquée : ${LONGUE}`;
+  for (const [genre, debut, action] of [
+    ['interrompue', 'Construction interrompue.', 'Reprendre la construction'],
+    ['prise-en-charge-interrompue', 'Prise en charge interrompue.', "Ouvrir l'Atelier"],
+  ]) {
+    montrer([], { genre, cause: dite });
+    const interrompue = avis(page, debut);
+    await expect(texte(interrompue)).toHaveText(`${debut} ${dite}. Rien ne reprend sans toi.`);
+    await expect(interrompue.getByRole('button')).toHaveText([action]);
+    expect(await debordement(page)).toBe(0);
+  }
 });
 
 test('REQ015_AC4_AC9_AC10 : les avis d’attente des tickets et leurs débuts', async ({ page, context }) => {

@@ -64,13 +64,15 @@ function avisQuestion(etat, question) {
 
 const REPRISE = `Rien ne démarre avant que tu mettes un ticket dans ${PRET} ou que tu continues.`;
 const REVENU = 'Il est revenu dans «\u00a0À trier\u00a0».';
+const REPRIS_EN_PREMIER = 'Il sera repris en premier quand tu continueras.';
 // Pour chaque genre de pause : ce qui s'est passé, sans son point, puis où en est le ticket.
 const PAUSES = {
   echec: [(n, cause) => `#${n} n'a pas abouti\u00a0: ${cause}`, REVENU],
   coupure: [
     (n, cause) => `La session de #${n} s'est coupée\u00a0: ${cause}`,
-    'Il sera repris en premier quand tu continueras.',
+    REPRIS_EN_PREMIER,
   ],
+  blocage: [(n, cause) => `#${n} est bloqué\u00a0: ${cause}`, REPRIS_EN_PREMIER],
   refus: [(n) => `#${n} n'est pas livré, à ta demande`, `Il reste dans ${PRET}.`],
   demande: [(n) => `#${n} est arrêté à ta demande`, REVENU],
   // Sans suite : la limite dit elle-même quand le ticket reprend.
@@ -116,8 +118,8 @@ function avisPause(etat, pauses, redessiner) {
   const autre = colonneDe(etat, 'en-cours').find((t) => !t.cause && t.id !== pause.ticket);
   const texte = [
     phrasePause(pause),
-    // La phrase d'une coupure ou d'une limite dit déjà quand le ticket reprend.
-    ['coupure', 'limite'].includes(pause.genre) ? null : REPRISE,
+    // La phrase d'une coupure, d'un blocage ou d'une limite dit déjà quand le ticket reprend.
+    ['coupure', 'blocage', 'limite'].includes(pause.genre) ? null : REPRISE,
     autre ? `#${autre.id} continue pendant la pause.` : null,
   ];
   return avis({ debut, texte: texte.filter(Boolean).join(' '), action });

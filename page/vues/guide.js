@@ -200,6 +200,13 @@ const texte = () =>
       "Un atelier, une construction ou une prise en charge ne reprend pas seul : il faut un clic, même après l'heure affichée.",
     ),
     p(
+      gras('Session bloquée.'),
+      " Si une session n'avance plus, Kabiri l'arrête, puis la relance une fois tout seul. Si elle se bloque encore, il se met en pause. « Continuer » reprend alors le ticket en premier.",
+    ),
+    p(
+      "Une question qui attend ta réponse n'est jamais un blocage. Une analyse bloquée est arrêtée sans relance : le ticket est développé sans elle.",
+    ),
+    p(
       gras('Arrêter un ticket en cours.'),
       " Ouvre-le dans « Kanban », clique sur « Arrêter et remettre à trier », puis confirme. Kabiri se met en pause et le ticket revient dans « À trier ». Une demande garde son travail, et rien n'arrive dans ton projet.",
     ),

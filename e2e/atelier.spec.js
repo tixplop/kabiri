@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { bouton, lancerKabiri } from './aides.js';
+import { bouton, debordement, lancerKabiri } from './aides.js';
 
 const IDEE = 'un carnet de recettes pour retrouver vite ce que je cuisine';
 const IDEE_VIDE = 'Écris ton idée en une phrase avant de commencer.';
@@ -245,12 +245,10 @@ test('REQ014_AC34 : les cartes de l’Atelier disent la limite d’usage et son 
   await page.goto(`${kabiri.adresse}/#/atelier`);
   const carte = page.locator('section.carte').filter({ has: page.getByRole('heading', { level: 2 }) });
   const dite = (heure) => `Limite de 5 h atteinte, fin à ${heure}. Rien ne reprend sans toi.`;
-  const sansDefilement = () =>
-    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   await expect(page.getByRole('heading', { name: 'Atelier arrêté' })).toBeVisible();
   await expect(carte.getByText(dite('20:00'), { exact: true })).toBeVisible();
   await expect(carte).not.toContainText("La session s'est coupée");
-  expect(await sansDefilement()).toBe(0);
+  expect(await debordement(page)).toBe(0);
   // La limite revient avec une autre heure : la carte suit.
   atelier = { ...atelier, limite: limite(21) };
   kabiri.relire();
@@ -275,10 +273,65 @@ test('REQ014_AC34 : les cartes de l’Atelier disent la limite d’usage et son 
   await expect(page.getByRole('heading', { name: 'Prise en charge interrompue' })).toBeVisible();
   await expect(carte.getByText(dite('20:00'), { exact: true })).toBeVisible();
   await expect(carte).not.toContainText("La session s'est coupée");
-  expect(await sansDefilement()).toBe(0);
+  expect(await debordement(page)).toBe(0);
   atelier = priseEnCharge(21);
   kabiri.relire();
   await expect(carte.getByText(dite('21:00'), { exact: true })).toBeVisible();
+});
+
+test('REQ104_AC23_AC26 : les cartes de l’Atelier disent la session bloquée et sa cause', async ({
+  page,
+  context,
+}) => {
+  kabiri = await lancerKabiri();
+  await kabiri.connecter(context);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cause = `erreur de Claude (${'x'.repeat(200)}…), même après une relance`;
+  let atelier = {
+    etat: 'arrete',
+    phases: ['Problème', 'Périmètre'],
+    phase: 2,
+    validee: false,
+    cout: null,
+    idee: IDEE,
+    cause,
+    raison: null,
+    specs: [],
+  };
+  await page.route('**/donnees/atelier.json', (route) => route.fulfill({ json: atelier }));
+  await page.goto(`${kabiri.adresse}/#/atelier`);
+  const carte = page.locator('section.carte').filter({ has: page.getByRole('heading', { level: 2 }) });
+  await expect(
+    carte.getByText(`La session s'est coupée : ${cause}.`, { exact: true }),
+  ).toBeVisible();
+  // La même cause, devenue celle d'un blocage : la carte suit.
+  atelier = { ...atelier, bloquee: true };
+  kabiri.relire();
+  const bloquee = `La session s'est bloquée : ${cause}.`;
+  await expect(carte.getByText(bloquee, { exact: true })).toBeVisible();
+  await expect(carte).not.toContainText("s'est coupée");
+  await expect(carte.getByRole('button')).toHaveText(["Reprendre l'atelier"]);
+  expect(await debordement(page)).toBe(0);
+
+  atelier = {
+    ...atelier,
+    etat: 'aucun',
+    bloquee: undefined,
+    prise_en_charge: {
+      etat: 'interrompue',
+      commits: 3,
+      fichiers_suivis: 12,
+      version: null,
+      fichiers: [],
+      raison: null,
+      cause: bloquee,
+    },
+  };
+  kabiri.relire();
+  await expect(page.getByRole('heading', { name: 'Prise en charge interrompue' })).toBeVisible();
+  await expect(carte.getByText(bloquee, { exact: true })).toBeVisible();
+  await expect(carte.getByRole('button')).toHaveText(['Reprendre la prise en charge']);
+  expect(await debordement(page)).toBe(0);
 });
 
 test('REQ017_AC5 : ticket #7 en cours, l’atelier attend et l’idée reste modifiable', async ({

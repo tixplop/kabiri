@@ -10,9 +10,11 @@ import {
   colonne,
   commande as commandePassee,
   contenuKanban,
+  COUT,
   git,
   historique,
   lancerKabiri,
+  suiviDe,
   ticket,
 } from './aides.js';
 
@@ -323,8 +325,6 @@ const FUSIONNE = 'Fusionné avec les changements du projet';
 const CHEMIN = `src/${'composants-de-la-liste-des-recettes/'.repeat(3)}liste.css`;
 const TESTS_ROUGES =
   'des tests échouent encore après la fusion et deux corrections : trie par durée, importe une photo. Remets le ticket dans « Prêt » : Kabiri essaiera encore, deux fois au plus.';
-const COUT = { appels: 1, entree: 1, cache_ecriture: 1, cache_lecture: 1, sortie: 1, usd: 1 };
-
 test('REQ095_AC2_AC5_AC7_AC8 REQ015_AC3 REQ087_AC8_AC9 REQ093_AC9 REQ014_AC5 : la fusion sur la page, puis les tickets retenus (P-027)', async ({
   page,
   context,
@@ -488,27 +488,6 @@ test('REQ095_AC2_AC5_AC7_AC8 REQ015_AC3 REQ087_AC8_AC9 REQ093_AC9 REQ014_AC5 : l
     `Pas encore dans le projet : ${TESTS_ROUGES}`,
   );
   await expect(panneau.locator('.note', { hasText: 'Le travail est fini' })).toHaveText(FINI);
-});
-
-// Le suivi d'un ticket en développement : une étape, une tâche faite, un message et son coût.
-const suiviDe = (t, progression, etape, usd) => ({
-  commande: 'improve',
-  statut: 'en-cours',
-  arguments: t.titre,
-  debut: t.commande,
-  mise_a_jour: '2026-12-10T10:00:00Z',
-  fin: null,
-  progression,
-  etape_courante: 'e',
-  activite: null,
-  compteurs: { info: 1, alerte: 0, erreur: 0 },
-  cout: { ...COUT, usd },
-  etapes: [{ id: 'e', titre: etape, statut: 'en-cours' }],
-  taches: [{ id: `T-${t.id}`, titre: `Tâche de ${t.titre}`, statut: 'fait' }],
-  modeles: [],
-  messages: [
-    { date: '2026-12-10T10:00:00Z', niveau: 'info', texte: `Message de ${t.titre}` },
-  ],
 });
 
 test('REQ101_AC2_AC3_AC4_AC8_AC9_AC10_AC11_AC12 REQ098_AC9 : suivre un des deux tickets dans « Développement » (P-028)', async ({
