@@ -8,10 +8,11 @@ use std::fs;
 use serde_json::{Value, json};
 
 use commun::{
-    FICHIER_KANBAN, KANBAN_ILLISIBLE, MCP_ILLISIBLE, Projet, REUSSIE, Relais, SANS_MARGE, atelier,
-    attendre_que, attente, aucune_session, couper_a_la_limite, demande, depenser, ecrire, kanban,
-    lancer, lancer_et, lire_traitement, page, pas_de_session, projet, refus, reussie,
-    rien_apres_le_retour, session, suivi, suivi_sh, texte, ticket, vit,
+    ARRETEE, FICHIER_KANBAN, KANBAN_ILLISIBLE, MCP_ILLISIBLE, Projet, RELANCEE, REUSSIE, Relais,
+    SANS_MARGE, TOUR_FINI, atelier, attendre_que, attente, aucune_session, blocages,
+    bloquer_deux_fois, bloquer_le_travail_fini, couper_a_la_limite, demande, depenser, ecrire,
+    kanban, lancer, lancer_et, lancer_surveille, lire_traitement, page, pas_de_session, projet,
+    refus, reussie, rien_apres_le_retour, session, suivi, suivi_sh, texte, ticket, vit,
 };
 
 const IDEE: &str = "un carnet de recettes pour retrouver vite ce que je cuisine";
@@ -449,4 +450,51 @@ fn REQ014_AC29_l_atelier_coupe_par_la_limite_donne_son_heure_et_ne_reprend_pas()
     session(&projet, 2);
     let lu = atelier(&projet);
     assert_eq!((&lu["cause"], lu.get("limite")), (&json!(""), None));
+}
+
+#[test]
+fn REQ104_AC1_AC13_un_atelier_bloque_est_relance_une_fois_puis_arrete_avec_sa_cause() {
+    let projet = projet();
+    let _kabiri = lancer_surveille(&projet);
+    fait(commencer(&projet));
+    session(&projet, 1);
+    spec(&projet, "en cours · Phase: 2");
+    bloquer_deux_fois(&projet, 1);
+    attendre_etat(&projet, "arrete");
+    let lu = atelier(&projet);
+    let cause = format!("{TOUR_FINI}, même après une relance");
+    assert_eq!(
+        (&lu["cause"], &lu["bloquee"]),
+        (&json!(cause), &json!(true)),
+        "{lu}"
+    );
+    assert_eq!(suivi(&projet)["statut"], "échec");
+    assert_eq!(blocages(&projet), [RELANCEE, ARRETEE]);
+    aucune_session(&projet, 3);
+
+    // Reprise sur un clic : le blocage est oublié.
+    fait(reprendre(&projet));
+    session(&projet, 3);
+    let lu = atelier(&projet);
+    assert_eq!((&lu["cause"], lu.get("bloquee")), (&json!(""), None));
+}
+
+#[test]
+fn REQ104_AC1_AC15_un_atelier_deja_valide_au_blocage_suit_son_issue_sans_relance() {
+    let projet = projet();
+    let _kabiri = lancer_surveille(&projet);
+    fait(commencer(&projet));
+    let appel = session(&projet, 1);
+    spec(&projet, "terminé");
+    bloquer_le_travail_fini(&projet, &appel);
+    attendre_etat(&projet, "aucun");
+    let lu = atelier(&projet);
+    assert_eq!(
+        (&lu["validee"], &lu["cause"], lu.get("bloquee")),
+        (&json!(true), &json!(""), None),
+        "{lu}"
+    );
+    assert_eq!(suivi(&projet)["statut"], "terminé");
+    assert_eq!(blocages(&projet), [""; 0]);
+    aucune_session(&projet, 2);
 }

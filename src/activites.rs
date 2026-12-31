@@ -75,6 +75,9 @@ struct Atelier {
     /// La limite d'usage qui a coupé sa dernière session ; `cause` est alors son nom.
     #[serde(skip_serializing_if = "Option::is_none")]
     limite: Option<Limite>,
+    /// Sa dernière session s'est bloquée ; `cause` est alors celle du blocage.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    bloquee: bool,
     /// Les specs validées avant lui : elles ne le valident pas.
     validees: Vec<PathBuf>,
     /// Sa spec, une fois validé : la page la montre jusqu'à l'atelier suivant.
@@ -208,6 +211,19 @@ impl Reservation {
         (relance, false)
     }
 
+    /// Comme `mener_et_relancer`, pour une session que seul un blocage relance, et sans verdict à
+    /// donner : atelier, construction, prise en charge et évolution.
+    pub(crate) async fn mener_seule(
+        &self,
+        session: Session<'_>,
+        fini: impl Fn() -> bool,
+        memoire: &Arc<Memoire>,
+    ) -> (Fin, bool) {
+        let demande = |cause: Option<&str>| apres_blocage(cause.unwrap_or_default(), " et finis.");
+        self.mener_et_relancer(session, fini, false, demande, memoire)
+            .await
+    }
+
     /// Attend sans rien mener, à la différence de `mener` : l'arrêt demandé, l'attente est
     /// abandonnée et rien n'est rendu.
     pub(crate) async fn attendre<T>(&self, attente: impl Future<Output = T>) -> Option<T> {
@@ -237,6 +253,14 @@ pub(crate) async fn mener<T>(
             (fin, true)
         }
     }
+}
+
+/// Ce que reçoit la relance d'une session arrêtée pour ce blocage ; `suite` finit la demande de
+/// reprendre.
+pub(crate) fn apres_blocage(cause: &str, suite: &str) -> String {
+    format!(
+        "Kabiri a arrêté cette session, bloquée : {cause}. Les commandes et les sous-agents en cours ont été arrêtés. Reprends là où tu en étais{suite}"
+    )
 }
 
 /// La fin d'une session dont le travail est fini : bloquée, elle suit l'issue d'une réussite.
@@ -511,6 +535,7 @@ impl Activites {
             Travail::Construction,
             BUILD,
             session,
+            |memoire| livre(memoire).unwrap_or(false),
             Self::clore_la_construction,
         ));
         Ok(())
@@ -537,30 +562,33 @@ impl Activites {
             Travail::PriseEnCharge,
             ADOPT,
             session,
+            |memoire| prise_en_charge::close(memoire).unwrap_or(false),
             Self::clore_la_prise_en_charge,
         ));
         Ok(())
     }
 
-    /// La session de `/factory:<commande>`, jusqu'à sa fin ; `clore` en tire ce qui est à garder.
+    /// La session de `/factory:<commande>`, relancée une fois si elle se bloque sans que `fini`
+    /// dise le travail fait, jusqu'à sa fin ; `clore` en tire ce qui est à garder.
     async fn conduire(
         self: Arc<Self>,
         reservation: Reservation,
         travail: Travail,
         commande: &'static str,
         id: String,
+        fini: fn(&Memoire) -> bool,
         clore: fn(&Self, &Fin) -> Result<(), Erreur>,
     ) {
         let texte = format!("/factory:{commande}");
-        let fin = self
-            .claude
-            .session(Session {
-                travail,
-                id: &id,
-                reprise: false,
-                texte: &texte,
-                dire: &au_terminal,
-            })
+        let session = Session {
+            travail,
+            id: &id,
+            reprise: false,
+            texte: &texte,
+            dire: &au_terminal,
+        };
+        let (fin, _) = reservation
+            .mener_seule(session, || fini(&self.memoire), &self.memoire)
             .await;
         // Kabiri s'arrête : l'interruption sera dite au lancement suivant.
         if self.claude.arrete() {
@@ -582,12 +610,7 @@ impl Activites {
         let cause = if fin.reussie {
             prise_en_charge::finir(&self.memoire, &depart)
         } else {
-            let coupee = || {
-                format!(
-                    "La session s'est coupée : {}.",
-                    fin.cause.trim_end_matches('.')
-                )
-            };
+            let coupee = || format!("{}.", interrompue(fin).trim_end_matches('.'));
             Ok(Some(fin.limite.as_ref().map_or_else(coupee, Limite::notee)))
         };
         let statut = match (&cause, fin.reussie) {
@@ -618,7 +641,7 @@ impl Activites {
         let cause = if fin.reussie {
             "La session s'est terminée sans livrer de version".to_string()
         } else {
-            let coupee = || format!("La session s'est coupée : {}", fin.cause);
+            let coupee = || interrompue(fin);
             fin.limite.as_ref().map_or_else(coupee, Limite::notee)
         };
         let avant = self
@@ -703,6 +726,7 @@ impl Activites {
             .map(String::from);
         atelier.cause.clear();
         atelier.limite = None;
+        atelier.bloquee = false;
         self.ecrire(&atelier)?;
         let mut texte = format!("/factory:{IDEATE}");
         if let Some(idee) = idee.filter(|_| !ecrite) {
@@ -714,14 +738,20 @@ impl Activites {
 
     /// La session de l'atelier, jusqu'à sa fin ou son arrêt.
     async fn mener(self: Arc<Self>, reservation: Reservation, id: String, texte: String) {
-        let session = self.claude.session(Session {
+        let session = Session {
             travail: Travail::Atelier,
             id: &id,
             reprise: false,
             texte: &texte,
             dire: &au_terminal,
-        });
-        let (fin, arretee) = reservation.mener(session).await;
+        };
+        let valide = || {
+            let lu = self.lu().ok().flatten();
+            lu.is_some_and(|a| self.validation(&a).is_ok_and(|(validee, _)| validee))
+        };
+        let (fin, arretee) = reservation
+            .mener_seule(session, valide, &self.memoire)
+            .await;
         // Kabiri s'arrête : la session sera close au lancement suivant.
         if self.claude.arrete() {
             return;
@@ -771,10 +801,7 @@ impl Activites {
         let Some(mut atelier) = self.lu()? else {
             return Ok(());
         };
-        // Validé : plus de spec en cours, et la session l'a dit, par le suivi ou par sa spec.
-        let spec = spec_validee_depuis(&self.memoire, &atelier)?;
-        let validee = phase_inachevee(&self.memoire)?.is_none()
-            && (tickets::suivi(&self.memoire)["statut"] == "terminé" || spec.is_some());
+        let (validee, spec) = self.validation(&atelier)?;
         let statut = match (arretee, fin.reussie) {
             (true, _) => "arrêté",
             (false, false) => "échec",
@@ -791,8 +818,18 @@ impl Activites {
         if !validee && !arretee && !fin.reussie {
             atelier.cause.clone_from(&fin.cause);
             atelier.limite.clone_from(&fin.limite);
+            atelier.bloquee = fin.blocage.is_some();
         }
         self.ecrire(&atelier)
+    }
+
+    /// Vrai si l'atelier est validé : plus de spec en cours, et sa session l'a dit, par le suivi
+    /// ou par sa spec. Avec sa spec, s'il y en a une.
+    fn validation(&self, atelier: &Atelier) -> io::Result<(bool, Option<PathBuf>)> {
+        let spec = spec_validee_depuis(&self.memoire, atelier)?;
+        let validee = phase_inachevee(&self.memoire)?.is_none()
+            && (tickets::suivi(&self.memoire)["statut"] == "terminé" || spec.is_some());
+        Ok((validee, spec))
     }
 
     fn cout_de_la_session(&self, atelier: &Atelier) -> f64 {
@@ -910,12 +947,25 @@ impl Activites {
             "raison_construire": raison_construire,
             "prise_en_charge": prise_en_charge,
         });
-        // Absente sans limite.
+        // Absents sans blocage, et sans limite.
+        if lu.as_ref().is_some_and(|a| a.bloquee) {
+            vue["bloquee"] = json!(true);
+        }
         if let Some(limite) = lu.and_then(|a| a.limite) {
             vue["limite"] = json!(limite);
         }
         Ok(vue)
     }
+}
+
+/// Ce que la note d'un travail interrompu dit de sa session.
+fn interrompue(fin: &Fin) -> String {
+    let fait = if fin.blocage.is_some() {
+        "bloquée"
+    } else {
+        "coupée"
+    };
+    format!("La session s'est {fait} : {}", fin.cause)
 }
 
 /// La règle d'attente d'une activité seule.

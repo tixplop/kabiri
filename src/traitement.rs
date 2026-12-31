@@ -815,10 +815,10 @@ impl Traitement {
         }
         if self.etat.interne().terminer {
             let evolution = Sujet::Activite(Activite::Evolution);
-            let Some(_reservation) = self.activites.reserver(evolution) else {
+            let Some(reservation) = self.activites.reserver(evolution) else {
                 return;
             };
-            self.finir_l_evolution().await;
+            self.finir_l_evolution(&reservation).await;
             self.etat.interne().terminer = false;
             return;
         }
@@ -1093,8 +1093,9 @@ impl Traitement {
         let termine = || fini() || self.statut(id) != Some(Statut::EnCours);
         let demande = |cause: Option<&str>| match cause {
             None => RELANCE.to_string(),
-            Some(cause) => format!(
-                "Kabiri a arrêté cette session, bloquée : {cause}. Les commandes et les sous-agents en cours ont été arrêtés. Reprends là où tu en étais, finis, puis donne le verdict avec kanban.sh, comme demandé."
+            Some(cause) => activites::apres_blocage(
+                cause,
+                ", finis, puis donne le verdict avec kanban.sh, comme demandé.",
             ),
         };
         let (fin, arretee) = reservation
@@ -1175,22 +1176,25 @@ impl Traitement {
     }
 
     /// La session `improve` sans demande, qui reprend l'évolution inachevée.
-    async fn finir_l_evolution(&self) {
+    async fn finir_l_evolution(&self, reservation: &Reservation) {
         let session = match memoire::uuid() {
             Ok(session) => session,
             Err(e) => return eprintln!("Impossible de finir l'évolution : {e}"),
         };
         let texte = format!("/factory:{}", Genre::Demande.commande());
-        let fin = self
-            .claude
-            .session(Session {
-                travail: Travail::Evolution,
-                id: &session,
-                reprise: false,
-                texte: &texte,
-                dire: &au_terminal,
-            })
-            .await;
+        let lancee = Session {
+            travail: Travail::Evolution,
+            id: &session,
+            reprise: false,
+            texte: &texte,
+            dire: &au_terminal,
+        };
+        // Ni tâche à faire ni suivi resté ouvert.
+        let finie = || {
+            tickets::tache_a_faire(&self.memoire).is_ok_and(|tache| tache.is_none())
+                && tickets::commande_libre(&self.memoire).is_ok_and(|suivi| suivi.is_none())
+        };
+        let (fin, _) = reservation.mener_seule(lancee, finie, &self.memoire).await;
         // Arrêté pendant la session : « Terminer » sera proposé au lancement suivant.
         if self.claude.arrete() {
             return;

@@ -11,12 +11,13 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use commun::{
-    MINUTE_DE_VEILLE, Projet, RETOUR_LOINTAIN, REUSSIE, Relais, SANS_MARGE, agir, alertes,
-    attendre_que, attendre_statut, aucune_session, avec_une_commande, continuer, demande, donnees,
-    dossier_de_session, ecrire_fin_de_tour, ecrire_limite, ecrire_message, git, kanban, kanban_sh,
-    lancer, lancer_et, lancer_surveille, lever_la_pause, marque, page, pas_de_session, pause, pret,
-    projet, refus, retour_dans, reussie, revue, script, session, suivi, texte, ticket,
-    un_seul_developpement, verdict, vit,
+    ARRETEE, MINUTE_DE_VEILLE, Projet, RELANCEE, RETOUR_LOINTAIN, REUSSIE, Relais, SANS_MARGE,
+    TOUR_FINI, agir, alertes, attendre_que, attendre_statut, aucune_session, avec_une_commande,
+    blocages, bloquer_le_travail_fini, continuer, demande, donnees, dossier_de_session,
+    ecrire_fin_de_tour, ecrire_limite, ecrire_message, git, kanban, kanban_sh, lancer, lancer_et,
+    lancer_surveille, lever_la_pause, marque, page, pas_de_session, pause, pret, projet, refus,
+    retour_dans, reussie, revue, script, session, suivi, texte, ticket, un_seul_developpement,
+    verdict, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -654,19 +655,9 @@ fn REQ014_AC10_un_ticket_qui_n_est_plus_en_cours_refuse_l_arret() {
     refuser(9);
 }
 
-const TOUR_FINI: &str = "Claude s'est arrêté avant la fin";
 const APRES_BLOCAGE: &str = "Kabiri a arrêté cette session, bloquée : Claude s'est arrêté avant la fin. Les commandes et les sous-agents en cours ont été arrêtés. Reprends là où tu en étais, finis, puis donne le verdict avec kanban.sh, comme demandé.";
-const RELANCEE: &str = "Session bloquée : Claude s'est arrêté avant la fin. Kabiri la relance.";
-const ARRETEE: &str = "Session bloquée : Claude s'est arrêté avant la fin, même après une relance. Kabiri l'a arrêtée.";
 const NON_REPRISE: &str =
     "Session bloquée : Claude s'est arrêté avant la fin, et la session n'a pas pu être reprise.";
-
-/// Ceux d'une session bloquée : le suivi a aussi ses propres alertes.
-fn blocages(projet: &Projet) -> Vec<String> {
-    let mut alertes = alertes(projet);
-    alertes.retain(|texte| texte.starts_with("Session bloquée"));
-    alertes
-}
 
 fn attendre_la_pause(projet: &Projet, id: u64, genre: &str, cause: &str) {
     let attendue = json!({"ticket": id, "genre": genre, "cause": cause});
@@ -769,11 +760,9 @@ fn REQ104_AC15_un_travail_deja_fini_au_blocage_suit_son_issue_sans_relance() {
     let _kabiri = lancer_surveille(&projet);
     demande(&projet, "export");
     let premiere = session(&projet, 1);
-    let processus = avec_une_commande(&premiere);
     // La session donne son verdict et reste ouverte.
     kanban_sh(&premiere, &["fait", "1"]);
-    ecrire_fin_de_tour(&projet, &premiere);
-    attendre_que("session arrêtée", || !processus.iter().any(|p| vit(p)));
+    bloquer_le_travail_fini(&projet, &premiere);
     attendre_que("session close", || {
         donnees(&projet, "traitement")["sessions"] == json!([])
     });

@@ -8,9 +8,11 @@ use std::fs;
 use serde_json::{Value, json};
 
 use commun::{
-    Kabiri, PLAN_A_FAIRE, PLAN_FAIT, Projet, REUSSIE, SANS_MARGE, agir, atelier, attendre_que,
-    attente, couper_a_la_limite, demande, ecrire, evolution_inachevee, git, lancer, lancer_et,
-    livrer, page, projet, refus, reussie, rien_apres_le_retour, session, ticket,
+    ARRETEE, Kabiri, PLAN_A_FAIRE, PLAN_FAIT, Projet, RELANCEE, REUSSIE, SANS_MARGE, agir, atelier,
+    attendre_que, attente, aucune_session, blocages, bloquer_deux_fois, bloquer_le_travail_fini,
+    couper_a_la_limite, demande, ecrire, evolution_inachevee, git, lancer, lancer_et,
+    lancer_surveille, livrer, page, projet, refus, reussie, rien_apres_le_retour, session, suivi,
+    suivi_sh, ticket,
 };
 
 const EVOLUTION: &str = ".kabiri/specs/evolution-tri.md";
@@ -210,4 +212,39 @@ fn REQ014_AC29_l_evolution_coupee_par_la_limite_donne_son_heure_et_ne_reprend_pa
     ecrire(&projet, ".kabiri/factory/plan.md", PLAN_A_FAIRE);
     let autre = json!({"genre": "evolution", "demande": "export"});
     attendre_que("autre évolution", || attente(&projet) == autre);
+}
+
+/// « Terminer » sur une évolution inachevée.
+fn terminer(projet: &Projet) {
+    agir(projet, json!({"action": "terminer"}));
+}
+
+#[test]
+fn REQ104_AC1_AC13_une_evolution_a_finir_bloquee_est_relancee_une_fois_puis_inachevee() {
+    let projet = projet();
+    evolution_inachevee(&projet);
+    let _kabiri = lancer_surveille(&projet);
+    terminer(&projet);
+    session(&projet, 1);
+    suivi_sh(&projet, &["début", "improve", "Trier par durée"], None);
+    bloquer_deux_fois(&projet, 1);
+    attendre_que("suivi fermé", || suivi(&projet)["statut"] == "échec");
+    // L'avis ne change pas : la cause est dans les messages du suivi.
+    let inachevee = json!({"genre": "evolution", "demande": "Trier par durée"});
+    attendre_que("évolution inachevée", || attente(&projet) == inachevee);
+    assert_eq!(blocages(&projet), [RELANCEE, ARRETEE]);
+    aucune_session(&projet, 3);
+}
+
+#[test]
+fn REQ104_AC1_AC15_une_evolution_deja_terminee_au_blocage_n_est_pas_relancee() {
+    let projet = projet();
+    evolution_inachevee(&projet);
+    let _kabiri = lancer_surveille(&projet);
+    terminer(&projet);
+    let appel = session(&projet, 1);
+    ecrire(&projet, ".kabiri/factory/plan.md", PLAN_FAIT);
+    bloquer_le_travail_fini(&projet, &appel);
+    attendre_que("évolution finie", || attente(&projet) == Value::Null);
+    aucune_session(&projet, 2);
 }

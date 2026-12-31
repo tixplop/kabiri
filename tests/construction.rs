@@ -10,10 +10,11 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, KABIRI, Kabiri, PLAN_FAIT, Projet, REUSSIE, SANS_MARGE, atelier, attendre_que, attente,
-    aucune_session, couper_a_la_limite, demande, depenser, ecrire, git, lancer, lancer_et, livrer,
-    page, pas_de_session, projet, reussie, rien_apres_le_retour, session, suivi, suivi_sh, ticket,
-    version, vit,
+    ARRETEE, Appel, KABIRI, Kabiri, PLAN_FAIT, Projet, RELANCEE, REUSSIE, SANS_MARGE, TOUR_FINI,
+    atelier, attendre_que, attente, aucune_session, blocages, bloquer_deux_fois,
+    bloquer_le_travail_fini, couper_a_la_limite, demande, depenser, ecrire, git, lancer, lancer_et,
+    lancer_surveille, livrer, page, pas_de_session, projet, reussie, rien_apres_le_retour, session,
+    suivi, suivi_sh, ticket, version, vit,
 };
 
 const SPEC: &str = "# Recettes\n\n## But\n";
@@ -368,4 +369,40 @@ fn REQ014_AC29_la_construction_coupee_par_la_limite_donne_son_heure_et_ne_repren
     assert_eq!(note.lines().next(), Some("v1.2.0"));
     let _kabiri = relancer(&projet, kabiri, "INT");
     assert_eq!(attente(&projet), coupee);
+}
+
+#[test]
+fn REQ104_AC1_AC13_une_construction_bloquee_est_relancee_une_fois_puis_interrompue() {
+    let projet = projet();
+    specs(&projet);
+    let _kabiri = lancer_surveille(&projet);
+    lancee(&projet);
+    construction(&projet, 1);
+    bloquer_deux_fois(&projet, 1);
+    let bloquee = format!("La session s'est bloquée : {TOUR_FINI}, même après une relance");
+    attendre_l_interruption(&projet, &bloquee);
+    // Sous la ligne des versions d'avant, que `etat.sh` lit.
+    let note = fs::read_to_string(projet.memoire("factory/suivis/construction")).expect("note");
+    assert_eq!(note, format!("\n{bloquee}"));
+    assert_eq!(suivi(&projet)["statut"], "échec");
+    assert_eq!(blocages(&projet), [RELANCEE, ARRETEE]);
+    aucune_session(&projet, 3);
+}
+
+#[test]
+fn REQ104_AC1_AC15_une_version_deja_livree_au_blocage_suit_son_issue_sans_relance() {
+    let projet = projet();
+    specs(&projet);
+    let _kabiri = lancer_surveille(&projet);
+    lancee(&projet);
+    let appel = construction(&projet, 1);
+    livrer(&projet);
+    bloquer_le_travail_fini(&projet, &appel);
+    attendre_que("construction livrée", || {
+        !projet.memoire("factory/suivis/construction").exists()
+    });
+    assert_eq!(attente(&projet), Value::Null);
+    assert_eq!(suivi(&projet)["statut"], "terminé");
+    assert_eq!(blocages(&projet), [""; 0]);
+    aucune_session(&projet, 2);
 }

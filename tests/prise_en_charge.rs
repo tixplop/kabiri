@@ -8,10 +8,11 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use commun::{
-    Appel, FICHIER_KANBAN, Projet, REUSSIE, Relais, SANS_MARGE, atelier, attendre_que, attente,
-    aucune_session, avec_du_code, couper_a_la_limite, demande, donnees, ecrire, git, kanban,
-    lancer, lancer_et, page, pas_de_session, projet, refus, rien_apres_le_retour, session, suivi,
-    ticket, version,
+    ARRETEE, Appel, FICHIER_KANBAN, Projet, RELANCEE, REUSSIE, Relais, SANS_MARGE, TOUR_FINI,
+    atelier, attendre_que, attente, aucune_session, avec_du_code, blocages, bloquer_deux_fois,
+    bloquer_le_travail_fini, couper_a_la_limite, demande, donnees, ecrire, git, kanban, lancer,
+    lancer_et, lancer_surveille, page, pas_de_session, projet, refus, rien_apres_le_retour,
+    session, suivi, ticket, version,
 };
 use serde_json::{Value, json};
 
@@ -856,4 +857,37 @@ fn REQ014_AC29_la_prise_en_charge_coupee_par_la_limite_donne_son_heure_et_ne_rep
     rien_apres_le_retour(&projet, retour, 2);
     assert_eq!(attente(&projet), coupee);
     donnee(prise_en_charge(&projet));
+}
+
+#[test]
+fn REQ104_AC1_AC13_une_prise_en_charge_bloquee_est_relancee_une_fois_puis_interrompue() {
+    let projet = projet();
+    avec_du_code(&projet);
+    let _kabiri = lancer_surveille(&projet);
+    let depart = head(&projet);
+    assert_eq!(prendre(&projet).0, 200);
+    adoption(&projet, 1);
+    bloquer_deux_fois(&projet, 1);
+    let bloquee = format!("La session s'est bloquée : {TOUR_FINI}, même après une relance.");
+    attendre_l_interruption(&projet, &bloquee);
+    assert_eq!(note(&projet), format!("{depart}\n{bloquee}"));
+    assert_eq!(suivi(&projet)["statut"], "échec");
+    assert_eq!(blocages(&projet), [RELANCEE, ARRETEE]);
+    aucune_session(&projet, 3);
+}
+
+#[test]
+fn REQ104_AC1_AC15_une_prise_en_charge_deja_close_au_blocage_finit_sans_relance() {
+    let projet = projet();
+    avec_du_code(&projet);
+    let _kabiri = lancer_surveille(&projet);
+    assert_eq!(prendre(&projet).0, 200);
+    let appel = adoption(&projet, 1);
+    clore_la_commande(&projet);
+    bloquer_le_travail_fini(&projet, &appel);
+    attendre_la_fin(&projet);
+    assert_eq!(tickets(&projet), preparer_le_projet());
+    assert_eq!(suivi(&projet)["statut"], "terminé");
+    assert_eq!(blocages(&projet), [""; 0]);
+    aucune_session(&projet, 2);
 }

@@ -1455,6 +1455,41 @@ pub fn alertes(projet: &Projet) -> Vec<String> {
     alertes.map(texte).collect()
 }
 
+/// La cause d'un tour fini.
+pub const TOUR_FINI: &str = "Claude s'est arrêté avant la fin";
+/// Les messages d'un blocage, à sa relance puis à son arrêt.
+pub const RELANCEE: &str = "Session bloquée : Claude s'est arrêté avant la fin. Kabiri la relance.";
+pub const ARRETEE: &str = "Session bloquée : Claude s'est arrêté avant la fin, même après une relance. Kabiri l'a arrêtée.";
+
+/// Ceux d'une session bloquée : le suivi a aussi ses propres alertes.
+pub fn blocages(projet: &Projet) -> Vec<String> {
+    let mut alertes = alertes(projet);
+    alertes.retain(|texte| texte.starts_with("Session bloquée"));
+    alertes
+}
+
+/// Bloque la session de ce rang, qui n'est pas celle d'un ticket, puis sa relance : la même
+/// conversation, avec ce qui a été vu.
+pub fn bloquer_deux_fois(projet: &Projet, rang: usize) {
+    let premiere = session(projet, rang);
+    ecrire_fin_de_tour(projet, &premiere);
+    let relance = session(projet, rang + 1);
+    assert_eq!(relance.option("--resume"), premiere.option("--session-id"));
+    assert_eq!(
+        relance.lire("entree"),
+        "Kabiri a arrêté cette session, bloquée : Claude s'est arrêté avant la fin. Les commandes et les sous-agents en cours ont été arrêtés. Reprends là où tu en étais et finis."
+    );
+    ecrire_fin_de_tour(projet, &relance);
+}
+
+/// La session finit son tour, le travail fait, sans se fermer : arrêtée avec ses
+/// processus.
+pub fn bloquer_le_travail_fini(projet: &Projet, appel: &Appel) {
+    let processus = avec_une_commande(appel);
+    ecrire_fin_de_tour(projet, appel);
+    attendre_que("session arrêtée", || !processus.iter().any(|p| vit(p)));
+}
+
 /// Un programme lancé à côté de Claude Code avec la marque des commandes de la session `id`.
 pub fn marque(id: &str, programme: &str, arguments: &[&str]) -> Child {
     let mut commande = Command::new(programme);
