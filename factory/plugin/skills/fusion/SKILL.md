@@ -11,6 +11,8 @@ Kabiri fusionne, aligne la version, installe, lance la suite complète et commit
 
 **Scripts** : `<scripts>` est le dossier `scripts/` du plugin, deux niveaux au-dessus du dossier de ce skill (`<dossier du skill>/../../scripts`), en chemin absolu.
 
+**Machine chargée** : La règle « Machine chargée » de `../build/SKILL.md`, section `## Surveillance` (chemin depuis le dossier de ce skill), vaut pour toi et tes agents.
+
 **Interdits** : Ne commite pas. Ne change pas la version. Ne lance pas la suite complète. Ne lance ni `suivi.sh début` ni `suivi.sh fin`.
 
 1. Lis `.kabiri/factory/fusion/demandes.md` : les demandes en cause, les commits reçus, puis les conflits à résoudre ou ce qui échoue. `depart/`, `projet/` et `ticket/`, à côté, ont les trois versions de chaque fichier en conflit.

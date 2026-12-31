@@ -2161,3 +2161,236 @@ fn REQ093_AC2_le_relecteur_controle_la_resolution_avant_la_suite() {
         ],
     );
 }
+
+/// La section « ## 0. Pré-vérifications » d'`improve`.
+fn pre_verifications_d_improve() -> String {
+    entre(&consignes_improve(), "\n## 0. Pré-vérifications\n", "\n## ")
+}
+
+/// La section « ## Surveillance » de `build`, que les autres skills citent.
+fn surveillance_de_build() -> String {
+    entre(
+        &texte_de("skills/build/SKILL.md"),
+        "\n## Surveillance\n",
+        "\n## Suivi\n",
+    )
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ103_AC1_ni_la_session_ni_ses_agents_n_attendent_une_machine_calme() {
+    contient(
+        &surveillance_de_build(),
+        &[
+            "Avant de lancer des tests, ni toi ni tes agents ne surveillez la charge, la mémoire ou les programmes ouverts",
+            "personne n'écrit un script qui attend le calme",
+            "Attendre la fin d'une autre commande de tests (code 75, ou tour des deux tickets) reste permis",
+        ],
+    );
+    for agent in ["developer", "reviewer", "release-reviewer"] {
+        contient(
+            &texte_de(&format!("agents/{agent}.md")),
+            &[
+                "ne surveille ni la charge, ni la mémoire, ni les programmes ouverts, et n'écris pas de script qui attend le calme",
+            ],
+        );
+    }
+    // Chaque renvoi vers la section couvre la règle.
+    contient(
+        &consignes_improve(),
+        &[
+            "(agent bloqué, données de test) ; ses règles « Machine chargée » et « Test de tâche coupé » valent aussi pour toi",
+        ],
+    );
+    for skill in ["adopt", "release", "review"] {
+        contient(
+            &texte_de(&format!("skills/{skill}/SKILL.md")),
+            &["Sa règle « Machine chargée » vaut aussi pour toi"],
+        );
+    }
+    contient(
+        &texte_de("skills/fusion/SKILL.md"),
+        &[
+            "La règle « Machine chargée » de `../build/SKILL.md`, section `## Surveillance` (chemin depuis le dossier de ce skill), vaut pour toi et tes agents",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ103_AC2_l_attente_demande_l_accord_de_l_humain_pour_elle_seule() {
+    contient(
+        &surveillance_de_build(),
+        &[
+            "Seule exception : l'humain l'a accepté en réponse à une question ; l'accord vaut pour l'attente demandée, pas pour une autre",
+        ],
+    );
+    contient(
+        &texte_de("agents/developer.md"),
+        &[
+            "Seule exception : un accord de l'humain reçu dans ton prompt, pour la seule attente qu'il nomme",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ103_AC3_fermer_un_programme_ne_se_demande_qu_apres_une_limite_plus_longue() {
+    contient(
+        &surveillance_de_build(),
+        &[
+            "Ne demande pas à l'humain de fermer un programme avant d'avoir essayé une limite plus longue",
+        ],
+    );
+    contient(
+        &texte_de("agents/developer.md"),
+        &["Ne demande pas de fermer un programme avant d'avoir essayé une limite plus longue"],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ103_AC4_un_test_coupe_sans_echec_est_relance_une_fois_sans_compter() {
+    contient(
+        &surveillance_de_build(),
+        &[
+            "Coupé une première fois sans échec constaté (`RELANCE POSSIBLE:`) : relance une seule fois, avec la commande donnée par le script, telle quelle. Ce n'est pas une correction",
+        ],
+    );
+    let developpeur = texte_de("agents/developer.md");
+    contient(
+        &developpeur,
+        &[
+            "`RELANCE POSSIBLE: <commande>` : lance cette commande une seule fois, telle quelle, sans rien modifier. Ce n'est pas une correction",
+            "seule exception : un test coupé (« Test de tâche coupé »)",
+            "Un test qui dépasse son propre timeout est un échec",
+            "sauf `test-tache.sh` coupé sans échec constaté",
+        ],
+    );
+    let boucle = boucle_de_build();
+    contient(
+        &boucle,
+        &[
+            "code 124 avec un test en échec",
+            "Une coupure sans échec constaté n'est pas une correction",
+        ],
+    );
+    assert!(
+        !boucle.contains("code 124 : la limite de temps a coupé"),
+        "{boucle}"
+    );
+    contient(
+        &pre_verifications_d_improve(),
+        &[
+            "coupée sans échec constaté (`RELANCE POSSIBLE:`) : relance toi-même une seule fois avec la commande donnée",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ103_AC5_apres_la_seconde_coupure_la_session_pose_la_question() {
+    let surveillance = surveillance_de_build();
+    contient(
+        &surveillance,
+        &[
+            "Relance coupée aussi (`LIMITE À ARBITRER:`, vue par toi ou rendue par l'agent) : AskUserQuestion, avec les limites, les durées mesurées et le nombre de fichiers de tests finis",
+            "Deux choix : « Autoriser <s> s », une limite encore plus longue que la dernière atteinte, ou « Mettre la tâche de côté »",
+            "Aucun n'est marqué « (Recommandé) », pour que la question soit toujours posée",
+            "`Note: accord de l'humain : relance test-tache.sh --limite <s> --accord`",
+            "point 6 de l'étape 4",
+            "Sans tâche (régression, `Cibles: rien`) : pas de `bloquer-tache.sh`, suis les règles de la suite rouge",
+            "Seul un accord reçu permet `--accord`",
+        ],
+    );
+    contient(
+        &texte_de("agents/developer.md"),
+        &[
+            "`LIMITE À ARBITRER:` : tu ne peux pas poser de question : arrête-toi et rends cette ligne telle quelle",
+            "Seul un accord de l'humain reçu permet `--accord`",
+        ],
+    );
+    contient(
+        &boucle_de_build(),
+        &[
+            "Rapport avec `LIMITE À ARBITRER:` : pose la question de « Test de tâche coupé » (`## Surveillance`)",
+        ],
+    );
+    contient(
+        &texte_de("skills/build/SKILL.md"),
+        &[
+            "C'est, avec « Test de tâche coupé » (`## Surveillance`), la seule autre pause de la construction",
+        ],
+    );
+    contient(
+        &pre_verifications_d_improve(),
+        &[
+            "(`LIMITE À ARBITRER:`) : pose la question de « Test de tâche coupé », où « Mettre la tâche de côté » devient « L'ajouter aux corrections à faire »",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ103_AC6_un_test_rouge_reste_rouge_et_les_timeouts_ne_montent_pas() {
+    for texte in [surveillance_de_build(), texte_de("agents/developer.md")] {
+        contient(
+            &texte,
+            &[
+                "Un test rouge reste rouge : ni relance pour obtenir du vert, ni test retiré ou allégé",
+            ],
+        );
+    }
+    contient(
+        &surveillance_de_build(),
+        &["Ne relève ni le timeout d'un test ni une limite de `plan.md`"],
+    );
+    contient(
+        &texte_de("agents/developer.md"),
+        &[
+            "ne change ni l'un ni l'autre, ni dans un test ni dans `plan.md`",
+            "seule l'option `--limite` de `test-tache.sh` est permise",
+        ],
+    );
+    contient(
+        &axe_tests_du_relecteur(),
+        &[
+            "aucun timeout relevé ou retiré, dans un test comme dans `plan.md` (seule permise : l'option `--limite` de `test-tache.sh`)",
+        ],
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ103_AC7_le_delai_d_appel_depasse_la_limite_des_commandes() {
+    contient(
+        &surveillance_de_build(),
+        &[
+            "lance `test-tache.sh` et `suite.sh` avec `run_in_background: true` et `timeout: 7200000`, un délai plus long que la limite de leurs commandes",
+        ],
+    );
+    contient(
+        &texte_de("agents/developer.md"),
+        &[
+            "`test-tache.sh` prend aussi `timeout: 7200000`, un délai d'appel plus long que la limite de ses commandes",
+        ],
+    );
+    contient(
+        &pre_verifications_d_improve(),
+        &["`run_in_background: true` et `timeout: 7200000`"],
+    );
+    contient(
+        &texte_de("agents/architect.md"),
+        &["`test-tache.sh` suit aussi ses durées"],
+    );
+    contient(
+        &texte_de("skills/release/SKILL.md"),
+        &["`bash <scripts>/suite.sh`, avec Bash `run_in_background: true` et `timeout: 7200000`"],
+    );
+    contient(
+        &texte_de("skills/adopt/SKILL.md"),
+        &[
+            "`bash <scripts>/adopt.sh tests` avec Bash `run_in_background: true` et `timeout: 7200000`",
+        ],
+    );
+}

@@ -16,7 +16,7 @@ Un seul agent à la fois : attends la fin de l'un avant de lancer le suivant, ca
 
 **Scripts** : `<scripts>` est le dossier `scripts/` du plugin, deux niveaux au-dessus du dossier de ce skill (`<dossier du skill>/../../scripts`), en chemin absolu ; lance-les depuis la racine du projet avec `bash <scripts>/<script>`, et fie-toi à leur sortie. `bash <scripts>/etat.sh` donne l'état (produit, tag, arbre, suite, tâches et compteurs).
 
-**Surveillance** : lis la section `## Surveillance` de `../build/SKILL.md` (depuis le dossier de ce skill) et applique-la à tous les agents (agent bloqué, données de test).
+**Surveillance** : lis la section `## Surveillance` de `../build/SKILL.md` (depuis le dossier de ce skill) et applique-la à tous les agents (agent bloqué, données de test) ; ses règles « Machine chargée » et « Test de tâche coupé » valent aussi pour toi.
 
 **Suivi** : lis la section `## Suivi` de `../build/SKILL.md` et applique-la, avec `suivi.sh début improve $ARGUMENTS` après les pré-vérifications et ces étapes : `verifications` (0), `specifier` (1 : architect, stack, bump, contrôle du plan), `design` (1 bis ; `ignorée` sans design), `boucle` (2, ou la voie directe, où `specifier` et `design` sont `ignorée`), `validation` (3 : version et suite complète).
 
@@ -42,7 +42,7 @@ Kabiri a pu faire analyser la demande avant cette session : la consigne de ta se
 - `PRODUIT:` donne le nom du produit ; son code est à la racine du projet. Pas de plan : oriente vers « Prendre en charge » si le dossier a déjà du code, vers « Construire » sinon, dans l'onglet « Atelier » de la page. `DERNIER TAG: aucun` avec un plan : oriente vers « Construire », au même endroit.
 - `proposition à valider : oui` : reprends à l'étape 1 bis, puis appelle un `architect` neuf, `Mode: évolution`, `Note: prêt à planifier, REQ-…` (ligne `REQ:` de la proposition).
 - `$ARGUMENTS` vide : s'il reste des tâches `à-faire` (`PROCHAINE:`), reprends à la boucle ; sinon demande la proposition et arrête-toi.
-- `arbre propre` : ne lance aucun test, chaque commit a passé son test de tâche et la suite complète tournera à l'étape 3. Sinon lance `bash <scripts>/test-tache.sh` (il choisit les tests rapides des parties touchées), avec Bash `run_in_background: true`, et attends sa notification, sans sonder : tout test rouge s'ajoute aux propositions (« corriger : <test> ») ; une commande coupée par la limite (code 124), « corriger : tests bloqués ».
+- `arbre propre` : ne lance aucun test, chaque commit a passé son test de tâche et la suite complète tournera à l'étape 3. Sinon lance `bash <scripts>/test-tache.sh` (il choisit les tests rapides des parties touchées), avec Bash `run_in_background: true` et `timeout: 7200000`, et attends sa notification, sans sonder : tout test rouge, y compris dans une commande coupée par la limite (code 124), s'ajoute aux propositions (« corriger : <test> »). Commande coupée sans échec constaté (`RELANCE POSSIBLE:`) : relance toi-même une seule fois avec la commande donnée. Relance coupée aussi (`LIMITE À ARBITRER:`) : pose la question de « Test de tâche coupé », où « Mettre la tâche de côté » devient « L'ajouter aux corrections à faire » (il n'y a pas encore de tâche) ; mis de côté, ajoute « corriger : tests bloqués ».
 
 ## Choisir la voie
 Après les pré-vérifications et `suivi.sh début`, et avant tout appel à un agent, choisis la voie d'après les propositions. Avec une analyse, pars de la voie qu'elle propose : garde-la, sauf si un des cas ci-dessous impose le cycle complet ou si le code a changé depuis au point de la contredire.

@@ -13,7 +13,7 @@ Un seul agent à la fois : attends la fin de l'un avant de lancer le suivant, ca
 
 **Scripts** : `<scripts>` est le dossier `scripts/` du plugin, deux niveaux au-dessus du dossier de ce skill (`<dossier du skill>/../../scripts`), en chemin absolu ; lance-les depuis la racine du projet avec `bash <scripts>/<script>`, et fie-toi à leur sortie.
 
-**Surveillance** : lis la section `## Surveillance` de `../build/SKILL.md` (depuis le dossier de ce skill) et applique-la à l'architecte.
+**Surveillance** : lis la section `## Surveillance` de `../build/SKILL.md` (depuis le dossier de ce skill) et applique-la à l'architecte. Sa règle « Machine chargée » vaut aussi pour toi.
 
 **Suivi** : lis la section `## Suivi` de `../build/SKILL.md` et applique-la, avec `suivi.sh début adopt` après le départ et ces étapes : `reperage`, `tests`, `exigences`, `version`, `cloture`.
 
@@ -33,7 +33,7 @@ Note: <repérage | exigences | réponses : …>
 `architect`, `Note: repérage`.
 
 ## 2. Tests — `tests`
-`bash <scripts>/adopt.sh tests` avec Bash `run_in_background: true`, et attends sa notification, sans sonder. Il installe puis lance la suite une seule fois.
+`bash <scripts>/adopt.sh tests` avec Bash `run_in_background: true` et `timeout: 7200000`, et attends sa notification, sans sonder. Il installe puis lance la suite une seule fois.
 - Installation en échec, suite rouge ou aucun test : `suivi.sh message alerte "…"`, et continue.
 - `ARRÊT:` (des fichiers suivis ont changé) : `suivi.sh fin arrêté`, nomme ces fichiers à l'humain et arrête-toi.
 - `TESTS DÉJÀ EN COURS` : attends la fin de l'autre commande, puis relance. Autre erreur sans suite lancée : `suivi.sh fin échec`, donne-la et arrête-toi.
