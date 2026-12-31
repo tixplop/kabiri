@@ -137,3 +137,44 @@ fn REQ099_AC1_AC5_le_nombre_de_developpements() {
         "{\"accepterRecommandations\":false,\"developpements\":2}\n"
     );
 }
+
+#[test]
+fn REQ109_AC4_AC9_le_taux_par_la_route() {
+    let projet = projet();
+    let date = [("SUIVI_MAINTENANT", "2026-12-31T23:00:00Z")];
+    let kabiri = projet.lancer_avec(&date);
+    let enregistrer = |corps: &str| poster(&projet, "/api/reglages", corps);
+    let fichier = projet.dossier.join(FICHIER);
+    let ecrit = || fs::read_to_string(&fichier).expect("reglages.json");
+
+    let cause = "Écris un nombre plus grand que 0, par exemple 0,92.";
+    for valeur in ["\"0,92\"", "\"\"", "0", "-1", "{}"] {
+        refus(enregistrer(&format!("{{\"taux\": {valeur}}}")), cause);
+    }
+    assert!(!fichier.exists());
+
+    let mut choisi = lu(false, 2);
+    choisi["taux"] = json!({"valeur": 0.92, "date": "2026-12-31"});
+    assert_eq!(enregistrer(r#"{"taux": 0.92}"#), (200, choisi.clone()));
+    let garde = ecrit();
+    refus(enregistrer(r#"{"taux": -0.5}"#), cause);
+    assert_eq!(ecrit(), garde);
+
+    drop(kabiri);
+    let _kabiri = projet.lancer_avec(&date);
+    assert_eq!(donnees(&projet, "reglages"), choisi);
+
+    let lus = "/donnees/reglages.json";
+    let present = r#""valeur":0.92"#;
+    exiger_la_connexion(
+        &projet,
+        lus,
+        "/api/reglages",
+        r#"{"taux": 0.5}"#,
+        present,
+        || {
+            assert_eq!(ecrit(), garde);
+        },
+    );
+    assert!(ecrit().contains(r#""valeur":0.5"#), "{}", ecrit());
+}

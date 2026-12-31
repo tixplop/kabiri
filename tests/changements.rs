@@ -15,7 +15,7 @@ use kabiri::tickets::{EtatTravail, Statut};
 
 use commun::{
     Connexion, Projet, Relais, attendre_que, changer_le_reseau, connecter, donnees, ecrire, git,
-    pret, projet, reussie, revue, session, suivi_sh,
+    poster, pret, projet, reussie, revue, session, suivi_sh,
 };
 
 /// Millisecondes entre deux comparaisons, à la place d'une seconde.
@@ -163,6 +163,32 @@ fn REQ032_AC1_un_choix_change_puis_remis_entre_deux_comparaisons_est_annonce() {
         ecrire(&projet, fichier, choix);
         assert!(page.message(DELAI), "{fichier} : {}", page.recu());
     }
+}
+
+#[test]
+fn REQ109_AC5_AC6_le_taux_change_puis_efface_est_annonce_aux_pages_ouvertes() {
+    let projet = projet();
+    let _kabiri = lancer(&projet, &[("KABIRI_SURVEILLANCE", PERIODE)]);
+    attendre_que("budget lu", || {
+        donnees(&projet, "budget")["etat"] != "lecture"
+    });
+    let mut page = Connexion::suivre(&projet, &projet.cookie());
+    page.calme(SILENCE);
+    let enregistrer = |corps: &str| poster(&projet, "/api/reglages", corps).0;
+
+    assert_eq!(enregistrer(r#"{"taux": 0.92}"#), 200);
+    assert!(page.message(DELAI), "taux choisi : {}", page.recu());
+    assert_eq!(donnees(&projet, "reglages")["taux"]["valeur"], 0.92);
+    page.calme(SILENCE);
+
+    // « Revenir au taux de Kabiri » : le choix et sa date s'effacent.
+    assert_eq!(enregistrer(r#"{"taux": null}"#), 200);
+    assert!(page.message(DELAI), "taux effacé : {}", page.recu());
+    let lues = donnees(&projet, "reglages");
+    assert_eq!(lues["etat"], "lu");
+    assert_eq!(lues.get("taux"), None);
+    let fichier = fs::read_to_string(projet.dossier.join(".kabiri/reglages.json"));
+    assert!(!fichier.expect("reglages.json").contains("taux"));
 }
 
 #[test]
