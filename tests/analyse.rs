@@ -6,16 +6,18 @@ mod commun;
 use std::fs;
 use std::process::Command;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use commun::{
-    Appel, CALME, CHOIX_MCP, Connexion, PLAN_A_FAIRE, PLAN_FAIT, Projet, REUSSIE, Relais,
-    accepter_les_recommandations, agir, analyse, attendre_que, attente, avec_du_code, continuer,
-    courant, demande, depot, donnees, dossier_d_analyse, ecrire, evolution_inachevee, git, kanban,
-    lancer, lancer_et, lire_exige_la_connexion, page, pause, pret, projet_avec_analyses, refus,
-    reussie, revue, session, texte, ticket, un_seul_developpement, verdict, vit,
+    Appel, CALME, CHOIX_MCP, Connexion, MINUTE_DE_VEILLE, PLAN_A_FAIRE, PLAN_FAIT, Projet, REUSSIE,
+    Relais, TOUR_FINI, accepter_les_recommandations, agir, analyse, attendre_que, attente,
+    avec_du_code, continuer, courant, demande, depot, donnees, dossier_d_analyse, ecrire,
+    ecrire_erreur, ecrire_fin_de_tour, ecrire_limite, ecrire_message, evolution_inachevee, git,
+    kanban, lancer, lancer_et, lancer_surveille, lire_exige_la_connexion, page, pause, pret,
+    projet_avec_analyses, refus, reussie, revue, session, texte, ticket, un_seul_developpement,
+    verdict, vit,
 };
 
 /// Une analyse réussie, avec son coût.
@@ -295,6 +297,69 @@ fn REQ077_AC7_REQ078_AC6_REQ083_AC5_une_analyse_qui_echoue_dit_pourquoi_sans_pau
     assert_eq!(continuer(&projet).0, 200);
     rien_de_plus(&projet, 2, 5);
     assert_eq!(colonne(&projet, "analyse"), [3, 4, 5, 6]);
+}
+
+#[test]
+fn REQ104_AC1_AC6_AC14_REQ077_AC7_une_analyse_bloquee_echoue_avec_sa_cause_sans_relance_ni_pause() {
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer_surveille(&projet);
+    let developpement = occuper_le_developpement(&projet);
+    ecrire_message(&projet, &developpement, ".jsonl", "Au travail.");
+    let suivi = || fs::read_to_string(projet.memoire("factory/suivis/suivi.json")).expect("suivi");
+    let avant = suivi();
+    for texte in ["export", "tri"] {
+        demande(&projet, texte);
+    }
+
+    let bloquee = analyse(&projet, 1);
+    let processus = bloquee.processus();
+    ecrire_erreur(&projet, &bloquee, "API Error: 529 Overloaded");
+    attendre_etat(&projet, 2, "échouée");
+    assert_eq!(
+        ticket(&projet, 2)["analyse"],
+        json!({"etat": "échouée", "cause": "Erreur de Claude (API Error: 529 Overloaded)", "cout": null})
+    );
+    assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
+    assert!(!fichier(&projet, 2).exists());
+    assert_eq!(statut(&projet, 2), "analyse");
+    assert_eq!(pause(&projet), Value::Null);
+
+    // La suivante est celle de #3, neuve : aucune relance. Une limite d'usage ne l'arrête pas.
+    let en_attente = analyse(&projet, 2);
+    assert!(en_attente.lire("entree").ends_with("\ntri"));
+    assert!(!en_attente.arguments().iter().any(|a| a == "--resume"));
+    let mut relais = Relais::de_la_session(&en_attente);
+    poser(&mut relais, "Quel ordre ?");
+    let posee = question(&projet, "analyse", 3);
+    ecrire_limite(&projet, &en_attente, commun::RETOUR_LOINTAIN);
+    ecrire_fin_de_tour(&projet, &en_attente);
+    // La question attend : rien n'est arrêté, bien après le délai.
+    sleep(MINUTE_DE_VEILLE * 2);
+    let processus = en_attente.processus();
+    assert!(processus.iter().all(|p| vit(p)), "{processus:?}");
+    assert_eq!(etat(&projet, 3), "en-cours");
+
+    // Répondue, le délai repart de zéro.
+    let repondu = Instant::now();
+    repondre(&projet, &posee, "Quel ordre ?", "Croissant");
+    attendre_etat(&projet, 3, "échouée");
+    assert!(
+        repondu.elapsed() >= MINUTE_DE_VEILLE,
+        "{:?}",
+        repondu.elapsed()
+    );
+    assert_eq!(ticket(&projet, 3)["analyse"]["cause"], TOUR_FINI);
+    assert_eq!(pause(&projet), Value::Null);
+
+    // Le développement a continué, seul, et rien n'est écrit dans son suivi.
+    commun::pas_de_session(&projet, 2);
+    assert!(developpement.processus().iter().all(|p| vit(p)));
+    assert_eq!(suivi(), avant);
+    verdict(&developpement, &["fait", "1"]);
+    assert_eq!(
+        session(&projet, 2).lire("entree"),
+        "/factory:improve export"
+    );
 }
 
 /// La question posée par la session de ce relais, telle que le kanban la garde.

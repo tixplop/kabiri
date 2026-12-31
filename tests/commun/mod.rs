@@ -1101,6 +1101,13 @@ pub fn ecrire_limite(projet: &Projet, session: &Appel, retour: i64) {
     ajouter_a_la_transcription(projet, session, ".jsonl", &ligne);
 }
 
+/// Écrit dans la conversation principale une erreur d'API, autre qu'une limite.
+pub fn ecrire_erreur(projet: &Projet, session: &Appel, texte: &str) {
+    let ligne = json!({"isSidechain": false, "type": "assistant", "isApiErrorMessage": true,
+        "message": {"content": [{"type": "text", "text": texte}]}});
+    ajouter_a_la_transcription(projet, session, ".jsonl", &ligne);
+}
+
 /// Écrit dans la conversation principale un tour que Claude a fini.
 pub fn ecrire_fin_de_tour(projet: &Projet, session: &Appel) {
     let ligne = json!({"isSidechain": false, "type": "assistant",

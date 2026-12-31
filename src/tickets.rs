@@ -1190,8 +1190,12 @@ fn titre_de(texte: &str) -> String {
         .strip_prefix(['"', '«', '“'])
         .and_then(|reste| reste.strip_suffix(['"', '»', '”']))
         .filter(|dedans| !dedans.contains(guillemets));
-    let ligne = cite.map_or(ligne, str::trim);
-    let mut lettres = ligne.chars();
+    en_majuscule(cite.map_or(ligne, str::trim))
+}
+
+/// Le texte, sa première lettre en majuscule.
+pub(crate) fn en_majuscule(texte: &str) -> String {
+    let mut lettres = texte.chars();
     match lettres.next() {
         Some(premiere) => premiere.to_uppercase().chain(lettres).collect(),
         None => String::new(),

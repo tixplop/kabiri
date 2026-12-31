@@ -370,28 +370,19 @@ impl Claude {
                     Some((sujet, Some(session.id))),
                     None,
                 );
-                tokio::pin!(lancement);
-                let sortie = tokio::select! {
-                    // Le lancement d'abord : lancée, la session peut être arrêtée.
-                    biased;
-                    sortie = &mut lancement => {
-                        // La limite a pu s'écrire depuis le dernier passage.
+                let (sortie, arret) = self
+                    .veiller(sujet, lancement, &mut veille, session.dire, true)
+                    .await;
+                match arret {
+                    // La limite a pu s'écrire depuis le dernier passage.
+                    None => limite = limite_nouvelle(&mut veille.suite),
+                    Some(Arret::Limite(trouvee)) => limite = Some(trouvee),
+                    // Écrite pendant la détection ou l'arrêt, la limite l'emporte.
+                    Some(Arret::Blocage(vu)) => {
                         limite = limite_nouvelle(&mut veille.suite);
-                        sortie
+                        blocage = Some(vu);
                     }
-                    arret = surveiller(&mut veille, session.dire) => {
-                        let sortie = tokio::join!(self.arreter_les_processus(sujet), lancement).1;
-                        match arret {
-                            Arret::Limite(trouvee) => limite = Some(trouvee),
-                            // Écrite pendant la détection ou l'arrêt, la limite l'emporte.
-                            Arret::Blocage(vu) => {
-                                limite = limite_nouvelle(&mut veille.suite);
-                                blocage = Some(vu);
-                            }
-                        }
-                        sortie
-                    }
-                };
+                }
                 sortie.map_err(cause_de_lancement)
             }
             Err(cause) => Err(cause),
@@ -421,6 +412,28 @@ impl Claude {
         }
         self.oublier_les_questions(sujet);
         fin
+    }
+
+    /// Attend la fin de ce lancement en le veillant : rend sa sortie, et ce qui l'a fait
+    /// arrêter avant.
+    async fn veiller(
+        &self,
+        sujet: Sujet,
+        lancement: impl Future<Output = io::Result<Output>>,
+        veille: &mut Observateur<'_>,
+        dire: &(dyn Fn(&str) + Send + Sync),
+        avec_limite: bool,
+    ) -> (io::Result<Output>, Option<Arret>) {
+        tokio::pin!(lancement);
+        tokio::select! {
+            // Le lancement d'abord : lancée, la session peut être arrêtée.
+            biased;
+            sortie = &mut lancement => (sortie, None),
+            arret = surveiller(veille, dire, avec_limite) => {
+                let sortie = tokio::join!(self.arreter_les_processus(sujet), lancement).1;
+                (sortie, Some(arret))
+            }
+        }
     }
 
     fn oublier_les_questions(&self, sujet: Sujet) {
@@ -585,7 +598,7 @@ impl Claude {
     /// Analyse la demande `texte` du ticket `id` dans la session neuve `session`, avec les
     /// demandes dont elle peut dépendre, et attend sa réponse. Elle ne peut que lire, quel que
     /// soit le mode demandé à Kabiri, avec le relais pour seul MCP ; ses questions disparaissent
-    /// avec elle.
+    /// avec elle. Bloquée, elle est arrêtée ; la limite d'usage, elle, ne l'arrête pas.
     pub async fn analyser(
         &self,
         id: u64,
@@ -600,11 +613,20 @@ impl Claude {
             .arg("--strict-mcp-config");
         limiter_a_la_lecture(&mut commande, "WebSearch,WebFetch", POUR_ANALYSE);
         let entree = entree_d_analyse(precedentes, texte);
+        let projet = self.memoire.projet();
+        let mut veille = Observateur::nouveau(&self.memoire, sujet, session, projet);
         let session = Some((sujet, Some(session)));
-        let lancee = self.lancer(commande, &entree, None, session, None).await;
+        let lancement = self.lancer(commande, &entree, None, session, None);
+        let (lancee, arret) = self
+            .veiller(sujet, lancement, &mut veille, &au_terminal, false)
+            .await;
+        let blocage = match arret {
+            Some(Arret::Blocage(vu)) => Some(vu),
+            _ => None,
+        };
         self.oublier_les_questions(sujet);
         match lancee {
-            Ok(sortie) => replique_d_analyse(&sortie),
+            Ok(sortie) => replique_d_analyse(&sortie, blocage.as_ref()),
             Err(e) => Replique::sans_session(cause_de_lancement(e)),
         }
     }
@@ -949,9 +971,13 @@ enum Arret {
     Blocage(Blocage),
 }
 
-/// Veille la session à chaque `VEILLE` jusqu'à une limite d'usage, qui passe d'abord, ou un
-/// blocage. Une surveillance impossible est dite, sans rien arrêter.
-async fn surveiller(veille: &mut Observateur<'_>, dire: &(dyn Fn(&str) + Send + Sync)) -> Arret {
+/// Veille la session à chaque `VEILLE` jusqu'à une limite d'usage, qui passe d'abord si elle
+/// compte, ou un blocage. Une surveillance impossible est dite, sans rien arrêter.
+async fn surveiller(
+    veille: &mut Observateur<'_>,
+    dire: &(dyn Fn(&str) + Send + Sync),
+    avec_limite: bool,
+) -> Arret {
     loop {
         tokio::time::sleep(VEILLE).await;
         let maintenant = OffsetDateTime::now_utc();
@@ -961,7 +987,7 @@ async fn surveiller(veille: &mut Observateur<'_>, dire: &(dyn Fn(&str) + Send + 
                 .take()
                 .or_else(|| veille::limite_de(ligne, maintenant));
         });
-        if let Some(limite) = limite {
+        if let Some(limite) = limite.filter(|_| avec_limite) {
             return Arret::Limite(limite);
         }
         match signal {
@@ -1337,13 +1363,15 @@ fn replique(sortie: &Output, mesure: &Mesure, mcp: Option<EtatsMcp>) -> Replique
 }
 
 /// Comme `replique`, la cause d'un échec dite comme la carte du ticket l'écrit : la page la fait
-/// suivre d'un point.
-fn replique_d_analyse(sortie: &Output) -> Replique {
+/// suivre d'un point. Finie en réussissant avant l'arrêt d'un blocage, l'analyse garde son issue.
+fn replique_d_analyse(sortie: &Output, blocage: Option<&Blocage>) -> Replique {
     let mut replique = replique(sortie, &Mesure::default(), None);
     if let Replique::Erreur { cause, .. } = &mut replique {
         let resultat: Value = serde_json::from_slice(&sortie.stdout).unwrap_or_default();
         if fin(sortie).reussie {
             *cause = "La session s'est terminée sans texte".to_string();
+        } else if let Some(blocage) = blocage {
+            *cause = tickets::en_majuscule(&blocage.cause());
         } else if resultat["result"].as_str().is_none_or(str::is_empty) {
             *cause = "La session s'est coupée".to_string();
         } else {
@@ -1624,6 +1652,36 @@ mod tests {
 
         let perdue = r#"{"type": "result", "is_error": true, "startup_failure_reason": "resume_target_not_found"}"#;
         assert_eq!(lue(&entoure(perdue)).await.1, Replique::SessionInconnue);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ104_AC14_l_analyse_bloquee_garde_son_cout_et_finie_avant_son_resultat() {
+        let rendue = |resultat: &str| {
+            let sortie = Output {
+                status: std::process::ExitStatus::default(),
+                stdout: resultat.as_bytes().to_vec(),
+                stderr: Vec::new(),
+            };
+            replique_d_analyse(&sortie, Some(&Blocage::Silence(15)))
+        };
+        let attendue = Replique::Erreur {
+            cause: "Aucune activité depuis 15 min".to_string(),
+            cout: Some(0.5),
+            contexte: None,
+            mcp: None,
+        };
+        let arretee = r#"{"is_error": true, "total_cost_usd": 0.5}"#;
+        assert_eq!(rendue(arretee), attendue);
+
+        let finie = r#"{"is_error": false, "result": "Texte", "total_cost_usd": 0.5}"#;
+        let attendue = Replique::Reponse {
+            texte: "Texte".to_string(),
+            cout: Some(0.5),
+            contexte: None,
+            mcp: None,
+        };
+        assert_eq!(rendue(finie), attendue);
     }
 
     /// La ligne qui commence un appel de ce modèle, avec ces tokens d'entrée, lus et écrits dans
