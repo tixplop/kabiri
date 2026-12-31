@@ -2785,7 +2785,7 @@ fn REQ073_AC6_AC7_une_liste_ou_un_fichier_illisible_n_empeche_pas_de_repondre() 
     for (repare, attendu) in [(true, json!(["notion"])), (false, json!([]))] {
         ecrire(&projet, CHOIX_MCP, "{abîmé");
         attendre_que("illisible", || mcp_coches(&projet).is_null());
-        while page.message(Duration::from_millis(100)) {}
+        page.calme(Duration::from_millis(100));
         if repare {
             cocher(&projet, &["notion"]);
         } else {

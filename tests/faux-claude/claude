@@ -127,7 +127,19 @@ if [[ "$1" == -p && "$*" =~ $analyse ]]; then
 fi
 if [[ -d "$suite" ]]; then
   n=1
-  until mkdir "$suite/$n" 2>/dev/null; do n=$((n + 1)); done
+  # Le fichier `pris`, créé par un seul, départage deux sessions simultanées : `mkdir` ne suffit pas,
+  # celui d'uutils peut réussir pour les deux.
+  until
+    mkdir "$suite/$n" 2>/dev/null
+    (set -C; : >"$suite/$n/pris") 2>/dev/null
+  do
+    # Seul un numéro déjà pris mène au suivant : dossier disparu ou refusé, le test est fini.
+    if [[ ! -e "$suite/$n/pris" ]]; then
+      echo "faux claude : $suite/$n impossible à créer" >&2
+      exit 1
+    fi
+    n=$((n + 1))
+  done
   dossier=$suite/$n
 fi
 if [[ "$1" == -p && -d "$dossier" ]]; then

@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, LazyLock};
 
 use kabiri::claude::{Claude, Fin, Replique, Session, Travail};
@@ -1197,4 +1198,97 @@ fn REQ012_AC3_une_demande_sans_titre_en_recoit_un_de_claude_code() {
     });
     assert_eq!(ticket(&projet, 2)["titre"], Value::Null);
     assert_eq!(ticket(&projet, 2)["texte"], DEMANDE_LONGUE);
+}
+
+/// Écrit le `mkdir` des appels directs au faux `claude`, qui commence par ce script. Une seule fois,
+/// avant tout appel : le réécrire pendant qu'un appel l'exécute le ferait échouer.
+fn poser_un_faux_mkdir(projet: &Projet, debut: &str) {
+    let programmes = projet.cache.join("programmes");
+    fs::create_dir_all(&programmes).expect("dossier");
+    let faux = programmes.join("mkdir");
+    // Le vrai `mkdir`, une fois ce dossier retiré du PATH.
+    let script = format!("#!/bin/sh\n{debut}\nPATH=${{PATH#*:}}\nexec mkdir \"$@\"\n");
+    fs::write(&faux, script).expect("mkdir");
+    fs::set_permissions(&faux, fs::Permissions::from_mode(0o755)).expect("droits");
+}
+
+/// Un appel direct au faux `claude`, avec le `mkdir` déjà posé. Arrêté par `timeout` au bout de 5 s,
+/// avec le code 124 : une boucle sans fin ne survit pas au test.
+fn appeler_le_faux_claude(projet: &Projet) -> Child {
+    let programmes = projet.cache.join("programmes");
+    let poste = std::env::var("PATH").expect("PATH du poste");
+    Command::new("timeout")
+        .args(["-k", "1", "5", FAUX_CLAUDE, "-p", "essai"])
+        .current_dir(&projet.dossier)
+        .env("PATH", format!("{}:{poste}", programmes.display()))
+        // La suite peut être lancée depuis une session : son projet n'est pas celui du test.
+        .env_remove("KABIRI_PROJET")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("faux claude")
+}
+
+/// Le code de sortie et l'erreur affichée.
+fn fin_du_faux_claude(appel: Child) -> (Option<i32>, String) {
+    let fin = appel.wait_with_output().expect("fin du faux claude");
+    let erreur = String::from_utf8_lossy(&fin.stderr).into_owned();
+    (fin.status.code(), erreur)
+}
+
+const NUMERO_REFUSE: &str = "faux claude : ./.kabiri/sessions/1 impossible à créer\n";
+
+#[test]
+fn le_faux_claude_finit_quand_le_dossier_des_sessions_est_efface() {
+    let projet = Projet::nouveau();
+    let sessions = projet.memoire("sessions");
+    fs::create_dir_all(&sessions).expect("dossier");
+    // Effacé juste avant `mkdir`, donc après que le script a vu le dossier.
+    poser_un_faux_mkdir(&projet, "rm -rf \"${1%/*}\"");
+    let fin = fin_du_faux_claude(appeler_le_faux_claude(&projet));
+    assert!(!sessions.exists());
+    assert_eq!(fin, (Some(1), NUMERO_REFUSE.into()));
+}
+
+#[test]
+fn le_faux_claude_finit_quand_le_dossier_des_sessions_est_impossible_a_ecrire() {
+    let projet = Projet::nouveau();
+    let sessions = projet.memoire("sessions");
+    fs::create_dir_all(&sessions).expect("dossier");
+    fs::set_permissions(&sessions, fs::Permissions::from_mode(0o555)).expect("lecture seule");
+    poser_un_faux_mkdir(&projet, "");
+    let fin = fin_du_faux_claude(appeler_le_faux_claude(&projet));
+    assert_eq!(fin, (Some(1), NUMERO_REFUSE.into()));
+}
+
+#[test]
+fn le_faux_claude_finit_quand_son_numero_existe_mais_refuse_d_etre_pris() {
+    let projet = Projet::nouveau();
+    fs::create_dir_all(projet.memoire("sessions")).expect("dossier");
+    // Le dossier du numéro existe, sans que personne ne puisse y écrire.
+    poser_un_faux_mkdir(&projet, "command -p mkdir -m 555 \"$1\"");
+    let fin = fin_du_faux_claude(appeler_le_faux_claude(&projet));
+    assert!(projet.memoire("sessions/1").exists());
+    assert_eq!(fin, (Some(1), NUMERO_REFUSE.into()));
+}
+
+#[test]
+fn deux_faux_claude_lances_en_meme_temps_prennent_deux_numeros() {
+    let projet = Projet::nouveau();
+    let sessions = projet.memoire("sessions");
+    fs::create_dir_all(&sessions).expect("dossier");
+    // Aucun ne crée son dossier avant que l'autre ne soit prêt à créer le même.
+    let ensemble = ": >\"$0.$$\"\nuntil [ \"$(ls \"$0\".* | wc -l)\" -ge 2 ]; do sleep 0.02; done";
+    poser_un_faux_mkdir(&projet, ensemble);
+    let appels = [(); 2].map(|()| appeler_le_faux_claude(&projet));
+    let notes = ["1", "2"].map(|numero| Appel::attendre(sessions.join(numero)));
+    assert_ne!(notes[0].lire("pid"), notes[1].lire("pid"));
+    assert_eq!(fs::read_dir(&sessions).expect("sessions").count(), 2);
+    for note in &notes {
+        note.finir(REUSSIE);
+    }
+    for appel in appels {
+        assert_eq!(fin_du_faux_claude(appel), (Some(0), String::new()));
+    }
 }
