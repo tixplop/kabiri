@@ -1,6 +1,6 @@
 // V-008 — Statistiques : le coût et le temps des commandes passées, et le détail d'une demande ou
 // d'une tâche. Repris de simple-factory.
-import { ROLES, grouper, mediane, somme, sommeDesCouts } from '../commandes.js';
+import { ROLES, coutDe, grouper, mediane, parTache, somme, sommeDesCouts } from '../commandes.js';
 import {
   bandes,
   champ,
@@ -13,6 +13,7 @@ import {
 } from '../composants.js';
 import {
   COMMANDES,
+  caseTokens,
   dateEntiere,
   dureeActive,
   enEuros,
@@ -21,12 +22,13 @@ import {
   nombre,
   pluriel,
   prix,
+  prixEtTokens,
   quand,
   tauxUtilise,
   tokens,
   total,
 } from '../format.js';
-import { DELAIS, commandesDe, delai, texteCommande as nom } from './ticket.js';
+import { DELAIS, commandesDe, delai, precision, texteCommande as nom } from './ticket.js';
 
 // Un coût cumulé, avec son « + ».
 const cumul = (cout) => prix(cout, { ecrire: total });
@@ -193,7 +195,7 @@ function lesChiffres(etat, liste) {
       [
         'Coût estimé',
         cumul(cout),
-        `médiane ${total(mediane(liste.map((c) => c.usd)))} par demande`,
+        precision(cout, `médiane ${total(mediane(liste.map((c) => c.usd)))} par demande`),
       ],
       [
         'Temps de travail',
@@ -204,8 +206,8 @@ function lesChiffres(etat, liste) {
       taches
         ? [
             'Coût complet par tâche',
-            cumul({ usd: cout.usd / taches, sans: cout.sans }),
-            'spécification et contrôles compris',
+            cumul(parTache(cout, taches)),
+            precision(parTache(cout, taches), 'spécification et contrôles compris'),
           ]
         : null,
       taches
@@ -392,20 +394,17 @@ function blocVersions(liste) {
       h('td', null, n || '–'),
       h('td', null, dureeActive(somme(commandes, (c) => c.actif))),
       h('td', null, cumul(cout)),
-      h('td', null, n ? cumul({ usd: cout.usd / n, sans: cout.sans }) : '–'),
+      h('td', null, n ? cumul(parTache(cout, n)) : '–'),
+      h('td', null, caseTokens(cout)),
     );
   };
   const tetes = [
     enTete('Version', { classe: 'g' }),
-    ['Demandes', 'Tâches', 'Temps', 'Coût', 'Par tâche'].map((t) => enTete(t)),
+    ['Demandes', 'Tâches', 'Temps', 'Coût', 'Par tâche', 'Tokens'].map((t) => enTete(t)),
   ];
   const lignes = par.size
     ? [...par].reverse().map(rangee)
-    : h(
-        'tr',
-        null,
-        h('td', { class: 'g doux', colspan: 6 }, 'Rien de terminé sur cette période.'),
-      );
+    : h('tr', null, h('td', { class: 'g doux', colspan: 7 }, 'Rien de terminé sur cette période.'));
   return bloc(
     'Par version du produit',
     h('div', { class: 'carte defile' }, tableau(tetes, lignes)),
@@ -417,6 +416,7 @@ const TRIS = {
   taches: (c) => c.taches.length,
   actif: (c) => c.actif,
   usd: (c) => c.usd,
+  tokens: (c) => c.tokens,
 };
 const ligneCliquable = (vers, ...cellules) =>
   h('tr', { class: 'lien', on: { click: aller(vers) } }, cellules);
@@ -441,6 +441,7 @@ function tableDemandes(liste, redessiner) {
     colonne('taches', 'Tâches'),
     colonne('actif', 'Temps'),
     colonne('usd', 'Coût'),
+    colonne('tokens', 'Tokens'),
     ['Livrée dans', 'Factory', 'Modèles'].map((t) => enTete(t, { classe: 'g' })),
   ];
   const rangee = (c) =>
@@ -458,6 +459,7 @@ function tableDemandes(liste, redessiner) {
       h('td', null, c.taches.length || '–'),
       h('td', null, dureeActive(c.actif)),
       h('td', null, prix(c)),
+      h('td', null, caseTokens(c)),
       h('td', { class: 'g' }, c.produit || '–'),
       h('td', { class: 'g' }, factory(c)),
       h(
@@ -468,7 +470,7 @@ function tableDemandes(liste, redessiner) {
     );
   const lignes = triees.length
     ? triees.map(rangee)
-    : h('tr', null, h('td', { class: 'g doux', colspan: 8 }, 'Aucune demande ne correspond.'));
+    : h('tr', null, h('td', { class: 'g doux', colspan: 9 }, 'Aucune demande ne correspond.'));
   return h('div', { class: 'carte defile' }, tableau(tetes, lignes));
 }
 
@@ -487,7 +489,7 @@ function liste(etat, commandes, redessiner) {
     h(
       'p',
       { class: 'note' },
-      `Coût : tokens au tarif public de l'API, convertis en euros au taux de ${eurosPourUnDollar()} (${dateEntiere(tauxUtilise().date)}). Avec un abonnement, rien n'est facturé à l'appel. Temps de travail : pauses de plus de 15 minutes entre deux appels exclues, donc sans l'attente de tes réponses.${sansTarif ? ' « + » : des appels d\u2019un modèle sans tarif, non comptés dans le prix.' : ''}`,
+      `Coût : tokens au tarif public de l'API, convertis en euros au taux de ${eurosPourUnDollar()} (${dateEntiere(tauxUtilise().date)}). Avec un abonnement, rien n'est facturé à l'appel. Tokens : la lecture du cache en fait la plus grande part, mais coûte peu. Temps de travail : pauses de plus de 15 minutes entre deux appels exclues, donc sans l'attente de tes réponses.${sansTarif ? ' « + » : des appels d\u2019un modèle sans tarif, non comptés dans le prix.' : ''}`,
     ),
   ].filter(Boolean);
 }
@@ -527,8 +529,9 @@ function tableAgents(agents) {
     ...Object.fromEntries(colonnes.map((k) => [k, somme(agents, (a) => a[k])])),
     sans_tarif: somme(agents, (a) => a.sans_tarif ?? 0),
   };
-  const rangee = (role, m, a, classe) =>
-    h(
+  const rangee = (role, m, a, classe) => {
+    const cout = coutDe([a]);
+    return h(
       'tr',
       { class: classe },
       h('td', { class: 'g' }, role),
@@ -537,12 +540,16 @@ function tableAgents(agents) {
       h('td', null, tokens(a.entree + a.cache_ecriture)),
       h('td', null, tokens(a.cache_lecture)),
       h('td', null, tokens(a.sortie)),
-      h('td', null, cumul({ usd: a.usd, sans: a.sans_tarif })),
+      h('td', null, cumul(cout)),
+      h('td', null, caseTokens(cout)),
     );
+  };
   const tetes = [
     enTete('Agent', { classe: 'g' }),
     enTete('Modèle', { classe: 'g' }),
-    ['Appels', 'Entrée et cache écrit', 'Cache lu', 'Sortie', 'Coût'].map((t) => enTete(t)),
+    ['Appels', 'Entrée et cache écrit', 'Cache lu', 'Sortie', 'Coût', 'Tokens'].map((t) =>
+      enTete(t),
+    ),
   ];
   const lignes = [...agents]
     .sort((a, b) => b.usd - a.usd)
@@ -558,7 +565,7 @@ function tableTaches(c) {
   const tetes = [
     enTete('Tâche', { classe: 'g' }),
     enTete('', { classe: 'g' }),
-    ['Corrections', 'Temps', 'Coût'].map((t) => enTete(t)),
+    ['Corrections', 'Temps', 'Coût', 'Tokens'].map((t) => enTete(t)),
   ];
   const rangee = (t) =>
     ligneCliquable(
@@ -568,30 +575,49 @@ function tableTaches(c) {
       h('td', null, t.corrections || '–'),
       h('td', null, dureeActive(t.actif)),
       h('td', null, prix(t)),
+      h('td', null, caseTokens(t)),
     );
+  const deTout = sommeDesCouts(c.taches);
   const totalDes = h(
     'tr',
     { class: 'total' },
     h('td', { class: 'g', colspan: 3 }, 'Total des tâches'),
     h('td', null, dureeActive(somme(c.taches, (t) => t.actif))),
-    h('td', null, cumul(sommeDesCouts(c.taches))),
+    h('td', null, cumul(deTout)),
+    h('td', null, caseTokens(deTout)),
   );
   return h('div', { class: 'carte defile' }, tableau(tetes, [c.taches.map(rangee), totalDes]));
 }
 
+// Le coût d'une étape ou d'une phase ; ses tokens manquent aux lignes d'avant.
+const coutDeLaPart = ({ usd, tokens }) => ({ usd, sans: 0, tokens });
+
+// La répartition d'un coût : des lignes [nom, coût, durée], chacune avec ses tokens.
+const repartitionDuCout = (lignes) =>
+  repartition(
+    lignes.map(([n, cout, duree]) => [n, cout.usd, duree]),
+    (_, rang) => prixEtTokens(lignes[rang][1], { ecrire: total }),
+    { tokens: true },
+  );
+
 function coutParEtape(c) {
-  const etapes = (c.etapes ?? [])
-    .filter((e) => e.usd > 0.005)
-    .map((e) => [ETAPES[e.id] ?? e.id, e.usd, e.actif]);
-  const reste = c.usd - somme(etapes, (e) => e[1]);
-  if (etapes.length && reste > 0.02) etapes.push(['Hors étapes', reste, null]);
-  if (!etapes.length) return null;
-  const lignes = etapes.map(([n, usd, actif]) => [
-    n,
-    usd,
-    actif == null ? '' : dureeActive(actif),
-  ]);
-  return [h('h2', null, 'Où passe le coût'), h('div', { class: 'carte' }, repartition(lignes, total))];
+  const etapes = c.etapes ?? [];
+  const montrees = etapes.filter((e) => e.usd > 0.005);
+  if (!montrees.length) return null;
+  const lignes = montrees.map((e) => [ETAPES[e.id] ?? e.id, coutDeLaPart(e), dureeActive(e.actif)]);
+  const dites = sommeDesCouts(montrees.map(coutDeLaPart));
+  const reste = c.usd - dites.usd;
+  if (reste > 0.02) {
+    // Le reste comprend les étapes trop petites pour être montrées : une seule sans tokens, et
+    // les siens sont inconnus.
+    const connus = c.tokens != null && sommeDesCouts(etapes.map(coutDeLaPart)).tokens != null;
+    const restants = connus ? c.tokens - dites.tokens : null;
+    lignes.push(['Hors étapes', coutDeLaPart({ usd: reste, tokens: restants }), '']);
+  }
+  return [
+    h('h2', null, 'Où passe le coût'),
+    h('div', { class: 'carte' }, repartitionDuCout(lignes)),
+  ];
 }
 
 function demande(commandes, c) {
@@ -621,7 +647,7 @@ function demande(commandes, c) {
       livraison ? h('span', null, livraison) : null,
     ),
     fiche([
-      ['Coût estimé', prix(c), ecart(c.usd, mediane(soeurs.map((x) => x.usd)))],
+      ['Coût estimé', prix(c), precision(c, ecart(c.usd, mediane(soeurs.map((x) => x.usd))))],
       ['Temps de travail', dureeActive(c.actif), ecart(c.actif, mediane(soeurs.map((x) => x.actif)))],
       [
         'Durée totale',
@@ -655,7 +681,7 @@ function tache(commandes, c, id) {
     const n = vues[p.phase];
     const [premiere, suivante] = PHASES[p.phase] ?? [p.phase, p.phase];
     const libelle = n === 1 ? premiere : `${suivante} ${p.phase === 'développement' ? n - 1 : n}`;
-    return [libelle, p.usd, dureeActive(p.duree)];
+    return [libelle, coutDeLaPart(p), dureeActive(p.duree)];
   });
   return [
     fil(
@@ -685,7 +711,7 @@ function tache(commandes, c, id) {
       t.commit ? h('span', null, 'commit ', h('code', null, t.commit)) : null,
     ),
     fiche([
-      ['Coût estimé', prix(t), ecart(t.usd, mediane(toutes.map((x) => x.usd)))],
+      ['Coût estimé', prix(t), precision(t, ecart(t.usd, mediane(toutes.map((x) => x.usd))))],
       ['Temps de travail', dureeActive(t.actif), ecart(t.actif, mediane(toutes.map((x) => x.actif)))],
       ['Corrections', t.corrections, 'passes après relecture ou contrôle'],
       ['Part de la demande', `${nombre((t.usd / c.usd) * 100)}\u00a0%`, 'du coût total'],
@@ -694,7 +720,7 @@ function tache(commandes, c, id) {
     tableAgents(t.agents),
     h('h2', null, 'Déroulement'),
     deroulement.length
-      ? h('div', { class: 'carte' }, repartition(deroulement, total))
+      ? h('div', { class: 'carte' }, repartitionDuCout(deroulement))
       : h('p', { class: 'doux' }, 'Phases non enregistrées par cette version de la factory.'),
   ];
 }

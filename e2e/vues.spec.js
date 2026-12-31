@@ -8,6 +8,7 @@ import {
   choisirTaux,
   commande,
   contenuKanban,
+  debordement,
   historique,
   lancerKabiri,
   ticket,
@@ -310,7 +311,7 @@ const REMPLACEMENTS = [
   // graphique diffèrent, et l'unité est normalisée (`texteDe`).
   [
     /au tarif public de l'API, rien n'est facturé à l'appel avec un abonnement\./g,
-    "au tarif public de l'API, convertis en euros au taux de 1,00 $ pour 1 dollar (31 décembre 2026). Avec un abonnement, rien n'est facturé à l'appel.",
+    "au tarif public de l'API, convertis en euros au taux de 1,00 $ pour 1 dollar (31 décembre 2026). Avec un abonnement, rien n'est facturé à l'appel. Tokens : la lecture du cache en fait la plus grande part, mais coûte peu.",
   ],
   [/en dollars/g, 'en euros'],
 ];
@@ -321,8 +322,7 @@ const serre = (texte) => texte.replace(/\s+/g, '');
 
 const enDollars = (texte) => texte.replaceAll('€', '$');
 const texteDe = async (locator) => enDollars(serre((await locator.allInnerTexts()).join(' ')));
-// La référence n'a pas les tokens à côté des coûts du kanban, des revues et de « Développement »
-// (REQ-107).
+// La référence n'a pas les tokens à côté des coûts (REQ-107).
 const sansTokens = (texte) =>
   texte.replace(/[\d,]+[kM]?tokens·/g, '').replace(/·[\d,]+[kM]?tokens/g, '');
 // La vue de la référence sans son en-tête, propre à chaque page.
@@ -340,9 +340,33 @@ const vueReference = (reference) =>
 // Les deux côtés sont relus à chaque essai : les durées en cours avancent.
 const pareil = (lu, attendu, message) =>
   expect(async () => expect(await lu(), message).toEqual(await attendu())).toPass();
+// La vue de Kabiri sans ce que la référence n'a pas : les colonnes de tokens et, à côté des coûts,
+// leurs tokens (REQ-107).
+async function lireVue(page) {
+  const texte = await page.evaluate(() => {
+    const vue = document.querySelector('.contenu').cloneNode(true);
+    for (const table of vue.querySelectorAll('table')) {
+      const rangees = [...table.rows].map((rangee) => {
+        let colonne = 0;
+        return [...rangee.cells].map((cellule) => {
+          const lue = { cellule, colonne };
+          colonne += cellule.colSpan;
+          return lue;
+        });
+      });
+      const tokens = rangees[0].find((c) => c.cellule.textContent.startsWith('Tokens'))?.colonne;
+      for (const c of rangees.flat()) if (c.colonne === tokens) c.cellule.remove();
+    }
+    document.body.append(vue);
+    const lu = vue.innerText;
+    vue.remove();
+    return lu;
+  });
+  return sansTokens(enDollars(serre(texte)));
+}
 const memesTextes = (page, reference) =>
   pareil(
-    () => texteDe(page.locator('.contenu')),
+    () => lireVue(page),
     async () => (await lue(reference)).texte,
   );
 
@@ -351,9 +375,7 @@ async function memeVue(page, reference, adresse) {
   await page.goto(`${kabiri.adresse}/#/${adresse}`);
   await pareil(
     async () => ({
-      texte: (adresse.startsWith('revues') ? sansTokens : String)(
-        await texteDe(page.locator('.contenu')),
-      ),
+      texte: await lireVue(page),
       dessins: (await page.locator('.contenu svg').allTextContents()).map(serre),
     }),
     () => lue(reference),
@@ -871,4 +893,260 @@ test('REQ062_AC8_AC9 : l’agent « direct » s’appelle « Voie directe » dan
   await page.goto(`${kabiri.adresse}/#/d/${simple.debut}/T-005`);
   await expect(page.getByRole('heading', { level: 1, name: 'T-005 — Tri' })).toBeVisible();
   await expect(colonne).toHaveText(ordre);
+});
+
+test('REQ107_AC1_AC3_AC10_AC12_AC13_AC14_AC17 : les tokens dans « Statistiques », les détails et « Versions »', async ({
+  page,
+}) => {
+  choisirTaux(kabiri);
+  const appels = (nom, usd, entree, cache_ecriture, cache_lecture, sortie) => ({
+    ...agent(nom, usd),
+    entree,
+    cache_ecriture,
+    cache_lecture,
+    sortie,
+  });
+  const etape = (id, usd, tokens) => ({ id, usd, tokens, actif: 600 });
+  // 8,8794 $ et 9 643 685 tokens. Une étape et une phase d'avant cette version : sans tokens.
+  const construction = commande('08', 'build', {
+    version: 'v0.1.0',
+    agents: [
+      appels('developer', 6, 100_000, 500_000, 8_000_000, 100_000),
+      appels('reviewer', 2.8794, 43_685, 100_000, 750_000, 50_000),
+    ],
+    etapes: [etape('specifier', 4, 4_000_000), etape('boucle', 3)],
+    taches: [
+      {
+        ...tache('T-001', 'Socle', 1, 4),
+        phases: [
+          { phase: 'développement', usd: 2, tokens: 2_000_000, duree: 600 },
+          { phase: 'relecture', usd: 1, duree: 300 },
+          { phase: 'correction', usd: 1, tokens: 1_000_000, duree: 300 },
+        ],
+      },
+      tache('T-002', 'Liste', 0, 1),
+    ],
+  });
+  // Une étape sans tokens, trop petite pour être montrée.
+  const petite = commande('10', 'improve', {
+    arguments: 'Noter une recette',
+    agents: [agent('developer', 2)],
+    etapes: [etape('specifier', 1, 1_000_000), etape('design', 0.001)],
+  });
+  const connue = commande('12', 'improve', {
+    arguments: 'Trier par durée',
+    agents: [appels('developer', 3, 1000, 2000, 5_000_000, 500)],
+    etapes: [etape('specifier', 1, 1_000_000)],
+  });
+  // Un nombre de tokens manque : son total est inconnu.
+  const inconnue = commande('14', 'improve', {
+    arguments: 'Importer une photo',
+    factory: ['0.39.0'],
+    agents: [{ ...agent('developer', 1), sortie: undefined }],
+    taches: [{ ...tache('T-003', 'Photo', 0, 1), agents: [] }],
+  });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  kabiri.ecrire(
+    'factory/suivis/historique.js',
+    historique([construction, petite, connue, inconnue]),
+  );
+
+  const table = (titre) => page.locator(`h2:text-is("${titre}") + .carte table`);
+  // Les cases d'une colonne, lignes du total comprises.
+  const colonne = (titre, nom) =>
+    table(titre).evaluate((t, nom) => {
+      const debuts = (rangee) => {
+        let debut = 0;
+        return [...rangee.cells].map((c) => {
+          const lue = [debut, c.textContent];
+          debut += c.colSpan;
+          return lue;
+        });
+      };
+      const [rang] = debuts(t.tHead.rows[0]).find(([, texte]) => texte.startsWith(nom));
+      return [...t.tBodies[0].rows].map((r) => debuts(r).find(([d]) => d === rang)[1]);
+    }, nom);
+  const chiffre = (nom) => page.locator('.chiffres > div', { hasText: nom }).locator('dd');
+  const parts = (titre) =>
+    page.locator(`h2:text-is("${titre}") + .carte .rep.tokens .n:not(.doux)`);
+  const unies = async (lieu, texte) => expect(await lieu.textContent()).toContain(texte);
+  const mentions = async () =>
+    (await page.locator('body').textContent()).split('lecture du cache').length - 1;
+
+  await test.step('Liste', async () => {
+    await page.goto(`${kabiri.adresse}/#/statistiques`);
+    await expect(table('Demandes').locator('th')).toHaveText([
+      'Date ↓',
+      'Demande',
+      'Tâches',
+      'Temps',
+      'Coût',
+      'Tokens',
+      'Livrée dans',
+      'Factory',
+      'Modèles',
+    ]);
+    expect(await colonne('Demandes', 'Tokens')).toEqual([
+      '–',
+      '5,0\u00a0M',
+      '3,0\u00a0M',
+      '9,6\u00a0M',
+    ]);
+    await expect(table('Par version du produit').locator('th')).toHaveText([
+      'Version',
+      'Demandes',
+      'Tâches',
+      'Temps',
+      'Coût',
+      'Par tâche',
+      'Tokens',
+    ]);
+    expect(await colonne('Par version du produit', 'Tokens')).toEqual(['–', '9,6\u00a0M']);
+    // Une somme dont une partie est inconnue n'a pas de total.
+    await expect(chiffre('Coût estimé')).toHaveText(/^13,39\s€médiane [\d,]+\s€ par demande$/);
+    await expect(chiffre('Coût complet par tâche')).toHaveText(
+      /€spécification et contrôles compris$/,
+    );
+    await expect(page.locator('.contenu p.note')).toContainText(
+      'Tokens : la lecture du cache en fait la plus grande part, mais coûte peu.',
+    );
+    expect(await mentions()).toBe(1);
+
+    await table('Demandes').getByRole('button', { name: 'Tokens' }).click();
+    await expect(table('Demandes').getByRole('columnheader', { name: 'Tokens ↓' })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+    expect(await colonne('Demandes', 'Tokens')).toEqual([
+      '9,6\u00a0M',
+      '5,0\u00a0M',
+      '3,0\u00a0M',
+      '–',
+    ]);
+
+    const recherche = page.getByRole('searchbox', {
+      name: 'Chercher une demande',
+    });
+    await recherche.fill('Construction');
+    await expect(chiffre('Coût estimé')).toHaveText(
+      '7,99 €9,6 M tokens · médiane 7,99 € par demande',
+    );
+    await unies(chiffre('Coût estimé'), '9,6\u00a0M\u00a0tokens');
+    await expect(chiffre('Coût complet par tâche')).toHaveText(
+      '4,00 €4,8 M tokens · spécification et contrôles compris',
+    );
+    await unies(chiffre('Coût complet par tâche'), '4,8\u00a0M\u00a0tokens');
+    await recherche.fill('');
+  });
+
+  await test.step('Détail d’une demande', async () => {
+    await page.goto(`${kabiri.adresse}/#/d/${construction.debut}`);
+    await expect(chiffre('Coût estimé')).toHaveText('7,99 €9,6 M tokens · proche de la médiane');
+    await expect(table('Agents et modèles').locator('th')).toHaveText([
+      'Agent',
+      'Modèle',
+      'Appels',
+      'Entrée et cache écrit',
+      'Cache lu',
+      'Sortie',
+      'Coût',
+      'Tokens',
+    ]);
+    expect(await colonne('Agents et modèles', 'Tokens')).toEqual([
+      '8,7\u00a0M',
+      '944\u00a0k',
+      '9,6\u00a0M',
+    ]);
+    expect(await colonne('Agents et modèles', 'Cache lu')).toEqual([
+      '8,0\u00a0M',
+      '750\u00a0k',
+      '8,8\u00a0M',
+    ]);
+    await expect(table('Tâches').locator('th')).toHaveText([
+      'Tâche',
+      '',
+      'Corrections',
+      'Temps',
+      'Coût',
+      'Tokens',
+    ]);
+    expect(await colonne('Tâches', 'Tokens')).toEqual(['3,0\u00a0M', '3,0\u00a0M', '6,0\u00a0M']);
+    // L'étape sans tokens et le reste : le coût seul.
+    await expect(parts('Où passe le coût')).toHaveText([
+      '3,60 € · 4,0 M tokens',
+      '2,70 €',
+      '1,69 €',
+    ]);
+    await unies(parts('Où passe le coût').first(), '4,0\u00a0M\u00a0tokens');
+    expect(await mentions()).toBe(0);
+
+    // Le reste : ses tokens quand toutes les étapes les donnent, même les plus petites.
+    await page.goto(`${kabiri.adresse}/#/d/${connue.debut}`);
+    await expect(parts('Où passe le coût')).toHaveText([
+      '0,90 € · 1,0 M tokens',
+      '1,80 € · 4,0 M tokens',
+    ]);
+    await page.goto(`${kabiri.adresse}/#/d/${petite.debut}`);
+    await expect(parts('Où passe le coût')).toHaveText(['0,90 € · 1,0 M tokens', '0,90 €']);
+  });
+
+  await test.step('Détail d’une tâche', async () => {
+    await page.goto(`${kabiri.adresse}/#/d/${construction.debut}/T-001`);
+    await expect(chiffre('Coût estimé')).toContainText('3,60 €3,0 M tokens · ');
+    expect(await colonne('Agents et modèles', 'Tokens')).toEqual(['3,0\u00a0M', '3,0\u00a0M']);
+    await expect(parts('Déroulement')).toHaveText([
+      '1,80 € · 2,0 M tokens',
+      '0,90 €',
+      '0,90 € · 1,0 M tokens',
+    ]);
+  });
+
+  await test.step('Versions', async () => {
+    await page.goto(`${kabiri.adresse}/#/versions`);
+    await expect(table('Par version de la factory').locator('th')).toHaveText([
+      'Factory',
+      'Période',
+      'Demandes',
+      'Tâches',
+      'Coût complet par tâche',
+      'Tokens par tâche',
+      'Temps par tâche',
+      'Corrections par tâche',
+    ]);
+    expect(await colonne('Par version de la factory', 'Temps')).toHaveLength(2);
+    await expect(table('Par version de la factory').locator('tbody td:nth-child(7)')).toHaveText([
+      '–',
+      '4,8 M',
+    ]);
+    await expect(table('Par modèles').locator('th').nth(5)).toHaveText('Tokens par tâche');
+    expect(await mentions()).toBe(0);
+  });
+
+  await test.step('Sur téléphone, dans les deux thèmes', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    // Les textes hors des tableaux, qui défilent dans leur carte, sont entiers à l'écran.
+    const coupes = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('.chiffres dd, .chiffres small, .rep > span')]
+          .filter(
+            (e) => e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > innerWidth,
+          )
+          .map((e) => e.textContent),
+      );
+    const vues = [
+      ['statistiques', 'Demandes'],
+      [`d/${construction.debut}`, 'Où passe le coût'],
+      [`d/${construction.debut}/T-001`, 'Déroulement'],
+      ['versions', 'Par modèles'],
+    ];
+    for (const theme of ['Passer au thème clair', 'Passer au thème sombre']) {
+      for (const [adresse, titre] of vues) {
+        await page.goto(`${kabiri.adresse}/#/${adresse}`);
+        await expect(page.getByRole('heading', { level: 2, name: titre })).toBeVisible();
+        expect(await coupes(), adresse).toEqual([]);
+        expect(await debordement(page), adresse).toBe(0);
+      }
+      await page.getByRole('button', { name: theme }).click();
+    }
+  });
 });

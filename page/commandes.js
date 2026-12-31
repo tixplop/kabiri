@@ -41,6 +41,12 @@ export const sommeDesCouts = (liste) => ({
   sans: somme(liste, (c) => c.sans),
   tokens: totalConnu(liste, (c) => c.tokens),
 });
+// La part d'un coût qui revient à chacune de `n` tâches.
+export const parTache = ({ usd, sans, tokens }, n) => ({
+  usd: usd / n,
+  sans,
+  tokens: tokens == null ? null : tokens / n,
+});
 
 // Dans l'ordre de leur début. `produit` : la version qui a livré la commande, sinon `null`.
 // `rienALivrer` : finie sans aucun commit ; un nombre de commits inconnu ne le dit pas.

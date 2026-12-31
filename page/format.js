@@ -45,9 +45,12 @@ export const tokens = (n) => {
 };
 
 export const nTokens = (n) => `${tokens(n)}\u00a0tokens`;
-// Les tokens à dire à côté de ce coût : `null` s'ils sont inconnus, ou tant qu'il est à zéro.
-export const tokensDits = ({ usd, sans, tokens: n }) =>
-  n != null && (usd || sans) ? nTokens(n) : null;
+// Les tokens de ce coût se disent s'ils sont connus, et dès qu'il n'est plus à zéro.
+const aDire = ({ usd, sans, tokens: n }) => n != null && Boolean(usd || sans);
+// Les tokens à dire à côté de ce coût, sinon `null`.
+export const tokensDits = (cout) => (aDire(cout) ? nTokens(cout.tokens) : null);
+// Les mêmes dans leur colonne d'un tableau, sinon « – ».
+export const caseTokens = (cout) => (aDire(cout) ? tokens(cout.tokens) : '–');
 // Un coût réel et ses tokens : la ligne ne se coupe qu'avant ces derniers.
 export const prixEtTokens = (cout, options) => {
   const montre = prix(cout, options);

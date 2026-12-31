@@ -1,7 +1,7 @@
 // V-009 — Versions : le coût et le temps par tâche livrée, par version de la factory et modèles.
-import { estDemande, grouper, somme, sommeDesCouts } from '../commandes.js';
+import { estDemande, grouper, parTache, somme, sommeDesCouts } from '../commandes.js';
 import { enTete, h, tableau } from '../composants.js';
-import { dureeActive, jourCourt, nombre, prix, total } from '../format.js';
+import { caseTokens, dureeActive, jourCourt, nombre, prix, total } from '../format.js';
 import { derniere, preparer } from './statistiques.js';
 import { commandesDe } from './ticket.js';
 
@@ -14,23 +14,21 @@ function groupes(commandes, cle) {
 function parGroupe(liste, nom) {
   const lignes = liste.map(([cle, demandes]) => {
     const n = somme(demandes, (c) => c.taches.length);
-    const { usd, sans } = sommeDesCouts(demandes);
     return {
       cle,
       demandes,
       n,
-      cout: usd / n,
-      sans,
+      cout: parTache(sommeDesCouts(demandes), n),
       temps: somme(demandes, (c) => c.actif) / n,
       corrections: somme(demandes, (c) => somme(c.taches, (t) => t.corrections)) / n,
     };
   });
-  const max = Math.max(...lignes.map((x) => x.cout));
+  const max = Math.max(...lignes.map((x) => x.cout.usd));
   const rangee = (x) => {
     // Moins de cinq demandes : trop peu pour comparer.
     const peu = x.demandes.length < 5;
     const trace = h('div', { class: 'trace' });
-    trace.style.width = `${(x.cout / max) * 110}px`;
+    trace.style.width = `${(x.cout.usd / max) * 110}px`;
     const periode = `${jourCourt(x.demandes[0].debut)} – ${jourCourt(x.demandes.at(-1).debut)}`;
     return h(
       'tr',
@@ -39,8 +37,9 @@ function parGroupe(liste, nom) {
       h('td', { class: 'g' }, periode),
       h('td', null, x.demandes.length + (peu ? ' *' : '')),
       h('td', null, x.n),
-      h('td', null, prix({ usd: x.cout, sans: x.sans }, { ecrire: total })),
+      h('td', null, prix(x.cout, { ecrire: total })),
       h('td', { class: 'g part-cout' }, trace),
+      h('td', null, caseTokens(x.cout)),
       h('td', null, dureeActive(x.temps)),
       h('td', null, nombre(x.corrections, 2)),
     );
@@ -51,6 +50,7 @@ function parGroupe(liste, nom) {
     enTete('Demandes'),
     enTete('Tâches'),
     enTete('Coût complet par tâche', { classe: 'g', colonnes: 2 }),
+    enTete('Tokens par tâche'),
     enTete('Temps par tâche'),
     enTete('Corrections par tâche'),
   ];
