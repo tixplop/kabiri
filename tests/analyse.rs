@@ -300,6 +300,36 @@ fn REQ077_AC7_REQ078_AC6_REQ083_AC5_une_analyse_qui_echoue_dit_pourquoi_sans_pau
 }
 
 #[test]
+fn REQ107_AC5_une_analyse_reussie_ou_echouee_garde_ses_tokens() {
+    let projet = projet_avec_analyses();
+    let _kabiri = lancer(&projet, "0");
+    let _developpement = occuper_le_developpement(&projet);
+    for texte in ["export", "tri"] {
+        demande(&projet, texte);
+    }
+    let modele = |tokens: u64| {
+        json!({"inputTokens": tokens, "outputTokens": 20, "cacheReadInputTokens": 300,
+            "cacheCreationInputTokens": 4000})
+    };
+    // Le second modèle : celui d'un sous-agent.
+    let usage = json!({"claude-grand": modele(1), "claude-petit": modele(2)});
+    for (rang, erreur) in [(1, false), (2, true)] {
+        let fin = json!({"is_error": erreur, "result": "Texte", "total_cost_usd": 0.25,
+            "modelUsage": usage});
+        analyse(&projet, rang).finir(&fin.to_string());
+    }
+    attendre_etat(&projet, 3, "échouée");
+    assert_eq!(
+        ticket(&projet, 2)["analyse"],
+        json!({"etat": "terminée", "cause": null, "cout": 0.25, "tokens": 8643})
+    );
+    assert_eq!(
+        ticket(&projet, 3)["analyse"],
+        json!({"etat": "échouée", "cause": "Texte", "cout": 0.25, "tokens": 8643})
+    );
+}
+
+#[test]
 fn REQ104_AC1_AC6_AC14_REQ077_AC7_une_analyse_bloquee_echoue_avec_sa_cause_sans_relance_ni_pause() {
     let projet = projet_avec_analyses();
     let _kabiri = lancer_surveille(&projet);

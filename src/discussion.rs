@@ -54,6 +54,9 @@ pub struct Fil {
     /// Le coût des sessions remplacées, puis celui de la session actuelle.
     pub cout_anterieur: f64,
     pub cout_session: f64,
+    /// Les tokens de ces coûts ; absents s'ils sont inconnus, et alors pour toujours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Tokens>,
     /// La part de la fenêtre du modèle occupée au dernier appel mesuré de la session actuelle, en
     /// pour cent ; absente tant qu'elle n'a pas été mesurée.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,6 +77,15 @@ pub struct Fil {
     /// Trouvé par Claude Code d'après le premier message ; absent tant qu'il est à trouver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub titre: Option<String>,
+}
+
+/// Les tokens d'une discussion, répartis comme son coût.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct Tokens {
+    /// Ceux des sessions remplacées.
+    pub anterieurs: u64,
+    /// Ceux de la session actuelle.
+    pub session: u64,
 }
 
 impl Fil {
@@ -592,6 +604,7 @@ impl Discussion {
             "illisible": illisible,
             "fichier": format!("{}/{chemin}", memoire::DOSSIER),
             "cout": fil.cout_anterieur + fil.cout_session,
+            "tokens": fil.tokens.map(|t| t.anterieurs + t.session),
             "contexte": fil.contexte,
             "mcp": fil.mcp,
             "titre": titre,
@@ -615,6 +628,10 @@ impl Discussion {
         let id = memoire::alea().map_err(|e| non_envoye(panne(e)))?;
         self.lancer(discussion, |fil| {
             let premier = fil.messages.is_empty();
+            // À la création seulement : un fil commencé sans total n'en a jamais.
+            if premier {
+                fil.tokens = Some(Tokens::default());
+            }
             fil.messages.push(Message {
                 id,
                 date: tickets::maintenant(),
@@ -769,11 +786,14 @@ fn avec_cause(echec: &str, erreur: Erreur) -> Erreur {
 }
 
 /// Remplace la session perdue : son identifiant neuf, et l'entrée qui lui redonne le fil. Le
-/// coût de l'ancienne est mis de côté, son contexte oublié.
+/// coût de l'ancienne et ses tokens sont mis de côté, son contexte oublié.
 fn repartir(memoire: &Memoire, discussion: &str) -> Result<(String, String), Erreur> {
     let neuve = memoire::uuid().map_err(panne)?;
     modifier(memoire, discussion, |fil| {
         fil.cout_anterieur += mem::take(&mut fil.cout_session);
+        if let Some(tokens) = &mut fil.tokens {
+            tokens.anterieurs += mem::take(&mut tokens.session);
+        }
         fil.contexte = None;
         fil.session = Some(neuve.clone());
         let entree = entree_de_reprise(&fil.messages, fil.proposition.as_ref())?;
@@ -868,18 +888,31 @@ fn finir(
         // Cumulé par la session : le plus grand reçu, jamais une somme.
         if let Replique::Reponse {
             cout,
+            tokens,
             contexte,
             mcp,
             ..
         }
         | Replique::Erreur {
             cout,
+            tokens,
             contexte,
             mcp,
             ..
         } = &replique
         {
-            fil.cout_session = fil.cout_session.max(cout.unwrap_or_default());
+            let cout = cout.unwrap_or_default();
+            match tokens {
+                Some(recus) => {
+                    if let Some(total) = &mut fil.tokens {
+                        total.session = total.session.max(*recus);
+                    }
+                }
+                // Un coût ajouté sans ses tokens : le total serait trop bas.
+                None if cout > fil.cout_session => fil.tokens = None,
+                None => {}
+            }
+            fil.cout_session = fil.cout_session.max(cout);
             // Sans mesure, la dernière connue reste.
             fil.contexte = contexte.or(fil.contexte);
             // Sans début de session, les états d'avant restent.

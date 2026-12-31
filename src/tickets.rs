@@ -165,6 +165,9 @@ pub struct Analyse {
     pub cause: Option<String>,
     /// En dollars.
     pub cout: Option<f64>,
+    /// Le total des tokens de la session ; absent s'il est inconnu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
     /// Le départ de l'analyse, tant qu'elle est en cours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub debut: Option<String>,
@@ -1033,6 +1036,7 @@ impl Kanban {
             etat: EtatAnalyse::EnCours,
             cause: None,
             cout: None,
+            tokens: None,
             debut: Some(maintenant()),
             rien_a_developper: false,
         });
@@ -1887,6 +1891,7 @@ mod tests {
             etat,
             cause: None,
             cout: None,
+            tokens: None,
             debut: None,
             rien_a_developper: false,
         }
@@ -2651,6 +2656,7 @@ mod tests {
                         etat,
                         cause,
                         cout,
+                        tokens: None,
                         debut: None,
                         rien_a_developper: false,
                     })
@@ -2679,6 +2685,27 @@ mod tests {
 
         let analyse = &schema_du_ticket()["properties"]["analyse"];
         assert_eq!(analyse["properties"]["debut"]["$ref"], "#/$defs/date");
+        assert_eq!(
+            analyse["required"],
+            serde_json::json!(["etat", "cause", "cout"])
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ107_AC8_les_tokens_d_une_analyse_sont_facultatifs_et_jamais_mis_a_zero() {
+        for (champ, tokens) in [("", None), (r#","tokens":9643685"#, Some(9_643_685))] {
+            let analyse =
+                format!(r#","analyse":{{"etat":"terminée","cause":null,"cout":0.25{champ}}}"#);
+            let texte = fichier(&ligne("analyse", &analyse));
+            let kanban: Kanban = serde_json::from_str(&texte).expect("kanban");
+            let lue = kanban.tickets[0].analyse.as_ref().expect("analyse");
+            assert_eq!(lue.tokens, tokens);
+            assert_eq!(kanban.ecrit().expect("texte"), texte);
+        }
+
+        let analyse = &schema_du_ticket()["properties"]["analyse"];
+        assert_eq!(analyse["properties"]["tokens"]["type"], "integer");
         assert_eq!(
             analyse["required"],
             serde_json::json!(["etat", "cause", "cout"])

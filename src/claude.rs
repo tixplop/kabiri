@@ -241,11 +241,13 @@ pub struct Fin {
 /// Ce que rend la discussion à un message.
 #[derive(Debug, PartialEq)]
 pub enum Replique {
-    /// `cout` est celui de la session entière, en dollars ; `contexte`, la part de la fenêtre du
-    /// modèle qu'occupe son dernier appel, en pour cent, si elle a pu être mesurée.
+    /// `cout` est celui de la session entière, en dollars, et `tokens` leur total, tous modèles
+    /// compris ; `contexte`, la part de la fenêtre du modèle qu'occupe son dernier appel, en pour
+    /// cent, si elle a pu être mesurée.
     Reponse {
         texte: String,
         cout: Option<f64>,
+        tokens: Option<u64>,
         contexte: Option<f64>,
         mcp: Option<EtatsMcp>,
     },
@@ -254,6 +256,7 @@ pub enum Replique {
     Erreur {
         cause: String,
         cout: Option<f64>,
+        tokens: Option<u64>,
         contexte: Option<f64>,
         mcp: Option<EtatsMcp>,
     },
@@ -268,6 +271,7 @@ impl Replique {
         Self::Erreur {
             cause,
             cout: None,
+            tokens: None,
             contexte: None,
             mcp: None,
         }
@@ -1330,6 +1334,25 @@ async fn lire_le_flux(
     Ok(resultat)
 }
 
+/// Le total des tokens de tous les modèles, sous-agents compris ; inconnu sans modèle ou s'il
+/// manque un nombre. `usage`, lui, oublie les sous-agents.
+fn total_des_tokens(resultat: &Value) -> Option<u64> {
+    let modeles = resultat["modelUsage"].as_object()?;
+    if modeles.is_empty() {
+        return None;
+    }
+    let nombres = [
+        "inputTokens",
+        "outputTokens",
+        "cacheReadInputTokens",
+        "cacheCreationInputTokens",
+    ];
+    modeles
+        .values()
+        .flat_map(|modele| nombres.iter().map(move |&nom| modele[nom].as_u64()))
+        .sum()
+}
+
 /// Ce que dit la sortie JSON d'un message de la discussion.
 fn replique(sortie: &Output, mesure: &Mesure, mcp: Option<EtatsMcp>) -> Replique {
     let resultat: Value = serde_json::from_slice(&sortie.stdout).unwrap_or_default();
@@ -1337,6 +1360,7 @@ fn replique(sortie: &Output, mesure: &Mesure, mcp: Option<EtatsMcp>) -> Replique
         return Replique::SessionInconnue;
     }
     let cout = resultat["total_cost_usd"].as_f64();
+    let tokens = total_des_tokens(&resultat);
     let contexte = mesure.contexte(&resultat);
     let Fin { reussie, cause, .. } = fin(sortie);
     match resultat["result"].as_str() {
@@ -1344,18 +1368,21 @@ fn replique(sortie: &Output, mesure: &Mesure, mcp: Option<EtatsMcp>) -> Replique
         Some(texte) if reussie && !texte.trim().is_empty() => Replique::Reponse {
             texte: texte.to_string(),
             cout,
+            tokens,
             contexte,
             mcp,
         },
         _ if reussie => Replique::Erreur {
             cause: "réponse vide".to_string(),
             cout,
+            tokens,
             contexte,
             mcp,
         },
         _ => Replique::Erreur {
             cause,
             cout,
+            tokens,
             contexte,
             mcp,
         },
@@ -1616,6 +1643,7 @@ mod tests {
             Replique::Reponse {
                 texte,
                 cout: None,
+                tokens: None,
                 contexte: None,
                 mcp: None,
             }
@@ -1635,6 +1663,7 @@ mod tests {
         let attendue = Replique::Reponse {
             texte: "fin".to_string(),
             cout: Some(0.5),
+            tokens: None,
             contexte: None,
             mcp: None,
         };
@@ -1645,6 +1674,7 @@ mod tests {
         let attendue = Replique::Erreur {
             cause: "quota".to_string(),
             cout: Some(1.0),
+            tokens: None,
             contexte: None,
             mcp: None,
         };
@@ -1668,6 +1698,7 @@ mod tests {
         let attendue = Replique::Erreur {
             cause: "Aucune activité depuis 15 min".to_string(),
             cout: Some(0.5),
+            tokens: None,
             contexte: None,
             mcp: None,
         };
@@ -1678,6 +1709,7 @@ mod tests {
         let attendue = Replique::Reponse {
             texte: "Texte".to_string(),
             cout: Some(0.5),
+            tokens: None,
             contexte: None,
             mcp: None,
         };
@@ -1901,6 +1933,7 @@ mod tests {
             Replique::Reponse {
                 texte: longue,
                 cout: Some(0.25),
+                tokens: None,
                 contexte: None,
                 mcp: None,
             }
@@ -1944,6 +1977,7 @@ mod tests {
             let attendue = Replique::Erreur {
                 cause,
                 cout,
+                tokens: None,
                 contexte: None,
                 mcp: None,
             };
@@ -1953,6 +1987,64 @@ mod tests {
                 "{stdout}"
             );
         }
+    }
+
+    /// Les tokens lus dans la réponse et dans l'erreur d'un résultat de cet usage par modèle.
+    fn tokens_lus(usage_par_modele: Value) -> [Option<u64>; 2] {
+        [false, true].map(|erreur| {
+            // `usage` oublie les sous-agents : il ne compte pas.
+            let fin = json!({
+                "is_error": erreur, "result": "fin", "modelUsage": usage_par_modele,
+                "usage": {"input_tokens": 7, "output_tokens": 7},
+            });
+            let sortie = sortie(0, &fin.to_string());
+            match replique(&sortie, &Mesure::default(), None) {
+                Replique::Reponse { tokens, .. } if !erreur => tokens,
+                Replique::Erreur { tokens, .. } if erreur => tokens,
+                autre => panic!("{autre:?}"),
+            }
+        })
+    }
+
+    fn modele(tokens: [u64; 4], cout: f64) -> Value {
+        json!({
+            "inputTokens": tokens[0], "outputTokens": tokens[1],
+            "cacheReadInputTokens": tokens[2], "cacheCreationInputTokens": tokens[3],
+            "costUSD": cout,
+        })
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ107_AC5_AC11_les_tokens_sont_la_somme_des_quatre_nombres_de_tous_les_modeles() {
+        // Le second, d'un sous-agent, n'a pas de tarif.
+        let modeles = json!({
+            "claude-grand": modele([1, 20, 300, 4_000], 0.5),
+            "sans-tarif": modele([50_000, 600_000, 7_000_000, 80_000_000], 0.0),
+        });
+        assert_eq!(tokens_lus(modeles), [Some(87_654_321); 2]);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ107_AC8_sans_modele_ou_sans_un_des_nombres_les_tokens_sont_inconnus() {
+        let entier = modele([1, 2, 3, 4], 0.5);
+        for nom in [
+            "inputTokens",
+            "outputTokens",
+            "cacheReadInputTokens",
+            "cacheCreationInputTokens",
+        ] {
+            let mut troue = entier.clone();
+            troue.as_object_mut().expect("modèle").remove(nom);
+            let modeles = json!({"a": entier, "b": troue});
+            assert_eq!(tokens_lus(modeles), [None; 2], "{nom}");
+        }
+        for modeles in [Value::Null, json!({}), json!({"a": "texte"})] {
+            assert_eq!(tokens_lus(modeles.clone()), [None; 2], "{modeles}");
+        }
+        // Tous là, ils sont lus : l'absence vient bien du nombre manquant.
+        assert_eq!(tokens_lus(json!({"a": entier})), [Some(10); 2]);
     }
 
     fn consigne_de_ticket(copie: bool) -> String {

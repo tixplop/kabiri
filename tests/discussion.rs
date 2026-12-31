@@ -74,7 +74,8 @@ fn vue_sans_fil(fichier: &str, illisible: bool) -> Value {
     json!({
         "id": id,
         "produit": true, "illisible": illisible, "fichier": fichier,
-        "cout": 0.0, "contexte": null, "messages": [], "proposition": null, "provisoire": null,
+        "cout": 0.0, "tokens": null, "contexte": null, "messages": [], "proposition": null,
+        "provisoire": null,
         "mcp": {},
         "titre": if illisible { Value::Null } else { json!("Nouvelle discussion") },
     })
@@ -868,6 +869,123 @@ fn REQ055_AC2_AC5_une_session_perdue_repart_du_fil_et_chaque_reponse_est_comptee
     let erreur = attendre_etat(&projet, 4, "erreur");
     assert_eq!(erreur["cause"], "session introuvable");
     pas_de_session(&projet, 9);
+}
+
+/// La sortie d'une session à ce coût, avec ce total de tokens s'il est connu.
+fn sortie_comptee(erreur: bool, cout: Option<f64>, tokens: Option<u64>) -> String {
+    let mut sortie = json!({"is_error": erreur, "result": "ok"});
+    if let Some(cout) = cout {
+        sortie["total_cost_usd"] = json!(cout);
+    }
+    if let Some(tokens) = tokens {
+        sortie["modelUsage"] = json!({"claude-grand": {"inputTokens": tokens,
+            "outputTokens": 0, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}});
+    }
+    sortie.to_string()
+}
+
+/// Envoie un message et finit sa session, la `session`-ième, avec cette sortie.
+fn echanger(projet: &Projet, rang: usize, session_: usize, sortie: &str, etat: &str) {
+    envoyer(projet, &format!("Message {rang}"));
+    session(projet, session_).finir(sortie);
+    attendre_etat(projet, rang, etat);
+}
+
+#[test]
+fn REQ107_AC6_les_tokens_d_une_discussion_comptent_chaque_reponse_une_seule_fois() {
+    let (projet, _kabiri) = livre();
+    // Le total de la session entière : jamais additionné, compté aussi sur une erreur.
+    let suites = [
+        (false, 0.25, Some(1_000), "repondu", 1_000),
+        (false, 0.4, Some(1_600), "repondu", 1_600),
+        (true, 0.5, Some(2_000), "erreur", 2_000),
+        // Après un plantage, les nombres à zéro : le plus grand reçu reste.
+        (true, 0.5, Some(0), "erreur", 2_000),
+    ];
+    for (rang, (erreur, cout, tokens, etat, total)) in suites.into_iter().enumerate() {
+        let sortie = sortie_comptee(erreur, Some(cout), tokens);
+        echanger(&projet, rang, rang + 1, &sortie, etat);
+        assert_eq!(vue(&projet)["tokens"], total, "{rang}");
+    }
+
+    // Session perdue : la neuve repart de zéro, et s'ajoute à l'ancienne.
+    envoyer(&projet, "Suite");
+    session(&projet, 5).finir(INCONNUE);
+    session(&projet, 6).finir(&sortie_comptee(false, Some(0.25), Some(300)));
+    attendre_etat(&projet, 4, "repondu");
+    assert_eq!(vue(&projet)["tokens"], 2_300);
+    // Reprise : la session neuve n'est toujours comptée qu'une fois.
+    echanger(
+        &projet,
+        5,
+        7,
+        &sortie_comptee(false, Some(0.3), Some(500)),
+        "repondu",
+    );
+    assert_eq!(vue(&projet)["tokens"], 2_500);
+}
+
+#[test]
+fn REQ107_AC9_un_cout_ajoute_sans_tokens_retire_le_total_pour_toujours() {
+    let (projet, _kabiri) = livre();
+    echanger(
+        &projet,
+        0,
+        1,
+        &sortie_comptee(false, Some(0.25), Some(1_000)),
+        "repondu",
+    );
+    // Ni coût ni tokens, ou un coût qui ne monte pas : le total reste.
+    echanger(&projet, 1, 2, &sortie_comptee(true, None, None), "erreur");
+    echanger(
+        &projet,
+        2,
+        3,
+        &sortie_comptee(true, Some(0.25), None),
+        "erreur",
+    );
+    assert_eq!(vue(&projet)["tokens"], 1_000);
+    assert!(!fil(&projet)["tokens"].is_null());
+
+    echanger(
+        &projet,
+        3,
+        4,
+        &sortie_comptee(false, Some(0.5), None),
+        "repondu",
+    );
+    assert_eq!(vue(&projet)["tokens"], Value::Null);
+    assert_eq!(fil(&projet).get("tokens"), None);
+    echanger(
+        &projet,
+        4,
+        5,
+        &sortie_comptee(false, Some(0.75), Some(3_000)),
+        "repondu",
+    );
+    assert_eq!(vue(&projet)["tokens"], Value::Null);
+    assert_eq!(fil(&projet).get("tokens"), None);
+    assert_eq!(vue(&projet)["cout"], 0.75);
+}
+
+#[test]
+fn REQ107_AC9_une_discussion_commencee_avant_n_a_jamais_de_total_de_tokens() {
+    let (projet, _kabiri) = livre();
+    let mut ancien = fil_en_cours();
+    ancien["messages"][0]["etat"] = json!("repondu");
+    ecrire(&projet, FIL, &ancien.to_string());
+    assert_eq!(vue(&projet)["tokens"], Value::Null);
+    echanger(
+        &projet,
+        1,
+        1,
+        &sortie_comptee(false, Some(0.25), Some(1_000)),
+        "repondu",
+    );
+    let montree = vue(&projet);
+    assert_eq!(montree["cout"], 0.25);
+    assert_eq!(montree["tokens"], Value::Null);
+    assert_eq!(fil(&projet).get("tokens"), None);
 }
 
 #[test]

@@ -755,20 +755,28 @@ impl Traitement {
             let mut close = false;
             // Sans analyse lisible, la demande dépend de toute la liste reçue.
             let mut liste = recue.to_vec();
-            let (etat, cause, cout) = match replique {
-                Replique::Reponse { texte, cout, .. } => {
-                    match analyse::ecrire(&self.memoire, id, commit, &texte) {
-                        Ok(()) => {
-                            close = confirmee && analyse::conclut_a_rien(&texte);
-                            liste = analyse::dependances(&texte, recue);
-                            (EtatAnalyse::Terminee, None, cout)
-                        }
-                        Err(e) => (EtatAnalyse::Echouee, Some(non_enregistre(&e)), cout),
+            let (etat, cause, cout, tokens) = match replique {
+                Replique::Reponse {
+                    texte,
+                    cout,
+                    tokens,
+                    ..
+                } => match analyse::ecrire(&self.memoire, id, commit, &texte) {
+                    Ok(()) => {
+                        close = confirmee && analyse::conclut_a_rien(&texte);
+                        liste = analyse::dependances(&texte, recue);
+                        (EtatAnalyse::Terminee, None, cout, tokens)
                     }
-                }
-                Replique::Erreur { cause, cout, .. } => (EtatAnalyse::Echouee, Some(cause), cout),
+                    Err(e) => (EtatAnalyse::Echouee, Some(non_enregistre(&e)), cout, tokens),
+                },
+                Replique::Erreur {
+                    cause,
+                    cout,
+                    tokens,
+                    ..
+                } => (EtatAnalyse::Echouee, Some(cause), cout, tokens),
                 // Une session neuve n'en reprend aucune.
-                Replique::SessionInconnue => (EtatAnalyse::Echouee, None, None),
+                Replique::SessionInconnue => (EtatAnalyse::Echouee, None, None, None),
             };
             // Pendant l'analyse, une demande a pu être supprimée, ou venir à dépendre de
             // celle-ci : ni l'une ni l'autre n'est gardée.
@@ -783,6 +791,7 @@ impl Traitement {
                 etat,
                 cause,
                 cout,
+                tokens,
                 debut: None,
                 rien_a_developper: close,
             });

@@ -821,6 +821,7 @@ async fn REQ053_AC5_REQ054_AC1_AC2_AC3_AC4_AC8_AC9_AC11_REQ056_AC7_AC8_la_discus
         let attendue = Replique::Reponse {
             texte: "fini".to_string(),
             cout: None,
+            tokens: None,
             contexte: None,
             mcp: None,
         };
@@ -1072,6 +1073,7 @@ async fn REQ078_AC1_AC2_AC3_AC7_AC8_REQ083_AC3_l_analyse_est_lancee_en_lecture_s
     let attendue = Replique::Reponse {
         texte: entier,
         cout: Some(0.5),
+        tokens: None,
         contexte: None,
         mcp: None,
     };
@@ -1113,6 +1115,7 @@ async fn REQ078_AC6_une_analyse_arretee_ou_echouee_ne_rend_pas_de_texte_ni_de_fi
     let attendue = Replique::Erreur {
         cause: "quota atteint".to_string(),
         cout: None,
+        tokens: None,
         contexte: None,
         mcp: None,
     };

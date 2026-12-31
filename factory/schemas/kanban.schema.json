@@ -68,6 +68,7 @@
               "etat": { "enum": ["en-cours", "terminée", "échouée", "interrompue"] },
               "cause": { "type": ["string", "null"], "description": "Pourquoi l'analyse a échoué." },
               "cout": { "type": ["number", "null"], "description": "En dollars." },
+              "tokens": { "type": "integer", "minimum": 0, "description": "Total des tokens de la session ; absent s'il est inconnu." },
               "debut": { "$ref": "#/$defs/date", "description": "Départ de l'analyse ; présent seulement quand elle est en cours." },
               "rien_a_developper": { "type": "boolean", "description": "Absent quand il est faux. Pendant l'analyse : l'humain a choisi « Rien à développer ». Sur un ticket fait : il est clos par son analyse, sans développement." }
             }
