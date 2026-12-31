@@ -125,6 +125,16 @@ impl Reservation {
     pub(crate) async fn mener<T>(&self, session: impl Future<Output = T>) -> (T, bool) {
         mener(&self.activites.claude, self.sujet, &self.arret, session).await
     }
+
+    /// Attend sans rien mener, à la différence de `mener` : l'arrêt demandé, l'attente est
+    /// abandonnée et rien n'est rendu.
+    pub(crate) async fn attendre<T>(&self, attente: impl Future<Output = T>) -> Option<T> {
+        tokio::select! {
+            biased;
+            () = self.arret.notified() => None,
+            fait = attente => Some(fait),
+        }
+    }
 }
 
 /// Mène la session de ce sujet jusqu'à sa fin, ou jusqu'à ce que `arret` le demande : sa fin, et

@@ -8,7 +8,9 @@ use std::future::Future;
 use std::path::Path;
 use std::process::Output;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use tokio::sync::MutexGuard;
 use tokio::time::sleep;
 
 use super::{PAS, SANS_VERDICT, Traitement, hors_des_requetes, nettoyer, reporter};
@@ -202,7 +204,12 @@ impl Traitement {
         id: u64,
     ) {
         let copie = Arc::new(copie);
-        let issue = self.integrer(reservation, &copie, id).await;
+        // Tenu jusqu'au rangement : la note du retour est commune aux deux copies.
+        let tour = self.attendre_son_tour(reservation, &copie, id).await;
+        let issue = match tour {
+            Some(_) => self.integrer(reservation, &copie, id).await,
+            None => Err(Issue::Arret),
+        };
         // Kabiri s'arrête : le ticket reste « fini » et sera repris au lancement suivant. Un
         // travail déjà arrivé est rangé quand même.
         if issue.is_err() && self.claude.arrete() {
@@ -223,6 +230,8 @@ impl Traitement {
         match issue {
             Ok(()) => {
                 drop(verrou);
+                // Le rangement nettoie les copies : pas pendant une préparation.
+                let _seul = self.etat.projet.write().await;
                 return self.ranger(&copie, id);
             }
             // Le suivi reste ouvert : le ticket sera repris.
@@ -243,7 +252,28 @@ impl Traitement {
             }
         }
         drop(verrou);
+        let _seul = self.etat.projet.write().await;
         nettoyer(&copie);
+    }
+
+    /// Attend que la fusion d'un autre ticket soit finie, en le disant sur l'étape ; rien si
+    /// l'arrêt est demandé pendant ce temps.
+    async fn attendre_son_tour(
+        &self,
+        reservation: &Reservation,
+        copie: &Copie,
+        id: u64,
+    ) -> Option<MutexGuard<'_, ()>> {
+        let tour = match self.etat.fusion.try_lock() {
+            Ok(tour) => tour,
+            Err(_) => {
+                let autre = self.etat.en_fusion.load(Ordering::Relaxed);
+                self.etape(copie, id, &Moment::Attente(autre));
+                reservation.attendre(self.etat.fusion.lock()).await?
+            }
+        };
+        self.etat.en_fusion.store(id, Ordering::Relaxed);
+        Some(tour)
     }
 
     /// Ramène le travail ; tant que le projet a changé, fusionne et vérifie d'abord.
@@ -329,9 +359,11 @@ impl Traitement {
             // Hors de `surveiller` : un arrêt demandé pendant le retour ne le défait pas. À
             // fusionner, l'étape suivante le voit.
             let (ici, memoire) = (copie.clone(), self.memoire.clone());
+            let seul = self.etat.projet.write().await;
             let retour = hors_des_requetes(move || Ok(retour::ramener(&ici, memoire.projet(), id)))
                 .await?
                 .map_err(|b| Issue::Bloque(b.to_string()))?;
+            drop(seul);
             if retour == Retour::Ramene {
                 return Ok(());
             }
@@ -526,8 +558,9 @@ impl Traitement {
 #[allow(non_snake_case)]
 mod tests {
     use std::os::unix::process::ExitStatusExt;
+    use std::path::PathBuf;
     use std::process::ExitStatus;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use serde_json::json;
 
@@ -535,7 +568,7 @@ mod tests {
     use crate::activites::Activites;
     use crate::claude::Claude;
     use crate::questions::Sujet;
-    use crate::tickets::{Statut, Ticket};
+    use crate::tickets::{EtatTravail, Statut, Ticket};
     use crate::traitement::Etat as EtatDuTraitement;
 
     fn git(dossier: &Path, args: &[&str]) {
@@ -599,69 +632,272 @@ mod tests {
         );
     }
 
+    const RETENU: &str = "retenu";
+    const LACHER: &str = "lacher";
+
+    /// Un projet et son traitement ; des tickets en cours, finis, chacun dans sa copie.
+    struct Banc {
+        dossier: PathBuf,
+        projet: PathBuf,
+        memoire: Arc<Memoire>,
+        etat: Arc<EtatDuTraitement>,
+        activites: Arc<Activites>,
+        traitement: Traitement,
+    }
+
+    impl Banc {
+        fn new(nom: &str) -> Self {
+            let dossier = crate::dossier_de_test(nom);
+            let projet = dossier.join("code");
+            fs::create_dir_all(&projet).expect("projet");
+            git(&projet, &["init", "--quiet", "--initial-branch=master"]);
+            git(&projet, &["config", "user.name", "t"]);
+            git(&projet, &["config", "user.email", "t@example.invalid"]);
+            commiter(&projet, "socle");
+            let projet = projet.canonicalize().expect("chemin réel");
+            let memoire = Arc::new(Memoire::ouvrir(&projet).expect("mémoire"));
+            // Aucune session ne doit aboutir.
+            let claude = Arc::new(Claude::new(
+                "false".into(),
+                "kabiri".into(),
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("factory/plugin"),
+                memoire.clone(),
+                None,
+            ));
+            let activites = Arc::new(Activites::new(memoire.clone(), claude.clone()));
+            let etat = Arc::new(EtatDuTraitement::default());
+            let traitement =
+                Traitement::new(memoire.clone(), claude, etat.clone(), activites.clone());
+            Self {
+                dossier,
+                projet,
+                memoire,
+                etat,
+                activites,
+                traitement,
+            }
+        }
+
+        fn ajouter(&self, ticket: serde_json::Value) {
+            let ticket: Ticket = serde_json::from_value(ticket).expect("ticket");
+            tickets::modifier(&self.memoire, |kanban| {
+                kanban.tickets.push(ticket);
+                Ok(())
+            })
+            .expect("kanban");
+        }
+
+        /// Un ticket en cours, fini dans sa copie, son suivi ouvert.
+        fn finir(&self, id: u64) -> (Copie, File) {
+            self.ajouter(json!({"id": id, "type": "demande", "texte": "tri",
+                "statut": "en-cours", "local": false, "cree": "2026-01-01T00:00:00Z",
+                "travail": "fini"}));
+            let copie = Copie::de(&self.projet, &self.dossier.join("etat"));
+            let (copie, verrou) = copie.reserver(id, true, None).expect("copie");
+            let du_ticket = copie.memoire_de(id).expect("mémoire du ticket");
+            tickets::ouvrir_commande(&du_ticket, "improve", &["tri".to_string()], Some("s"))
+                .expect("suivi");
+            (copie, verrou)
+        }
+
+        /// Retient le retour quand git écrit `tri.rs` dans le projet, jusqu'à `lacher`.
+        fn retenir_le_retour(&self) {
+            let temoin = |nom: &str| self.dossier.join(nom);
+            let filtre = format!(
+                "if [ \"$(pwd -P)\" = \"{}\" ]; then : >\"{}\"; until [ -e \"{}\" ] || [ ! -d \"{}\" ]; do sleep 0.02; done; fi; cat",
+                self.projet.display(),
+                temoin(RETENU).display(),
+                temoin(LACHER).display(),
+                self.dossier.display(),
+            );
+            git(&self.projet, &["config", "filter.retenu.smudge", &filtre]);
+            fs::write(
+                self.projet.join(".git/info/attributes"),
+                "tri.rs filter=retenu\n",
+            )
+            .expect("filtre");
+        }
+
+        async fn retour_retenu(&self) {
+            attendre("le retour commencé", || self.dossier.join(RETENU).exists()).await;
+        }
+
+        fn lacher(&self) {
+            fs::write(self.dossier.join(LACHER), "").expect("lâché");
+        }
+
+        fn ticket(&self, id: u64) -> Ticket {
+            let kanban = tickets::lire(&self.memoire).expect("kanban");
+            kanban.trouver(id).expect("ticket").clone()
+        }
+    }
+
+    impl Drop for Banc {
+        /// Un test en échec ne laisse pas git retenu.
+        fn drop(&mut self) {
+            let _ = fs::write(self.dossier.join(LACHER), "");
+        }
+    }
+
+    async fn attendre(quoi: &str, vrai: impl Fn() -> bool) {
+        let limite = Instant::now() + Duration::from_secs(5);
+        while !vrai() {
+            assert!(Instant::now() < limite, "pas vu : {quoi}");
+            sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// Le statut et le détail de l'étape « Fusion » au suivi de la copie.
+    fn etape_fusion(copie: &Copie, id: u64) -> (String, String) {
+        let Some(du_ticket) = copie.memoire_de(id) else {
+            return Default::default();
+        };
+        let suivi = tickets::suivi(&du_ticket);
+        let etapes = suivi["etapes"].as_array().cloned().unwrap_or_default();
+        let fusion = etapes.iter().find(|e| e["id"] == "fusion");
+        let champ = |nom: &str| fusion.and_then(|e| e[nom].as_str()).unwrap_or_default();
+        (champ("statut").to_string(), champ("detail").to_string())
+    }
+
+    /// Le ticket 1, fini avec un commit, retenu pendant son retour ; le ticket 2, fini sans
+    /// commit, amené à ce moment-là. `ensuite` part quand le 2 dit qu'il attend.
+    async fn deux_fusions(banc: &Banc, ensuite: impl AsyncFnOnce(&Copie)) {
+        let (premiere, premier) = banc.finir(1);
+        let (seconde, second) = banc.finir(2);
+        commiter(&premiere.code(), "tri.rs");
+        banc.retenir_le_retour();
+        let reserver = |id| banc.activites.reserver_une_demande(id, 2).expect("place");
+        let (une, deux) = (reserver(1), reserver(2));
+        let (vue_1, vue_2) = (premiere.clone(), seconde.clone());
+        tokio::join!(
+            banc.traitement.amener(&une, premiere, premier, 1),
+            async {
+                banc.retour_retenu().await;
+                banc.traitement.amener(&deux, seconde, second, 2).await;
+            },
+            async {
+                let attente = (
+                    "en-cours".to_string(),
+                    "Attend la fin de la fusion de #1".into(),
+                );
+                attendre("l'attente du ticket 2", || {
+                    etape_fusion(&vue_2, 2) == attente
+                })
+                .await;
+                assert!(!etape_fusion(&vue_1, 1).1.starts_with("Attend"));
+                ensuite(&vue_2).await;
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn REQ091_AC5_REQ096_AC7_le_second_ticket_fini_attend_puis_fusionne_le_projet_a_jour() {
+        let banc = Banc::new("deux-fusions");
+        deux_fusions(&banc, async |_| {
+            assert!(banc.etat.fusion.try_lock().is_err(), "le 1 tient son tour");
+            assert_eq!(banc.ticket(2).statut, Statut::EnCours);
+            // Pendant le retour, aucun départ.
+            assert!(banc.etat.projet.try_read().is_err());
+            banc.lacher();
+        })
+        .await;
+
+        for id in [1, 2] {
+            assert_eq!(banc.ticket(id).statut, Statut::Fait, "#{id}");
+            assert_eq!(banc.ticket(id).cause, None, "#{id}");
+        }
+        assert!(banc.ticket(1).fusion.is_none());
+        assert!(
+            banc.ticket(2).fusion.is_some(),
+            "réuni avec le travail du 1"
+        );
+        assert!(banc.projet.join("tri.rs").exists());
+    }
+
+    #[tokio::test]
+    async fn REQ091_AC5_le_ticket_qui_attend_son_tour_peut_etre_arrete() {
+        let banc = Banc::new("arret-pendant-l-attente");
+        deux_fusions(&banc, async |_| {
+            assert!(banc.activites.demander_l_arret(Sujet::Ticket(2)));
+            attendre("le ticket 2 renvoyé", || {
+                banc.ticket(2).statut == Statut::ATrier
+            })
+            .await;
+            assert_eq!(banc.ticket(1).statut, Statut::EnCours, "le 1 est retenu");
+            banc.lacher();
+        })
+        .await;
+
+        assert_eq!(banc.ticket(1).statut, Statut::Fait);
+        assert_eq!(banc.ticket(2).cause.as_deref(), Some(tickets::ARRETE));
+        assert_eq!(banc.ticket(2).travail, Some(EtatTravail::Fini));
+        assert!(banc.etat.fusion.try_lock().is_ok(), "verrou rendu");
+    }
+
+    #[tokio::test]
+    async fn REQ096_AC7_un_depart_attend_la_fin_du_retour() {
+        let mut banc = Banc::new("depart-pendant-le-retour");
+        banc.traitement.delai = 0;
+        std::fs::create_dir_all(banc.memoire.chemin("factory")).expect("dossier");
+        banc.memoire
+            .ecrire("factory/plan.md", "Produit: demo\n", 0o644)
+            .expect("plan");
+        git(&banc.projet, &["add", "-A"]);
+        // Avec un sous-module, aucune copie (AC-086-9) : la demande se mène dans le projet, et
+        // rien ne s'écrit dans le dossier d'état de l'utilisateur.
+        let tete = tickets::dernier_commit(&banc.projet).expect("git");
+        let module = format!("160000,{},module", tete.expect("commit"));
+        git(
+            &banc.projet,
+            &["update-index", "--add", "--cacheinfo", &module],
+        );
+        fs::create_dir(banc.projet.join("module")).expect("sous-module");
+        git(&banc.projet, &["commit", "--quiet", "-m", "plan"]);
+        banc.ajouter(
+            json!({"id": 1, "type": "demande", "texte": "tri", "statut": "prêt",
+            "local": false, "cree": "2026-01-01T00:00:00Z", "pret": "2026-01-01T00:00:00Z"}),
+        );
+        // Un fichier que le retour en cours écrit.
+        let ecrit = banc.projet.join("tri.rs");
+        fs::write(&ecrit, "tri").expect("fichier");
+        let retour = banc.etat.projet.try_write().expect("libre");
+
+        tokio::join!(banc.traitement.avancer(), async {
+            sleep(Duration::from_millis(300)).await;
+            assert_eq!(banc.ticket(1).statut, Statut::Pret);
+            fs::remove_file(&ecrit).expect("retour fini");
+            drop(retour);
+            // Un retour ne commence pas avant que le ticket soit pris.
+            attendre("le départ fini", || banc.etat.projet.try_write().is_ok()).await;
+            assert_eq!(
+                banc.ticket(1).statut,
+                Statut::EnCours,
+                "pris sous le verrou"
+            );
+        });
+    }
+
     #[tokio::test]
     async fn REQ094_AC3_un_arret_demande_pendant_le_retour_ne_jette_pas_un_retour_reussi() {
-        let dossier = crate::dossier_de_test("arret-pendant-le-retour");
-        let projet = dossier.join("code");
-        fs::create_dir_all(&projet).expect("projet");
-        git(&projet, &["init", "--quiet", "--initial-branch=master"]);
-        git(&projet, &["config", "user.name", "t"]);
-        git(&projet, &["config", "user.email", "t@example.invalid"]);
-        commiter(&projet, "socle");
-        let projet = projet.canonicalize().expect("chemin réel");
-        let memoire = Arc::new(Memoire::ouvrir(&projet).expect("mémoire"));
-        let ticket = json!({"id": 1, "type": "demande", "texte": "tri", "statut": "en-cours",
-            "local": false, "cree": "2026-01-01T00:00:00Z", "travail": "fini"});
-        let ticket: Ticket = serde_json::from_value(ticket).expect("ticket");
-        tickets::modifier(&memoire, |kanban| {
-            kanban.tickets.push(ticket);
-            Ok(())
-        })
-        .expect("kanban");
-        let copie = Copie::de(&projet, &dossier.join("etat"));
-        let verrou = copie.occuper(1, true, None).expect("copie");
+        let banc = Banc::new("arret-pendant-le-retour");
+        let (copie, verrou) = banc.finir(1);
         commiter(&copie.code(), "tri.rs");
-
-        // Le retour est retenu quand git écrit le fichier du ticket dans le projet.
-        let temoin = |nom: &str| dossier.join(nom);
-        let filtre = format!(
-            "if [ \"$(pwd -P)\" = \"{}\" ]; then : >\"{}\"; until [ -e \"{}\" ] || [ ! -d \"{}\" ]; do sleep 0.02; done; fi; cat",
-            projet.display(),
-            temoin("retenu").display(),
-            temoin("lacher").display(),
-            dossier.display(),
-        );
-        git(&projet, &["config", "filter.retenu.smudge", &filtre]);
-        fs::write(
-            projet.join(".git/info/attributes"),
-            "tri.rs filter=retenu\n",
-        )
-        .expect("filtre");
-
-        let claude = Arc::new(Claude::new(
-            "claude".into(),
-            "kabiri".into(),
-            dossier.clone(),
-            memoire.clone(),
-            None,
-        ));
-        let activites = Arc::new(Activites::new(memoire.clone(), claude.clone()));
-        let etat = Arc::new(EtatDuTraitement::default());
-        let traitement = Traitement::new(memoire.clone(), claude, etat, activites.clone());
-        let reservation = activites.reserver(Sujet::Ticket(1)).expect("réservation");
-        tokio::join!(traitement.amener(&reservation, copie, verrou, 1), async {
-            let limite = Instant::now() + std::time::Duration::from_secs(5);
-            while !temoin("retenu").exists() {
-                assert!(Instant::now() < limite, "le retour n'a pas commencé");
-                sleep(std::time::Duration::from_millis(10)).await;
+        banc.retenir_le_retour();
+        let reservation = banc
+            .activites
+            .reserver(Sujet::Ticket(1))
+            .expect("réservation");
+        tokio::join!(
+            banc.traitement.amener(&reservation, copie, verrou, 1),
+            async {
+                banc.retour_retenu().await;
+                assert!(banc.activites.demander_l_arret(Sujet::Ticket(1)));
+                banc.lacher();
             }
-            assert!(activites.demander_l_arret(Sujet::Ticket(1)));
-            fs::write(temoin("lacher"), "").expect("lâché");
-        });
+        );
 
-        let kanban = tickets::lire(&memoire).expect("kanban");
-        assert_eq!(kanban.tickets[0].statut, Statut::Fait);
-        assert_eq!(kanban.tickets[0].cause, None);
-        assert!(projet.join("tri.rs").exists());
+        assert_eq!(banc.ticket(1).statut, Statut::Fait);
+        assert_eq!(banc.ticket(1).cause, None);
+        assert!(banc.projet.join("tri.rs").exists());
     }
 }

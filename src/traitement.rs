@@ -14,12 +14,13 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, RwLock, RwLockReadGuard};
 use tokio::time::sleep;
 
 use crate::activites::{self, Activites, Menee, Occupation, Reservation, construction_interrompue};
@@ -170,11 +171,21 @@ impl Interne {
 
 /// L'état du traitement, partagé avec la page.
 #[derive(Default)]
-pub(crate) struct Etat(Mutex<Interne>);
+pub(crate) struct Etat {
+    interne: Mutex<Interne>,
+    /// Une seule fusion à la fois (DEC-069) : tenu de `integrer` au rangement du ticket. Toujours
+    /// pris avant `projet`.
+    fusion: tokio::sync::Mutex<()>,
+    /// Le ticket qui tient `fusion`.
+    en_fusion: AtomicU64,
+    /// Le dossier principal : en écriture pendant un retour ou un nettoyage, en lecture pendant
+    /// un départ.
+    projet: RwLock<()>,
+}
 
 impl Etat {
     fn interne(&self) -> MutexGuard<'_, Interne> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.interne.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Arrête ce ticket en cours, sa session comprise, et met en pause. Attend la fin de l'arrêt :
@@ -277,7 +288,8 @@ impl Etat {
         // D'abord : un ticket mis depuis la cause précédente l'a levée, pas celle-ci.
         interne.lever_si_mis_dans_pret(&avant);
         let pause = interne.pause.get_or_insert_default();
-        pause.avant = avant;
+        // `avant` est lu hors du verrou : il n'efface pas une liste plus récente.
+        pause.avant.extend(avant);
         let cause = Cause {
             ticket,
             genre,
@@ -377,7 +389,10 @@ impl Etat {
         if self.interne().terminer || tickets::lire(memoire)?.premier(Statut::EnCours).is_some() {
             return Ok(None);
         }
-        empechement(memoire)
+        // Pendant un retour, les fichiers qu'il écrit passeraient pour ceux de l'humain.
+        let lisible = self.projet.try_read();
+        let attente = empechement(memoire)?;
+        Ok(attente.filter(|a| lisible.is_ok() || !matches!(a, Attente::Fichiers { .. })))
     }
 }
 
@@ -723,6 +738,9 @@ impl Traitement {
             };
             reservation.filter(|_| !self.en_pause())
         };
+        // Jusqu'à la prise du ticket, aucun retour ne change le projet : il part d'avant ou
+        // d'après.
+        let depart = self.etat.projet.read().await;
         let reservation = if repris {
             let Some(reservation) = reserver() else {
                 return;
@@ -738,10 +756,14 @@ impl Traitement {
             let memoire = self.memoire.clone();
             match hors_des_requetes(move || empechement(&memoire)).await {
                 Ok(None) => {}
-                Ok(Some(_)) => return sleep(PAS_ATTENTE).await,
+                Ok(Some(_)) => {
+                    drop(depart);
+                    return sleep(PAS_ATTENTE).await;
+                }
                 Err(e) => return self.interrompre(ticket.id, &e.to_string()).await,
             }
             let Some(reservation) = reserver() else {
+                drop(depart);
                 return sleep(PAS_ATTENTE).await;
             };
             // Relu sous la réservation : plus aucune analyse ne commence à partir d'ici, « Prêt »
@@ -764,7 +786,7 @@ impl Traitement {
             }
             reservation
         };
-        self.mener(&reservation, ticket.id).await;
+        self.mener(&reservation, ticket.id, depart).await;
     }
 
     /// Demande sur la page s'il faut livrer sans ces tickets, et attend la réponse.
@@ -809,8 +831,9 @@ impl Traitement {
     }
 
     /// Prend le ticket et le confie à une session neuve, jusqu'à son issue ou son arrêt ; un
-    /// travail fini dans la copie est ensuite amené dans le projet.
-    async fn mener(&self, reservation: &Reservation, id: u64) {
+    /// travail fini dans la copie est ensuite amené dans le projet. `depart` est rendu dès le
+    /// ticket pris.
+    async fn mener(&self, reservation: &Reservation, id: u64, depart: RwLockReadGuard<'_, ()>) {
         let memoire = self.memoire.clone();
         let chantier = match hors_des_requetes(move || preparer_le_chantier(&memoire, id)).await {
             Ok(chantier) => chantier,
@@ -818,6 +841,7 @@ impl Traitement {
         };
         let code = chantier.copie.as_ref().map(|(copie, _)| copie.code());
         let pris = self.prendre(id, chantier.repris, code).await;
+        drop(depart);
         let (session, travail, texte) = match pris {
             Ok(pris) => pris,
             Err(e) => return self.non_pris(id, &e).await,
@@ -871,6 +895,7 @@ impl Traitement {
         if let Some((copie, verrou)) = chantier.copie {
             // Le nettoyage passe la copie tenue.
             drop(verrou);
+            let _seul = self.etat.projet.write().await;
             nettoyer(&copie);
         }
     }
@@ -1312,6 +1337,27 @@ mod tests {
                 cause(1, "demande", tickets::ARRETE)
             ])
         );
+    }
+
+    #[test]
+    fn REQ096_AC7_les_fichiers_d_un_retour_ne_passent_pas_pour_ceux_de_l_humain() {
+        let memoire = crate::memoire_de_test("fichiers-d-un-retour");
+        let projet = memoire.projet().to_path_buf();
+        tickets::git_reussi(&projet, &["init", "--quiet"]).expect("dépôt");
+        std::fs::create_dir_all(memoire.chemin("factory")).expect("dossier");
+        memoire
+            .ecrire("factory/plan.md", "Produit: demo\n", 0o644)
+            .expect("plan");
+        std::fs::write(projet.join("tri.rs"), "tri").expect("fichier");
+        let etat = Etat::default();
+        let retour = etat.projet.try_write().expect("libre");
+        assert_eq!(causes(&etat, &memoire)["attente"], Value::Null);
+        drop(retour);
+        // Un départ, lui, ne change rien au dossier principal : l'attente se dit.
+        let _depart = etat.projet.try_read().expect("libre");
+        let attente = &causes(&etat, &memoire)["attente"];
+        assert_eq!(attente["genre"], "fichiers");
+        assert_eq!(attente["fichiers"], json!(["tri.rs"]));
     }
 
     #[test]

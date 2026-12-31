@@ -8,7 +8,8 @@
 #         kanban.sh soumettre revue|audit [tout | non-livré | vX.Y.Z]   ticket de revue de projet ou d'audit de sécurité à la fin
 #                                           de « Prêt » ; sans périmètre : non-livré pour une revue, tout pour un audit
 #         kanban.sh soumettre livraison [version] [local]   ticket de livraison à la fin de « Prêt »
-#         kanban.sh prochain                le ticket en cours, à reprendre, sinon le premier de « Prêt »
+#         kanban.sh prochain                le ticket de la session, sinon le ticket en cours, à reprendre, sinon le
+#                                           premier de « Prêt »
 #         kanban.sh prendre <n>             le ticket passe dans « Développement » et le suivi de sa commande démarre
 #         kanban.sh rapport <chemin>        rapport de .kabiri/reviews/ tout juste écrit : montré sur la page. Verdict « à corriger
 #                                           avant livraison » : un ticket par constat critique (sinon majeur) en tête de « À trier »,

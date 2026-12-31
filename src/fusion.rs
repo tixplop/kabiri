@@ -153,6 +153,8 @@ pub(crate) fn a_verifier(copie: &Copie, id: u64) -> Result<bool, Erreur> {
 /// résolus, ou à résoudre.
 pub(crate) enum Moment<'a> {
     Inchange,
+    /// La fusion de ce ticket est à finir d'abord.
+    Attente(u64),
     Reunion,
     Recommence,
     Conflit(&'a [String]),
@@ -173,6 +175,7 @@ pub(crate) fn detail(moment: &Moment) -> String {
     };
     match moment {
         Moment::Inchange => "Le projet n'a pas changé".into(),
+        Moment::Attente(autre) => format!("Attend la fin de la fusion de #{autre}"),
         Moment::Reunion => "Réunion avec les changements du projet".into(),
         Moment::Recommence => "Le projet a encore changé : la fusion recommence".into(),
         Moment::Conflit(noms) => format!("Conflit à résoudre : {}", retour::cinq(noms)),
@@ -735,6 +738,7 @@ mod tests {
         let sept = noms(&["a", "b", "c", "d", "e", "f", "g", "h"]);
         for (moment, attendu) in [
             (Moment::Inchange, "Le projet n'a pas changé"),
+            (Moment::Attente(41), "Attend la fin de la fusion de #41"),
             (Moment::Reunion, "Réunion avec les changements du projet"),
             (
                 Moment::Recommence,
