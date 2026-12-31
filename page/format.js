@@ -113,3 +113,6 @@ export const STATUTS = {
   'en-cours': 'Développement',
   fait: 'Fait',
 };
+
+// La cause d'un ticket arrêté à la main (`tickets::ARRETE`).
+export const ARRETE = 'arrêté à ta demande';

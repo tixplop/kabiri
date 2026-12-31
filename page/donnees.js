@@ -14,6 +14,7 @@ const SOURCES = {
   projet: 'projet.json',
   kanban: 'kanban.json',
   suivi: 'suivi.json',
+  suiviProjet: 'suivi-projet.json',
   suivis: 'suivis.json',
   tests: 'tests.js',
   historique: 'historique.js',

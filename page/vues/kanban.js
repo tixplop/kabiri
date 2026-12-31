@@ -201,16 +201,17 @@ export function carteTicket(etat, t, redessiner, ...suite) {
 
 // La progression d'une commande en cours, sur sa carte. `questions` : la carte en a déjà une à
 // répondre ; `testsDe` : le ticket dont elle attend la fin des tests.
-function avancement(suivi, { questions, testsDe }) {
+export function avancement(suivi, { questions, testsDe }) {
   const etape = suivi.etapes?.find((e) => e.id === suivi.etape_courante);
   const ou = testsDe ? `Attend la fin des tests de #${testsDe}` : etape?.titre;
   return [
     suivi.statut === 'en-attente' && !questions ? jeton('Attend ta réponse') : null,
     barre(suivi.progression, { libelle: 'Progression', jauge: true, texte: '' }),
     `${pourcentage(suivi.progression)}${ou ? ` · ${ou}` : ''}`,
-    suivi.cout ? `${montant(suivi.cout.usd)} à ce jour` : null,
   ].filter(Boolean);
 }
+
+const coutACeJour = ({ cout }) => (cout ? `${montant(cout.usd)} à ce jour` : null);
 
 const enCommande = (suivi) => (suivi && !suivi.fin ? suivi : null);
 
@@ -222,15 +223,20 @@ function commandesEnCours(etat) {
   return [...new Map(lues.map((s) => [s.debut, s])).values()];
 }
 
+// La commande de ce suivi avance sur ce ticket.
+export const avanceSur = (t, suivi) => enCommande(suivi)?.debut === t.commande && !t.cause;
+
 function carteEnCours(etat, t, redessiner) {
   const { suivi, attend_tests: testsDe } = etat.suivis?.[t.id] ?? {};
-  const avance = enCommande(suivi)?.debut === t.commande && !t.cause;
+  const avance = avanceSur(t, suivi);
   const questions = questionsDe(etat, t).length > 0;
   return carteTicket(
     etat,
     t,
     redessiner,
-    ...(avance ? avancement(suivi, { questions, testsDe }) : ['Kabiri le reprendra en premier.']),
+    ...(avance
+      ? [...avancement(suivi, { questions, testsDe }), coutACeJour(suivi)]
+      : ['Kabiri le reprendra en premier.']),
     coutDAnalyse(t),
   );
 }
@@ -251,7 +257,8 @@ function carteLibre(etat) {
     details: [
       'Lancé sans ticket',
       ...avancement(suivi, { questions: etat.kanban?.questions?.length > 0 }),
-    ],
+      coutACeJour(suivi),
+    ].filter(Boolean),
     on: cliquer(() => {
       location.hash = '#/en-cours';
     }),

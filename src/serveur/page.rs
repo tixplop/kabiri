@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -336,13 +336,25 @@ pub(super) fn routes(memoire: Arc<Memoire>, remis: Arc<AtomicBool>) -> Router {
                     .contains(&nom)
                     .then(|| copie::memoire_lue(&memoire));
                 let lue = developpement.as_ref().unwrap_or(&memoire);
-                match publie.and_then(|()| lue.lire(&format!("factory/suivis/{nom}"))) {
-                    Ok(Some(texte)) => ([(CONTENT_TYPE, genre)], texte).into_response(),
-                    Ok(None) => StatusCode::NO_CONTENT.into_response(),
-                    Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-                }
+                let texte = publie.and_then(|()| lue.lire(&format!("factory/suivis/{nom}")));
+                donner(texte, genre)
             }),
         );
     }
-    routes
+    // `suivi.json` du projet, où chaque fin est reportée : avec un autre ticket en développement,
+    // `/donnees/suivi.json` sert la copie de celui-ci.
+    let principale = memoire.clone();
+    routes.route(
+        "/donnees/suivi-projet.json",
+        get(move || async move { donner(principale.lire("factory/suivis/suivi.json"), JSON) }),
+    )
+}
+
+/// Un fichier de la mémoire tel quel : 204 s'il est absent.
+fn donner(texte: io::Result<Option<String>>, genre: &'static str) -> Response {
+    match texte {
+        Ok(Some(texte)) => ([(CONTENT_TYPE, genre)], texte).into_response(),
+        Ok(None) => StatusCode::NO_CONTENT.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }

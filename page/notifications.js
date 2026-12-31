@@ -4,7 +4,7 @@
 import { annonce, constatPause } from './avis.js';
 import { demandesFaites } from './commandes.js';
 import { viseIci } from './donnees.js';
-import { pluriel } from './format.js';
+import { ARRETE, pluriel } from './format.js';
 import { jouer } from './son.js';
 import { toast } from './toasts.js';
 import { DEMANDER, ouvrirQuestion, resume } from './vues/question.js';
@@ -46,7 +46,7 @@ function colonnesChangees(avant, apres, tu) {
     if (colonne === colonneAffichee(avant, ancien)) return [];
     // Le retour d'un échec : la pause l'annonce. Une analyse arrêtée ne met pas en pause.
     const echec = colonne === 'à-trier' && t.bloque && t.bloque !== ancien.bloque;
-    const analyseArretee = ancien.statut === 'analyse' && t.cause === 'arrêté à ta demande';
+    const analyseArretee = ancien.statut === 'analyse' && t.cause === ARRETE;
     if (echec && !reportee(t) && !analyseArretee) return [];
     return [{ titre: `#${t.id} ${COLONNES[colonne]}`, texte: nomTicket(t) }];
   });

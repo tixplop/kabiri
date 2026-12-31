@@ -621,11 +621,12 @@ export function barre(
 }
 
 // C-010. Une chaîne de `details` s'écrit en petit ; `alerte` est la pastille au-dessus du titre.
-export const ticket = ({ cle, titre, numero, alerte, details = [], classe, ...attributs }) =>
+// Avec `href`, la carte est un lien (au choix) ; sinon un bouton.
+export const ticket = ({ cle, titre, numero, alerte, details = [], classe, href, ...attributs }) =>
   h(
-    'button',
+    href ? 'a' : 'button',
     {
-      type: 'button',
+      ...(href ? { href } : { type: 'button' }),
       class: classe ? `ticket ${classe}` : 'ticket',
       'data-cle': cle,
       ...attributs,

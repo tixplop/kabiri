@@ -7,7 +7,7 @@ import { vueAnalyse } from './vues/analyse.js';
 import { vueAtelier } from './vues/atelier.js';
 import { vueConfiguration } from './vues/configuration.js';
 import { suivreDiscussion, vueDiscussion } from './vues/discussion.js';
-import { vueEnCours } from './vues/en-cours.js';
+import { quitterEnCours, vueEnCours } from './vues/en-cours.js';
 import { ouvrirGuide } from './vues/guide.js';
 import { vueImport } from './vues/import.js';
 import { enGlisse, outilsKanban, vueKanban } from './vues/kanban.js';
@@ -129,6 +129,7 @@ function dessiner() {
   if (!location.hash) history.replaceState(null, '', adresse(produit ? 'kanban' : 'atelier'));
   const [vue, reste] = route();
   const actif = vue === 'd' ? 'statistiques' : vue;
+  if (vue !== 'en-cours') quitterEnCours();
   entetePour(nom, actif, true);
   poserBudget(etat.budget);
   for (const lien of tete.querySelectorAll('nav a')) {

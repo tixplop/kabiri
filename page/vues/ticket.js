@@ -960,7 +960,7 @@ function ouvrirEnCours(etat, t) {
       reponsesDe(etat, t),
       bouton('Voir la commande en cours', {
         action: () => {
-          location.hash = '#/en-cours';
+          location.hash = `#/en-cours/${t.id}`;
         },
       }),
       lecture.element,

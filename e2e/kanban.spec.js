@@ -211,9 +211,9 @@ test("REQ009_AC3_AC4_AC9_AC20_AC22 REQ012_AC7 : la vie d'un ticket, mise à jour
     'Lire le journal',
     'Arrêter et remettre à trier',
   ]);
-  // L'onglet a le nom de la colonne, et garde son adresse.
+  // L'onglet a le nom de la colonne, et son adresse donne le ticket (AC-101-4).
   await cliquer(page, 'Voir la commande en cours');
-  await expect(page).toHaveURL(/#\/en-cours$/);
+  await expect(page).toHaveURL(/#\/en-cours\/7$/);
   const onglet = page.getByRole('link', { name: 'Développement', exact: true });
   await expect(onglet).toHaveAttribute('aria-current', 'page');
   await page.goBack();
@@ -911,8 +911,9 @@ test('REQ101_AC1_REQ098_AC9_REQ097_AC8_AC9 : deux tickets en développement, leu
   await page.route('**/donnees/suivis.json', (route) => route.fulfill({ json: suivis }));
   await page.route('**/donnees/traitement.json', (route) => route.fulfill({ json: traitement }));
   await page.goto(kabiri.adresse);
-  const developpement = colonne(page, 'Développement');
   const lignes = (id) => page.locator(`.ticket[data-id="${id}"] > *`);
+  const debordement = () =>
+    page.locator('html').evaluate((e) => e.scrollWidth - e.clientWidth);
 
   await expect(titres(page, 'Développement')).toHaveText([premier.titre, second.titre]);
   await expect(lignes(41)).toHaveText([
@@ -931,6 +932,12 @@ test('REQ101_AC1_REQ098_AC9_REQ097_AC8_AC9 : deux tickets en développement, leu
     '62 % · Attend la fin des tests de #41',
     '1,24 $ à ce jour',
   ]);
+  // Les deux cartes tiennent, en grand comme sur téléphone.
+  expect(await debordement()).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('.ticket[data-id="43"]')).toBeVisible();
+  expect(await debordement()).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
   // 2 $ faits, 0,50 $ et 1,24 $ en cours, puis le reste du seul ticket à 10 % ou plus.
   const cout = page.locator('.chiffres > div').first();
   await expect(cout.locator('dd')).toContainText('3,74 $');
@@ -978,8 +985,6 @@ test('REQ101_AC1_REQ098_AC9_REQ097_AC8_AC9 : deux tickets en développement, leu
   await expect(pause.getByRole('button')).toHaveText(['Continuer']);
 
   // Les deux cartes et l'avis à deux causes tiennent, en grand comme sur téléphone.
-  const debordement = () =>
-    page.locator('html').evaluate((e) => e.scrollWidth - e.clientWidth);
   expect(await debordement()).toBe(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(causes.last()).toBeVisible();

@@ -436,6 +436,7 @@ test('REQ095_AC2_AC5_AC7_AC8 REQ015_AC3 REQ087_AC8_AC9 REQ093_AC9 REQ014_AC5 : l
   for (const [statut, detail] of [
     ['en-cours', 'Conflit résolu : src/liste.css, REQ-009 · suite complète en cours'],
     ['en-cours', 'Sans conflit · correction 1 sur 2'],
+    ['en-cours', 'Attend la fin de la fusion de #41'],
     ['fait', 'Conflit résolu : src/liste.css, REQ-009'],
     ['fait', 'Sans conflit'],
     ['ignorée', "Le projet n'a pas changé"],
@@ -487,4 +488,282 @@ test('REQ095_AC2_AC5_AC7_AC8 REQ015_AC3 REQ087_AC8_AC9 REQ093_AC9 REQ014_AC5 : l
     `Pas encore dans le projet : ${TESTS_ROUGES}`,
   );
   await expect(panneau.locator('.note', { hasText: 'Le travail est fini' })).toHaveText(FINI);
+});
+
+// Le suivi d'un ticket en développement : une étape, une tâche faite, un message et son coût.
+const suiviDe = (t, progression, etape, usd) => ({
+  commande: 'improve',
+  statut: 'en-cours',
+  arguments: t.titre,
+  debut: t.commande,
+  mise_a_jour: '2026-12-10T10:00:00Z',
+  fin: null,
+  progression,
+  etape_courante: 'e',
+  activite: null,
+  compteurs: { info: 1, alerte: 0, erreur: 0 },
+  cout: { ...COUT, usd },
+  etapes: [{ id: 'e', titre: etape, statut: 'en-cours' }],
+  taches: [{ id: `T-${t.id}`, titre: `Tâche de ${t.titre}`, statut: 'fait' }],
+  modeles: [],
+  messages: [
+    { date: '2026-12-10T10:00:00Z', niveau: 'info', texte: `Message de ${t.titre}` },
+  ],
+});
+
+test('REQ101_AC2_AC3_AC4_AC8_AC9_AC10_AC11_AC12 REQ098_AC9 : suivre un des deux tickets dans « Développement » (P-028)', async ({
+  page,
+  context,
+}) => {
+  const developpe = (id, titre, autres) =>
+    ticket(id, titre, 'en-cours', {
+      pris: '2026-12-10T09:00:00Z',
+      commande: `2026-12-10T10:00:${id}Z`,
+      ...autres,
+    });
+  const premier = developpe(41, 'Convertir les mesures');
+  const second = developpe(43, 'Écrire une note');
+  const s41 = suiviDe(premier, 46, 'Réalisation des tâches', 0.4);
+  let s43 = suiviDe(second, 62, 'Relecture', 0.9);
+  const question = {
+    id: 'a',
+    ticket: 43,
+    date: '2026-12-10T11:00:00Z',
+    outil: 'AskUserQuestion',
+    entree: { questions: [{ question: 'Quelle police ?' }] },
+  };
+  kabiri = await lancerRetenu(context, [premier]);
+  let suivis = { 41: { suivi: s41, attend_tests: null } };
+  await page.route('**/donnees/suivis.json', (route) => route.fulfill({ json: suivis }));
+  // Le suivi que Kabiri reporte dans le projet à chaque fin, tant que `suivi.json` sert l'autre.
+  let duProjet = null;
+  await page.route('**/donnees/suivi-projet.json', (route) =>
+    route.fulfill(duProjet ? { json: duProjet } : { status: 204 }),
+  );
+  const ecrire = (tickets, questions, suivi = s41) => {
+    kabiri.ecrire('factory/suivis/suivi.json', suivi);
+    kabiri.ecrire('factory/suivis/kanban.json', contenuKanban(tickets, questions));
+    kabiri.relire();
+  };
+  ecrire([premier]);
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await page.goto(`${kabiri.adresse}/#/en-cours`);
+  const choix = page.getByRole('navigation', { name: 'Tickets en développement' });
+  const liens = choix.getByRole('link');
+  const lien = (id) => choix.locator(`a[href="#/en-cours/${id}"]`);
+  const lignes = (id) => lien(id).locator(':scope > *');
+  const titre = page.locator('#direct .entete h1');
+  const pct = page.locator('#direct .pct');
+  const attente = page.locator('#direct .attente');
+
+  // Un seul ticket : l'onglet comme avant.
+  await expect(titre).toHaveText('Évolution · recettes');
+  await expect(choix).toHaveCount(0);
+
+  // Un second démarre : le choix apparaît, le ticket affiché reste.
+  suivis = {
+    41: { suivi: s41, attend_tests: null },
+    43: { suivi: s43, attend_tests: 41 },
+  };
+  ecrire([premier, second], [question]);
+  await expect(liens).toHaveCount(2);
+  await expect(liens.locator('.t')).toHaveText([premier.titre, second.titre]);
+  await expect(lignes(41)).toHaveText([premier.titre, '#41', '', '46 % · Réalisation des tâches']);
+  await expect(lignes(43)).toHaveText([
+    second.titre,
+    '#43',
+    'Attend ta réponse',
+    '',
+    '62 % · Attend la fin des tests de #41',
+  ]);
+  await expect(lien(43).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '62');
+  await expect(lien(41)).toHaveAttribute('aria-current', 'true');
+  await expect(lien(43)).not.toHaveAttribute('aria-current');
+  await expect(titre).toHaveText('Évolution · #41');
+  await expect(attente).toHaveCount(0);
+  await expect(page.locator('nav a[aria-current="page"]')).toHaveText('Développement');
+
+  // Le filtre des messages et « tâches faites » du premier.
+  const alertes = page.getByRole('button', { name: 'Alertes (0)' });
+  const tout = page.getByRole('button', { name: 'Tout' });
+  const faites = page.locator('details.faites');
+  await alertes.click();
+  await faites.locator('summary').click();
+  await expect(faites).toHaveAttribute('open');
+
+  // Au clic, tout est celui de #43 ; le focus reste sur son lien et la page en haut.
+  await lien(43).click();
+  await expect(page).toHaveURL(/#\/en-cours\/43$/);
+  await expect(titre).toHaveText('Évolution · #43');
+  await expect(lien(43)).toBeFocused();
+  await expect(lien(43)).toHaveAttribute('aria-current', 'true');
+  await expect(lien(41)).not.toHaveAttribute('aria-current');
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await expect(pct).toHaveText('62 %');
+  await expect(page.locator('#direct .global .doux')).toContainText('0,90 $');
+  await expect(page.locator('.etape .titre')).toHaveText(['Relecture']);
+  await expect(tout).toHaveAttribute('aria-pressed', 'true');
+  await expect(faites).not.toHaveAttribute('open');
+  await expect(faites).toContainText('Tâche de Écrire une note');
+  await expect(page.locator('.messages .texte')).toHaveText(['Message de Écrire une note']);
+
+  // L'attente des tests de l'autre, sous la barre du résumé, jusqu'à ce que les siens commencent.
+  await expect(attente).toHaveText('Attend la fin des tests de #41.');
+  await expect(attente).toHaveAttribute('role', 'status');
+  const bas = await page.locator('#direct .barre.grande').boundingBox();
+  expect((await attente.boundingBox()).y).toBeGreaterThanOrEqual(bas.y + bas.height);
+  suivis[43].attend_tests = null;
+  kabiri.relire();
+  await expect(attente).toHaveCount(0);
+  await expect(lignes(43).last()).toHaveText('62 % · Relecture');
+
+  // Une mise à jour ne change ni le choix, ni le focus, ni le défilement, ni le filtre.
+  await alertes.click();
+  await lien(43).focus();
+  await page.evaluate(() => scrollTo(0, 120));
+  s43 = { ...s43, progression: 70 };
+  suivis[43].suivi = s43;
+  kabiri.relire();
+  await expect(pct).toHaveText('70 %');
+  await expect(lien(43)).toBeFocused();
+  await expect(lien(43)).toHaveAttribute('aria-current', 'true');
+  await expect(alertes).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => scrollY)).toBe(120);
+  // Son suivi illisible un instant : le dernier lu reste, à la même place.
+  suivis[43] = { suivi: null, attend_tests: 41 };
+  kabiri.relire();
+  await expect(attente).toBeVisible();
+  await expect(pct).toHaveText('70 %');
+  expect(await page.evaluate(() => scrollY)).toBe(120);
+  suivis[43] = { suivi: s43, attend_tests: null };
+  kabiri.relire();
+  await expect(attente).toHaveCount(0);
+
+  // Le retour du navigateur revient au ticket d'avant ; Entrée garde aussi le focus.
+  await page.goBack();
+  await expect(titre).toHaveText('Évolution · #41');
+  await expect(lien(41)).toHaveAttribute('aria-current', 'true');
+  await lien(43).focus();
+  await page.keyboard.press('Enter');
+  await expect(titre).toHaveText('Évolution · #43');
+  await expect(lien(43)).toBeFocused();
+
+  // Un numéro qui n'est pas en développement : comme « #/en-cours », sans erreur.
+  await page.goto(`${kabiri.adresse}/#/en-cours/99`);
+  await expect(titre).toHaveText('Évolution · #41');
+  await expect(page.locator('.avis').filter({ hasText: '99' })).toHaveCount(0);
+
+  // Une session coupée.
+  ecrire([{ ...premier, cause: 'limite atteinte' }, second]);
+  await expect(lignes(41)).toHaveText([premier.titre, '#41', 'Interrompu']);
+  await expect(lien(41).getByRole('progressbar')).toHaveCount(0);
+
+  // À 390 px, l'un sous l'autre, en pleine largeur.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cadre = await choix.boundingBox();
+  const haut = await lien(41).boundingBox();
+  const dessous = await lien(43).boundingBox();
+  expect(dessous.y).toBeGreaterThanOrEqual(haut.y + haut.height);
+  for (const boite of [haut, dessous]) expect(boite.width).toBeCloseTo(cadre.width, 0);
+  expect(cadre.width).toBe(358);
+  expect(await sansDefilement(page.locator('html'))).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // Le ticket suivi finit : son lien et son résultat restent.
+  const fini = { ...second, statut: 'fait', fini: '2026-12-10T12:00:00Z' };
+  ecrire([premier, second]);
+  await lien(43).click();
+  await expect(titre).toHaveText('Évolution · #43');
+  delete suivis[43];
+  ecrire([premier, fini]);
+  await expect(lignes(43)).toHaveText([second.titre, '#43', 'Terminé']);
+  await expect(lien(43).locator('.pastille-s')).toHaveText('Terminé');
+  await expect(lien(43)).toHaveAttribute('aria-current', 'true');
+  await expect(titre).toHaveText('Évolution · #43');
+  await expect(page.locator('#direct .entete')).toContainText('Terminé');
+  await expect(pct).toHaveText('70 %');
+  await expect(page.locator('.etape .titre')).toHaveText(['Relecture']);
+  // Sans autre ticket en développement, seul le résultat reste.
+  delete suivis[41];
+  const acheve = { ...premier, statut: 'fait', fini: '2026-12-10T12:30:00Z' };
+  ecrire([acheve, fini], [], { ...s41, statut: 'terminé', fin: acheve.fini });
+  await expect(choix).toHaveCount(0);
+  await expect(titre).toHaveText('Évolution · recettes');
+  await expect(pct).toHaveText('70 %');
+
+  // Son résultat vient de `suivi.json` quand il porte la même heure de départ.
+  ecrire([fini], [], { ...s43, statut: 'terminé', fin: fini.fini, progression: 100 });
+  await expect(pct).toHaveText('100 %');
+
+  // Une commande sans ticket démarre : l'onglet la montre, comme avant.
+  const debut = '2026-12-10T13:00:00Z';
+  ecrire([acheve, fini], [], { ...s41, commande: 'ideate', debut, progression: 10 });
+  await expect(titre).toHaveText('Atelier · recettes');
+  await expect(pct).toHaveText('10 %');
+  await expect(choix).toHaveCount(0);
+
+  // Les deux de nouveau en développement, l'onglet quitté puis ouvert à cette adresse.
+  const lesDeux = async (adresse) => {
+    await page.goto(`${kabiri.adresse}/#/kanban`);
+    duProjet = null;
+    suivis = {
+      41: { suivi: s41, attend_tests: null },
+      43: { suivi: s43, attend_tests: null },
+    };
+    ecrire([premier, second]);
+    await expect(carte(page, 'Développement', 43)).toBeVisible();
+    await page.goto(`${kabiri.adresse}/#${adresse}`);
+  };
+
+  // Échec ou arrêt, d'après le ticket ; le lien part quand un autre est choisi.
+  for (const [cause, resultat] of [
+    ['un test échoue', 'Échec'],
+    ['arrêté à ta demande', 'Arrêté'],
+  ]) {
+    await lesDeux('/en-cours/43');
+    await expect(titre).toHaveText('Évolution · #43');
+    delete suivis[43];
+    // Comme Kabiri le renvoie : sans son heure de départ.
+    const renvoye = { ...second, statut: 'à-trier', cause, pris: null, commande: null };
+    ecrire([premier, renvoye]);
+    await expect(lien(43).locator('.pastille-s')).toHaveText(resultat);
+    await expect(page.locator('#direct .entete')).toContainText(resultat);
+    await expect(pct).toHaveText('70 %');
+    // Son suivi final, reporté dans le projet, remplace le dernier suivi lu, et reste ensuite ;
+    // `suivi.json` est toujours celui de #41.
+    const etape = { id: 'e', titre: 'Fusion', statut: 'échec', detail: 'Pas encore dans le projet' };
+    const statut = resultat.toLowerCase();
+    const fin = '2026-12-10T12:00:00Z';
+    duProjet = { ...s43, statut, fin, progression: 85, etapes: [etape] };
+    kabiri.relire();
+    await expect(pct).toHaveText('85 %');
+    await expect(page.locator('.etape')).toHaveClass('etape échec');
+    await expect(page.locator('.etape .detail')).toHaveText('Pas encore dans le projet');
+    duProjet = { ...s41, statut: 'terminé', fin };
+    kabiri.relire();
+    await expect(lien(43).locator('.pastille-s')).toHaveText(resultat);
+    await expect(pct).toHaveText('85 %');
+    await lien(41).click();
+    await expect(choix).toHaveCount(0);
+    await expect(titre).toHaveText('Évolution · recettes');
+    await expect(pct).toHaveText('46 %');
+  }
+
+  // Quitter l'onglet oublie le résultat gardé.
+  await lesDeux('/en-cours/43');
+  await expect(titre).toHaveText('Évolution · #43');
+  delete suivis[43];
+  ecrire([premier, fini]);
+  await expect(lien(43).locator('.pastille-s')).toHaveText('Terminé');
+  await page.goto(`${kabiri.adresse}/#/kanban`);
+  await page.goto(`${kabiri.adresse}/#/en-cours`);
+  await expect(titre).toHaveText('Évolution · recettes');
+  await expect(choix).toHaveCount(0);
+
+  // Depuis le panneau d'un ticket, l'onglet s'ouvre sur lui.
+  await lesDeux('/kanban');
+  await carte(page, 'Développement', 43).click();
+  await bouton(page.getByRole('dialog'), 'Voir la commande en cours').click();
+  await expect(page).toHaveURL(/#\/en-cours\/43$/);
+  await expect(titre).toHaveText('Évolution · #43');
 });

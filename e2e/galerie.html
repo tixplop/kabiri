@@ -360,6 +360,16 @@ document.querySelector('main').append(...[
       { titre: 'Suite', etat: 'à-faire' },
     ]),
     C.attente('Kabiri prépare la suite…')),
+  section('tickets au choix',
+    C.h('nav', { class: 'grille-t', 'aria-label': 'Tickets en développement' },
+      [41, 43].map((n) =>
+        C.ticket({
+          href: `#/en-cours/${n}`,
+          titre: `Ticket au choix ${n}`,
+          numero: n,
+          'aria-current': n === 43 ? 'true' : null,
+          details: [C.barre(62, { libelle: 'Progression', jauge: true, texte: '' }), '62 %'],
+        })))),
   section('barres',
     C.barre(45, { libelle: 'Commande', grande: true }),
     C.barre(100 / 3, { libelle: 'Tiers' }),

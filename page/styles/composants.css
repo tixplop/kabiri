@@ -503,6 +503,9 @@ textarea.saisie.longue { min-height:240px; }
 .bouton { padding-block:var(--e-8); }
 /* REQ-081 (C-010, variante grille) — des tickets hors d'une colonne. */
 .grille-t { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr)); gap:var(--e-12); align-items:start; }
+/* REQ-101 (C-010, variante grille, au choix) : des liens, un seul choisi. */
+nav.grille-t { margin:var(--e-16) 0; } a.ticket { text-decoration:none; }
+a.ticket[aria-current=true] { border-color:var(--accent); background:var(--fond-attente); }
 /* REQ-081 (V-017) — l'analyse en cours. */
 .analyse-en-cours h2 { margin:0 0 var(--e-8); overflow-wrap:anywhere; }
 .analyse-en-cours h2 small { font-size:var(--t-m); font-weight:400; color:var(--doux); }

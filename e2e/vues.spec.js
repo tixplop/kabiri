@@ -391,7 +391,7 @@ const blocReference = (reference, titre) =>
     return textes.join(' ');
   }, titre);
 
-test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-factory 0.38.0', async ({
+test('REQ009_AC2_AC8 REQ101_AC8 : avec la même mémoire, les mêmes contenus que simple-factory 0.38.0', async ({
   page,
   browser,
 }) => {
@@ -576,6 +576,8 @@ test('REQ009_AC2_AC8 : avec la même mémoire, les mêmes contenus que simple-fa
       const valeur = (p) => p.locator('.infos div', { hasText: nom }).locator('dd');
       expect(await texteDe(valeur(page))).toBe(serre(remplace(await valeur(reference).innerText())));
     }
+    // Sans deux tickets en développement, aucun choix.
+    await expect(page.getByRole('navigation', { name: 'Tickets en développement' })).toHaveCount(0);
     await sansCommande(page);
   });
 

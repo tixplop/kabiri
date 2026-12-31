@@ -393,6 +393,12 @@ fn REQ090_AC2_un_des_deux_tickets_fini_l_autre_ne_change_pas() {
     assert_eq!(donnees(&projet, "suivis"), seul);
     let de_la_copie = (200, r#"{"qui":"copie"}"#.to_string());
     assert_eq!(recu(&projet, "suivi.json"), de_la_copie);
+    // Le suivi final de l'autre, reporté dans le projet, s'y lit quand même (AC-101-11).
+    let principal = (200, r#"{"qui":"principal"}"#.to_string());
+    assert_eq!(recu(&projet, "suivi-projet.json"), principal);
+    let reporte = projet.dossier.join(".kabiri/factory/suivis/suivi.json");
+    fs::remove_file(reporte).expect("suivi du projet");
+    assert_eq!(recu(&projet, "suivi-projet.json"), (204, String::new()));
     // Son travail gardé se rouvre toujours depuis son dernier emplacement.
     let dossiers = json!({"1": codes[0].to_str(), "2": codes[1].to_str()});
     assert_eq!(donnees(&projet, "projet")["copies"], dossiers);

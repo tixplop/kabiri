@@ -1223,7 +1223,7 @@ test('REQ010_AC23_AC21 : en bas à gauche, en haut dans 390px, titre entier et t
       expect(y + height <= haut || x >= 376 || x + width <= 16).toBe(true);
     }
   };
-  const onglets = page.getByRole('navigation').getByRole('link');
+  const onglets = page.getByRole('navigation', { name: 'Vues' }).getByRole('link');
   await expect(onglets).toHaveCount(10);
   await libres(onglets);
   await zone(page, 'avis').evaluate((e) => e.scrollIntoView());

@@ -1,6 +1,17 @@
 // V-006 — commande en cours : ce que la factory consigne dans suivi.json.
-import { barre, enTete, etapes, h, pastille, tableau } from '../composants.js';
 import {
+  attente,
+  barre,
+  enTete,
+  etapes,
+  h,
+  jeton,
+  pastille,
+  tableau,
+  ticket,
+} from '../composants.js';
+import {
+  ARRETE,
   COMMANDES,
   dateHeure,
   dateHeureSeconde,
@@ -10,7 +21,10 @@ import {
   pourcentage,
   tokens,
 } from '../format.js';
+import { avanceSur, avancement } from './kanban.js';
+import { questionsDe } from './question.js';
 import { section } from './tests.js';
+import { colonneDe, nomTicket, ticketsDe } from './ticket.js';
 
 const STATUTS = {
   'en-cours': ['En cours', 'information'],
@@ -26,6 +40,14 @@ const MARQUES = { fait: '✓', bloquée: '!', 'à-faire': '○', 'en-cours': '�
 // Choix gardés d'une lecture à l'autre.
 let filtre = 'tout';
 let faitesOuvertes = false;
+// Le ticket suivi tant que l'onglet est ouvert : l'adresse qui l'a choisi, son numéro, puis son
+// dernier état lu (`ticket`, `suivi`, `rang` dans la colonne).
+let choisi = null;
+// Le ticket dont `filtre` et `faitesOuvertes` sont les choix.
+let filtresDe = null;
+export function quitterEnCours() {
+  choisi = null;
+}
 const depuis = (debut, fin) => duree((fin ? Date.parse(fin) : Date.now()) - Date.parse(debut));
 const totalTokens = (c) => c.entree + c.cache_ecriture + c.cache_lecture + c.sortie;
 // « 1,90 $ », « 1,90 $ + » si des appels n'ont pas de tarif.
@@ -35,7 +57,8 @@ function prix(cout) {
 }
 const titre = (texte) => h('h2', null, texte);
 
-function resume(suivi, projet) {
+// `nom` : le numéro du ticket suivi, sinon le nom du projet.
+function resume(suivi, nom, testsDe) {
   const [statut, variante] = STATUTS[suivi.statut] ?? [suivi.statut, 'neutre'];
   const temps = suivi.fin
     ? `en ${depuis(suivi.debut, suivi.fin)}`
@@ -47,7 +70,7 @@ function resume(suivi, projet) {
     h(
       'div',
       { class: 'entete' },
-      h('h1', null, `${COMMANDES[suivi.commande] ?? suivi.commande} · ${projet}`),
+      h('h1', null, `${COMMANDES[suivi.commande] ?? suivi.commande} · ${nom}`),
       pastille(statut, { variante, pleine: true }),
     ),
     h(
@@ -62,7 +85,94 @@ function resume(suivi, projet) {
       grande: true,
       texte: '',
     }),
+    testsDe ? attente(`Attend la fin des tests de #${testsDe}.`) : null,
   );
+}
+
+const FINS = ['terminé', 'échec', 'arrêté'];
+
+// Comment a fini un ticket qui a quitté « Développement ».
+function issueDe(t) {
+  if (t.statut === 'fait') return 'terminé';
+  return t.cause === ARRETE ? 'arrêté' : 'échec';
+}
+
+// Le ticket que suit l'onglet et ce qu'il en montre ; `adresse` : le numéro demandé, ou ''.
+function ticketSuivi(etat, adresse) {
+  const enCours = colonneDe(etat, 'en-cours');
+  if (choisi?.adresse !== adresse) {
+    // Le lien du ticket déjà suivi ne change que l'adresse : fini, il garde son résultat.
+    choisi = String(choisi?.id) === adresse ? { ...choisi, adresse } : { adresse };
+  }
+  // Sans ticket en développement, une autre commande qui démarre reprend l'onglet, comme avant.
+  const autre = !enCours.length && etat.suivi && !etat.suivi.fin;
+  if (autre && choisi.suivi && etat.suivi.debut !== choisi.suivi.debut) choisi = { adresse };
+  if (!choisi.suivi && !enCours.some((t) => t.id === choisi.id)) {
+    choisi.id = (enCours.find((t) => String(t.id) === adresse) ?? enCours[0])?.id;
+  }
+  const { id } = choisi;
+  if (id === undefined) return { suivi: etat.suivi };
+  if (filtresDe !== null && filtresDe !== id) {
+    filtre = 'tout';
+    faitesOuvertes = false;
+  }
+  filtresDe = id;
+
+  const rang = enCours.findIndex((t) => t.id === id);
+  const t = enCours[rang] ?? ticketsDe(etat).find((x) => x.id === id) ?? choisi.ticket;
+  const sien = (s) => (t.commande && s?.debut === t.commande ? s : null);
+  const liste = [...enCours];
+  if (rang < 0) liste.splice(choisi.rang, 0, t);
+  const choix = liste.length > 1 ? liste : null;
+  let suivi;
+  if (rang >= 0) {
+    Object.assign(choisi, { ticket: t, rang, issue: undefined });
+    const lu = sien(etat.suivis?.[id]?.suivi) ?? sien(etat.suivi);
+    if (lu) choisi.suivi = lu;
+    // Seul, le ticket se suit dans `suivi.json`, comme une commande sans ticket ; au choix, un
+    // suivi illisible un instant laisse le dernier lu.
+    suivi = choix ? sien(choisi.suivi) : etat.suivi;
+  } else {
+    // Fini : `suivi.json`, ou celui du projet quand `suivi.json` sert l'autre ticket, s'il est le
+    // sien ; sinon le dernier suivi lu. Encore en cours, il prend son résultat du ticket, lu une
+    // fois. Renvoyé, le ticket n'a plus son heure de départ : celle du dernier suivi lu la garde.
+    const { debut } = choisi.suivi;
+    choisi.suivi = [etat.suivi, etat.suiviProjet].find((s) => s?.debut === debut) ?? choisi.suivi;
+    choisi.issue ??= issueDe(t);
+    suivi = choisi.suivi;
+    if (!FINS.includes(suivi.statut)) {
+      const fin = suivi.fin ?? t.fini ?? suivi.mise_a_jour;
+      suivi = { ...suivi, statut: choisi.issue, fin };
+    }
+  }
+  return { suivi, choix, id, testsDe: rang >= 0 ? etat.suivis?.[id]?.attend_tests : null };
+}
+
+// La carte d'un ticket au choix : où il en est, ou son résultat.
+function carteAuChoix(etat, t, id, montre) {
+  const enDeveloppement = colonneDe(etat, 'en-cours').some((x) => x.id === t.id);
+  const { suivi, attend_tests: testsDe } = etat.suivis?.[t.id] ?? {};
+  let details;
+  if (!enDeveloppement) {
+    // Seul le ticket suivi reste au choix après sa fin.
+    const [statut, variante] = STATUTS[montre.statut];
+    details = [pastille(statut, { variante })];
+  } else {
+    const questions = questionsDe(etat, t).length > 0;
+    details = [
+      questions ? jeton('Attend ta réponse') : null,
+      t.cause ? jeton('Interrompu') : null,
+      avanceSur(t, suivi) ? avancement(suivi, { questions, testsDe }) : null,
+    ];
+  }
+  return ticket({
+    href: `#/en-cours/${t.id}`,
+    cle: `suivi-${t.id}`,
+    'aria-current': t.id === id ? 'true' : null,
+    titre: nomTicket(t),
+    numero: t.id,
+    details: details.flat().filter(Boolean),
+  });
 }
 
 const lesEtapes = (suivi) =>
@@ -405,20 +515,30 @@ function lesCouts(suivi) {
 const lienCouts = (suivi) =>
   h('p', null, h('a', { href: `#/d/${suivi.debut}` }, 'Détail des coûts de cette demande'));
 
-export function vueEnCours(etat, redessiner) {
-  const { projet, suivi, arrete } = etat;
+export function vueEnCours(etat, redessiner, [adresse = ''] = []) {
+  const { projet, arrete } = etat;
+  const { suivi, choix, id, testsDe } = ticketSuivi(etat, adresse);
+  const liens = choix
+    ? h(
+        'nav',
+        { class: 'grille-t', 'aria-label': 'Tickets en développement' },
+        choix.map((t) => carteAuChoix(etat, t, id, suivi)),
+      )
+    : null;
   if (!suivi) {
     return [
+      liens,
       h(
         'p',
         { class: 'vide' },
         "Aucune commande pour l'instant. Elle apparaîtra ici dès qu'un atelier, une construction ou un ticket démarre.",
       ),
-    ];
+    ].filter(Boolean);
   }
   const age = Date.now() - Date.parse(suivi.mise_a_jour);
   return [
-    resume(suivi, projet.nom),
+    liens,
+    resume(suivi, choix ? `#${id}` : projet.nom, testsDe),
     titre('Étapes'),
     lesEtapes(suivi),
     titre('Informations'),
