@@ -374,14 +374,7 @@ impl Etat {
             .as_ref()
             .map_or(&[][..], |pause| &pause.causes);
         let sessions: Vec<u64> = interne.sessions.iter().map(|(ticket, _)| *ticket).collect();
-        // La page lit encore la première pause et la première session seules.
-        Ok(json!({
-            "pause": causes.first(),
-            "pauses": causes,
-            "attente": attente,
-            "session": sessions.first(),
-            "sessions": sessions,
-        }))
+        Ok(json!({"pauses": causes, "attente": attente, "sessions": sessions}))
     }
 
     /// Des choix de MCP illisibles passent avant tout, dès qu'aucune activité n'est menée. Sinon,
@@ -1362,7 +1355,6 @@ mod tests {
         let seconde = cause(43, "coupure", "limite");
         let vue = causes(&etat, &memoire);
         assert_eq!(vue["pauses"], json!([premiere, seconde]));
-        assert_eq!(vue["pause"], premiere);
         // Le même ticket remplace sa cause, à sa place.
         etat.suspendre(&memoire, 41, Arret::Demande, "arrêté");
         let remplacee = cause(41, "demande", "arrêté");
@@ -1372,7 +1364,7 @@ mod tests {
         );
         etat.continuer().expect("continuer");
         let vue = causes(&etat, &memoire);
-        assert_eq!((&vue["pause"], &vue["pauses"]), (&Value::Null, &json!([])));
+        assert_eq!(vue["pauses"], json!([]));
         assert!(etat.continuer().is_err(), "levée en une fois");
 
         // Au même instant.
@@ -1474,6 +1466,5 @@ mod tests {
         assert_eq!(etat.session_de(42), None);
         let vue = causes(&etat, &memoire);
         assert_eq!(vue["sessions"], json!([41, 43]));
-        assert_eq!(vue["session"], 41);
     }
 }

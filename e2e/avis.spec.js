@@ -70,14 +70,14 @@ test('REQ014_AC5 : en pause, l’avis cite le ticket et sa cause, puis « Contin
   await expect(pause.getByRole('button', { name: 'Continuer' })).toBeEnabled();
   // La pause levée autrement, l'alerte du refus s'en va avec elle.
   await page.route('**/donnees/traitement.json', (route) =>
-    route.fulfill({ json: { pause: null, attente: null } }),
+    route.fulfill({ json: { pauses: [], attente: null } }),
   );
   kabiri.relire();
   await expect(page.getByRole('alert')).toHaveCount(0);
 
   // Une livraison refusée a aussi sa raison.
   await page.route('**/donnees/traitement.json', (route) =>
-    route.fulfill({ json: { pause: { ticket: 3, genre: 'refus', cause: '' }, attente: null } }),
+    route.fulfill({ json: { pauses: [{ ticket: 3, genre: 'refus', cause: '' }], attente: null } }),
   );
   kabiri.relire();
   await expect(texte(pause)).toHaveText(
@@ -445,7 +445,7 @@ test('REQ015_AC5_AC6_AC7_AC8 REQ046_AC23 : un kanban.json ou des choix de MCP il
   for (const attente of [{ genre: 'atelier' }, { genre: 'interrompue', cause: 'coupée' }]) {
     const debut = attente.genre === 'atelier' ? 'Atelier en cours.' : 'Construction interrompue.';
     await page.route('**/donnees/traitement.json', (route) =>
-      route.fulfill({ json: { pause: null, attente } }),
+      route.fulfill({ json: { pauses: [], attente } }),
     );
     kabiri.relire();
     await expect(avis(page, debut)).toBeVisible();

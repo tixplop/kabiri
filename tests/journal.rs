@@ -36,7 +36,7 @@ fn textes(reponse: &Value) -> Vec<&str> {
 }
 
 fn session_montree(projet: &Projet) -> Value {
-    donnees(projet, "traitement")["session"].clone()
+    donnees(projet, "traitement")["sessions"][0].clone()
 }
 
 #[test]

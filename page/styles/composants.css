@@ -195,6 +195,8 @@ dialog.panneau::backdrop { background:var(--voile); }
 dialog.panneau.ample { width:min(900px,100vw); } .panneau pre, .option pre, .journal .entree pre { margin:var(--e-8) 0 0; padding:var(--e-12); background:var(--fond); border-radius:var(--r-s); overflow-x:auto; font:var(--t-s)/1.45 var(--mono); } .option > span { min-width:0; flex:1; }
 .question + .question { border-top:1px solid var(--trait); padding-top:var(--e-8); } .question > p { white-space:pre-wrap; overflow-wrap:anywhere; margin:var(--e-4) 0 var(--e-12); } .images { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:var(--e-12); margin-bottom:var(--e-12); } .images figure { margin:0; } .images img { display:block; width:100%; border:1px solid var(--trait); border-radius:var(--r-s); } .images a { font-size:var(--t-s); overflow-wrap:anywhere; }
 .avis.appel { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:var(--e-12) var(--e-16); } .avis.appel > span { flex:1 1 300px; }
+/* C-004, liste de causes : une phrase par ticket, dans la police du texte. */
+.avis .causes { margin:var(--e-8) 0 0; padding:0 0 0 var(--e-20); display:grid; gap:var(--e-4); }
 /* Revues */
 .pastille-s { font-size:var(--t-xs); font-weight:600; border-radius:var(--r-plein); padding:var(--e-2) var(--e-8); white-space:nowrap; background:var(--piste); color:var(--texte); align-self:flex-start; }
 .pastille-s.critique,.pastille-s.non { background:var(--fond-erreur); color:var(--erreur); } .pastille-s.majeure,.pastille-s.reserves { background:var(--fond-alerte); color:var(--alerte-texte); }

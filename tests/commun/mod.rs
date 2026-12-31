@@ -1380,7 +1380,7 @@ pub fn attendre_statut(projet: &Projet, id: u64, statut: &str) {
 
 /// La pause du traitement, `null` sans pause.
 pub fn pause(projet: &Projet) -> Value {
-    donnees(projet, "traitement")["pause"].clone()
+    donnees(projet, "traitement")["pauses"][0].clone()
 }
 
 pub fn remettre_dans_pret(projet: &Projet, id: u64) {

@@ -13,7 +13,7 @@ use commun::{
     FICHIER_KANBAN, KANBAN_ILLISIBLE, MCP_ILLISIBLE, PLAN_A_FAIRE, PLAN_FAIT, Projet, REUSSIE,
     agir, analyse, attendre_analyse, attendre_que, attente, aucune_session, conclure_l_analyse,
     continuer, demande, donnees, ecrire, evolution_inachevee, fichiers, git, lancer,
-    lire_traitement, page, pas_de_session, poster, projet, refus, regler_les_developpements,
+    lire_traitement, page, pas_de_session, pause, poster, projet, refus, regler_les_developpements,
     reussie, session, suivi, suivi_sh, texte, ticket, un_seul_developpement, vit,
 };
 
@@ -41,7 +41,7 @@ fn REQ015_AC2_une_evolution_inachevee_retient_les_tickets_jusqu_a_terminer() {
     let _kabiri = lancer(&projet, "0");
     assert_eq!(
         traitement(&projet),
-        json!({"pause": null, "pauses": [], "attente": null, "session": null, "sessions": []})
+        json!({"pauses": [], "attente": null, "sessions": []})
     );
     let (statut, corps) = terminer(&projet);
     assert_eq!(
@@ -138,20 +138,18 @@ fn REQ015_AC2_terminer_leve_la_pause() {
     evolution_inachevee(&projet);
     reussie(projet.kanban(&["bloqué", "1", "test rouge"], ""));
     premiere.finir(REUSSIE);
-    attendre_que("pause", || traitement(&projet)["pause"].is_object());
+    attendre_que("pause", || pause(&projet).is_object());
     assert_eq!(
         traitement(&projet),
         json!({
-            "pause": {"ticket": 1, "genre": "echec", "cause": "test rouge"},
             "pauses": [{"ticket": 1, "genre": "echec", "cause": "test rouge"}],
             // L'évolution du ticket bloqué : le suivi vient de la fermer.
             "attente": {"genre": "evolution", "demande": "export"},
-            "session": null,
             "sessions": [],
         })
     );
     assert_eq!(terminer(&projet).0, 200);
-    assert_eq!(traitement(&projet)["pause"], Value::Null);
+    assert_eq!(pause(&projet), Value::Null);
     assert_eq!(session(&projet, 2).lire("entree"), "/factory:improve");
     assert_eq!(continuer(&projet).0, 400);
 }
@@ -325,9 +323,9 @@ fn REQ013_AC4_une_livraison_refusee_met_en_pause_avec_sa_raison() {
         &projet,
         json!({"action": "repondre", "question": question["id"], "reponses": {texte: "Ne pas livrer"}}),
     );
-    attendre_que("pause", || traitement(&projet)["pause"].is_object());
+    attendre_que("pause", || pause(&projet).is_object());
     assert_eq!(
-        traitement(&projet)["pause"],
+        pause(&projet),
         json!({"ticket": 3, "genre": "refus", "cause": ""})
     );
 }
@@ -352,7 +350,7 @@ fn REQ046_AC19_AC20_AC21_des_choix_de_mcp_illisibles_ne_font_rien_demarrer() {
     attendre_que("tickets retenus", || attente(&projet) == mcp);
     aucune_session(&projet, 2);
     assert_eq!(ticket(&projet, 2)["statut"], "prêt");
-    assert_eq!(traitement(&projet)["pause"], Value::Null);
+    assert_eq!(pause(&projet), Value::Null);
 
     // Il passe avant l'évolution inachevée et les activités interrompues.
     evolution_inachevee(&projet);
@@ -401,13 +399,13 @@ fn REQ046_AC19_AC20_AC21_des_choix_de_mcp_illisibles_ne_font_rien_demarrer() {
 
     // Une reprise aussi est retenue, sans pause.
     tri.finir(r#"{"is_error": true, "result": "limite d'usage atteinte"}"#);
-    attendre_que("pause", || traitement(&projet)["pause"].is_object());
+    attendre_que("pause", || pause(&projet).is_object());
     ecrire(&projet, CHOIX, "[]");
     assert_eq!(continuer(&projet).0, 200);
     assert_eq!(attente(&projet), mcp);
     aucune_session(&projet, 3);
     assert_eq!(ticket(&projet, 2)["statut"], "en-cours");
-    assert_eq!(traitement(&projet)["pause"], Value::Null);
+    assert_eq!(pause(&projet), Value::Null);
     assert_eq!(
         fs::read_to_string(projet.dossier.join(CHOIX)).expect("choix"),
         "[]"

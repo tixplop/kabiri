@@ -426,7 +426,7 @@ export function question({
 }
 
 // C-004. `action` : un bouton, facultatif ; `debut`, en gras, aussi.
-export const avis = ({ debut, texte, fichiers = [], action, echec = false }) =>
+export const avis = ({ debut, texte, causes = [], fichiers = [], action, echec = false }) =>
   h(
     'div',
     { class: action ? 'avis appel' : 'avis', role: echec ? 'alert' : 'status' },
@@ -435,6 +435,9 @@ export const avis = ({ debut, texte, fichiers = [], action, echec = false }) =>
       null,
       debut ? [h('b', null, debut), ' '] : null,
       texte,
+      causes.length
+        ? h('ul', { class: 'causes' }, causes.map((cause) => h('li', null, cause)))
+        : null,
       fichiers.length ? listeDeFichiers(fichiers) : null,
     ),
     action,

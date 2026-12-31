@@ -1061,7 +1061,7 @@ fn arrete(projet: &Projet, id: u64) -> Value {
     assert_eq!(statut_http, 200, "{corps}");
     assert_eq!(corps["ticket"], id);
     assert_eq!(corps["kanban"], kanban(projet));
-    assert_eq!(corps["traitement"]["pause"], Value::Null);
+    assert_eq!(corps["traitement"]["pauses"], json!([]));
     assert_eq!(colonne(projet, "à-trier")[0], id);
     let arrete = ticket(projet, id);
     assert_eq!(arrete["cause"], "arrêté à ta demande");

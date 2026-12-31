@@ -868,3 +868,135 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48 REQ077_AC6_AC14_AC15_AC16_AC17
   ]);
   expect(await page.evaluate(() => window.sansRechargement)).toBe(true);
 });
+
+test('REQ101_AC1_REQ098_AC9_REQ097_AC8_AC9 : deux tickets en développement, leurs cartes, les chiffres et les avis de pause (P-028)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  kabiri.ecrire('factory/suivis/historique.js', HISTORIQUE);
+  // Des choix de MCP illisibles : Kabiri ne démarre ni ne reprend rien, les états restent écrits.
+  kabiri.ecrire('mcp.json', '{');
+  const developpe = (id, titre) => ({
+    ...ticket(id, titre, 'en-cours'),
+    pris: '2026-01-03T10:00:00Z',
+    commande: `2026-01-03T10:00:${id}Z`,
+  });
+  const premier = developpe(41, 'Convertir les mesures');
+  const second = developpe(43, 'Écrire une note');
+  const question = {
+    id: 'a',
+    ticket: 43,
+    date: '2026-01-03T11:00:00Z',
+    outil: 'AskUserQuestion',
+    entree: { questions: [{ question: 'Quelle police ?' }] },
+  };
+  ecrireKanban([premier, second], [question]);
+  const suivi = (t, progression, titre, usd, statut = 'en-cours') => ({
+    commande: 'improve',
+    statut,
+    arguments: t.titre,
+    debut: t.commande,
+    progression,
+    etape_courante: 'e',
+    etapes: [{ id: 'e', titre, statut: 'en-cours' }],
+    cout: { usd },
+  });
+  const suivis = {
+    // La session attend dans un terminal : aucune question du kanban pour #41.
+    41: { suivi: suivi(premier, 5, 'Plan', 0.5, 'en-attente'), attend_tests: null },
+    43: { suivi: suivi(second, 62, 'Développement', 1.24), attend_tests: 41 },
+  };
+  let traitement = { pauses: [], attente: null, sessions: [41, 43] };
+  await page.route('**/donnees/suivis.json', (route) => route.fulfill({ json: suivis }));
+  await page.route('**/donnees/traitement.json', (route) => route.fulfill({ json: traitement }));
+  await page.goto(kabiri.adresse);
+  const developpement = colonne(page, 'Développement');
+  const lignes = (id) => page.locator(`.ticket[data-id="${id}"] > *`);
+
+  await expect(titres(page, 'Développement')).toHaveText([premier.titre, second.titre]);
+  await expect(lignes(41)).toHaveText([
+    premier.titre,
+    '#41',
+    'Attend ta réponse',
+    '',
+    '5 % · Plan',
+    '0,50 $ à ce jour',
+  ]);
+  await expect(lignes(43)).toHaveText([
+    second.titre,
+    '#43',
+    'Attend ta réponse',
+    '',
+    '62 % · Attend la fin des tests de #41',
+    '1,24 $ à ce jour',
+  ]);
+  // 2 $ faits, 0,50 $ et 1,24 $ en cours, puis le reste du seul ticket à 10 % ou plus.
+  const cout = page.locator('.chiffres > div').first();
+  await expect(cout.locator('dd')).toContainText('3,74 $');
+  await expect(cout.locator('small')).toHaveText('environ 4,50 $ avec « Analyse » et « Prêt »');
+  // Le journal de chacun des deux se lit.
+  await page.locator('.ticket[data-id="43"]').click();
+  await expect(panneau(page).getByRole('button', { name: 'Lire le journal' })).toBeEnabled();
+  await cliquer(page, 'Fermer');
+
+  suivis[43].attend_tests = null;
+  kabiri.relire();
+  await expect(lignes(43).nth(4)).toHaveText('62 % · Développement');
+
+  // Une cause, l'autre ticket travaille.
+  const REPRISE =
+    'Rien ne démarre avant que tu mettes un ticket dans « Prêt » ou que tu continues.';
+  const retour = { ...ticket(41, premier.titre), cause: 'un test échoue' };
+  const echec = { ticket: 41, genre: 'echec', cause: 'un test échoue.' };
+  const UNE = `En pause. #41 n'a pas abouti : un test échoue. Il est revenu dans « À trier ». ${REPRISE}`;
+  traitement = { pauses: [echec], attente: null, sessions: [43] };
+  ecrireKanban([retour, second]);
+  const pause = page.getByRole('status').filter({ hasText: 'En pause.' });
+  const texte = pause.locator(':scope > span');
+  await expect(texte).toHaveText(`${UNE} #43 continue pendant la pause.`);
+  // #43 fini, la phrase part.
+  ecrireKanban([retour, { ...second, statut: 'fait', fini: '2026-01-03T12:00:00Z' }]);
+  await expect(texte).toHaveText(UNE);
+
+  // Deux causes : un seul avis, un seul « Continuer », le premier arrêté en haut.
+  const coupe = { ...second, cause: 'limite d’usage atteinte' };
+  traitement = {
+    pauses: [echec, { ticket: 43, genre: 'coupure', cause: coupe.cause }],
+    attente: null,
+    sessions: [],
+  };
+  ecrireKanban([retour, coupe]);
+  const causes = pause.locator('ul.causes > li');
+  await expect(causes).toHaveText([
+    "#41 n'a pas abouti : un test échoue. Il est revenu dans « À trier ».",
+    "La session de #43 s'est coupée : limite d’usage atteinte. Il sera repris en premier quand tu continueras.",
+  ]);
+  await expect(pause).toHaveCount(1);
+  await expect(texte).toContainText(`En pause. Deux tickets se sont arrêtés. ${REPRISE}`);
+  await expect(texte).not.toContainText('continue pendant la pause');
+  await expect(pause.getByRole('button')).toHaveText(['Continuer']);
+
+  // Les deux cartes et l'avis à deux causes tiennent, en grand comme sur téléphone.
+  const debordement = () =>
+    page.locator('html').evaluate((e) => e.scrollWidth - e.clientWidth);
+  expect(await debordement()).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(causes.last()).toBeVisible();
+  expect(await debordement()).toBe(0);
+
+  // Les deux autres genres de la liste.
+  traitement = {
+    pauses: [
+      { ticket: 41, genre: 'demande', cause: 'arrêté à ta demande' },
+      { ticket: 38, genre: 'retour', cause: 'des tests sont rouges.' },
+    ],
+    attente: null,
+    sessions: [],
+  };
+  kabiri.relire();
+  await expect(causes).toHaveText([
+    '#41 est arrêté à ta demande. Il est revenu dans « À trier ».',
+    '#38 est fini, mais pas encore dans le projet : des tests sont rouges.',
+  ]);
+});

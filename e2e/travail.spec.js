@@ -366,7 +366,7 @@ test('REQ095_AC2_AC5_AC7_AC8 REQ015_AC3 REQ087_AC8_AC9 REQ093_AC9 REQ014_AC5 : l
     'reviews/revue.md',
     '# Revue — Tout\n\nVerdict : livrable avec réserves\n\n## Constats\n\n### Majeure\n\n| ID | Problème |\n| --- | --- |\n| C-1 | Lent |\n',
   );
-  let traitement = { pause: null, attente: null };
+  let traitement = { pauses: [], attente: null };
   await page.route('**/donnees/traitement.json', (route) => route.fulfill({ json: traitement }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(kabiri.adresse);
@@ -451,7 +451,7 @@ test('REQ095_AC2_AC5_AC7_AC8 REQ015_AC3 REQ087_AC8_AC9 REQ093_AC9 REQ014_AC5 : l
   await page.goto(`${kabiri.adresse}/#/kanban`);
   const attente = avis(page, 'Fichiers non commités.');
   traitement = {
-    pause: null,
+    pauses: [],
     attente: { genre: 'fichiers', fichiers: ['app.js', 'notes.md'] },
   };
   for (const [id, travail] of [
@@ -470,7 +470,7 @@ test('REQ095_AC2_AC5_AC7_AC8 REQ015_AC3 REQ087_AC8_AC9 REQ093_AC9 REQ014_AC5 : l
   }
 
   // Des tests encore rouges après la fusion : la pastille, la pause et le panneau le disent.
-  traitement = { pause: { ticket: 9, genre: 'retour', cause: TESTS_ROUGES }, attente: null };
+  traitement = { pauses: [{ ticket: 9, genre: 'retour', cause: TESTS_ROUGES }], attente: null };
   kabiri.ecrire(
     'factory/suivis/kanban.json',
     contenuKanban([demande(9, 'à-trier', { travail: 'fini', cause: TESTS_ROUGES })]),

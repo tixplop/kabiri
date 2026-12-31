@@ -120,7 +120,7 @@ fn REQ032_AC1_question_pause_suivi_rapport_budget_specs_et_fichiers_sont_annonce
 
     appel.finir(r#"{"is_error": true, "result": "panne"}"#);
     attendre_que("pause", || {
-        !donnees(&projet, "traitement")["pause"].is_null()
+        donnees(&projet, "traitement")["pauses"][0].is_object()
     });
     annonce(&mut page, "pause");
 

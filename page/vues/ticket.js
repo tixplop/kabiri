@@ -807,7 +807,7 @@ function journalDe(etat, t, ticketOuvert) {
   const element = bouton('Lire le journal', {
     action: () => ouvrirJournal(t.id, ticketOuvert(), analyse),
   });
-  const tourne = analyse ? t.analyse.etat === 'en-cours' : etat.traitement?.session === t.id;
+  const tourne = analyse ? t.analyse.etat === 'en-cours' : etat.traitement?.sessions?.includes(t.id);
   if (tourne) return { element: quandEnvoyable(etat, element) };
   const raison = 'Le journal se lit seulement pendant que la session tourne.';
   return { element, raison: indisponible(element, raison).lastChild };

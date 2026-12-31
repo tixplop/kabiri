@@ -55,22 +55,17 @@ function avisQuestion(etat, question) {
 }
 
 const REPRISE = `Rien ne démarre avant que tu mettes un ticket dans ${PRET} ou que tu continues.`;
-// Pour chaque genre de pause : ce qui s'est passé, sans son point, puis la suite.
+const REVENU = 'Il est revenu dans «\u00a0À trier\u00a0».';
+// Pour chaque genre de pause : ce qui s'est passé, sans son point, puis où en est le ticket.
 const PAUSES = {
-  echec: [
-    (n, cause) => `#${n} n'a pas abouti\u00a0: ${cause}`,
-    `Il est revenu dans «\u00a0À trier\u00a0». ${REPRISE}`,
-  ],
+  echec: [(n, cause) => `#${n} n'a pas abouti\u00a0: ${cause}`, REVENU],
   coupure: [
     (n, cause) => `La session de #${n} s'est coupée\u00a0: ${cause}`,
     'Il sera repris en premier quand tu continueras.',
   ],
-  refus: [(n) => `#${n} n'est pas livré, à ta demande`, `Il reste dans ${PRET}. ${REPRISE}`],
-  demande: [
-    (n) => `#${n} est arrêté à ta demande`,
-    `Il est revenu dans «\u00a0À trier\u00a0». ${REPRISE}`,
-  ],
-  retour: [(n, cause) => `#${n} est fini, mais pas encore dans le projet\u00a0: ${cause}`, REPRISE],
+  refus: [(n) => `#${n} n'est pas livré, à ta demande`, `Il reste dans ${PRET}.`],
+  demande: [(n) => `#${n} est arrêté à ta demande`, REVENU],
+  retour: [(n, cause) => `#${n} est fini, mais pas encore dans le projet\u00a0: ${cause}`],
 };
 
 export const constatPause = ({ ticket, genre, cause }) =>
@@ -88,12 +83,26 @@ function versAtelier() {
   return element;
 }
 
-function avisPause(etat, pause, redessiner) {
-  return avis({
-    debut: 'En pause.',
-    texte: `${constatPause(pause)}. ${PAUSES[pause.genre][1]}`,
-    action: duTraitement(etat, 'Continuer', 'continuer', redessiner),
-  });
+const phrasePause = (pause) =>
+  [`${constatPause(pause)}.`, PAUSES[pause.genre][1]].filter(Boolean).join(' ');
+
+// Une cause : sa phrase, la reprise, et l'autre ticket s'il travaille. Deux : une liste.
+function avisPause(etat, pauses, redessiner) {
+  const action = duTraitement(etat, 'Continuer', 'continuer', redessiner);
+  const debut = 'En pause.';
+  if (pauses.length > 1) {
+    const texte = `Deux tickets se sont arrêtés. ${REPRISE}`;
+    return avis({ debut, texte, causes: pauses.map(phrasePause), action });
+  }
+  const [pause] = pauses;
+  const autre = colonneDe(etat, 'en-cours').find((t) => !t.cause && t.id !== pause.ticket);
+  const texte = [
+    phrasePause(pause),
+    // La phrase d'une coupure dit déjà quand le ticket reprend.
+    pause.genre === 'coupure' ? null : REPRISE,
+    autre ? `#${autre.id} continue pendant la pause.` : null,
+  ];
+  return avis({ debut, texte: texte.filter(Boolean).join(' '), action });
 }
 
 function avisAttente(etat, attente, redessiner) {
@@ -168,8 +177,8 @@ const avisArret = () =>
 // L'attente que vise chaque action d'avis.
 const GENRES = { terminer: 'evolution', construire: 'interrompue' };
 // L'action encore proposée : celle qui a échoué garde son alerte tant qu'elle l'est.
-const proposee = (action, pause, attente) =>
-  action === 'continuer' ? Boolean(pause) : GENRES[action] === attente?.genre;
+const proposee = (action, pauses, attente) =>
+  action === 'continuer' ? pauses.length > 0 : GENRES[action] === attente?.genre;
 
 // Les activités interrompues : le début de leur avis et l'action qui en sort.
 const INTERRUPTIONS = {
@@ -204,19 +213,19 @@ export function lesAvis(etat, vue, redessiner) {
   );
   // Ce que Kabiri ne peut pas lire remplace la pause et les attentes, qu'il ne vérifie plus.
   const empechement = kanban ? etat.empechement : undefined;
-  const { pause, attente: retenue } = (!empechement && etat.traitement) || {};
+  const { pauses = [], attente: retenue } = (!empechement && etat.traitement) || {};
   const reprise = Object.hasOwn(INTERRUPTIONS, retenue?.genre) && (kanban || vue === 'en-cours');
   const visibles = kanban || reprise;
   const attente = visibles ? retenue : null;
   // Ce que visait l'action refusée n'est plus là : son alerte non plus.
-  if (visibles && echec && !proposee(echec.action, pause, attente)) echec = null;
+  if (visibles && echec && !proposee(echec.action, pauses, attente)) echec = null;
   return [
     ...questions.map((q) => avisQuestion(etat, q)),
     echec && visibles ? avis({ texte: echec.message, echec: true }) : null,
     empechement
       ? avis({ debut: 'Aucun ticket ne démarre.', texte: empechement, echec: true })
       : null,
-    pause && kanban ? avisPause(etat, pause, redessiner) : null,
+    pauses.length && kanban ? avisPause(etat, pauses, redessiner) : null,
     attente && !reprise ? avisAttente(etat, attente, redessiner) : null,
     reprise ? avisInterruption(etat, attente, redessiner) : null,
     etat.arrete ? avisArret() : null,

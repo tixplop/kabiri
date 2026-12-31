@@ -199,36 +199,45 @@ export function carteTicket(etat, t, redessiner, ...suite) {
   });
 }
 
-// La progression de la commande en cours, sur sa carte.
-function avancement(etat) {
-  const { suivi } = etat;
+// La progression d'une commande en cours, sur sa carte. `questions` : la carte en a déjà une à
+// répondre ; `testsDe` : le ticket dont elle attend la fin des tests.
+function avancement(suivi, { questions, testsDe }) {
   const etape = suivi.etapes?.find((e) => e.id === suivi.etape_courante);
-  const attend = suivi.statut === 'en-attente' && !etat.kanban?.questions?.length;
+  const ou = testsDe ? `Attend la fin des tests de #${testsDe}` : etape?.titre;
   return [
-    attend ? jeton('Attend ta réponse') : null,
+    suivi.statut === 'en-attente' && !questions ? jeton('Attend ta réponse') : null,
     barre(suivi.progression, { libelle: 'Progression', jauge: true, texte: '' }),
-    `${pourcentage(suivi.progression)}${etape ? ` · ${etape.titre}` : ''}`,
+    `${pourcentage(suivi.progression)}${ou ? ` · ${ou}` : ''}`,
     suivi.cout ? `${montant(suivi.cout.usd)} à ce jour` : null,
   ].filter(Boolean);
 }
 
-const enCommande = (etat) => (etat.suivi && !etat.suivi.fin ? etat.suivi : null);
+const enCommande = (suivi) => (suivi && !suivi.fin ? suivi : null);
+
+// Les commandes en cours : `suivi.json` et celle de chaque ticket en développement, une fois
+// chacune.
+function commandesEnCours(etat) {
+  const desTickets = Object.values(etat.suivis ?? {}).map(({ suivi }) => suivi);
+  const lues = [etat.suivi, ...desTickets].map(enCommande).filter(Boolean);
+  return [...new Map(lues.map((s) => [s.debut, s])).values()];
+}
 
 function carteEnCours(etat, t, redessiner) {
-  const suivi = enCommande(etat);
-  const avance = suivi?.debut === t.commande && !t.cause;
+  const { suivi, attend_tests: testsDe } = etat.suivis?.[t.id] ?? {};
+  const avance = enCommande(suivi)?.debut === t.commande && !t.cause;
+  const questions = questionsDe(etat, t).length > 0;
   return carteTicket(
     etat,
     t,
     redessiner,
-    ...(avance ? avancement(etat) : ['Kabiri le reprendra en premier.']),
+    ...(avance ? avancement(suivi, { questions, testsDe }) : ['Kabiri le reprendra en premier.']),
     coutDAnalyse(t),
   );
 }
 
 // Une commande qui avance sans ticket a sa carte dans « Développement ».
 function carteLibre(etat) {
-  const suivi = enCommande(etat);
+  const suivi = enCommande(etat.suivi);
   // Un ticket tout juste pris n'a pas encore sa commande, alors que le suivi est déjà ouvert.
   const porte = (t) =>
     t.commande === suivi?.debut || (t.statut === 'en-cours' && !t.commande && !t.cause);
@@ -239,7 +248,10 @@ function carteLibre(etat) {
     cle: 'cours',
     classe: 'actif',
     titre: nom ?? suivi.commande,
-    details: ['Lancé sans ticket', ...avancement(etat)],
+    details: [
+      'Lancé sans ticket',
+      ...avancement(suivi, { questions: etat.kanban?.questions?.length > 0 }),
+    ],
     on: cliquer(() => {
       location.hash = '#/en-cours';
     }),
@@ -279,15 +291,14 @@ function carteDemande(etat, c) {
 
 function lesChiffres(etat) {
   const faites = demandesFaites(commandesDe(etat));
-  const suivi = enCommande(etat);
-  const cours = suivi && estDemande(suivi) ? suivi : null;
-  if (!faites.length && !cours) return null;
-  const enCoursUsd = cours?.cout?.usd ?? 0;
+  const cours = commandesEnCours(etat).filter(estDemande);
+  if (!faites.length && !cours.length) return null;
+  const usdDe = (c) => c.cout?.usd ?? 0;
   const cout = somme(
     faites.filter((c) => !c.produit),
     (c) => c.usd,
   );
-  const depense = cout + enCoursUsd;
+  const depense = cout + somme(cours, usdDe);
   const usdMedian = mediane(faites.map((c) => c.usd));
   const pret = colonneDe(etat, 'prêt');
   const livraison = pret.findIndex((t) => t.type === 'livraison');
@@ -295,8 +306,10 @@ function lesChiffres(etat) {
   const demandes = [...colonneDe(etat, 'analyse'), ...avant].filter(
     (t) => t.type === 'demande',
   ).length;
-  const reste =
-    cours?.progression >= 10 ? (enCoursUsd * 100) / cours.progression - enCoursUsd : 0;
+  // Sous 10 %, une demande ne dit pas encore ce qu'il lui reste à coûter.
+  const reste = somme(cours, (c) =>
+    c.progression >= 10 ? (usdDe(c) * 100) / c.progression - usdDe(c) : 0,
+  );
   const prevu = montant(depense + reste + demandes * usdMedian);
   const delais = faites.map((c) => delai(etat, c)).filter(Boolean);
   const taches = somme(faites, (c) => c.taches.length);
@@ -306,7 +319,7 @@ function lesChiffres(etat) {
       [
         `Coût depuis ${derniereVersion(commandesDe(etat)) || 'le début'}`,
         montant(depense),
-        demandes || cours
+        demandes || cours.length
           ? `environ ${prevu}${livraison < 0 ? ' avec «\u00a0Analyse\u00a0» et «\u00a0Prêt\u00a0»' : ' à la livraison'}`
           : 'pas encore livré',
       ],

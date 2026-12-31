@@ -121,6 +121,16 @@ function questionSousLesYeux(avant, apres, vue) {
   return [...deLaListe, ...duFil].some((id) => !connues.has(id) && !lues?.includes(id));
 }
 
+// Chaque cause de pause qui n'était pas là, une à une.
+function pausesNouvelles(avant, apres, tu) {
+  const connues = new Set((avant.traitement.pauses ?? []).map((p) => JSON.stringify(p)));
+  return (apres.traitement?.pauses ?? [])
+    .filter((p) => !connues.has(JSON.stringify(p)))
+    // L'arrêt demandé ici n'apprend rien à cette page.
+    .filter((p) => !(p.genre === 'demande' && tu(p.ticket)))
+    .map((p) => ({ titre: 'En pause', texte: constatPause(p), attend: true }));
+}
+
 // Les annonces de `avant` à `apres` : `{ titre, texte, attend, question, discussion }`, les trois
 // dernières au plus, dans l'ordre tickets, discussion, pause, questions. `tu` : les tickets qu'une
 // action d'ici vise. `vue` : la discussion sous les yeux, rien d'elle n'est dans les annonces, ou
@@ -131,13 +141,7 @@ export function aAnnoncer(avant, apres, tu = () => false, vue = null) {
   const annonces = colonnesChangees(avant, apres, tu);
   const suivies = lignesSuivies(avant, apres, vue);
   annonces.push(...suivies.flatMap(proposeEtRepondu));
-  const pause = apres.traitement?.pause;
-  const nouvelle = JSON.stringify(pause) !== JSON.stringify(avant.traitement?.pause);
-  // L'arrêt demandé ici n'apprend rien à cette page.
-  const demandeeIci = pause?.genre === 'demande' && tu(pause.ticket);
-  if (avant.traitement !== undefined && pause && nouvelle && !demandeeIci) {
-    annonces.push({ titre: 'En pause', texte: constatPause(pause), attend: true });
-  }
+  if (avant.traitement !== undefined) annonces.push(...pausesNouvelles(avant, apres, tu));
   const questions = [];
   if (avant.kanban !== undefined) questions.push(...(apres.kanban?.questions ?? []));
   const posees = questions.map((question) => ({ question }));

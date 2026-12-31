@@ -6,7 +6,7 @@ import { aAnnoncer, notifier } from './notifications.js';
 const lu = (tickets = [], questions = [], pause = null, historique = []) => ({
   projet: { import: null },
   kanban: { tickets, questions },
-  traitement: { pause, attente: null },
+  traitement: { pauses: pause ? [pause] : [], attente: null },
   historique,
 });
 const ticket = (statut, autres) => ({
@@ -165,6 +165,24 @@ test('REQ014_AC18 : un arrêt demandé est tu sur la page qui l’a demandé, an
   assert.deepEqual(aAnnoncer(lu(), lu([], [], PAUSE), (id) => id === 8), [EN_PAUSE]);
 });
 
+test('REQ101_AC7 : une seconde pause s’annonce sous son numéro, sans répéter la première', () => {
+  const seconde = { ticket: 9, genre: 'coupure', cause: 'limite d’usage atteinte' };
+  const causes = (...pauses) => ({ ...lu(), traitement: { pauses, attente: null } });
+  const coupee = {
+    titre: 'En pause',
+    texte: "La session de #9 s'est coupée\u00a0: limite d’usage atteinte",
+    attend: true,
+  };
+  assert.deepEqual(aAnnoncer(causes(PAUSE), causes(PAUSE, seconde)), [coupee]);
+  assert.deepEqual(aAnnoncer(causes(), causes(PAUSE, seconde)), [EN_PAUSE, coupee]);
+  assert.deepEqual(aAnnoncer(causes(PAUSE, seconde), causes(PAUSE, seconde)), []);
+  // La première levée de la liste, celle qui reste ne se redit pas.
+  assert.deepEqual(aAnnoncer(causes(PAUSE, seconde), causes(seconde)), []);
+  // L'arrêt demandé ici reste muet à côté d'une autre cause.
+  const demande = { ticket: 9, genre: 'demande', cause: 'arrêté à ta demande' };
+  assert.deepEqual(aAnnoncer(causes(), causes(PAUSE, demande), (id) => id === 9), [EN_PAUSE]);
+});
+
 test('REQ040_AC5_AC7 : une question de la prise en charge est annoncée sous son nom', () => {
   const entree = { questions: [{ question: 'Quelle version de départ ?' }] };
   const questions = [
@@ -295,7 +313,7 @@ test('REQ010_AC27 : la discussion affichée tait ses annonces, et elles seules',
   const apres = {
     ...fil([message('repondu', { questions: [posee()] })], troisProposes),
     ...{ kanban: { tickets: [ticket('fait')], questions: [question] } },
-    traitement: { pause: PAUSE, attente: null },
+    traitement: { pauses: [PAUSE], attente: null },
   };
   const avant = { ...enCours, kanban: { tickets: [ticket('en-cours')], questions: [] } };
   const tickets = ['#8 est fait', 'En pause', '#9 demande une autorisation'];
@@ -357,7 +375,7 @@ test('REQ010_AC26_AC27 : une question de la discussion sous les yeux ne donne qu
   const ensemble = lire({
     ...autre('q2'),
     kanban: { tickets: [ticket('fait')], questions: [autorisation] },
-    traitement: { pause: PAUSE, attente: null },
+    traitement: { pauses: [PAUSE], attente: null },
   });
   assert.deepEqual(ensemble, {
     sons: 1,
@@ -428,7 +446,7 @@ test('REQ010_AC11 : tickets, proposition, réponse, pause puis questions, discus
     ['#8 est fait', ...discussion],
   );
   assert.deepEqual(
-    titres(aAnnoncer(enCours, { ...sansQuestion, traitement: { pause: PAUSE, attente: null } })),
+    titres(aAnnoncer(enCours, { ...sansQuestion, traitement: { pauses: [PAUSE], attente: null } })),
     [...discussion, 'En pause'],
   );
 });

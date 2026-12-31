@@ -153,7 +153,7 @@ fn REQ091_AC2_AC3_AC6_REQ087_AC1_REQ095_AC1_AC3_le_projet_qui_a_avance_est_fusio
         "Sans conflit · suite complète en cours",
     );
     assert_eq!(donnees(&projet, "suivi")["statut"], "en-cours");
-    assert_eq!(donnees(&projet, "traitement")["session"], Value::Null);
+    assert_eq!(donnees(&projet, "traitement")["sessions"], json!([]));
     assert_eq!(ticket(&projet, 1)["statut"], "en-cours");
     assert_eq!(tete(&projet.dossier, "master"), du_projet);
     assert_eq!(lu(projet.memoire("factory/decisions.md")), memoire);
@@ -671,7 +671,7 @@ fn REQ093_AC1_AC3_AC8_REQ095_AC2_un_conflit_est_resolu_par_une_session_dans_la_c
     assert!(!dossier.join("projet/package.json").exists());
     attendre_etape(&projet, "en-cours", "Conflit à résoudre : main.rs, REQ-009");
     // Son journal, ses questions et ses autorisations sont ceux d'un développement.
-    assert_eq!(donnees(&projet, "traitement")["session"], 1);
+    assert_eq!(donnees(&projet, "traitement")["sessions"], json!([1]));
     let journal_lu = projet.requete_retenue("/donnees/journal.json?ticket=1", &[]);
     assert_eq!(journal_lu.statut, 200, "{}", journal_lu.corps);
     let mut relais = Relais::de_la_session(&fusion);
