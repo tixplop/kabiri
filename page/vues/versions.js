@@ -1,7 +1,7 @@
 // V-009 — Versions : le coût et le temps par tâche livrée, par version de la factory et modèles.
-import { estDemande, grouper, somme } from '../commandes.js';
+import { estDemande, grouper, somme, sommeDesCouts } from '../commandes.js';
 import { enTete, h, tableau } from '../composants.js';
-import { dureeActive, jourCourt, nombre, total } from '../format.js';
+import { dureeActive, jourCourt, nombre, prix, total } from '../format.js';
 import { derniere, preparer } from './statistiques.js';
 import { commandesDe } from './ticket.js';
 
@@ -14,11 +14,13 @@ function groupes(commandes, cle) {
 function parGroupe(liste, nom) {
   const lignes = liste.map(([cle, demandes]) => {
     const n = somme(demandes, (c) => c.taches.length);
+    const { usd, sans } = sommeDesCouts(demandes);
     return {
       cle,
       demandes,
       n,
-      cout: somme(demandes, (c) => c.usd) / n,
+      cout: usd / n,
+      sans,
       temps: somme(demandes, (c) => c.actif) / n,
       corrections: somme(demandes, (c) => somme(c.taches, (t) => t.corrections)) / n,
     };
@@ -37,7 +39,7 @@ function parGroupe(liste, nom) {
       h('td', { class: 'g' }, periode),
       h('td', null, x.demandes.length + (peu ? ' *' : '')),
       h('td', null, x.n),
-      h('td', null, total(x.cout)),
+      h('td', null, prix({ usd: x.cout, sans: x.sans }, { ecrire: total })),
       h('td', { class: 'g part-cout' }, trace),
       h('td', null, dureeActive(x.temps)),
       h('td', null, nombre(x.corrections, 2)),

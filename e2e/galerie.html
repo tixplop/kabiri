@@ -250,7 +250,7 @@ const monterLaDiscussion = () => {
   const mcp = C.mcpDeDiscussion();
   const outils = C.h('div', { class: 'outils' },
     C.h('div', null, C.h('h2', null, 'Partager une recette sans créer de compte'),
-      C.h('p', { class: 'doux petit mesures' }, C.h('span', null, 'Coût estimé de la discussion : 0,42 $'), mcp.element)),
+      C.h('p', { class: 'doux petit mesures' }, C.h('span', null, 'Coût estimé de la discussion : 0,42 €'), mcp.element)),
     C.h('div', null, C.bouton('Nouvelle discussion')));
   const limites = [{ nom: 'Session', reste: 14 }, { nom: 'Semaine, tous les modèles', reste: 62 }, { nom: 'Semaine, Opus', reste: 88 }];
   const page = document.querySelector('main');

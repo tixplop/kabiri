@@ -20,10 +20,16 @@ export function mediane(valeurs) {
   return n % 2 ? triees[n >> 1] : (triees[n / 2 - 1] + triees[n / 2]) / 2;
 }
 
-// Le prix des appels d'une commande ou d'une tâche.
-const cout = (agents = []) => ({
+// Le coût des appels d'une commande, d'une tâche ou d'un suivi : ses dollars, et ses appels sans
+// tarif.
+export const coutDe = (agents = []) => ({
   usd: somme(agents, (a) => a.usd),
-  sans: somme(agents, (a) => a.sans_tarif),
+  sans: somme(agents, (a) => a.sans_tarif ?? 0),
+});
+// La somme de coûts `{ usd, sans }`.
+export const sommeDesCouts = (liste) => ({
+  usd: somme(liste, (c) => c.usd),
+  sans: somme(liste, (c) => c.sans),
 });
 
 // Dans l'ordre de leur début. `produit` : la version qui a livré la commande, sinon `null`.
@@ -45,9 +51,9 @@ export function lireCommandes(texte) {
     .map((c) => ({
       ...c,
       id: c.debut,
-      ...cout(c.agents),
+      ...coutDe(c.agents),
       agents: c.agents ?? [],
-      taches: (c.taches ?? []).map((t) => ({ ...t, ...cout(t.agents) })),
+      taches: (c.taches ?? []).map((t) => ({ ...t, ...coutDe(t.agents) })),
     }))
     .sort((a, b) => a.debut.localeCompare(b.debut));
   for (const c of commandes) {

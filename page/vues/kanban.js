@@ -1,11 +1,13 @@
 // V-004 — le kanban : « Nouveau ticket », chiffres et six colonnes, avec le glisser-déposer.
 import {
+  coutDe,
   demandesFaites,
   derniereVersion,
   estDemande,
   grouper,
   mediane,
   somme,
+  sommeDesCouts,
 } from '../commandes.js';
 import {
   avis,
@@ -27,6 +29,7 @@ import {
   nombre,
   pluriel,
   pourcentage,
+  prix,
   sansPoint,
 } from '../format.js';
 import { VERDICTS, compte } from './revues.js';
@@ -45,7 +48,6 @@ import {
   ouvrirNouveau,
   ouvrirTicket,
   ouvrirVersion,
-  prix,
   rapportDe,
   ticketsDe,
 } from './ticket.js';
@@ -211,7 +213,7 @@ export function avancement(suivi, { questions, testsDe }) {
   ].filter(Boolean);
 }
 
-const coutACeJour = ({ cout }) => (cout ? `${montant(cout.usd)} à ce jour` : null);
+const coutACeJour = ({ cout }) => (cout ? prix(coutDe([cout]), { suite: 'à ce jour' }) : null);
 
 const enCommande = (suivi) => (suivi && !suivi.fin ? suivi : null);
 
@@ -301,11 +303,10 @@ function lesChiffres(etat) {
   const cours = commandesEnCours(etat).filter(estDemande);
   if (!faites.length && !cours.length) return null;
   const usdDe = (c) => c.cout?.usd ?? 0;
-  const cout = somme(
-    faites.filter((c) => !c.produit),
-    (c) => c.usd,
-  );
-  const depense = cout + somme(cours, usdDe);
+  const depense = sommeDesCouts([
+    ...faites.filter((c) => !c.produit),
+    ...cours.map((c) => coutDe(c.cout ? [c.cout] : [])),
+  ]);
   const usdMedian = mediane(faites.map((c) => c.usd));
   const pret = colonneDe(etat, 'prêt');
   const livraison = pret.findIndex((t) => t.type === 'livraison');
@@ -317,7 +318,7 @@ function lesChiffres(etat) {
   const reste = somme(cours, (c) =>
     c.progression >= 10 ? (usdDe(c) * 100) / c.progression - usdDe(c) : 0,
   );
-  const prevu = montant(depense + reste + demandes * usdMedian);
+  const prevu = montant(depense.usd + reste + demandes * usdMedian);
   const delais = faites.map((c) => delai(etat, c)).filter(Boolean);
   const taches = somme(faites, (c) => c.taches.length);
   const corrections = somme(faites, (c) => somme(c.taches, (t) => t.corrections));
@@ -325,7 +326,7 @@ function lesChiffres(etat) {
     [
       [
         `Coût depuis ${derniereVersion(commandesDe(etat)) || 'le début'}`,
-        montant(depense),
+        prix(depense),
         demandes || cours.length
           ? `environ ${prevu}${livraison < 0 ? ' avec «\u00a0Analyse\u00a0» et «\u00a0Prêt\u00a0»' : ' à la livraison'}`
           : 'pas encore livré',
@@ -494,7 +495,7 @@ function colonneLivre(etat) {
         classe: i ? '' : 'livraison',
         titre: version,
         details: [
-          `${pluriel(demandes.length, 'demande')} · ${montant(somme(demandes, (c) => c.usd))}`,
+          `${pluriel(demandes.length, 'demande')} · ${prix(sommeDesCouts(demandes))}`,
         ],
         on: cliquer(() => ouvrirVersion(etat, version)),
       }),

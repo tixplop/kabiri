@@ -1,6 +1,6 @@
 // V-008 — Statistiques : le coût et le temps des commandes passées, et le détail d'une demande ou
 // d'une tâche. Repris de simple-factory.
-import { ROLES, grouper, mediane, somme } from '../commandes.js';
+import { ROLES, grouper, mediane, somme, sommeDesCouts } from '../commandes.js';
 import {
   bandes,
   champ,
@@ -13,16 +13,23 @@ import {
 } from '../composants.js';
 import {
   COMMANDES,
+  dateEntiere,
   dureeActive,
+  enEuros,
+  eurosPourUnDollar,
   jourCourt,
-  montant,
   nombre,
   pluriel,
+  prix,
   quand,
+  tauxUtilise,
   tokens,
   total,
 } from '../format.js';
-import { DELAIS, commandesDe, delai, prix, texteCommande as nom } from './ticket.js';
+import { DELAIS, commandesDe, delai, texteCommande as nom } from './ticket.js';
+
+// Un coût cumulé, avec son « + ».
+const cumul = (cout) => prix(cout, { ecrire: total });
 
 const GROUPES = {
   demandes: ['build', 'improve'],
@@ -179,13 +186,13 @@ const delais = (etat, liste) => liste.map((c) => delai(etat, c)).filter(Boolean)
 
 function lesChiffres(etat, liste) {
   const taches = somme(liste, (c) => c.taches.length);
-  const cout = somme(liste, (c) => c.usd);
+  const cout = sommeDesCouts(liste);
   const attentes = delais(etat, liste);
   return chiffres(
     [
       [
         'Coût estimé',
-        total(cout),
+        cumul(cout),
         `médiane ${total(mediane(liste.map((c) => c.usd)))} par demande`,
       ],
       [
@@ -195,7 +202,11 @@ function lesChiffres(etat, liste) {
       ],
       ['Demandes', nombre(liste.length), `${nombre(taches)} tâches livrées`],
       taches
-        ? ['Coût complet par tâche', total(cout / taches), 'spécification et contrôles compris']
+        ? [
+            'Coût complet par tâche',
+            cumul({ usd: cout.usd / taches, sans: cout.sans }),
+            'spécification et contrôles compris',
+          ]
         : null,
       taches
         ? [
@@ -219,7 +230,13 @@ function lesChiffres(etat, liste) {
 // Un point par demande, par jour ou par semaine.
 function points(liste) {
   if (choisi.gran === 'demande') {
-    return liste.map((c) => ({ date: c.debut, usd: c.usd, actif: c.actif, commandes: [c] }));
+    return liste.map((c) => ({
+      date: c.debut,
+      usd: c.usd,
+      sans: c.sans,
+      actif: c.actif,
+      commandes: [c],
+    }));
   }
   const groupes = new Map();
   for (const c of liste) {
@@ -227,8 +244,9 @@ function points(liste) {
     debut.setHours(0, 0, 0, 0);
     if (choisi.gran === 'semaine') debut.setDate(debut.getDate() - ((debut.getDay() + 6) % 7));
     const date = debut.toISOString();
-    const point = groupes.get(date) ?? { date, usd: 0, actif: 0, commandes: [] };
+    const point = groupes.get(date) ?? { date, usd: 0, sans: 0, actif: 0, commandes: [] };
     point.usd += c.usd;
+    point.sans += c.sans;
     point.actif += c.actif;
     point.commandes.push(c);
     groupes.set(date, point);
@@ -236,7 +254,7 @@ function points(liste) {
   return [...groupes.values()];
 }
 
-function bulle({ date, usd, actif, commandes }) {
+function bulle({ date, usd, sans, actif, commandes }) {
   const seule = commandes.length === 1;
   const jourLong = new Date(date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
   const quandPoint =
@@ -250,7 +268,7 @@ function bulle({ date, usd, actif, commandes }) {
     h(
       'div',
       null,
-      h('b', null, total(usd)),
+      h('b', null, cumul({ usd, sans })),
       ' · ',
       h('b', null, dureeActive(actif)),
       ` · ${somme(commandes, (c) => c.taches.length)} tâches`,
@@ -272,7 +290,7 @@ function lesGraphiques(liste) {
     graphique(
       P.map((p) => ({
         valeur: valeur(p),
-        nom: `${jourCourt(p.date)} : ${total(p.usd)}, ${dureeActive(p.actif)}`,
+        nom: `${jourCourt(p.date)} : ${cumul(p)}, ${dureeActive(p.actif)}`,
         bulle: () => bulle(p),
         clic: p.commandes.length === 1 ? aller(adresse(p.commandes[0])) : null,
       })),
@@ -306,7 +324,7 @@ function lesGraphiques(liste) {
           h('span', null, h('i', { class: 'mediane-l' }), 'médiane des 10 dernières'),
         )
       : null,
-    trace('dollars', (p) => p.usd, (v) => nombre(v), 'Coût'),
+    trace('euros', (p) => enEuros(p.usd), (v) => nombre(v), 'Coût'),
     trace('heures', (p) => p.actif / 3600, (v) => nombre(v, v % 1 ? 1 : 0), 'Temps de travail'),
     bandes(
       P.map((p) => jourCourt(p.date)),
@@ -365,7 +383,7 @@ function blocVersions(liste) {
   const par = grouper(finies, (c) => c.produit || 'Pas encore livré');
   const rangee = ([version, commandes]) => {
     const n = somme(commandes, (c) => c.taches.length);
-    const cout = somme(commandes, (c) => c.usd);
+    const cout = sommeDesCouts(commandes);
     return h(
       'tr',
       null,
@@ -373,8 +391,8 @@ function blocVersions(liste) {
       h('td', null, commandes.length),
       h('td', null, n || '–'),
       h('td', null, dureeActive(somme(commandes, (c) => c.actif))),
-      h('td', null, total(cout)),
-      h('td', null, n ? total(cout / n) : '–'),
+      h('td', null, cumul(cout)),
+      h('td', null, n ? cumul({ usd: cout.usd / n, sans: cout.sans }) : '–'),
     );
   };
   const tetes = [
@@ -469,7 +487,7 @@ function liste(etat, commandes, redessiner) {
     h(
       'p',
       { class: 'note' },
-      `Coût : tokens au tarif public de l'API, rien n'est facturé à l'appel avec un abonnement. Temps de travail : pauses de plus de 15 minutes entre deux appels exclues, donc sans l'attente de tes réponses.${sansTarif ? ' « + » : des appels d\u2019un modèle sans tarif, non comptés dans le prix.' : ''}`,
+      `Coût : tokens au tarif public de l'API, convertis en euros au taux de ${eurosPourUnDollar()} (${dateEntiere(tauxUtilise().date)}). Avec un abonnement, rien n'est facturé à l'appel. Temps de travail : pauses de plus de 15 minutes entre deux appels exclues, donc sans l'attente de tes réponses.${sansTarif ? ' « + » : des appels d\u2019un modèle sans tarif, non comptés dans le prix.' : ''}`,
     ),
   ].filter(Boolean);
 }
@@ -505,7 +523,10 @@ const fiche = (paires) => chiffres(paires, { carte: true });
 
 function tableAgents(agents) {
   const colonnes = ['appels', 'entree', 'cache_ecriture', 'cache_lecture', 'sortie', 'usd'];
-  const somme6 = Object.fromEntries(colonnes.map((k) => [k, somme(agents, (a) => a[k])]));
+  const totaux = {
+    ...Object.fromEntries(colonnes.map((k) => [k, somme(agents, (a) => a[k])])),
+    sans_tarif: somme(agents, (a) => a.sans_tarif ?? 0),
+  };
   const rangee = (role, m, a, classe) =>
     h(
       'tr',
@@ -516,7 +537,7 @@ function tableAgents(agents) {
       h('td', null, tokens(a.entree + a.cache_ecriture)),
       h('td', null, tokens(a.cache_lecture)),
       h('td', null, tokens(a.sortie)),
-      h('td', null, total(a.usd)),
+      h('td', null, cumul({ usd: a.usd, sans: a.sans_tarif })),
     );
   const tetes = [
     enTete('Agent', { classe: 'g' }),
@@ -529,7 +550,7 @@ function tableAgents(agents) {
   return h(
     'div',
     { class: 'carte defile' },
-    tableau(tetes, [lignes, rangee('Total', '', somme6, 'total')]),
+    tableau(tetes, [lignes, rangee('Total', '', totaux, 'total')]),
   );
 }
 
@@ -553,7 +574,7 @@ function tableTaches(c) {
     { class: 'total' },
     h('td', { class: 'g', colspan: 3 }, 'Total des tâches'),
     h('td', null, dureeActive(somme(c.taches, (t) => t.actif))),
-    h('td', null, total(somme(c.taches, (t) => t.usd))),
+    h('td', null, cumul(sommeDesCouts(c.taches))),
   );
   return h('div', { class: 'carte defile' }, tableau(tetes, [c.taches.map(rangee), totalDes]));
 }

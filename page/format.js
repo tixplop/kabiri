@@ -1,4 +1,5 @@
-// Dates, durées et montants, écrits de la même façon dans toutes les vues.
+// Dates, durées et montants, écrits de la même façon dans toutes les vues. Seul ce module convertit
+// les coûts, gardés en dollars, en euros.
 
 export const nombre = (x, decimales = 0) =>
   x.toLocaleString('fr-FR', {
@@ -6,11 +7,34 @@ export const nombre = (x, decimales = 0) =>
     maximumFractionDigits: decimales,
   });
 
-export const montant = (usd) =>
-  usd > 0 && usd < 0.01 ? '< 0,01\u00a0$' : `${nombre(usd, 2)}\u00a0$`;
+// Le taux de Kabiri, en euros pour 1 dollar. Source : Banque centrale européenne, taux de référence
+// du 30/12/2026, 1 € = 1,0597 $
+// (https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml), inversé : 0.9437.
+const TAUX_KABIRI = { valeur: 0.9437, date: '2026-12-30' };
+let taux = TAUX_KABIRI;
 
-// Un coût cumulé : sans les centimes à partir de mille dollars.
-export const total = (usd) => (usd >= 1000 ? `${nombre(usd)}\u00a0$` : montant(usd));
+// `choix` : `{ valeur, date }` des réglages du projet ; sans lui, le taux de Kabiri.
+export const reglerLeTaux = (choix) => {
+  taux = choix ?? TAUX_KABIRI;
+};
+export const tauxUtilise = () => ({ ...taux, choisi: taux !== TAUX_KABIRI });
+export const ecrireTaux = (valeur) =>
+  valeur.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 20 });
+export const eurosPourUnDollar = () => `${ecrireTaux(taux.valeur)}\u00a0€ pour 1 dollar`;
+export const enEuros = (usd) => usd * taux.valeur;
+
+export const montant = (usd) => {
+  const euros = enEuros(usd);
+  return euros > 0 && euros < 0.01 ? '< 0,01\u00a0€' : `${nombre(euros, 2)}\u00a0€`;
+};
+
+// Un coût cumulé : sans les centimes à partir de mille euros.
+export const total = (usd) =>
+  enEuros(usd) >= 1000 ? `${nombre(enEuros(usd))}\u00a0€` : montant(usd);
+
+// Un coût réel : « + » quand des appels n'ont pas de tarif (`sans`), puis `suite`.
+export const prix = ({ usd, sans }, { suite, ecrire = montant } = {}) =>
+  [`${ecrire(usd)}${sans ? ' +' : ''}`, suite].filter(Boolean).join(' ');
 
 export const pourcentage = (valeur) => `${valeur}\u00a0%`;
 
@@ -48,6 +72,14 @@ export function jour(date) {
     year: annee,
   });
 }
+
+// « 31 décembre 2026 » ; `date` : AAAA-MM-JJ.
+export const dateEntiere = (date) =>
+  new Date(`${date}T12:00:00`).toLocaleDateString('fr-FR', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
 
 // L'heure à celle de l'appareil, et avant elle le jour, vide pour aujourd'hui.
 function jourEtHeure(iso) {

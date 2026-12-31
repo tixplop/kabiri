@@ -1,6 +1,7 @@
 // Lecture de ce que Kabiri donne de la mémoire du projet, quand il annonce un changement, et envoi
 // des actions sur les tickets.
 import { lireCommandes } from './commandes.js';
+import { reglerLeTaux } from './format.js';
 
 // Entre deux dessins de la page, sans lecture : les durées affichées avancent.
 const PERIODE = 1000;
@@ -138,8 +139,14 @@ async function lire(nom) {
 let enLecture = false;
 let demandee = false;
 
+// Tout dessin se fait au taux des réglages lus ; illisibles, à celui de Kabiri.
+function transmettre() {
+  reglerLeTaux(etat.reglages?.taux);
+  recevoir(etat);
+}
+
 function montrer() {
-  if (etat.projet) recevoir(etat);
+  if (etat.projet) transmettre();
 }
 
 export async function relire() {
@@ -259,7 +266,7 @@ async function remplacer(cle, chemin, corps) {
   const recu = await poster(chemin, corps);
   actions += 1;
   etat[cle] = recu;
-  recevoir(etat);
+  transmettre();
   return recu;
 }
 
@@ -277,7 +284,7 @@ export async function agirSurLaDiscussion(corps) {
   const recu = await poster('/api/discussion', corps);
   actions += 1;
   etat.fils.set(recu.id, recu);
-  recevoir(etat);
+  transmettre();
   return recu;
 }
 
@@ -291,5 +298,5 @@ async function envoyer(corps, { delai } = {}) {
     delete etat.historique;
     relire();
   }
-  recevoir(etat);
+  transmettre();
 }

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { bouton, git, lancerKabiri } from './aides.js';
+import { bouton, git, lancerKabiri, choisirTaux } from './aides.js';
 
 const AUCUNE =
   "Aucune commande pour l'instant. Elle apparaîtra ici dès qu'un atelier, une construction ou un ticket démarre.";
@@ -37,6 +37,7 @@ const suivi = (...args) =>
 
 async function lancer(context) {
   kabiri = await lancerKabiri();
+  choisirTaux(kabiri);
   await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
 }
@@ -83,7 +84,7 @@ test('REQ019_AC1_AC3 : « Construire », puis la question sur la stack (P-001)',
     ...lu,
     cout: { ...cout, cache_ecriture: 0, cache_lecture: 0 },
   });
-  await expect(page.locator('.global')).toContainText('environ 1,90 $');
+  await expect(page.locator('.global')).toContainText('environ 1,71 €');
 
   // Pendant la construction, l'atelier dit pourquoi ses boutons attendent.
   await page.getByRole('link', { name: 'Atelier' }).click();

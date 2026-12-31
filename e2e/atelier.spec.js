@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { bouton, debordement, lancerKabiri } from './aides.js';
+import { bouton, debordement, lancerKabiri, choisirTaux } from './aides.js';
 
 const IDEE = 'un carnet de recettes pour retrouver vite ce que je cuisine';
 const IDEE_VIDE = 'Écris ton idée en une phrase avant de commencer.';
@@ -61,6 +61,7 @@ async function relue(page) {
 
 test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)', async ({ page, context }) => {
   kabiri = await lancerKabiri();
+  choisirTaux(kabiri);
   await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
   const image = join(kabiri.dossier, MAQUETTE);
@@ -95,7 +96,7 @@ test('REQ016_AC2_AC4_AC5_AC6_AC7_AC8 : de l’idée à la spec validée (P-001)'
   await expect(arreter).toBeEnabled();
   await expect(phases.getByRole('listitem')).toHaveCount(7);
   await expect(courante).toHaveText('1Problème');
-  await expect(phases).toContainText("Coût estimé de l'atelier : 0,00 $");
+  await expect(phases).toContainText("Coût estimé de l'atelier : 0,00 €");
 
   // La phase 5 et ses écrans, en images.
   kabiri.ecrire('specs/produit.md', SPEC('en cours · Phase: 5'));

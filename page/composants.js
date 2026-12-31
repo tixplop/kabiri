@@ -28,6 +28,20 @@ const svg = (balise, attributs, ...enfants) =>
 let compteur = 0;
 const identifiant = (prefixe) => `${prefixe}-${++compteur}`;
 
+// Un texte de coût d'un panneau ouvert, qui n'est pas redessiné : `reecrireLesCouts` le refait,
+// seul, quand le taux change.
+export function texteDeCout(ecrire) {
+  const element = h('span', { 'data-cout': 'panneau' }, ecrire());
+  element.ecrire = ecrire;
+  return element;
+}
+export function reecrireLesCouts() {
+  for (const element of document.querySelectorAll('[data-cout]')) {
+    const texte = element.ecrire();
+    if (element.textContent !== texte) element.textContent = texte;
+  }
+}
+
 // Message d'erreur, vide tant qu'il n'y a rien à dire.
 export const zoneErreur = () => h('p', { class: 'erreur', role: 'alert', id: identifiant('erreur') });
 
@@ -1837,14 +1851,14 @@ export function repartition(paires, ecrire) {
   return h(
     'div',
     { class: precise ? 'rep' : 'rep trois' },
-    paires.map(([nom, valeur, precision]) => {
+    paires.map(([nom, valeur, precision], rang) => {
       const trace = h('div', { class: 'trace' });
       trace.style.width = `${(valeur * 100) / max}%`;
       return [
         h('span', null, nom),
         h('div', { class: 'piste' }, trace),
         precise ? h('span', { class: 'n doux' }, precision) : null,
-        h('span', { class: 'n' }, ecrire(valeur)),
+        h('span', { class: 'n' }, ecrire(valeur, rang)),
       ];
     }),
   );

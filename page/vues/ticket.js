@@ -1,6 +1,15 @@
 // V-010 — les panneaux des tickets : créer, lire, modifier, déplacer, supprimer ; bilan d'une
 // demande faite et contenu d'une version. Repris de simple-factory.
-import { ROLES, demandesFaites, derniereVersion, mediane, somme } from '../commandes.js';
+import {
+  ROLES,
+  coutDe,
+  demandesFaites,
+  derniereVersion,
+  grouper,
+  mediane,
+  somme,
+  sommeDesCouts,
+} from '../commandes.js';
 import {
   analyseAPlier,
   avis,
@@ -18,6 +27,7 @@ import {
   pastille,
   placerPile,
   repartition,
+  texteDeCout,
   toastActif,
 } from '../composants.js';
 import { aCocher, phraseDAttente } from '../dependances.js';
@@ -32,6 +42,7 @@ import {
   montant,
   nombre,
   pluriel,
+  prix,
   quand,
   sansPoint,
 } from '../format.js';
@@ -68,7 +79,6 @@ export const texteCommande = (c) =>
   c.arguments || `${COMMANDES[c.commande]}${c.produit ? ` ${c.produit}` : ''}`;
 // Une commande porte le titre de son ticket, sinon le texte de la demande.
 export const nomCommande = (etat, c) => ticketDeCommande(etat, c)?.titre || texteCommande(c);
-export const prix = (d) => `${montant(d.usd)}${d.sans ? ' +' : ''}`;
 
 // Délai d'un ticket fait : dans la file, travail de la factory, et le reste.
 export function delai(etat, c) {
@@ -245,7 +255,7 @@ function champsDuModele(modele, aide) {
           modele.titre ? [h('b', null, modele.titre), '\n\n'] : null,
           modele.texte,
         ),
-        note(aide),
+        note(aide()),
       ),
     ],
     // Le titre et le texte remplis ; `null` si un champ est en faute : chacun montre son message
@@ -294,11 +304,16 @@ function choixDuModele(modeles, libres, aide) {
 // `texte` : la demande déjà écrite. `surCree` : appelée une fois le ticket créé.
 export function ouvrirNouveau(etat, texte = '', surCree) {
   const faites = demandesFaites(commandesDe(etat));
-  const habituel = faites.length
-    ? ` Une demande coûte en général ${montant(mediane(faites.map((c) => c.usd)))} et ${dureeActive(mediane(faites.map((c) => c.actif)))} de travail.`
-    : '';
-  const aide = `Si l'écran change, tu approuveras les maquettes avant tout code.${habituel}`;
-  const demande = champDemande('Que veux-tu ?', texte, aide);
+  const habituel = () =>
+    faites.length
+      ? ` Une demande coûte en général ${montant(mediane(faites.map((c) => c.usd)))} et ${dureeActive(mediane(faites.map((c) => c.actif)))} de travail.`
+      : '';
+  // Un nœud par champ qui la montre.
+  const aide = () =>
+    texteDeCout(
+      () => `Si l'écran change, tu approuveras les maquettes avant tout code.${habituel()}`,
+    );
+  const demande = champDemande('Que veux-tu ?', texte, aide());
   const titre = champTitre('');
   const ou = ouLeMettre(etat, 'trier');
   const libres = [demande.element, titre.element];
@@ -451,7 +466,10 @@ function ouvrirRevue(etat, type, t, avant) {
     pied: [
       passees.length
         ? note(
-            `${type === 'audit' ? 'Un audit' : 'Une revue'} coûte en général ${montant(mediane(passees.map((c) => c.usd)))} et ${dureeActive(mediane(passees.map((c) => c.actif)))} (médiane sur ${passees.length}).`,
+            texteDeCout(
+              () =>
+                `${type === 'audit' ? 'Un audit' : 'Une revue'} coûte en général ${montant(mediane(passees.map((c) => c.usd)))} et ${dureeActive(mediane(passees.map((c) => c.actif)))} (médiane sur ${passees.length}).`,
+            ),
           )
         : null,
       note(
@@ -834,14 +852,16 @@ function enTeteDe(t) {
   };
 }
 
-const coutDe = ({ analyse }) =>
-  analyse.cout != null ? `Coût de l'analyse : ${montant(analyse.cout)}` : null;
+const coutDAnalyse = ({ analyse }) =>
+  analyse.cout != null
+    ? texteDeCout(() => `Coût de l'analyse : ${montant(analyse.cout)}`)
+    : null;
 const etatDAnalyse = (texte, variante, t, suite) => [
   h(
     'div',
     { class: 'rang' },
     pastille(texte, { variante }),
-    h('span', { class: 'doux petit' }, coutDe(t)),
+    h('span', { class: 'doux petit' }, coutDAnalyse(t)),
   ),
   note(suite),
 ];
@@ -856,14 +876,17 @@ const ANALYSES = {
       'Une session lit le code et prépare le développement, sans rien modifier.',
     ),
   terminée: (t, attente) => etatDAnalyse('Analyse terminée', 'fait', t, attente),
-  échouée: (t, attente) => [
-    avis({
-      debut: 'Analyse échouée.',
-      texte: `${sansPoint(t.analyse.cause)}. Le ticket sera développé sans cette analyse.`,
-    }),
-    coutDe(t) ? note(coutDe(t)) : null,
-    note(attente),
-  ],
+  échouée: (t, attente) => {
+    const cout = coutDAnalyse(t);
+    return [
+      avis({
+        debut: 'Analyse échouée.',
+        texte: `${sansPoint(t.analyse.cause)}. Le ticket sera développé sans cette analyse.`,
+      }),
+      cout ? note(cout) : null,
+      note(attente),
+    ];
+  },
   interrompue: () =>
     avis({
       debut: 'Analyse interrompue.',
@@ -930,9 +953,11 @@ function ouvrirEnCours(etat, t) {
           x.cout
             ? [
                 'Coût',
-                montant(x.cout.usd),
+                texteDeCout(() => prix(coutDe([x.cout]))),
                 x.progression >= 10 && x.progression < 100
-                  ? `environ ${montant((x.cout.usd * 100) / x.progression)} à la fin`
+                  ? texteDeCout(
+                      () => `environ ${montant((x.cout.usd * 100) / x.progression)} à la fin`,
+                    )
                   : 'à ce jour',
               ]
             : null,
@@ -997,8 +1022,10 @@ export function ouvrirBilan(etat, id) {
   };
   const t = ticketDeCommande(etat, c);
   const attente = delai(etat, c);
-  const roles = new Map();
-  for (const a of c.agents) roles.set(a.agent, (roles.get(a.agent) ?? 0) + a.usd);
+  // Le coût de chaque rôle, du plus cher au moins cher.
+  const roles = [...grouper(c.agents, (a) => a.agent)]
+    .map(([role, agents]) => [role, coutDe(agents)])
+    .sort((a, b) => b[1].usd - a[1].usd);
   const nom = nomCommande(etat, c);
   const attendue = c.rienALivrer ? 'Rien à livrer' : 'pas encore livré';
   const corrections = (q) => (q.corrections ? `${q.corrections} corr. · ` : '');
@@ -1011,7 +1038,7 @@ export function ouvrirBilan(etat, id) {
         : null,
       t?.fusion ? fusionDe(t.fusion) : null,
       chiffres([
-        ['Coût', prix(c), rapport(c.usd, (x) => x.usd)],
+        ['Coût', texteDeCout(() => prix(c)), rapport(c.usd, (x) => x.usd)],
         ['Travail', dureeActive(c.actif), rapport(c.actif, (x) => x.actif)],
         c.taches.length
           ? [
@@ -1031,19 +1058,24 @@ export function ouvrirBilan(etat, id) {
             ),
           ]
         : null,
-      roles.size
+      roles.length
         ? [
             titre2('Où passe le coût'),
             repartition(
-              [...roles].sort((a, b) => b[1] - a[1]).map(([a, usd]) => [ROLES[a] ?? a, usd]),
-              montant,
+              roles.map(([a, cout]) => [ROLES[a] ?? a, cout.usd]),
+              (_, rang) => texteDeCout(() => prix(roles[rang][1])),
             ),
           ]
         : null,
       c.taches.length
         ? [
             titre2('Tâches'),
-            lignes(c.taches.map((q) => [`${q.id} · ${q.titre}`, `${corrections(q)}${prix(q)}`])),
+            lignes(
+              c.taches.map((q) => [
+                `${q.id} · ${q.titre}`,
+                texteDeCout(() => `${corrections(q)}${prix(q)}`),
+              ]),
+            ),
           ]
         : null,
     ],
@@ -1074,7 +1106,7 @@ export function ouvrirVersion(etat, version) {
             'tâche',
           ),
         ],
-        ['Coût', montant(somme(livrees, (c) => c.usd)), 'hors livraison'],
+        ['Coût', texteDeCout(() => prix(sommeDesCouts(livrees))), 'hors livraison'],
         ['Travail', dureeActive(somme(livrees, (c) => c.actif)), 'hors livraison'],
       ]),
       titre2('Demandes'),
@@ -1083,7 +1115,7 @@ export function ouvrirVersion(etat, version) {
           .reverse()
           .map((c) => [
             h('a', { href: `#/d/${c.id}`, class: 'extrait' }, nomCommande(etat, c)),
-            prix(c),
+            texteDeCout(() => prix(c)),
           ]),
       ),
     ],

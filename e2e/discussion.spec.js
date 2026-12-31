@@ -11,6 +11,7 @@ import {
   git,
   lancerKabiri,
   lancerTraitement,
+  choisirTaux,
 } from './aides.js';
 
 const FICHIER = 'factory/suivis/discussion.json';
@@ -30,6 +31,7 @@ const HORS_LIGNE =
 let kabiri;
 test.beforeEach(async ({ context }) => {
   kabiri = await lancerKabiri({ titre: true });
+  choisirTaux(kabiri);
   await kabiri.connecter(context);
   mkdirSync(join(kabiri.dossier, '.kabiri/sessions'), { recursive: true });
 });
@@ -185,7 +187,7 @@ test('REQ070_AC2_AC3_AC5_AC11_REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ06
     "Écris une idée, même vague. L'agent lit le projet, cherche sur le net et te conseille. Il ne modifie rien, sauf avec un MCP que tu as coché dans « Configuration ». Tu peux aussi lui demander des tickets\u00a0: tu les relis avant de les créer.",
     { useInnerText: true },
   );
-  await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 $');
+  await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 €');
   await expect(champ).toHaveAttribute('placeholder', 'Ton message');
   await expect(envoyer).toBeEnabled();
   await expect(nouvelle).toHaveCount(0);
@@ -259,7 +261,7 @@ test('REQ070_AC2_AC3_AC5_AC11_REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ06
   const reponse = filDe(page).locator('.echange.agent .texte-md');
   await expect(reponse.locator('b')).toHaveText('un lien secret');
   await expect(reponse.getByRole('listitem')).toHaveCount(40);
-  await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,42 $');
+  await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,38 €');
   await expect(ligneEtat(page)).toHaveText("L'agent a répondu.");
   await expect(page.getByText(ATTENTE)).toHaveCount(0);
   await expect(envoyer).toBeEnabled();
@@ -326,7 +328,7 @@ test('REQ070_AC2_AC3_AC5_AC11_REQ053_AC1_AC2_AC10_AC13_AC14_AC15_AC18_AC20 REQ06
   await expect(page).toHaveURL(NOUVELLE);
   await expect(page.getByRole('heading', { name: 'De quoi veux-tu discuter ?' })).toBeVisible();
   await expect(filDe(page)).toHaveCount(0);
-  await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 $');
+  await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 €');
   await expect(page.locator('.proposition')).toHaveCount(0);
   await expect(nouvelle).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -738,7 +740,7 @@ test('REQ053_AC11_AC20_AC21 REQ055_AC8_AC12_AC21 REQ064_AC12 REQ065_AC5_AC6_AC12
     await expect(page).toHaveURL(NOUVELLE);
     await expect(page.getByRole('heading', { name: 'De quoi veux-tu discuter ?' })).toBeVisible();
     await expect(avis).toHaveCount(0);
-    await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 $');
+    await expect(cout(page)).toHaveText('Coût estimé de la discussion : 0,00 €');
     await expect(envoyer).toBeEnabled();
     await expect(champDe(page)).toBeFocused();
     // Le fichier illisible reste tel quel.
@@ -1838,14 +1840,14 @@ test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_A
   const montreAlpha = async () => {
     await expect(titreDe(page)).toHaveText('Alpha');
     await expect(deMoi(page).locator('.texte')).toHaveText(['Question Alpha']);
-    await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,10 $');
+    await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,09 €');
     await expect(titreCree(page, '1 ticket créé')).toBeVisible();
     await expect(lignesDe(page)).toHaveText([/^#1 Ticket alpha/]);
   };
   const montreBeta = async () => {
     await expect(titreDe(page)).toHaveText('Beta');
     await expect(deMoi(page).locator('.texte')).toHaveText(['Question Beta']);
-    await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,20 $');
+    await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,18 €');
     await expect(titresDe(page)).toHaveText(['1. Demande beta']);
   };
   const ouvrir = async (titre) => {
@@ -2122,12 +2124,12 @@ test('REQ065_AC2_AC3_AC4_AC5_AC8_AC9_AC10_AC11_AC16_AC22_AC24_AC25_AC28_REQ053_A
   await expect(deMoi(page).locator('.texte')).toHaveText(['Question Delta']);
   await expect(agents(page)).toHaveCount(0);
   await expect(propositionDe(page)).toHaveCount(0);
-  await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,40 $');
+  await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,36 €');
   expect(delta()).toBe(deltaAvant);
   await ouvrir('Alpha');
   await expect(agents(page).last().locator('.texte-md')).toHaveText('Voici pour alpha.');
   await expect(titresDe(page)).toHaveText(['1. Trier par saison']);
-  await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,50 $');
+  await expect(cout(page)).toHaveText('Coût estimé de la discussion : au moins 0,45 €');
 
   // Une réponse ailleurs remplace « L'agent a répondu. » ; à sa fin, la ligne se vide.
   await expect(ligneEtat(page)).toHaveText("L'agent a répondu. Il propose 1 ticket, sous le fil.");
@@ -2767,7 +2769,7 @@ test('REQ072_AC1_AC5_AC8 la part du contexte utilisée est écrite à côté du 
   ecrire('premiere', { contexte: 34.2 });
   ecrire(autre, {});
   const mesures = page.locator('.discussion .outils p');
-  const seul = 'Coût estimé de la discussion : au moins 0,42 $';
+  const seul = 'Coût estimé de la discussion : au moins 0,38 €';
   const mcp = ' · MCP : aucun · Choisir les MCP';
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${kabiri.adresse}/#/discussion/premiere`);
@@ -2791,7 +2793,7 @@ test('REQ072_AC1_AC5_AC8 la part du contexte utilisée est écrite à côté du 
   await expect(titreDe(page)).toHaveText('Ancienne');
   await expect(mesures).toHaveText(`${seul}${mcp}`);
   await aller(page, 'nouvelle');
-  await expect(mesures).toHaveText(`Coût estimé de la discussion : 0,00 $${mcp}`);
+  await expect(mesures).toHaveText(`Coût estimé de la discussion : 0,00 €${mcp}`);
 });
 
 test('REQ073_AC5_AC7_AC11_AC12_AC14_REQ054_AC10 : les MCP de la discussion, du choix à leur état après une réponse', async ({
@@ -2805,8 +2807,8 @@ test('REQ073_AC5_AC7_AC11_AC12_AC14_REQ054_AC10 : les MCP de la discussion, du c
   const mesures = page.locator('.discussion .outils p');
   const lien = page.getByRole('link', { name: 'Choisir les MCP' });
   const avecMcp = (cout, mcp) => `Coût estimé de la discussion : ${cout} · MCP : ${mcp} · Choisir les MCP`;
-  const SANS_COUT = '0,00 $';
-  const UN = 'au moins 0,10 $';
+  const SANS_COUT = '0,00 €';
+  const UN = 'au moins 0,09 €';
   const tous = 'claude.ai Notion, figma, notion, playwright';
   // Les MCP, hors celui de Kabiri, que la session de ce rang peut appeler.
   const autorises = (rang) =>
@@ -2886,7 +2888,7 @@ test('REQ073_AC5_AC7_AC11_AC12_AC14_REQ054_AC10 : les MCP de la discussion, du c
   await kabiri.attendreSession(2);
   expect(autorises(2)).toEqual(['mcp__notion__*', 'mcp__playwright__*']);
   await finirAvec(2, { notion: 'connected', playwright: 'connected' });
-  await expect(mesures).toHaveText(avecMcp('au moins 0,20 $', 'notion, playwright'));
+  await expect(mesures).toHaveText(avecMcp('au moins 0,18 €', 'notion, playwright'));
 
   // Fichier illisible : la page le dit, la discussion répond sans aucun MCP coché.
   const bon = readFileSync(enMemoire('mcp.json'), 'utf8');
@@ -2895,13 +2897,13 @@ test('REQ073_AC5_AC7_AC11_AC12_AC14_REQ054_AC10 : les MCP de la discussion, du c
   });
   kabiri.ecrire('mcp.json', 'abîmé');
   const illisible = 'aucun, le fichier .kabiri/mcp.json est illisible';
-  await expect(mesures).toHaveText(avecMcp('au moins 0,20 $', illisible));
+  await expect(mesures).toHaveText(avecMcp('au moins 0,18 €', illisible));
   await envoyerLeMessage(page, 'Et maintenant ?');
   await kabiri.attendreSession(3);
   expect(autorises(3)).toEqual([]);
   await finirAvec(3, {});
   // Réparé : la mention part sans recharger.
   kabiri.ecrire('mcp.json', bon);
-  await expect(mesures).toHaveText(avecMcp('au moins 0,30 $', 'notion, playwright'));
+  await expect(mesures).toHaveText(avecMcp('au moins 0,27 €', 'notion, playwright'));
   expect(await page.evaluate(() => window.sansRecharger)).toBe(true);
 });

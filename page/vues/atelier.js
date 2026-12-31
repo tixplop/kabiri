@@ -12,7 +12,14 @@ import {
   zoneErreur,
 } from '../composants.js';
 import { agir } from '../donnees.js';
-import { finDeLimite, montant, pluriel, rienNeReprend, sansPoint } from '../format.js';
+import {
+  finDeLimite,
+  montant,
+  pluriel,
+  rienNeReprend,
+  sansPoint,
+  tauxUtilise,
+} from '../format.js';
 import { contenuDe, DEMANDER, IMAGES, libelleDEnvoi, quandEnvoyable } from './question.js';
 import { laPriseEnCharge } from './prise-en-charge.js';
 import { envoyeur, montrer, ouvrirTicket, ticketsDe } from './ticket.js';
@@ -394,7 +401,10 @@ function leDeroule(etat) {
   }
   const { element, phases, pile, droite } = deroule;
   const { atelier } = etat;
-  siChange(phases, [atelier.phase, atelier.validee, atelier.cout], () => lesPhases(atelier));
+  const { valeur } = tauxUtilise();
+  siChange(phases, [atelier.phase, atelier.validee, atelier.cout, valeur], () =>
+    lesPhases(atelier),
+  );
 
   const questions = (etat.kanban?.questions ?? []).filter((q) => q.activite === 'atelier');
   for (const id of posees.keys()) if (!questions.some((q) => q.id === id)) posees.delete(id);

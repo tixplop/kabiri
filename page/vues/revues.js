@@ -10,14 +10,13 @@ import {
   texteMisEnForme,
 } from '../composants.js';
 import { agir } from '../donnees.js';
-import { STATUTS, dureeActive, jour, pluriel } from '../format.js';
+import { STATUTS, dureeActive, jour, pluriel, prix } from '../format.js';
 import {
   REVUES,
   commandeDe,
   ouvrirConstat,
   ouvrirModele,
   ouvrirTicket,
-  prix,
   severite,
   ticketsDe,
 } from './ticket.js';

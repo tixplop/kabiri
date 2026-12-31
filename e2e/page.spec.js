@@ -1,6 +1,6 @@
 // La page : onglets, thème, arrêt de Kabiri et commande en cours (V-006).
 import { expect, test } from '@playwright/test';
-import { contenuKanban, lancerKabiri, verifierLogo, verifierPied } from './aides.js';
+import { contenuKanban, lancerKabiri, verifierLogo, verifierPied, choisirTaux } from './aides.js';
 
 const ONGLETS = [
   'Atelier',
@@ -18,6 +18,7 @@ const ONGLETS = [
 let kabiri;
 test.beforeEach(async ({ context }) => {
   kabiri = await lancerKabiri();
+  choisirTaux(kabiri);
   await kabiri.connecter(context);
 });
 test.afterEach(() => kabiri?.arreter());
@@ -301,7 +302,7 @@ test('REQ009 : la commande en cours montre le suivi du projet, et rien d’autre
   ecrire('factory/suivis/tests.js', `testsRecus(${JSON.stringify(TESTS)});\n`);
   await expect(page.getByRole('heading', { name: 'Construction · recettes' })).toBeVisible();
   await expect(page.getByText('En attente de ta réponse')).toBeVisible();
-  await expect(page.getByText('depuis 12 min · environ 1,90 $')).toBeVisible();
+  await expect(page.getByText('depuis 12 min · environ 1,71 €')).toBeVisible();
   await expect(
     page.getByRole('progressbar', { name: 'Progression de la commande' }),
   ).toHaveAttribute('aria-valuenow', '15');
@@ -322,7 +323,7 @@ test('REQ009 : la commande en cours montre le suivi du projet, et rien d’autre
   // Les durées des tests ont leur propre onglet (REQ-035).
   await expect(page.getByText('Dernière suite verte')).toHaveCount(0);
   await expect(page.getByRole('cell', { name: 'tests::lent' })).toHaveCount(0);
-  await expect(page.getByRole('row', { name: /Total de la commande/ })).toContainText('1,90 $');
+  await expect(page.getByRole('row', { name: /Total de la commande/ })).toContainText('1,71 €');
 
   // Un texte de session reste du texte ; le filtre garde le focus à travers les relectures.
   const messages = page.locator('.messages li');

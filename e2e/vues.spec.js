@@ -4,7 +4,14 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { commande, contenuKanban, historique, lancerKabiri, ticket } from './aides.js';
+import {
+  choisirTaux,
+  commande,
+  contenuKanban,
+  historique,
+  lancerKabiri,
+  ticket,
+} from './aides.js';
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
@@ -299,13 +306,21 @@ const REMPLACEMENTS = [
     'Créer le ticket Coche un ou plusieurs tests : ils iront dans un même ticket.',
   ],
   [/≈/g, 'environ'],
+  // La référence est en dollars : au taux de 1, seuls la phrase des statistiques et le titre du
+  // graphique diffèrent, et l'unité est normalisée (`texteDe`).
+  [
+    /au tarif public de l'API, rien n'est facturé à l'appel avec un abonnement\./g,
+    "au tarif public de l'API, convertis en euros au taux de 1,00 $ pour 1 dollar (31 décembre 2026). Avec un abonnement, rien n'est facturé à l'appel.",
+  ],
+  [/en dollars/g, 'en euros'],
 ];
 const remplace = (texte) =>
   REMPLACEMENTS.reduce((t, [avant, apres]) => t.replace(avant, apres), texte);
 // Sans les blancs : la mise en page diffère, pas les contenus.
 const serre = (texte) => texte.replace(/\s+/g, '');
 
-const texteDe = async (locator) => serre((await locator.allInnerTexts()).join(' '));
+const enDollars = (texte) => texte.replaceAll('€', '$');
+const texteDe = async (locator) => enDollars(serre((await locator.allInnerTexts()).join(' ')));
 // La vue de la référence sans son en-tête, propre à chaque page.
 const vueReference = (reference) =>
   reference.evaluate(() => {
@@ -345,7 +360,8 @@ async function lue(reference) {
   return { texte: serre(remplace(texte)), dessins: dessins.map(serre) };
 }
 
-// Aucun texte de la page ne renvoie à une commande de la factory ni à Claude Code.
+// Aucun texte de la page ne renvoie à une commande de la factory ni à Claude Code, et aucun ne
+// montre de dollars.
 async function sansCommande(page) {
   const texte = await page.evaluate(() =>
     [
@@ -357,24 +373,26 @@ async function sansCommande(page) {
   );
   expect(texte).not.toContain('/factory:');
   expect(texte).not.toMatch(/dans\s+Claude\s+Code/);
+  expect(texte).not.toContain('$');
+  // « dollar » ne sert qu'à dire le taux.
+  expect(texte.replace(/pour\s1\sdollar/g, '')).not.toMatch(/dollar/i);
 }
 
 // Le kanban : chiffres, colonnes et cartes ; l'ordre des détails d'une carte suit la maquette.
 const lireKanban = (page) =>
   page.evaluate(() => {
+    // L'unité est normalisée avant le tri : la référence est en dollars.
+    const lire = (texte) => texte.replace(/\s+/g, '').replaceAll('€', '$');
     const fragments = (e) => {
       const marcheur = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
       const lus = [];
-      while (marcheur.nextNode()) lus.push(marcheur.currentNode.textContent.replace(/\s+/g, ''));
+      while (marcheur.nextNode()) lus.push(lire(marcheur.currentNode.textContent));
       return lus.filter(Boolean).sort().join('|');
     };
     return {
-      chiffres: document.querySelector('.chiffres')?.innerText.replace(/\s+/g, ''),
+      chiffres: lire(document.querySelector('.chiffres')?.innerText ?? ''),
       colonnes: [...document.querySelectorAll('.col-k')].map((c) => ({
-        titre: [c.querySelector('h2'), c.querySelector('p')]
-          .map((e) => e.textContent)
-          .join('')
-          .replace(/\s+/g, ''),
+        titre: lire([c.querySelector('h2'), c.querySelector('p')].map((e) => e.textContent).join('')),
         cartes: [...c.querySelectorAll('.ticket')].map(fragments),
       })),
     };
@@ -391,12 +409,13 @@ const blocReference = (reference, titre) =>
     return textes.join(' ');
   }, titre);
 
-test('REQ009_AC2_AC8 REQ101_AC8 : avec la même mémoire, les mêmes contenus que simple-factory 0.38.0', async ({
+test('REQ009_AC2_AC8 REQ101_AC8 REQ106_AC1_AC7 : avec la même mémoire, les mêmes contenus que simple-factory 0.38.0, en euros', async ({
   page,
   browser,
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   memoire();
+  choisirTaux(kabiri, 1);
   // Kabiri d'abord : il écrit revues.json à la lecture, pour les deux pages.
   await page.goto(`${kabiri.adresse}/#/revues`);
   await expect(page.getByRole('link', { name: /Revue Code non livré|Code non livré/ })).toBeVisible();
@@ -426,6 +445,7 @@ test('REQ009_AC2_AC8 REQ101_AC8 : avec la même mémoire, les mêmes contenus qu
     expect(serre(remplace(await regle.innerText()))).toBe(
       await texteDe(page.locator('.outils .petit')),
     );
+    await expect(page.locator('.chiffres')).toContainText('€');
     await sansCommande(page);
   });
 
@@ -434,6 +454,8 @@ test('REQ009_AC2_AC8 REQ101_AC8 : avec la même mémoire, les mêmes contenus qu
       await memeVue(page, reference, adresse);
     }
     await memeVue(page, reference, 'revues/absent.md');
+    await page.goto(`${kabiri.adresse}/#/revues/revue.md`);
+    await expect(page.locator('.contenu .petit', { hasText: '€' })).toHaveCount(1);
   });
 
   await test.step('Statistiques et détails', async () => {
@@ -548,6 +570,7 @@ test('REQ009_AC2_AC8 REQ101_AC8 : avec la même mémoire, les mêmes contenus qu
 
   await test.step('Versions', async () => {
     await memeVue(page, reference, 'versions');
+    await expect(page.locator('.contenu td', { hasText: '€' }).first()).toBeVisible();
     await expect(page.getByRole('heading', { level: 2 })).toHaveText([
       'Par version de la factory',
       'Par modèles',
@@ -576,6 +599,7 @@ test('REQ009_AC2_AC8 REQ101_AC8 : avec la même mémoire, les mêmes contenus qu
       const valeur = (p) => p.locator('.infos div', { hasText: nom }).locator('dd');
       expect(await texteDe(valeur(page))).toBe(serre(remplace(await valeur(reference).innerText())));
     }
+    await expect(page.locator('.contenu .couts')).toContainText('€');
     // Sans deux tickets en développement, aucun choix.
     await expect(page.getByRole('navigation', { name: 'Tickets en développement' })).toHaveCount(0);
     await sansCommande(page);
@@ -589,6 +613,67 @@ test('REQ009_AC2_AC8 REQ101_AC8 : avec la même mémoire, les mêmes contenus qu
     );
     await sansCommande(page);
   });
+});
+
+test('REQ109_AC6_AC10_AC17 REQ106_AC5 : un taux changé met à jour les pages ouvertes, panneau et saisie compris', async ({
+  page,
+  context,
+}) => {
+  const demande = commande('08', 'improve', {
+    arguments: 'Noter une recette',
+    version: 'v0.1.0',
+    agents: [{ ...agent('developer', 10), sans_tarif: 1 }],
+  });
+  kabiri.ecrire('factory/plan.md', 'Produit: recettes\n');
+  kabiri.ecrire('factory/suivis/historique.js', historique([demande]));
+  choisirTaux(kabiri);
+  await page.goto(`${kabiri.adresse}/#/statistiques`);
+  const note = page.locator('.contenu p.note');
+  await expect(note).toContainText(
+    'convertis en euros au taux de 0,90 € pour 1 dollar (31 décembre 2026)',
+  );
+  const estime = page.locator('.chiffres dd').first();
+  await expect(estime).toContainText('9,00 € +');
+  // Une seconde page reste ouverte sur un bilan, dans son panneau.
+  const bilan = await context.newPage();
+  await bilan.goto(`${kabiri.adresse}/#/`);
+  const livree = bilan.locator('.col-k .ticket', { hasText: 'v0.1.0' });
+  await expect(livree).toContainText('1 demande · 9,00 € +');
+  await livree.click();
+  const panneau = bilan.getByRole('dialog');
+  await expect(panneau.locator('.chiffres dd').nth(1)).toHaveText('9,00 € +hors livraison');
+  await expect(panneau.locator('li')).toContainText('9,00 € +');
+
+  choisirTaux(kabiri, 0.5);
+  await expect(note).toContainText('au taux de 0,50 € pour 1 dollar (31 décembre 2026)');
+  await expect(estime).toContainText('5,00 € +');
+  await expect(panneau.locator('.chiffres dd').nth(1)).toHaveText('5,00 € +hors livraison');
+  await expect(panneau.locator('li')).toContainText('5,00 € +');
+  await bilan.close();
+
+  // Un panneau avec une saisie : seuls les textes de coût changent.
+  await page.goto(`${kabiri.adresse}/#/`);
+  await page.getByRole('button', { name: 'Nouveau ticket' }).click();
+  const nouveau = page.getByRole('dialog');
+  const aide = nouveau.locator('.aide', { hasText: 'Une demande coûte en général' });
+  await expect(aide).toContainText('en général 5,00 € et');
+  const champ = nouveau.getByLabel('Que veux-tu ?');
+  await champ.fill('Ajouter une photo');
+  await champ.evaluate((saisie) => saisie.setSelectionRange(3, 3));
+  await page.setViewportSize({ width: 1280, height: 300 });
+  const defilement = () => nouveau.evaluate((e) => e.scrollTop);
+  await nouveau.evaluate((e) => e.scrollTo(0, 40));
+  expect(await defilement()).toBe(40);
+  choisirTaux(kabiri, 0.8);
+  await expect(aide).toContainText('en général 8,00 € et');
+  await expect(champ).toHaveValue('Ajouter une photo');
+  await expect(champ).toBeFocused();
+  expect(await champ.evaluate((saisie) => saisie.selectionStart)).toBe(3);
+  expect(await defilement()).toBe(40);
+  // Le choix effacé : le taux de Kabiri sert de nouveau, sans recharger.
+  kabiri.ecrire('reglages.json', { accepterRecommandations: false });
+  await expect(aide).not.toContainText('8,00 €');
+  await expect(aide).toContainText(/en général \d+,\d\d\s€ et/);
 });
 
 test('REQ009_AC3_AC8_AC23 : tickets des constats, des revues et des audits', async ({ page }) => {
@@ -653,6 +738,7 @@ test('REQ009_AC3_AC8_AC23 : tickets des constats, des revues et des audits', asy
 });
 
 test('REQ009 : vues vides, commande finie ou en échec, écran étroit', async ({ page }) => {
+  choisirTaux(kabiri);
   await page.goto(`${kabiri.adresse}/#/revues`);
   await expect(page.locator('.contenu')).toContainText(
     "Aucun rapport pour l'instant. Une revue relit la qualité, la stabilité et la sécurité du projet ; un audit cherche les failles du code et des bibliothèques.",
@@ -672,7 +758,7 @@ test('REQ009 : vues vides, commande finie ou en échec, écran étroit', async (
   kabiri.ecrire('factory/suivis/suivi.json', { ...SUIVI, statut: 'terminé', fin, progression: 100 });
   await page.getByRole('link', { name: 'Développement', exact: true }).click();
   await expect(page.locator('.pastille')).toHaveText('Terminé');
-  await expect(page.locator('.global')).toContainText('en 12 min · environ 1,90 $');
+  await expect(page.locator('.global')).toContainText('en 12 min · environ 1,71 €');
   await expect(page.locator('.barre.grande')).toHaveClass(/\bok\b/);
   await expect(page.getByRole('heading', { name: 'Coûts' })).toHaveCount(0);
   kabiri.ecrire('factory/suivis/suivi.json', { ...SUIVI, statut: 'échec', fin });

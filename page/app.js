@@ -1,6 +1,6 @@
 // La page : en-tête et onglets, avis, vue de l'adresse, redessinés à chaque lecture.
 import { lesAvis } from './avis.js';
-import { budget, cacherBulle, entete, h } from './composants.js';
+import { budget, cacherBulle, entete, h, reecrireLesCouts } from './composants.js';
 import { discussionDeLAdresse, suivre } from './donnees.js';
 import { demanderAccord, notifier } from './notifications.js';
 import { vueAnalyse } from './vues/analyse.js';
@@ -172,5 +172,6 @@ suivre((recu) => {
   etat = recu;
   notifier(recu, discussionDeLAdresse());
   suivreDiscussion(recu);
+  reecrireLesCouts();
   dessiner();
 });

@@ -16,6 +16,7 @@ import {
   lancerKabiri,
   suiviDe,
   ticket,
+  choisirTaux,
 } from './aides.js';
 
 let kabiri;
@@ -512,6 +513,7 @@ test('REQ101_AC2_AC3_AC4_AC8_AC9_AC10_AC11_AC12 REQ098_AC9 : suivre un des deux 
     entree: { questions: [{ question: 'Quelle police ?' }] },
   };
   kabiri = await lancerRetenu(context, [premier]);
+  choisirTaux(kabiri);
   let suivis = { 41: { suivi: s41, attend_tests: null } };
   await page.route('**/donnees/suivis.json', (route) => route.fulfill({ json: suivis }));
   // Le suivi que Kabiri reporte dans le projet à chaque fin, tant que `suivi.json` sert l'autre.
@@ -579,7 +581,7 @@ test('REQ101_AC2_AC3_AC4_AC8_AC9_AC10_AC11_AC12 REQ098_AC9 : suivre un des deux 
   await expect(lien(41)).not.toHaveAttribute('aria-current');
   expect(await page.evaluate(() => scrollY)).toBe(0);
   await expect(pct).toHaveText('62 %');
-  await expect(page.locator('#direct .global .doux')).toContainText('0,90 $');
+  await expect(page.locator('#direct .global .doux')).toContainText('0,81 €');
   await expect(page.locator('.etape .titre')).toHaveText(['Relecture']);
   await expect(tout).toHaveAttribute('aria-pressed', 'true');
   await expect(faites).not.toHaveAttribute('open');

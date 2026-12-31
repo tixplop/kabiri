@@ -15,6 +15,7 @@ import {
   message,
   occuperLAnalyse,
   rendu,
+  choisirTaux,
 } from './aides.js';
 
 let kabiri;
@@ -66,6 +67,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   context,
 }) => {
   kabiri = await lancerTraitement(context, 'Importer une recette');
+  choisirTaux(kabiri);
   const soumettre = (titre) => kabiri.kanban(['soumettre', 'prêt'], titre);
   const analyse = (rang) => kabiri.attendreSession(rang, ANALYSES);
   await occuperLAnalyse(kabiri, () => soumettre('Copier la liste'));
@@ -108,7 +110,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
   // #2 finit, #3 échoue, #4 pose une question : la page suit sans recharger.
   kabiri.finir(1, rendu('## Voie\n\nDirecte, pour copier.', { total_cost_usd: 0.35 }), ANALYSES);
   await expect(carte(page, 'Analyse', 2)).toContainText('Analyse terminée');
-  await expect(carte(page, 'Analyse', 2)).toContainText('Analyse : 0,35 $');
+  await expect(carte(page, 'Analyse', 2)).toContainText('Analyse : 0,32 €');
   await analyse(2);
   kabiri.finir(2, '{"is_error": true, "result": "", "total_cost_usd": 0.1}', ANALYSES);
   await expect(carte(page, 'Analyse', 3)).toContainText('Analyse échouée');
@@ -120,7 +122,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
 
   // Terminée : coût, pas de journal, l'analyse à déplier.
   await carte(page, 'Analyse', 2).press('Enter');
-  await expect(panneau.locator('.rang')).toHaveText("Analyse terminéeCoût de l'analyse : 0,35 $");
+  await expect(panneau.locator('.rang')).toHaveText("Analyse terminéeCoût de l'analyse : 0,32 €");
   await expect(note).toHaveText('Le ticket attend #1.');
   await expect(boutonsDe(panneau)).toHaveText([
     'Fermer',
@@ -141,7 +143,7 @@ test('REQ079_AC1_AC4_AC5_AC7_AC8_AC12 REQ045_AC20_AC21 : suivre des analyses, le
     'Lire le journal',
     'Arrêter et remettre à trier',
   ]);
-  await expect(note).toHaveText(["Coût de l'analyse : 0,10 $", 'Le ticket attend #1, #2.']);
+  await expect(note).toHaveText(["Coût de l'analyse : 0,09 €", 'Le ticket attend #1, #2.']);
   await expect(bouton(panneau, 'Enregistrer')).toHaveClass('bouton fort');
   await expect(lire).toBeDisabled();
   await expect(lire).toHaveAccessibleDescription(RAISON);
@@ -413,7 +415,7 @@ test("REQ082_AC9_AC10_AC11_AC12_AC13_REQ069_AC6_REQ079_AC3 : une demande close p
   const VERDICT = 'VERDICT: rien-a-developper';
   const analyse = `## Ce qu'il te reste à faire\n\nFermer l'alerte.\n\n${VERDICT}\n`;
   kabiri = await lancerTraitement(context, 'Importer une recette');
-  kabiri.ecrire('reglages.json', { accepterRecommandations: true });
+  choisirTaux(kabiri, 0.9, true);
   await occuperLAnalyse(kabiri, () =>
     kabiri.kanban(['soumettre', 'prêt', 'titre'], `${TITRE}\n${DEMANDE}`),
   );
@@ -445,7 +447,7 @@ test("REQ082_AC9_AC10_AC11_AC12_AC13_REQ069_AC6_REQ079_AC3 : une demande close p
     TITRE,
     '#2',
     'Rien à développer',
-    'Analyse : 0,35 $',
+    'Analyse : 0,32 €',
   ]);
   // #1 finit, développé sans commit : la seule carte à « Rien à livrer ».
   kabiri.kanban(['fait', '1']);
@@ -574,6 +576,7 @@ test('REQ085_AC1_AC3_AC6_AC7_AC8_AC9_AC10_REQ079_AC8 : corriger « Dépend de »
   context,
 }) => {
   kabiri = await lancerTraitement(context, 'Importer une recette');
+  choisirTaux(kabiri);
   await occuperLAnalyse(kabiri, () => kabiri.kanban(['soumettre', 'prêt'], 'Convertir les mesures'));
   kabiri.kanban(['soumettre', 'à-trier'], 'Exporter en PDF');
   kabiri.kanban(['soumettre', 'à-trier'], 'Noter une recette');
@@ -697,7 +700,7 @@ test('REQ085_AC1_AC3_AC6_AC7_AC8_AC9_AC10_REQ079_AC8 : corriger « Dépend de »
   kabiri.finir(1, rendu('Directe.\n\nDépend de: #1', { total_cost_usd: 0.35 }), ANALYSES);
   await expect(carte(page, 'Analyse', 2)).toContainText('Analyse terminée');
   await ouvrir('Analyse', 2);
-  await expect(panneau.locator('.rang')).toHaveText("Analyse terminéeCoût de l'analyse : 0,35 $");
+  await expect(panneau.locator('.rang')).toHaveText("Analyse terminéeCoût de l'analyse : 0,32 €");
   await expect(panneau.locator('.note')).toHaveText('Le ticket attend #1.');
   await expect(groupe).toHaveAccessibleDescription(AIDE);
   await expect(panneau.locator('textarea, select, input:not([type=checkbox])')).toHaveCount(0);

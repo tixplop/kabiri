@@ -1,4 +1,5 @@
 // V-006 — commande en cours : ce que la factory consigne dans suivi.json.
+import { coutDe, sommeDesCouts } from '../commandes.js';
 import {
   attente,
   barre,
@@ -19,6 +20,7 @@ import {
   montant,
   nombre,
   pourcentage,
+  prix,
   tokens,
 } from '../format.js';
 import { avanceSur, avancement } from './kanban.js';
@@ -50,10 +52,10 @@ export function quitterEnCours() {
 }
 const depuis = (debut, fin) => duree((fin ? Date.parse(fin) : Date.now()) - Date.parse(debut));
 const totalTokens = (c) => c.entree + c.cache_ecriture + c.cache_lecture + c.sortie;
-// « 1,90 $ », « 1,90 $ + » si des appels n'ont pas de tarif.
-function prix(cout) {
+// Le coût d'un suivi ; « tarif manquant » quand aucun de ses appels n'a de tarif.
+function prixDuSuivi(cout) {
   if (cout.appels > 0 && cout.sans_tarif >= cout.appels) return 'tarif manquant';
-  return `${montant(cout.usd)}${cout.sans_tarif ? ' +' : ''}`;
+  return prix(coutDe([cout]));
 }
 const titre = (texte) => h('h2', null, texte);
 
@@ -63,7 +65,7 @@ function resume(suivi, nom, testsDe) {
   const temps = suivi.fin
     ? `en ${depuis(suivi.debut, suivi.fin)}`
     : `depuis ${depuis(suivi.debut)}`;
-  const cout = suivi.cout?.appels ? ` · environ ${prix(suivi.cout)}` : '';
+  const cout = suivi.cout?.appels ? ` · environ ${prixDuSuivi(suivi.cout)}` : '';
   return h(
     'section',
     { class: 'carte' },
@@ -199,7 +201,7 @@ function informations(suivi) {
     cout
       ? [
           `Coût estimé${suivi.fin ? '' : ' à ce jour'}`,
-          `${prix(cout)} · ${tokens(totalTokens(cout))} tokens`,
+          `${prixDuSuivi(cout)} · ${tokens(totalTokens(cout))} tokens`,
         ]
       : null,
     cout && !suivi.fin && cout.usd > 0 && suivi.progression >= 10 && suivi.progression < 100
@@ -250,7 +252,7 @@ function tacheActive(t) {
         [
           pourcentage(t.progression),
           t.debut ? depuis(t.debut) : null,
-          t.cout?.appels ? prix(t.cout) : null,
+          t.cout?.appels ? prixDuSuivi(t.cout) : null,
         ]
           .filter(Boolean)
           .join(' · '),
@@ -296,7 +298,7 @@ function listeTaches(taches) {
     return [
       etat ?? 'à faire',
       etat && t.corrections ? `${t.corrections} corr.` : null,
-      t.cout?.appels ? prix(t.cout) : null,
+      t.cout?.appels ? prixDuSuivi(t.cout) : null,
     ]
       .filter(Boolean)
       .join(' · ');
@@ -470,7 +472,7 @@ function lesCouts(suivi) {
         h('td', { class: 'detail' }, tokens(v)),
       ),
       h('td', { class: 'court' }, tokens(totalTokens(cout))),
-      h('td', { class: 'cout-fort' }, avecPart && max ? part(cout.usd) : null, prix(cout)),
+      h('td', { class: 'cout-fort' }, avecPart && max ? part(cout.usd) : null, prixDuSuivi(cout)),
     );
   const corps = groupes.map(([nom, lignes], i) => {
     if (i && !lignes.length) return null;
@@ -485,10 +487,12 @@ function lesCouts(suivi) {
           ),
     ];
   });
-  const hors = suivi.cout.usd - groupes[0][1].reduce((t, [, c]) => t + c.usd, 0);
+  const desEtapes = sommeDesCouts(groupes[0][1].map(([, c]) => coutDe([c])));
+  const tout = coutDe([suivi.cout]);
+  const hors = tout.usd - desEtapes.usd;
   const note = [
     "Tokens des appels de la session Claude Code et de ses sous-agents, rattachés à l'étape et à la tâche en cours à leur heure",
-    hors >= 0.01 ? ` (${montant(hors)} hors étapes)` : '',
+    hors >= 0.01 ? ` (${prix({ usd: hors, sans: tout.sans - desEtapes.sans })} hors étapes)` : '',
     `. Prix estimés au tarif public de l'API${suivi.tarifs ? ` relevé le ${suivi.tarifs}` : ''}\u00a0; avec un abonnement, rien n'est facturé à l'appel.`,
     suivi.cout.sans_tarif
       ? ` « + » ou « tarif manquant » : ${suivi.cout.sans_tarif} appel(s) d'un modèle sans tarif, comptés en tokens seulement.`

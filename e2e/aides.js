@@ -571,3 +571,11 @@ export async function lancerKabiri({ motDePasse, delai = 3600, titre = false } =
     relancer,
   };
 }
+
+// Un taux de l'euro choisi dans les réglages du projet : les montants lus par les tests ne
+// dépendent pas de celui de Kabiri.
+export const choisirTaux = (kabiri, valeur = 0.9, accepterRecommandations = false) =>
+  kabiri.ecrire('reglages.json', {
+    accepterRecommandations,
+    taux: { valeur, date: '2026-12-31' },
+  });

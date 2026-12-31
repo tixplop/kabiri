@@ -14,6 +14,7 @@ import {
   rendu,
   resultat,
   ligne,
+  choisirTaux,
 } from './aides.js';
 
 let kabiri;
@@ -68,6 +69,7 @@ test('REQ081_AC2_AC8_AC10_AC16_AC17 : la carte de l’analyse en cours et les ti
 }) => {
   // #1 reste en développement, puis l'analyse de #2 dure : les autres tickets ne bougent pas.
   kabiri = await lancerTraitement(context, 'Importer une recette');
+  choisirTaux(kabiri);
   await occuperLAnalyse(kabiri, () => kabiri.kanban(['soumettre', 'prêt'], 'Convertir les mesures'));
   const [dev, enCours] = lireKanban().tickets;
   const ecrire = (tickets, questions = []) =>
@@ -126,7 +128,7 @@ test('REQ081_AC2_AC8_AC10_AC16_AC17 : la carte de l’analyse en cours et les ti
     'Copier la liste',
     '#3',
     'Analyse terminée',
-    'Analyse : 0,35 $',
+    'Analyse : 0,32 €',
     'Attend #2',
   ]);
   await expect(lignes(4)).toHaveText([
@@ -189,6 +191,7 @@ test('REQ081_AC1_AC3_AC4_AC6_AC9_AC11_AC14_AC15_AC19 REQ045_AC19 REQ079_AC15 : s
 }) => {
   // #1 en développement, #2 analysé qui attend, #3 en cours d'analyse.
   kabiri = await lancerTraitement(context, 'Importer une recette');
+  choisirTaux(kabiri);
   const soumettre = (titre) => kabiri.kanban(['soumettre', 'prêt'], titre);
   await occuperLAnalyse(kabiri, () => soumettre('Copier la liste'));
   soumettre('Convertir les mesures');
@@ -362,7 +365,7 @@ test('REQ081_AC1_AC3_AC4_AC6_AC9_AC11_AC14_AC15_AC19 REQ045_AC19 REQ079_AC15 : s
     'Copier la liste',
     '#2',
     'Analyse terminée',
-    'Analyse : 0,35 $',
+    'Analyse : 0,32 €',
     'Attend #1',
   ]);
   await expect(page.locator('.contenu')).not.toContainText('Importer une recette');

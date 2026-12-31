@@ -13,11 +13,13 @@ import {
   occuperLAnalyse,
   ticket,
   verifierPied,
+  choisirTaux,
 } from './aides.js';
 
 let kabiri;
 test.beforeEach(async ({ context }) => {
   kabiri = await lancerKabiri();
+  choisirTaux(kabiri);
   await kabiri.connecter(context);
 });
 test.afterEach(() => kabiri?.arreter());
@@ -708,7 +710,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
     'Copier la liste de courses',
     '#39',
     'Analyse terminée',
-    'Analyse : 0,35 $',
+    'Analyse : 0,32 €',
     'Attend #38, #44',
     '#44 est dans « À trier » : mets-le dans « Prêt ».',
   ]);
@@ -738,8 +740,8 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
     '#38',
     '',
     '45 %',
-    '1,20 $ à ce jour',
-    'Analyse : 0,30 $',
+    '1,08 € à ce jour',
+    'Analyse : 0,27 €',
   ]);
   await expect(lignes(39).nth(2)).toHaveClass('pastille-s oui');
   await expect(lignes(40).nth(2)).toHaveClass('pastille-s critique');
@@ -757,7 +759,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
   ]);
   // 2 $ faits et 1,20 $ en cours, le reste de #38, puis les quatre demandes de « Analyse ».
   const prevu = page.locator('.chiffres > div').first().locator('small');
-  await expect(prevu).toHaveText('environ 12,67 $ à la livraison');
+  await expect(prevu).toHaveText('environ 11,40 € à la livraison');
 
   // Tout tient, les six colonnes en entier, chaque titre sur une ligne.
   expect(await fenetre(page)).toEqual(tient(1));
@@ -815,7 +817,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
   // Sans livraison : le prévu compte « Analyse » et « Prêt », et personne n'attend.
   const demande = attendant(ticket(45, 'Classer par saison', 'prêt'), 39);
   ecrireKanban([developpe, ...analyses, demande]);
-  await expect(prevu).toHaveText('environ 14,67 $ avec « Analyse » et « Prêt »');
+  await expect(prevu).toHaveText('environ 13,20 € avec « Analyse » et « Prêt »');
   await expect(lignes(45)).toHaveText(['Classer par saison', '#45', 'Attend #39']);
 
   // En tête de « Prêt », elle attend tant qu'une des deux colonnes a un ticket.
@@ -864,7 +866,7 @@ test('REQ009_AC12_AC22_AC24_AC25_AC26 REQ034_AC48_AC55 REQ077_AC6_AC14_AC15_AC16
     'Copier la liste de courses',
     '#39',
     'Analyse terminée',
-    'Analyse : 0,35 $',
+    'Analyse : 0,32 €',
   ]);
   expect(await page.evaluate(() => window.sansRechargement)).toBe(true);
 });
@@ -900,7 +902,7 @@ test('REQ101_AC1_REQ098_AC9_REQ097_AC8_AC9 : deux tickets en développement, leu
     progression,
     etape_courante: 'e',
     etapes: [{ id: 'e', titre, statut: 'en-cours' }],
-    cout: { usd },
+    cout: { usd, sans_tarif: t === second ? 1 : 0 },
   });
   const suivis = {
     // La session attend dans un terminal : aucune question du kanban pour #41.
@@ -922,7 +924,7 @@ test('REQ101_AC1_REQ098_AC9_REQ097_AC8_AC9 : deux tickets en développement, leu
     'Attend ta réponse',
     '',
     '5 % · Plan',
-    '0,50 $ à ce jour',
+    '0,45 € à ce jour',
   ]);
   await expect(lignes(43)).toHaveText([
     second.titre,
@@ -930,7 +932,7 @@ test('REQ101_AC1_REQ098_AC9_REQ097_AC8_AC9 : deux tickets en développement, leu
     'Attend ta réponse',
     '',
     '62 % · Attend la fin des tests de #41',
-    '1,24 $ à ce jour',
+    '1,12 € + à ce jour',
   ]);
   // Les deux cartes tiennent, en grand comme sur téléphone.
   expect(await debordement()).toBe(0);
@@ -940,8 +942,9 @@ test('REQ101_AC1_REQ098_AC9_REQ097_AC8_AC9 : deux tickets en développement, leu
   await page.setViewportSize({ width: 1280, height: 720 });
   // 2 $ faits, 0,50 $ et 1,24 $ en cours, puis le reste du seul ticket à 10 % ou plus.
   const cout = page.locator('.chiffres > div').first();
-  await expect(cout.locator('dd')).toContainText('3,74 $');
-  await expect(cout.locator('small')).toHaveText('environ 4,50 $ avec « Analyse » et « Prêt »');
+  // Des appels de #43 n'ont pas de tarif : la dépense le dit, la prévision non.
+  await expect(cout.locator('dd')).toContainText('3,37 € +');
+  await expect(cout.locator('small')).toHaveText('environ 4,05 € avec « Analyse » et « Prêt »');
   // Le journal de chacun des deux se lit.
   await page.locator('.ticket[data-id="43"]').click();
   await expect(panneau(page).getByRole('button', { name: 'Lire le journal' })).toBeEnabled();

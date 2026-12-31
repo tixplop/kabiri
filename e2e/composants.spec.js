@@ -3503,7 +3503,7 @@ test('REQ073_AC12_AC13_AC14_AC15 C-024 MCP de la discussion : liste, états en m
   const reste = async () => {
     await expect(lien).toBeFocused();
     expect(await lien.evaluate((a) => a === window.galerie.lien)).toBe(true);
-    expect(await page.evaluate(() => getSelection().toString())).toBe('Coût estimé de la discussion : 0,42 $');
+    expect(await page.evaluate(() => getSelection().toString())).toBe('Coût estimé de la discussion : 0,42 €');
   };
   await maj([]);
   await expect(mcp).toHaveText(' · MCP : aucun · Choisir les MCP');
