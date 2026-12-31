@@ -15,18 +15,19 @@ Un seul agent à la fois : attends la fin de l'un avant de lancer le suivant, ca
 **Langue** : tout ce que tu écris à l'humain (questions, options, rapports) est en français, en phrases courtes et mots courants, sans jargon.
 
 ## Surveillance
-Tu n'attends jamais un agent sans le contrôler : un agent qui tourne a toujours sa surveillance. Elle ne te réveille que pour une alerte : l'avancement, relevé toutes les 5 min, va seul sur la page de suivi, que l'humain suit. Juste après chaque lancement ou reprise d'un agent, arrête la surveillance précédente (TaskStop) et démarre celle-ci avec l'outil Monitor (chargé via ToolSearch s'il est différé), `timeout_ms: 1800000` :
+Tu n'attends jamais un agent sans le contrôler : un agent qui tourne a toujours sa surveillance. Elle ne te réveille que pour une alerte : l'avancement, relevé toutes les 5 min, va seul sur la page de suivi, que l'humain suit. Juste après chaque lancement ou reprise d'un agent, arrête la surveillance précédente (TaskStop) et démarre celle-ci avec Bash, `run_in_background: true` et `timeout: 7200000` (2 h, le plus long permis ; sans ce délai, elle serait coupée au bout de 10 min) :
 ```
 bash <scripts>/surveillance.sh <output_file>
 ```
-`<output_file>` : le chemin donné par le résultat de l'appel de l'agent (une reprise garde le même). Ne lis jamais ce fichier toi-même : il est énorme, le script n'en sort que l'essentiel. Monitor indisponible : lance la même commande avec Bash en arrière-plan (`run_in_background`) ; tu ne recevras que les alertes.
+`<output_file>` : le chemin donné par le résultat de l'appel de l'agent (une reprise garde le même). Ne lis jamais ce fichier toi-même : il est énorme, le script n'en sort que l'essentiel. N'utilise pas l'outil Monitor : il expire au bout de 10 min et te réveillerait pour rien.
 
-Chaque ligne reçue est un contrôle :
-- `FORMAT DU JOURNAL INCONNU` : signale-le une fois à l'humain (la détection des boucles ne marche plus), et continue.
-- `SANS ACTIVITÉ`, `TOURNE EN ROND` : voir « Agent bloqué ». `DONNÉES DE TEST` : voir « Données de test ». La surveillance s'est arrêtée d'elle-même.
-- Monitor expiré (30 min) et agent encore en cours : relance-la, sans rien dire à l'humain.
+La surveillance ne te prévient qu'en s'arrêtant. Lis alors sa sortie à elle (le fichier donné par sa notification), sauf si l'agent a déjà rendu son rapport ou si tu l'as arrêté :
+- Aucune alerte, code 0 : l'agent a fini ou a été arrêté. Aucun autre appel d'outil : attends son rapport s'il n'est pas encore arrivé.
+- `FORMAT DU JOURNAL INCONNU` : signale-le une fois à l'humain (la détection des boucles ne marche plus), et relance aussitôt la même commande avec `--format-connu` à la fin, comme pour toute autre surveillance de cet agent.
+- `SANS ACTIVITÉ`, `TOURNE EN ROND` : voir « Agent bloqué ». `DONNÉES DE TEST` : voir « Données de test ».
+- Coupée par sa limite de 2 h, agent encore en cours : relance-la en un seul appel, sans rien dire à l'humain.
 
-Arrête-la (TaskStop) avant toute question à l'humain et dès que l'agent a fini, puis relance-la avec l'agent suivant. Une notification « waiting on its own background work » ne veut pas dire qu'il a fini : garde la surveillance et attends son rapport.
+Arrête-la (TaskStop) avant toute question à l'humain et dès que l'agent a fini, dans le même message que ton action suivante, puis relance-la avec l'agent suivant. Si tu l'oublies, elle s'arrête seule, une minute environ après la fin de l'agent : ne réponds à cette notification par aucun appel d'outil. Une notification « waiting on its own background work » ne veut pas dire qu'il a fini : garde la surveillance et attends son rapport.
 
 **Agent bloqué** : alerte `SANS ACTIVITÉ` ou `TOURNE EN ROND` (arrête l'agent avec TaskStop), ou rapport marqué partiel (budget de tours épuisé). Pour un agent sur une tâche : `bash <scripts>/compteur.sh T-nnn relances +1` ; sous la limite, relance un agent neuf avec `Note: reprise après blocage` ; `LIMITE DÉPASSÉE` : pour le `developer` ou le `reviewer`, passe à l'étape 4.5. L'`architect` ou l'`ux-designer` se relance une fois ; second blocage : arrête-toi et dis à l'humain ce qui bloque.
 

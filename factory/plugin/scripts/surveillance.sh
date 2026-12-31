@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Surveille un agent de la factory. Chaque ligne écrite réveille l'orchestrateur (outil Monitor) : il n'en
-# reçoit que les alertes, dès qu'il y a un problème, puis le script s'arrête. Le relevé ACTIF, toutes les 5 min,
-# ne va que dans suivis/suivi.json (page de suivi) : réveiller l'orchestrateur pour lui coûterait un tour
-# sur tout son contexte. SURVEILLANCE_RELEVES=sortie l'écrit aussi sur la sortie (tests).
-# Usage, depuis la racine du projet : surveillance.sh [output_file de l'agent]
+# Surveille un agent de la factory. Lancé avec Bash en arrière-plan, il ne réveille l'orchestrateur qu'en
+# s'arrêtant : à chaque alerte, qu'il écrit d'abord, ou sans rien écrire quand l'agent a fini. Le relevé ACTIF,
+# toutes les 5 min, ne va que dans suivis/suivi.json (page de suivi) : réveiller l'orchestrateur pour lui coûterait
+# un tour sur tout son contexte. SURVEILLANCE_RELEVES=sortie l'écrit aussi sur la sortie (tests).
+# Usage, depuis la racine du projet : surveillance.sh [output_file de l'agent] [--format-connu]
+#   --format-connu : FORMAT DU JOURNAL INCONNU a déjà été signalé pour cet agent, ne plus s'arrêter pour lui.
 # Sans journal lisible, seuls les fichiers modifiés servent de signal d'activité.
 D=$(cd "$(dirname "$0")" && pwd); . "$D/lib.sh"
 J=${1:-}
+inconnu=non; [ "${2:-}" != --format-connu ] || inconnu=oui
 SILENCE=${SURVEILLANCE_SILENCE:-15} # min : une commande Bash dure jusqu'à 10 min sans rien écrire au journal
 REPET=6                             # appels identiques de suite : 4 au plus sur 2268 journaux de construction réels
 PAS=${SURVEILLANCE_PAS:-30}         # s entre deux contrôles des données ; un relevé tous les 10 pas (tests : pas plus court)
@@ -48,14 +50,43 @@ en_cours() {
   return 1
 }
 
+# modifie_le <fichier> : date de sa dernière écriture, en secondes (GNU, sinon BSD).
+modifie_le() { stat -Lc %Y "$1" 2>/dev/null || stat -Lf %m "$1"; }
+
+# fin_agent : l'empreinte de la ligne qui termine l'agent, ou rien s'il travaille ou si le signe est douteux.
+# « finished » (note que Claude Code tient à côté du journal) ne suffit pas : il est vrai aussi quand l'agent a fini
+# son tour et attend sa propre commande de fond. Son dernier message est alors un texte ; à la fin, c'est un appel
+# d'outil (SubagentHandback, ou n'importe lequel si ses tours sont épuisés) ou une erreur d'API. Un journal qui
+# grandit après la note : agent reparti. Un agent arrêté (TaskStop) n'a pas « finished » : son journal finit par
+# une ligne d'interruption.
+fin_agent() {
+  [ -f "$J" ] || return 0
+  ligne=$(tail -n 1 "$J" | grep '"type":"user"' | grep '"text":"\[Request interrupted by user')
+  if [ -z "$ligne" ]; then
+    vrai=$(readlink "$J" || echo "$J") # output_file est un lien
+    note=${vrai%.jsonl}.meta.json
+    grep -q '"finished": *true' "$note" 2>/dev/null && [ $(($(modifie_le "$J") - $(modifie_le "$note"))) -le 5 ] || return 0
+    ligne=$(grep -v '^{"type":"api-request' "$J" | grep '"type":"assistant"' | tail -n 1 |
+      grep '"type":"tool_use","id":"\|"isApiErrorMessage":true')
+  fi
+  [ -z "$ligne" ] || printf '%s\n' "$ligne" | cksum
+}
+
 avant=0
 tours=0
-inconnu=non
+ancienne=$(fin_agent) # agent repris : la fin d'avant ne compte pas
+vue=
 while :; do
   sleep "$PAS"
 
   m=$(donnees_mo)
   [ "$m" -lt $((l * 1024)) ] || { signaler "DONNÉES DE TEST: $m Mo (limite $l Go)" alerte; exit; }
+
+  # Deux contrôles de suite : l'orchestrateur, prévenu de la fin, a le temps d'arrêter lui-même la surveillance.
+  finie=$(fin_agent)
+  [ "$finie" != "$ancienne" ] || finie=
+  [ -z "$finie" ] || [ "$finie" != "$vue" ] || exit 0
+  vue=$finie
 
   tours=$((tours + 1))
   [ $((tours % 10)) -eq 0 ] || continue
@@ -64,7 +95,7 @@ while :; do
   en_cours && encours=oui
 
   if [ -f "$J" ]; then
-    muet=$((($(date +%s) - $(stat -Lc %Y "$J" 2>/dev/null || stat -Lf %m "$J")) / 60))
+    muet=$((($(date +%s) - $(modifie_le "$J")) / 60))
   else
     muet=$((($(date +%s) - debut) / 60)) # pas encore de journal : silence compté depuis le lancement
   fi
@@ -82,12 +113,15 @@ while :; do
 
   total=$(printf '%s\n' "$liste" | grep -c .)
   dernier=$(printf '%s\n' "$liste" | tail -1 | cut -d' ' -f1)
-  format=""
+  format="" arret=non
   if [ "$total" = 0 ] && grep -q '"type":"tool_use"' "$J" 2>/dev/null; then
     format=" ; FORMAT DU JOURNAL INCONNU : appels illisibles, TOURNE EN ROND ne peut plus être détecté"
-    [ "$inconnu" = oui ] || [ "${SURVEILLANCE_RELEVES:-}" = sortie ] || echo "FORMAT DU JOURNAL INCONNU : appels illisibles, TOURNE EN ROND ne peut plus être détecté"
-    inconnu=oui
+    [ "$inconnu" = oui ] || arret=oui
   fi
   signaler "ACTIF : +$((total > avant ? total - avant : 0)) appels d'outils (dernier : ${dernier:-aucun}), journal muet depuis $muet min, $(modifies 5 | wc -l | tr -d ' ') fichiers modifiés en 5 min, commande limitée en cours : $encours$format"
+  if [ $arret = oui ]; then
+    [ "${SURVEILLANCE_RELEVES:-}" = sortie ] || echo "${format# ; }"
+    exit
+  fi
   avant=$total
 done

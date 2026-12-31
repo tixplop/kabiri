@@ -2178,6 +2178,41 @@ fn surveillance_de_build() -> String {
 
 #[test]
 #[allow(non_snake_case)]
+fn REQ105_AC1_AC2_AC7_AC8_la_surveillance_ne_reveille_l_orchestrateur_que_pour_une_alerte() {
+    let surveillance = surveillance_de_build();
+    contient(
+        &surveillance,
+        &[
+            "démarre celle-ci avec Bash, `run_in_background: true` et `timeout: 7200000` (2 h",
+            "un agent qui tourne a toujours sa surveillance",
+            "N'utilise pas l'outil Monitor : il expire au bout de 10 min",
+            "Lis alors sa sortie à elle",
+            "Aucune alerte, code 0 : l'agent a fini ou a été arrêté. Aucun autre appel d'outil",
+            "`FORMAT DU JOURNAL INCONNU` : signale-le une fois à l'humain (la détection des boucles ne marche plus), et relance aussitôt la même commande avec `--format-connu` à la fin",
+            "Coupée par sa limite de 2 h, agent encore en cours : relance-la en un seul appel",
+            "dès que l'agent a fini, dans le même message que ton action suivante",
+            "ne réponds à cette notification par aucun appel d'outil",
+        ],
+    );
+    for retire in ["1800000", "timeout_ms", "Monitor expiré"] {
+        assert!(!surveillance.contains(retire), "{retire} : {surveillance}");
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn REQ105_AC9_les_autres_skills_renvoient_a_la_section_sans_la_recopier() {
+    for skill in ["review", "security", "adopt", "improve", "release"] {
+        let texte = texte_de(&format!("skills/{skill}/SKILL.md"));
+        contient(&texte, &["../build/SKILL.md", "`## Surveillance`"]);
+        for recopie in ["Monitor", "timeout_ms", "surveillance.sh <output_file>"] {
+            assert!(!texte.contains(recopie), "{skill} : {recopie}");
+        }
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
 fn REQ103_AC1_ni_la_session_ni_ses_agents_n_attendent_une_machine_calme() {
     contient(
         &surveillance_de_build(),

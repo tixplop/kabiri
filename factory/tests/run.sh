@@ -40,9 +40,9 @@ lancer() { sortie=$("$@" 2>&1); code=$?; }
 # Surveillance arrêtée dès son résultat, sans attendre la fin de « timeout » (simple garde-fou).
 # premiere <journal> [VAR=…] : sa première ligne, relevés écrits sur la sortie.
 premiere() { env SURVEILLANCE_PAS=0.01 SURVEILLANCE_RELEVES=sortie "${@:2}" timeout 3 "$X/surveillance.sh" "$1" | head -1; }
-# releve <journal> <texte> : lancée jusqu'à son relevé contenant <texte> dans suivi.json ; sa sortie dans $sortie.
+# releve <journal> <texte> [option] : lancée jusqu'à son relevé contenant <texte> dans suivi.json ; sa sortie dans $sortie.
 releve() {
-  env SURVEILLANCE_PAS=0.01 timeout 3 "$X/surveillance.sh" "$1" >"$TMP/releve" 2>&1 & p=$!
+  env SURVEILLANCE_PAS=0.01 timeout 3 "$X/surveillance.sh" "$1" "${@:3}" >"$TMP/releve" 2>&1 & p=$!
   while kill -0 $p 2>/dev/null && ! grep -q "\"activite\": {.*$2" .kabiri/factory/suivis/suivi.json; do sleep 0.01; done
   kill $p 2>/dev/null; wait $p 2>/dev/null; sortie=$(cat "$TMP/releve")
 }
@@ -1227,8 +1227,71 @@ if t surveillance; then projet sv
   verifier "actif, sans dépendre du champ caller" 'echo "$sortie" | head -1 | grep -q "ACTIF : +7 appels d.outils (dernier : Read)"'
   verifier "code, .kabiri et target comptés une fois, suivi exclu" 'echo "$sortie" | head -1 | grep -q " $n fichiers modifiés en 5 min"'
   echo '{"message":{"role":"assistant","content":[{"name":"Bash","type":"tool_use"}]}}' >"$TMP/autre.jsonl"
-  releve "$TMP/autre.jsonl" "FORMAT DU JOURNAL INCONNU"
-  verifier "format de journal inconnu signalé" 'echo "$sortie" | head -1 | grep -q "FORMAT DU JOURNAL INCONNU"'
+  lancer env SURVEILLANCE_PAS=0.01 timeout 10 "$X/surveillance.sh" "$TMP/autre.jsonl"
+  verifier "REQ105_AC2 REQ105_AC7 format inconnu : une alerte, puis arrêt pour réveiller l'orchestrateur" '[ $code = 0 ] && [ "$(echo "$sortie" | wc -l)" -eq 1 ] && echo "$sortie" | grep -q "^FORMAT DU JOURNAL INCONNU" && grep -q "\"activite\": {.*FORMAT DU JOURNAL INCONNU" .kabiri/factory/suivis/suivi.json'
+  "$X/suivi.sh" activité x >/dev/null
+  releve "$TMP/autre.jsonl" "FORMAT DU JOURNAL INCONNU" --format-connu
+  verifier "REQ105_AC7 format déjà signalé : elle continue, muette" '[ -z "$sortie" ] && grep -q "\"activite\": {.*FORMAT DU JOURNAL INCONNU" .kabiri/factory/suivis/suivi.json'
+  lancer env SURVEILLANCE_PAS=0.01 SURVEILLANCE_SILENCE=0 timeout 10 "$X/surveillance.sh" "$TMP/autre.jsonl" --format-connu
+  verifier "REQ105_AC7 format déjà signalé : les autres alertes restent" 'echo "$sortie" | grep -q "^SANS ACTIVITÉ"'
+
+  mkdir -p "$TMP/bin"; printf '#!/bin/sh\nprintf "4000\\tx\\n"\n' >"$TMP/bin/du"; chmod +x "$TMP/bin/du"
+  lancer env PATH="$TMP/bin:$PATH" SURVEILLANCE_PAS=0.01 timeout 10 "$X/surveillance.sh" "$J"
+  verifier "REQ105_AC2 données de test au-delà de la limite : alerte et arrêt" '[ $code = 0 ] && [ "$sortie" = "DONNÉES DE TEST: 4000 Mo (limite 3 Go)" ]'
+  rm "$TMP/bin/du"
+
+  # Fin de l'agent : le journal est donné par un lien, sa note est à côté du vrai fichier.
+  mkdir "$TMP/agents"; A=$TMP/agents/agent-a1.jsonl; N=$TMP/agents/agent-a1.meta.json; L=$TMP/a1.output; ln -s "$A" "$L"
+  note() { echo '{"agentType":"factory:developer","spawnDepth":1'"$1"'}' >"$N"; }
+  dit() { echo '{"isSidechain":true,"message":{"role":"assistant","content":['"$1"']},"type":"assistant","uuid":"'"$RANDOM$RANDOM"'"'"${2:-}"'}' >>"$A"; }
+  outil() { dit '{"type":"tool_use","id":"toolu_1","name":"'"$1"'","input":{"command":"'"$RANDOM"'"}}'; }
+  attache() { echo '{"attachment":{"type":"x"},"type":"attachment"}' >>"$A"; }
+  neuf() { : >"$A"; note; outil Bash; }
+  rapport() { outil SubagentHandback; attache; note ',"finished":true'; }
+  # veiller [VAR=…] : surveillance en arrière-plan ; continue_ [n] : n relevés de plus (2 : dix contrôles au moins)
+  # sans qu'elle s'arrête, 1 pour la savoir lancée ;
+  # arretee : elle s'arrête seule, code 0. Sa sortie dans $sortie.
+  veiller() { env SURVEILLANCE_PAS=0.01 SURVEILLANCE_RELEVES=sortie "$@" timeout 10 "$X/surveillance.sh" "$L" >"$TMP/veille" 2>&1 & v=$!; }
+  continue_() {
+    local n; n=$(($(grep -c ACTIF "$TMP/veille") + ${1:-2}))
+    while kill -0 $v 2>/dev/null && [ "$(grep -c ACTIF "$TMP/veille")" -lt $n ]; do sleep 0.01; done
+    kill -0 $v 2>/dev/null
+  }
+  arretee() { wait $v; code=$?; sortie=$(cat "$TMP/veille"); [ $code = 0 ] && ! grep -qv '^ACTIF' "$TMP/veille"; }
+  couper() { kill $v 2>/dev/null; wait $v 2>/dev/null; }
+
+  neuf; "$X/suivi.sh" activité x >/dev/null
+  env SURVEILLANCE_PAS=0.01 timeout 10 "$X/surveillance.sh" "$L" >"$TMP/veille" 2>&1 & v=$!
+  while kill -0 $v 2>/dev/null && ! grep -q '"activite": {.*ACTIF' .kabiri/factory/suivis/suivi.json; do sleep 0.01; done
+  rapport; verifier "REQ105_AC1 REQ105_AC3 du lancement à la fin de l'agent : rien d'écrit" 'arretee && [ -z "$sortie" ]'
+  rm .kabiri/factory/suivis/suivi.json # les cas suivants se lisent sur la sortie : relevés plus rapides
+  neuf; veiller; verifier "REQ105_AC4 agent au travail, entre deux appels : elle continue" continue_
+  rapport; verifier "REQ105_AC3 agent fini : arrêt seul, sans alerte" arretee
+  neuf; veiller; continue_ 1; dit '{"type":"text","text":"API Error"}' ',"isApiErrorMessage":true'; note ',"finished":true'
+  verifier "REQ105_AC3 agent en échec : arrêt seul" arretee
+  neuf; veiller; continue_ 1; outil Bash; note ',"finished":true'
+  verifier "REQ105_AC3 agent au bout de ses tours, sans rapport : arrêt seul" arretee
+  neuf; note ',"finished":true'; touch -t 202001010000 "$N"; veiller; continue_ 1; outil Bash
+  verifier "REQ105_AC5 REQ105_AC6 note de fin plus vieille que le journal : elle continue" continue_; couper
+  neuf; veiller; continue_ 1; echo '{"message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]},"type":"user","uuid":"i1"}' >>"$A"
+  verifier "REQ105_AC3 agent arrêté (TaskStop) : arrêt seul" arretee
+  neuf; veiller; continue_ 1; outil SubagentHandback; verifier "REQ105_AC6 rapport sans note de fin : elle continue" continue_; couper
+  neuf; rm "$N"; veiller; continue_ 1; outil SubagentHandback; verifier "REQ105_AC6 note absente : elle continue" continue_
+  echo '{"finis' >"$N"; verifier "REQ105_AC6 note illisible : elle continue" continue_; couper
+  # Tour fini en attendant sa commande de fond : Claude Code note déjà « finished ».
+  neuf; veiller; continue_ 1; dit '{"type":"text","text":"J’attends la fin des tests."}'; note ',"finished":true'
+  verifier "REQ105_AC4 REQ105_AC6 agent qui attend sa commande de fond : elle continue" continue_
+  note; outil Bash; rapport; verifier "REQ105_AC3 puis elle s'arrête avec son rapport" arretee
+  # Reprise : la fin précédente est encore là, puis effacée par Claude Code.
+  veiller; verifier "REQ105_AC5 agent repris, ancienne fin encore notée : elle continue" continue_
+  note; outil Bash; verifier "REQ105_AC5 agent repris au travail : elle continue" continue_
+  rapport; verifier "REQ105_AC5 agent repris puis fini : arrêt seul" arretee
+  # Commande longue et muette : une commande limitée en cours dans le projet.
+  neuf; (exec timeout -k 1 30 sleep 30) & c=$!
+  sleep 0.3
+  veiller SURVEILLANCE_SILENCE=0; verifier "REQ105_AC4 commande longue et muette : ni arrêt ni alerte" 'continue_ && ! grep -q "SANS ACTIVITÉ" "$TMP/veille"'
+  kill $c; wait $c 2>/dev/null; wait $v; sortie=$(cat "$TMP/veille")
+  verifier "REQ105_AC2 REQ105_AC6 commande finie, agent sans signe de fin : SANS ACTIVITÉ" 'echo "$sortie" | tail -1 | grep -q "^SANS ACTIVITÉ"'
   (cd "$TMP" && exec timeout -k 1 30 sleep 30) & a=$!
   sleep 0.3
   lancer env SURVEILLANCE_PAS=0.01 SURVEILLANCE_SILENCE=0 timeout 10 "$X/surveillance.sh" "$TMP/absent.jsonl"
