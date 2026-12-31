@@ -205,6 +205,7 @@ impl Travail {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Session<'a> {
     pub travail: Travail,
     /// L'identifiant de session de Claude Code (un UUID).

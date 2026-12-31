@@ -16,11 +16,11 @@ use commun::depot::{
     projet_a_fusionner, references, sortie, tete,
 };
 use commun::{
-    Appel, Projet, RETOUR_LOINTAIN, REUSSIE, Relais, accepter_les_recommandations, agir,
+    Appel, Projet, RETOUR_LOINTAIN, REUSSIE, Relais, accepter_les_recommandations, agir, alertes,
     attendre_la_fin, attendre_que, attendre_statut, avec_une_commande, courant, dans_la_session,
-    demande, donnees, ecrire, ecrire_limite, kanban, kanban_sh, lancer, lancer_et, lever_la_pause,
-    pas_de_session, pause, remettre_dans_pret, reussie, script, session, ticket, transcrire,
-    verdict, vit,
+    demande, donnees, ecrire, ecrire_fin_de_tour, ecrire_limite, kanban, kanban_sh, lancer,
+    lancer_et, lancer_surveille, lever_la_pause, pas_de_session, pause, remettre_dans_pret,
+    reussie, script, session, ticket, transcrire, verdict, vit,
 };
 use kabiri::tickets::{EtatTravail, Statut};
 
@@ -596,12 +596,17 @@ fn REQ088_AC3_REQ087_AC3_REQ095_AC4_un_ticket_repris_apres_que_le_projet_a_avanc
 
 /// La session de fusion indexe sa résolution, puis donne son verdict.
 fn resoudre(appel: &Appel, fichiers: &[(&str, &str)]) {
+    indexer(appel, fichiers);
+    verdict(appel, &["fait", "1"]);
+}
+
+/// La session de fusion écrit sa résolution et l'indexe.
+fn indexer(appel: &Appel, fichiers: &[(&str, &str)]) {
     let code = courant(appel);
     for (nom, contenu) in fichiers {
         poser(code.join(nom), contenu);
     }
     sortie(&code, &["add", "-A"]);
-    verdict(appel, &["fait", "1"]);
 }
 
 fn spec(liste: &str) -> String {
@@ -926,4 +931,46 @@ fn REQ093_AC8_une_session_de_fusion_sans_verdict_ou_bloquee_suit_les_regles_des_
     assert_eq!(lu(code.join("main.rs")), "// ticket\n");
     assert_eq!(sortie(&code, &["status", "--porcelain"]), "");
     assert!(!code.join(".kabiri/factory/fusion").exists());
+}
+
+#[test]
+fn REQ104_AC1_AC15_une_session_de_fusion_bloquee_a_sa_propre_relance() {
+    let projet = projet_a_fusionner();
+    let _kabiri = lancer_surveille(&projet);
+    let appel = nouvelle_demande(&projet, "tri", 1);
+    let code = courant(&appel);
+    poser(code.join("main.rs"), "// ticket\n");
+    ecrire(&projet, "main.rs", "// projet\n");
+    commiter(&projet, "conflit");
+    // Le ticket prend sa relance, faute de verdict.
+    appel.finir(REUSSIE);
+    let du_ticket = session(&projet, 2);
+    coder(&du_ticket, "tri.rs");
+    verdict(&du_ticket, &["fait", "1"]);
+
+    let fusion = session(&projet, 3);
+    assert_eq!(fusion.lire("entree"), "/factory:fusion");
+    let id = fusion.option("--session-id");
+    let processus = avec_une_commande(&fusion);
+    ecrire_fin_de_tour(&projet, &fusion);
+
+    let relance = session(&projet, 4);
+    assert!(!processus.iter().any(|p| vit(p)), "{processus:?}");
+    assert_eq!(relance.option("--resume"), id);
+    let demande_de_reprise = relance.lire("entree");
+    assert!(
+        demande_de_reprise.contains("Claude s'est arrêté avant la fin"),
+        "{demande_de_reprise}"
+    );
+    let dit = "Session bloquée : Claude s'est arrêté avant la fin. Kabiri la relance.";
+    assert_eq!(alertes(&projet), [dit]);
+
+    // Le conflit résolu, la session restée ouverte est arrêtée et la fusion aboutit.
+    indexer(&relance, &[("main.rs", "// les deux\n")]);
+    kanban_sh(&relance, &["fait", "1"]);
+    ecrire_fin_de_tour(&projet, &relance);
+    attendre_statut(&projet, 1, "fait");
+    assert_eq!(lu(projet.dossier.join("main.rs")), "// les deux\n");
+    assert_eq!(pause(&projet), Value::Null);
+    pas_de_session(&projet, 5);
 }

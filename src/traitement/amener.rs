@@ -42,9 +42,9 @@ enum Issue {
     /// L'humain a arrêté le ticket, ou Kabiri s'arrête.
     Arret,
     Bloque(String),
-    /// La session de fusion s'est coupée, à la limite d'usage dite ou non, ou a fini sans
-    /// verdict.
-    Coupee(String, Option<Limite>),
+    /// La session de fusion s'est coupée, à la limite d'usage dite ou non, est restée bloquée
+    /// (vrai), ou a fini sans verdict.
+    Coupee(String, Option<Limite>, bool),
 }
 
 /// La cause d'un échec technique de la fusion.
@@ -237,7 +237,9 @@ impl Traitement {
                 return self.ranger(&copie, id);
             }
             // Le suivi reste ouvert : le ticket sera repris.
-            Err(Issue::Coupee(cause, limite)) => self.couper(id, &cause, limite).await,
+            Err(Issue::Coupee(cause, limite, bloquee)) => {
+                self.couper(id, &cause, limite, bloquee).await;
+            }
             Err(Issue::Arret) => {
                 // Le suivi reste ouvert : l'arrêt le ferme.
                 if let Some(du_ticket) = copie.memoire_de(id) {
@@ -423,15 +425,9 @@ impl Traitement {
         // Une note illisible passe pour l'absence de verdict.
         let resolu = || fusion::resolu(copie, id).unwrap_or(false);
         let travail = Travail::Fusion { id };
+        let du_ticket = (travail, session.as_str(), "/factory:fusion");
         let (fin, arretee) = self
-            .mener_la_session(
-                reservation,
-                id,
-                travail,
-                &session,
-                "/factory:fusion",
-                || !resolu(),
-            )
+            .mener_la_session(reservation, id, Some(copie), du_ticket, resolu)
             .await;
         reporter(&self.memoire, copie, id);
         if arretee || self.claude.arrete() {
@@ -451,7 +447,7 @@ impl Traitement {
         } else {
             fin.cause
         };
-        Err(Issue::Coupee(cause, fin.limite))
+        Err(Issue::Coupee(cause, fin.limite, fin.blocage.is_some()))
     }
 
     /// Version alignée, dépendances installées, suite complète et lint verts sur le commit exact

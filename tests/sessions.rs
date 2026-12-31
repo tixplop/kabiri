@@ -26,7 +26,8 @@ use tokio::task::JoinHandle;
 use commun::{
     Appel, CHOIX_MCP, MCP_ILLISIBLE, Projet, RETOUR_LOINTAIN, Relais, accepter_les_recommandations,
     analyse, arreter, attendre_que, avec_une_commande, ecrire, ecrire_fin_de_tour, ecrire_limite,
-    ecrire_message, kanban, page, projet_avec_analyses, reussie, session, texte, ticket, vit,
+    ecrire_message, kanban, marque, page, projet_avec_analyses, reussie, session, texte, ticket,
+    vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -1437,14 +1438,6 @@ fn ticket_de(rang: usize) -> Travail {
 /// Un identifiant de session propre à ce rang.
 fn id_de(rang: usize) -> String {
     format!("{}-{rang}", *SESSION)
-}
-
-/// Un programme lancé à côté de Claude Code avec la marque des commandes de la session `id`.
-fn marque(id: &str, programme: &str, arguments: &[&str]) -> Child {
-    let mut commande = Command::new(programme);
-    commande.args(arguments).env("KABIRI_COMMANDE", id);
-    commande.stdout(Stdio::null()).stderr(Stdio::null());
-    commande.spawn().expect("commande marquée")
 }
 
 /// La session est arrêtée pour un tour fini.

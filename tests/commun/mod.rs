@@ -1114,7 +1114,9 @@ fn ajouter_a_la_transcription(
     suffixe: &str,
     ligne: &Value,
 ) -> PathBuf {
-    let id = session.option("--session-id");
+    // Relancée, la session garde sa conversation.
+    let reprise = session.arguments().iter().any(|a| a == "--resume");
+    let id = session.option(if reprise { "--resume" } else { "--session-id" });
     let fichier = projet
         .cache
         .join(format!("claude/projects/p/{id}{suffixe}"));
@@ -1433,6 +1435,32 @@ pub fn lancer_et(projet: &Projet, delai: &str, reglages: &[(&str, &str)]) -> Kab
     ];
     tous.extend_from_slice(reglages);
     projet.lancer_avec(&tous)
+}
+
+/// La « minute » de la veille du Kabiri de `lancer_surveille`.
+pub const MINUTE_DE_VEILLE: Duration = Duration::from_secs(1);
+
+/// Comme `lancer`, sans délai, les délais d'un blocage raccourcis.
+pub fn lancer_surveille(projet: &Projet) -> Kabiri {
+    let minute = MINUTE_DE_VEILLE.as_millis().to_string();
+    lancer_et(projet, "0", &[("KABIRI_MINUTE_DE_VEILLE", &minute)])
+}
+
+/// Les messages en alerte que montre « Développement ».
+pub fn alertes(projet: &Projet) -> Vec<String> {
+    let suivi = donnees(projet, "suivi");
+    let messages = suivi["messages"].as_array().expect("messages");
+    let alertes = messages.iter().filter(|m| m["niveau"] == "alerte");
+    let texte = |m: &Value| m["texte"].as_str().expect("texte").to_string();
+    alertes.map(texte).collect()
+}
+
+/// Un programme lancé à côté de Claude Code avec la marque des commandes de la session `id`.
+pub fn marque(id: &str, programme: &str, arguments: &[&str]) -> Child {
+    let mut commande = Command::new(programme);
+    commande.args(arguments).env("KABIRI_COMMANDE", id);
+    commande.stdout(Stdio::null()).stderr(Stdio::null());
+    commande.spawn().expect("commande marquée")
 }
 
 /// Une action de la page, qui doit réussir.

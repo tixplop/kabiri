@@ -101,6 +101,8 @@ enum Arret {
     Retour,
     /// Une limite d'usage a coupé la session : le ticket repart seul à son heure de retour.
     Limite,
+    /// La session est restée bloquée malgré sa relance : le ticket reste dans « Développement ».
+    Blocage,
 }
 
 #[derive(Serialize)]
@@ -1016,11 +1018,12 @@ impl Traitement {
             };
             (fin, false)
         } else {
-            let sans_verdict = || !self.fini(id);
+            let copie = chantier.copie.as_ref().map(|(copie, _)| copie);
+            let du_ticket = (travail, session.as_str(), texte.as_str());
             let (fin, arretee) = self
-                .mener_la_session(reservation, id, travail, &session, &texte, sans_verdict)
+                .mener_la_session(reservation, id, copie, du_ticket, || self.fini(id))
                 .await;
-            if let Some((copie, _)) = &chantier.copie {
+            if let Some(copie) = copie {
                 reporter(&self.memoire, copie, id);
             }
             (fin, arretee)
@@ -1047,7 +1050,8 @@ impl Traitement {
                 } else {
                     &fin.cause
                 };
-                self.couper(id, cause, fin.limite).await;
+                self.couper(id, cause, fin.limite, fin.blocage.is_some())
+                    .await;
             }
             _ => {
                 let kanban = tickets::lire(&self.memoire).unwrap_or_default();
@@ -1063,38 +1067,39 @@ impl Traitement {
         }
     }
 
-    /// Mène la session de ce ticket, relancée une fois si elle réussit sans le verdict que
-    /// `sans_verdict` attend ; son journal se lit tant qu'elle tourne. Rend sa fin, et vrai si
-    /// elle a été arrêtée.
+    /// Mène la session de ce ticket, relancée une fois si elle se bloque, ou si elle réussit
+    /// sans que `fini` dise le travail fait ; son journal se lit tant qu'elle tourne. `copie` est
+    /// celle où elle travaille. Rend sa fin, et vrai si elle a été arrêtée.
     async fn mener_la_session(
         &self,
         reservation: &Reservation,
         id: u64,
-        travail: Travail,
-        session: &str,
-        texte: &str,
-        sans_verdict: impl Fn() -> bool,
+        copie: Option<&Copie>,
+        (travail, session, texte): (Travail, &str, &str),
+        fini: impl Fn() -> bool,
     ) -> (Fin, bool) {
+        let memoire = copie.and_then(|copie| copie.memoire_de(id)).map(Arc::new);
+        let memoire = memoire.unwrap_or_else(|| self.memoire.clone());
         let menee = (id, session.to_string());
         self.etat.interne().sessions.push(menee);
-        let lancer = |texte, reprise| {
-            self.claude.session(Session {
-                travail,
-                id: session,
-                reprise,
-                texte,
-                dire: &au_terminal,
-            })
+        let lancee = Session {
+            travail,
+            id: session,
+            reprise: false,
+            texte,
+            dire: &au_terminal,
         };
-        let (mut fin, mut arretee) = reservation.mener(lancer(texte, false)).await;
-        if !arretee
-            && fin.reussie
-            && !self.claude.arrete()
-            && self.statut(id) == Some(Statut::EnCours)
-            && sans_verdict()
-        {
-            (fin, arretee) = reservation.mener(lancer(RELANCE, true)).await;
-        }
+        // Sorti de « Développement », fait ou bloqué, le ticket n'attend plus rien d'elle.
+        let termine = || fini() || self.statut(id) != Some(Statut::EnCours);
+        let demande = |cause: Option<&str>| match cause {
+            None => RELANCE.to_string(),
+            Some(cause) => format!(
+                "Kabiri a arrêté cette session, bloquée : {cause}. Les commandes et les sous-agents en cours ont été arrêtés. Reprends là où tu en étais, finis, puis donne le verdict avec kanban.sh, comme demandé."
+            ),
+        };
+        let (fin, arretee) = reservation
+            .mener_et_relancer(lancee, termine, true, demande, &memoire)
+            .await;
         // Avant de publier l'issue : la page ne propose plus de lire le journal.
         self.etat.interne().sessions.retain(|(mene, _)| *mene != id);
         (fin, arretee)
@@ -1244,11 +1249,12 @@ impl Traitement {
     /// Note sur le ticket pourquoi il s'est arrêté, puis met en pause. Encore dans « Prêt » ou
     /// « Analyse », il revient dans « À trier » : resté en tête, il bloquerait la file.
     async fn interrompre(&self, id: u64, cause: &str) {
-        self.couper(id, cause, None).await;
+        self.couper(id, cause, None, false).await;
     }
 
-    /// Comme `interrompre`, avec la limite d'usage qui a coupé sa session.
-    async fn couper(&self, id: u64, cause: &str, limite: Option<Limite>) {
+    /// Comme `interrompre`, avec la limite d'usage qui a coupé sa session, ou `bloquee` si
+    /// elle l'a été par un blocage.
+    async fn couper(&self, id: u64, cause: &str, limite: Option<Limite>, bloquee: bool) {
         let note = tickets::modifier(&self.memoire, |kanban| {
             if matches!(kanban.trouver(id)?.statut, Statut::Pret | Statut::Analyse) {
                 return kanban.renvoyer(id, cause);
@@ -1263,6 +1269,7 @@ impl Traitement {
             (Some(Statut::EnCours), Some(limite)) => {
                 self.etat.suspendre_a_la_limite(&self.memoire, id, limite);
             }
+            (Some(Statut::EnCours), None) if bloquee => self.suspendre(id, Arret::Blocage, cause),
             (Some(Statut::EnCours), None) => self.suspendre(id, Arret::Coupure, cause),
             _ => self.suspendre(id, Arret::Echec, cause),
         }

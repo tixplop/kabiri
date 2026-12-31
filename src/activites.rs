@@ -8,6 +8,7 @@ use std::fs;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -22,6 +23,7 @@ use crate::memoire::{self, Memoire, PRISE_EN_CHARGE};
 use crate::prise_en_charge;
 use crate::questions::{Activite, Sujet};
 use crate::retour;
+use crate::suivi::{self, Contexte};
 use crate::tickets::{self, Erreur, EtatAnalyse, Statut, Ticket};
 use crate::traitement::hors_des_requetes;
 use crate::veille::{Interruption, Limite};
@@ -135,6 +137,77 @@ impl Reservation {
         mener(&self.activites.claude, self.sujet, &self.arret, session).await
     }
 
+    /// Mène cette session de travail, relancée une fois dans la même conversation si elle se
+    /// bloque, ou, avec `sans_verdict`, si elle réussit sans que le travail soit fini : sa fin, et
+    /// vrai si elle a été arrêtée. `demande` donne ce que reçoit la relance, avec la cause du
+    /// blocage s'il y en a un. Les messages vont dans le suivi ouvert de `memoire`. Un travail
+    /// fini malgré un blocage rend une fin réussie.
+    pub(crate) async fn mener_et_relancer(
+        &self,
+        session: Session<'_>,
+        fini: impl Fn() -> bool,
+        sans_verdict: bool,
+        demande: impl Fn(Option<&str>) -> String,
+        memoire: &Arc<Memoire>,
+    ) -> (Fin, bool) {
+        let claude = &self.activites.claude;
+        // Une surveillance impossible est dite une fois, relance comprise.
+        let dite = AtomicBool::new(false);
+        let dire = |message: &str| {
+            if !dite.swap(true, Ordering::Relaxed) {
+                let (memoire, message) = (memoire.clone(), message.to_string());
+                tokio::task::spawn_blocking(move || alerter(&memoire, &message));
+            }
+        };
+        let session = Session {
+            dire: &dire,
+            ..session
+        };
+        let (mut fin, arretee) = self.mener(claude.session(session)).await;
+        let a_relancer = fin.blocage.is_some() || (sans_verdict && fin.reussie);
+        if arretee || !a_relancer || claude.arrete() {
+            return (fin, arretee);
+        }
+        if fini() {
+            return (finie(fin), false);
+        }
+        // Un arrêt demandé depuis la fin de la session.
+        if self.attendre(std::future::ready(())).await.is_none() {
+            return (fin, true);
+        }
+        let bloquee = fin.blocage.is_some().then(|| fin.cause.clone());
+        if let Some(cause) = &bloquee {
+            let message = format!("Session bloquée : {cause}. Kabiri la relance.");
+            dire_au_suivi(memoire, message).await;
+        }
+        let texte = demande(bloquee.as_deref());
+        let relancee = Session {
+            reprise: true,
+            texte: &texte,
+            ..session
+        };
+        let (mut relance, arretee) = self.mener(claude.session(relancee)).await;
+        if arretee || claude.arrete() {
+            return (relance, arretee);
+        }
+        if relance.blocage.is_some() {
+            if fini() {
+                return (finie(relance), false);
+            }
+            relance.cause.push_str(", même après une relance");
+            let cause = &relance.cause;
+            let message = format!("Session bloquée : {cause}. Kabiri l'a arrêtée.");
+            dire_au_suivi(memoire, message).await;
+        } else if relance.introuvable && bloquee.is_some() {
+            fin.cause
+                .push_str(", et la session n'a pas pu être reprise");
+            let message = format!("Session bloquée : {}.", fin.cause);
+            dire_au_suivi(memoire, message).await;
+            return (fin, false);
+        }
+        (relance, false)
+    }
+
     /// Attend sans rien mener, à la différence de `mener` : l'arrêt demandé, l'attente est
     /// abandonnée et rien n'est rendu.
     pub(crate) async fn attendre<T>(&self, attente: impl Future<Output = T>) -> Option<T> {
@@ -164,6 +237,40 @@ pub(crate) async fn mener<T>(
             (fin, true)
         }
     }
+}
+
+/// La fin d'une session dont le travail est fini : bloquée, elle suit l'issue d'une réussite.
+fn finie(mut fin: Fin) -> Fin {
+    if fin.blocage.take().is_some() {
+        fin.reussie = true;
+    }
+    fin
+}
+
+/// Écrit une alerte dans le suivi ouvert de `memoire` ; sans lui, ou s'il refuse, dans le
+/// terminal. Bloque.
+fn alerter(memoire: &Memoire, message: &str) {
+    if tickets::suivi_ouvert(memoire).is_some() {
+        let mut contexte = Contexte::de_l_environnement();
+        // Kabiri n'est pas une session de la commande.
+        contexte.session.clear();
+        let demande = ["message", "alerte", message].map(String::from);
+        match suivi::tenir(memoire, &contexte, &demande) {
+            Ok(_) => return,
+            Err(e) => eprintln!("Impossible d'écrire dans le suivi : {e}"),
+        }
+    }
+    au_terminal(message);
+}
+
+/// Comme `alerter`, hors des requêtes ; un échec n'empêche rien.
+async fn dire_au_suivi(memoire: &Arc<Memoire>, message: String) {
+    let memoire = memoire.clone();
+    let _ = hors_des_requetes(move || {
+        alerter(&memoire, &message);
+        Ok(())
+    })
+    .await;
 }
 
 impl Drop for Reservation {

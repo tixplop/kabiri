@@ -1539,7 +1539,7 @@ pub(crate) fn ouvrir_commande(
 }
 
 /// Le suivi d'une commande qui n'est pas finie.
-fn suivi_ouvert(memoire: &Memoire) -> Option<Value> {
+pub(crate) fn suivi_ouvert(memoire: &Memoire) -> Option<Value> {
     let suivi = suivi(memoire);
     let ouvert = ["en-cours", "en-attente"]
         .map(Some)

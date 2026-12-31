@@ -11,10 +11,11 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use commun::{
-    Projet, RETOUR_LOINTAIN, REUSSIE, Relais, SANS_MARGE, agir, attendre_que, attendre_statut,
-    aucune_session, avec_une_commande, continuer, demande, donnees, dossier_de_session,
-    ecrire_limite, git, kanban, kanban_sh, lancer, lancer_et, lever_la_pause, page, pas_de_session,
-    pause, pret, projet, refus, retour_dans, reussie, revue, script, session, suivi, texte, ticket,
+    MINUTE_DE_VEILLE, Projet, RETOUR_LOINTAIN, REUSSIE, Relais, SANS_MARGE, agir, alertes,
+    attendre_que, attendre_statut, aucune_session, avec_une_commande, continuer, demande, donnees,
+    dossier_de_session, ecrire_fin_de_tour, ecrire_limite, ecrire_message, git, kanban, kanban_sh,
+    lancer, lancer_et, lancer_surveille, lever_la_pause, marque, page, pas_de_session, pause, pret,
+    projet, refus, retour_dans, reussie, revue, script, session, suivi, texte, ticket,
     un_seul_developpement, verdict, vit,
 };
 
@@ -651,4 +652,204 @@ fn REQ014_AC10_un_ticket_qui_n_est_plus_en_cours_refuse_l_arret() {
     refuser(2);
     // Un numéro inconnu n'est pas en cours non plus.
     refuser(9);
+}
+
+const TOUR_FINI: &str = "Claude s'est arrêté avant la fin";
+const APRES_BLOCAGE: &str = "Kabiri a arrêté cette session, bloquée : Claude s'est arrêté avant la fin. Les commandes et les sous-agents en cours ont été arrêtés. Reprends là où tu en étais, finis, puis donne le verdict avec kanban.sh, comme demandé.";
+const RELANCEE: &str = "Session bloquée : Claude s'est arrêté avant la fin. Kabiri la relance.";
+const ARRETEE: &str = "Session bloquée : Claude s'est arrêté avant la fin, même après une relance. Kabiri l'a arrêtée.";
+const NON_REPRISE: &str =
+    "Session bloquée : Claude s'est arrêté avant la fin, et la session n'a pas pu être reprise.";
+
+/// Ceux d'une session bloquée : le suivi a aussi ses propres alertes.
+fn blocages(projet: &Projet) -> Vec<String> {
+    let mut alertes = alertes(projet);
+    alertes.retain(|texte| texte.starts_with("Session bloquée"));
+    alertes
+}
+
+fn attendre_la_pause(projet: &Projet, id: u64, genre: &str, cause: &str) {
+    let attendue = json!({"ticket": id, "genre": genre, "cause": cause});
+    attendre_que(&format!("pause {genre} : {cause}"), || {
+        pause(projet) == attendue
+    });
+    assert_eq!(ticket(projet, id)["statut"], "en-cours");
+    assert_eq!(ticket(projet, id)["cause"], cause);
+}
+
+#[test]
+fn REQ104_AC9_AC10_AC16_AC24_un_ticket_bloque_est_relance_et_aboutit_sans_pause() {
+    let projet = projet();
+    let _kabiri = lancer_surveille(&projet);
+    demande(&projet, "tri");
+    let premiere = session(&projet, 1);
+    let identifiant = premiere.option("--session-id");
+    let processus = avec_une_commande(&premiere);
+    ecrire_fin_de_tour(&projet, &premiere);
+
+    let relance = session(&projet, 2);
+    let vivants: Vec<&String> = processus.iter().filter(|p| vit(p)).collect();
+    assert_eq!(vivants, Vec::<&String>::new());
+    assert_eq!(relance.option("--resume"), identifiant);
+    assert_eq!(relance.lire("entree"), APRES_BLOCAGE);
+    assert_eq!(alertes(&projet), [RELANCEE]);
+    // Ce qui était écrit avant la relance ne la bloque pas de nouveau.
+    sleep(MINUTE_DE_VEILLE * 3);
+    assert!(vit(&relance.processus()[0]), "relance arrêtée");
+
+    verdict(&relance, &["fait", "1"]);
+    attendre_statut(&projet, 1, "fait");
+    aucune_session(&projet, 3);
+    assert_eq!(pause(&projet), Value::Null);
+    assert_eq!(alertes(&projet), [RELANCEE]);
+}
+
+#[test]
+fn REQ104_AC11_AC12_AC24_REQ014_AC3_une_seule_relance_puis_la_pause_avec_la_cause() {
+    let projet = projet();
+    let _kabiri = lancer_surveille(&projet);
+    demande(&projet, "export");
+    demande(&projet, "tri");
+    let bloquer = |rang| {
+        let appel = session(&projet, rang);
+        ecrire_fin_de_tour(&projet, &appel);
+        appel
+    };
+
+    // Bloquée deux fois : pause, sans ticket suivant.
+    bloquer(1);
+    bloquer(2);
+    let apres_relance = format!("{TOUR_FINI}, même après une relance");
+    attendre_la_pause(&projet, 1, "blocage", &apres_relance);
+    assert_eq!(alertes(&projet), [RELANCEE, ARRETEE]);
+    aucune_session(&projet, 3);
+
+    // « Continuer » le reprend en premier, avec une nouvelle relance ; prise par l'absence de
+    // verdict, elle ne l'est plus pour le blocage.
+    lever_la_pause(&projet);
+    let reprise = session(&projet, 3);
+    assert_eq!(reprise.lire("entree"), "/factory:improve export");
+    reprise.finir(REUSSIE);
+    let relance = bloquer(4);
+    assert!(relance.lire("entree").contains("sans verdict"));
+    attendre_la_pause(&projet, 1, "blocage", &apres_relance);
+    aucune_session(&projet, 5);
+
+    // Relancée pour un blocage, finie sans verdict : pas d'autre relance.
+    lever_la_pause(&projet);
+    bloquer(5);
+    session(&projet, 6).finir(REUSSIE);
+    attendre_la_pause(&projet, 1, "coupure", "session terminée sans verdict");
+    aucune_session(&projet, 7);
+
+    // La conversation perdue : la cause du blocage, et pourquoi il n'est pas relancé.
+    lever_la_pause(&projet);
+    bloquer(7);
+    session(&projet, 8).finir(
+        r#"{"is_error": true, "result": "perdue", "startup_failure_reason": "resume_target_not_found"}"#,
+    );
+    let perdue = format!("{TOUR_FINI}, et la session n'a pas pu être reprise");
+    attendre_la_pause(&projet, 1, "blocage", &perdue);
+    assert_eq!(
+        alertes(&projet).last().map(String::as_str),
+        Some(NON_REPRISE)
+    );
+
+    // La relance coupée pour une autre raison : la pause ordinaire.
+    lever_la_pause(&projet);
+    bloquer(9);
+    session(&projet, 10).finir(r#"{"is_error": true, "result": "réseau coupé"}"#);
+    attendre_la_pause(&projet, 1, "coupure", "réseau coupé");
+    aucune_session(&projet, 11);
+}
+
+#[test]
+fn REQ104_AC15_un_travail_deja_fini_au_blocage_suit_son_issue_sans_relance() {
+    let projet = projet();
+    let _kabiri = lancer_surveille(&projet);
+    demande(&projet, "export");
+    let premiere = session(&projet, 1);
+    let processus = avec_une_commande(&premiere);
+    // La session donne son verdict et reste ouverte.
+    kanban_sh(&premiere, &["fait", "1"]);
+    ecrire_fin_de_tour(&projet, &premiere);
+    attendre_que("session arrêtée", || !processus.iter().any(|p| vit(p)));
+    attendre_que("session close", || {
+        donnees(&projet, "traitement")["sessions"] == json!([])
+    });
+    assert_eq!(ticket(&projet, 1)["statut"], "fait");
+    assert_eq!(pause(&projet), Value::Null);
+    assert_eq!(alertes(&projet), [""; 0]);
+
+    // Dit bloqué, le ticket suit de même son issue.
+    demande(&projet, "tri");
+    let seconde = session(&projet, 2);
+    kanban_sh(&seconde, &["bloqué", "2", "test rouge"]);
+    ecrire_fin_de_tour(&projet, &seconde);
+    attendre_statut(&projet, 2, "à-trier");
+    let echec = json!({"ticket": 2, "genre": "echec", "cause": "test rouge"});
+    attendre_que("pause", || pause(&projet) == echec);
+    aucune_session(&projet, 3);
+    assert_eq!(alertes(&projet), [""; 0]);
+}
+
+#[test]
+fn REQ104_AC18_un_arret_demande_ou_la_limite_pendant_un_blocage_ne_relancent_pas() {
+    let projet = projet();
+    let _kabiri = lancer_surveille(&projet);
+    let bloquer = |rang| {
+        let appel = session(&projet, rang);
+        // Un processus qui refuse de s'arrêter fait durer l'arrêt de la session bloquée.
+        let id = appel.option("--session-id");
+        let tetue = marque(&id, "bash", &["-c", "trap '' TERM; sleep 3"]);
+        ecrire_fin_de_tour(&projet, &appel);
+        // Le faux claude mort, le blocage est détecté et l'arrêt est en cours.
+        let claude = appel.processus()[0].clone();
+        attendre_que("blocage détecté", || !vit(&claude));
+        (appel, tetue)
+    };
+
+    demande(&projet, "export");
+    let (_, mut commande) = bloquer(1);
+    let (statut, corps) = arreter_le_ticket(&projet, 1);
+    assert_eq!(statut, 200, "{corps}");
+    assert_eq!(ticket(&projet, 1)["cause"], "arrêté à ta demande");
+    assert_eq!(pause(&projet)["genre"], "demande");
+    aucune_session(&projet, 2);
+    assert_eq!(blocages(&projet), [""; 0]);
+    commun::arreter(&mut commande);
+
+    demande(&projet, "tri");
+    let (appel, mut commande) = bloquer(2);
+    ecrire_limite(&projet, &appel, RETOUR_LOINTAIN);
+    attendre_que("limite", || pause(&projet)["genre"] == "limite");
+    aucune_session(&projet, 3);
+    assert_eq!(blocages(&projet), [""; 0]);
+    commun::arreter(&mut commande);
+}
+
+#[test]
+fn REQ104_AC25_une_surveillance_impossible_est_dite_une_fois_dans_le_suivi() {
+    let projet = projet();
+    let _kabiri = lancer_surveille(&projet);
+    let introuvable = "Kabiri ne peut pas surveiller cette session : son journal est introuvable.";
+    demande(&projet, "export");
+    let premiere = session(&projet, 1);
+    attendre_que("message", || alertes(&projet) == [introuvable]);
+    // Relancée faute de verdict, la même session menée ne le redit pas.
+    premiere.finir(REUSSIE);
+    let relance = session(&projet, 2);
+    sleep(MINUTE_DE_VEILLE * 3);
+    assert_eq!(alertes(&projet), [introuvable]);
+    verdict(&relance, &["fait", "1"]);
+    attendre_statut(&projet, 1, "fait");
+
+    demande(&projet, "tri");
+    let seconde = session(&projet, 3);
+    let journal = ecrire_message(&projet, &seconde, ".jsonl", "x");
+    fs::write(journal, "{\"type\": \"autre\"}\nrien\n").expect("transcription");
+    let inconnu =
+        "Kabiri ne peut pas surveiller cette session : le format de son journal est inconnu.";
+    attendre_que("message", || alertes(&projet) == [inconnu]);
+    assert!(vit(&seconde.processus()[0]), "session arrêtée");
 }
