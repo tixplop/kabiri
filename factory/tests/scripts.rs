@@ -55,6 +55,7 @@ blocs! {
     req006_ac2_code_a_la_racine => "racine",
     req006_ac3_commande => "commande",
     req006_ac3_test_tache => "test-tache",
+    req102_ac1_ac2_ac3_ac4_ac5_ac6_ac7_ac8_ac9_ac10_limite => "test-tache-limite",
     req006_ac3_verifier_tache => "verifier-tache",
     req006_ac3_contexte => "contexte",
     req006_ac3_commit => "commit",

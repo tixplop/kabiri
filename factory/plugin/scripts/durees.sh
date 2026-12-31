@@ -18,9 +18,7 @@ T=$(mktemp -d) || exit 2; trap 'rm -rf "$T"' EXIT
 
 # Fichiers JUnit → test<TAB>ms (classe › nom ; le plus long si un nom revient).
 junit() {
-  for f in "$@"; do [ -f "$f" ] && { tr '\n\t' '  ' <"$f"; echo; }; done | awk '
-    function attr(s, n) { if (!match(s, " " n "=\"[^\"]*\"")) return ""; s = substr(s, RSTART + length(n) + 3, RLENGTH - length(n) - 4)
-      gsub(/&lt;/, "<", s); gsub(/&gt;/, ">", s); gsub(/&quot;/, "\"", s); gsub(/&apos;|&#39;/, "\047", s); gsub(/&#(10|xA|9|x9);/, " ", s); gsub(/&amp;/, "\\&", s); return s }
+  for f in "$@"; do [ -f "$f" ] && { tr '\n\t' '  ' <"$f"; echo; }; done | awk "$AWK_ATTR"'
     { n = split($0, a, /<testcase /)
       for (i = 2; i <= n; i++) { s = " " a[i]; nom = attr(s, "name"); c = attr(s, "classname"); t = attr(s, "time") * 1000
         if (nom == "") continue

@@ -34,14 +34,6 @@ h=$(git -C "$S" rev-parse --short HEAD)
 arbre=propre; [ -z "$(git -C "$S" status --porcelain)" ] || arbre=modifié
 
 duree_log() { head -1 "$L" 2>/dev/null | sed -n 's/^commit: [^ ]* exit: 0 .*durée: *\([0-9]*\).*/\1/p'; }
-# relever_limites <commande> <s> : porte à <s> chaque « timeout -k <n> <limite> » plus court.
-relever_limites() {
-  printf '%s\n' "$1" | awk -v l="$2" '{ r = $0; s = ""
-    while (match(r, /timeout -k [0-9]+ [0-9]+/)) { m = substr(r, RSTART, RLENGTH); split(m, a, " "); if (a[4] + 0 < l) m = "timeout -k " a[3] " " l
-      s = s substr(r, 1, RSTART - 1) m; r = substr(r, RSTART + RLENGTH) }
-    print s r }'
-}
-
 if [ -z "$FORCER" ] && [ $arbre = propre ] && head -1 "$L" 2>/dev/null | grep -q "^commit: $h exit: 0 "; then
   echo "SUITE: déjà verte sur HEAD (rien relancé) · durée: $(duree_log) s"
   suivi message info "suite complète déjà verte sur $h"

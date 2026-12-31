@@ -171,6 +171,178 @@ if t test-tache; then projet tt
   verifier "chemins en ./ ou absolus, T-nnn ignoré" '[ $code = 0 ] && tail -2 .trace | paste -sd"|" | grep -qx "serveur srv/tests/integ_tri.rs|e2e web/b.ts"'
 fi
 
+# Limite du test de tâche (REQ-102) : t.sh rend le code, la sortie et le rapport JUnit posés par le bloc ; un
+# faux timeout note les limites sans attendre. Les vraies coupures (1 s) ne sont qu'à la fin.
+if t test-tache-limite; then projet tl
+  cat >t.sh <<'S'
+echo "$*" >>.trace; mkdir -p .test-data/junit
+[ ! -f R-$1 ] || cp R-$1 .test-data/junit/r.xml
+[ ! -f SORTIE-$1 ] || cat SORTIE-$1
+[ ! -f DORT-$1 ] || . ./DORT-$1
+exit $(cat CODE-$1 2>/dev/null || echo 0)
+S
+  printf '%s\n' .limites 'CODE-*' 'SORTIE-*' 'R-*' 'DORT-*' >>.gitignore; git add -A; git commit -qm t
+  mkdir "$TMP/bin"; printf '#!/bin/sh\necho "$3" >>.limites; shift 3; exec "$@"\n' >"$TMP/bin/timeout"; chmod +x "$TMP/bin/timeout"
+  vrai_path=$PATH; export PATH="$TMP/bin:$PATH"
+  L=.kabiri/factory/last-test.log; D=.kabiri/factory/durees/taches.tsv
+  # neuf : un diff et un état neufs. tt [options…] : repart sans trace, puis lance.
+  neuf() { rm -rf CODE-* SORTIE-* R-* DORT-* .kabiri/factory/durees; git add -A; git commit -qm n --allow-empty; echo x >>web/b.ts; }
+  tt() { : >.trace; : >.limites; lancer "$X/test-tache.sh" "$@"; }
+  limites() { paste -sd" " .limites; }
+  dit() { printf '%s\n' "$sortie" | grep -q -- "$1"; }
+  refusee() { [ $code = 3 ] && dit "RELANCE REFUSÉE" && [ ! -s .trace ]; }
+
+  neuf; tt --limite 100
+  verifier "REQ102_AC1 --limite porte la limite à <s>" '[ $code = 0 ] && [ "$(limites)" = 100 ]'
+  neuf; tt --limite 5
+  verifier "REQ102_AC1 jamais abaissée" '[ $code = 0 ] && [ "$(limites)" = 60 ]'
+  neuf; echo y >>srv/a.rs; tt --limite 90 --integ srv/a.rs --e2e e2e/p.spec.ts
+  verifier "REQ102_AC1 chaque commande, avec --integ et --e2e" '[ $code = 0 ] && [ "$(limites)" = "90 90 90" ] && [ "$(paste -sd"|" .trace)" = "serveur srv/a.rs|web|e2e e2e/p.spec.ts" ]'
+  for v in abc -5 1.5 ""; do
+    tt --limite "$v"
+    verifier "REQ102_AC1 valeur « $v » refusée" '[ $code = 2 ] && dit "^ERREUR: --limite" && [ ! -s .trace ]'
+  done
+  tt --accord
+  verifier "REQ102_AC1 --accord sans --limite refusée" '[ $code = 2 ] && dit "^ERREUR: --accord" && [ ! -s .trace ]'
+
+  # Coupure sans échec : une relance, puis l accord de l humain pour chacune des suivantes.
+  neuf; echo 124 >CODE-web; tt
+  verifier "REQ102_AC6 dit la limite atteinte et aucun échec vu, sans affirmer un blocage" '[ $code = 124 ] && dit "^LIMITE DE TEMPS ATTEINTE: .*aucun test en échec n.a été vu" && ! dit "bloque" && ! dit "ÉCHEC VU"'
+  verifier "REQ102_AC6 donne la commande de relance" '[ "$(printf "%s\n" "$sortie" | grep "^RELANCE POSSIBLE: ")" = "RELANCE POSSIBLE: bash $X/test-tache.sh --limite 1800" ]'
+  verifier "REQ102_AC7 limite, durée et fichiers inconnus sans rapport" 'dit "^LIMITE DE TEMPS ATTEINTE: limite 60 s, durée [0-9]* s, fichiers de tests finis : inconnu ;"'
+  tt; verifier "REQ102_AC2 sans --limite : refusée" 'refusee'
+  tt --limite 60; verifier "REQ102_AC2 limite égale : refusée" 'refusee'
+  tt --limite 30; verifier "REQ102_AC2 limite plus courte : refusée" 'refusee'
+  tt --limite 61
+  verifier "REQ102_AC2 limite plus longue : une relance" '[ $code = 124 ] && [ "$(cat .trace)" = web ] && [ "$(limites)" = 61 ]'
+  verifier "REQ102_AC6 relance coupée : accord de l humain, sans commande" 'dit "accord de l.humain" && ! dit "RELANCE POSSIBLE" && ! dit "test-tache.sh --" && ! dit "bloque"'
+  verifier "REQ102_AC7 la seconde coupure donne les deux" 'dit "^LIMITE À ARBITRER: coupure 1 : limite 60 s, durée [0-9]* s, fichiers de tests finis : inconnu ; coupure 2 : limite 61 s, durée [0-9]* s, fichiers de tests finis : inconnu"'
+  tt --limite 100; verifier "REQ102_AC3 seconde relance refusée sans accord" 'refusee && dit "accord de l.humain"'
+  tt --accord --limite 61; verifier "REQ102_AC3 accord sans limite plus longue : refusée" 'refusee'
+  tt --accord --limite 100
+  verifier "REQ102_AC3 avec --accord : relancée" '[ $code = 124 ] && [ "$(cat .trace)" = web ] && dit "^LIMITE À ARBITRER: .*coupure 3 : limite 100 s"'
+  tt --limite 200; verifier "REQ102_AC3 un accord vaut pour une seule relance" 'refusee'
+  rm CODE-web; tt --accord --limite 200
+  verifier "REQ102_AC3 accord suivant, limite plus longue : verte" '[ $code = 0 ] && [ "$(limites)" = 200 ]'
+
+  neuf; echo 124 >CODE-web; tt; tt --limite 61; echo y >>web/b.ts; tt
+  verifier "REQ102_AC10 code changé : compte remis à zéro" '[ $code = 124 ] && [ "$(cat .trace)" = web ] && dit "RELANCE POSSIBLE" && ! dit "ARBITRER" && [ "$(grep -c "^coupure: " $L)" = 1 ]'
+  tt --limite 61; verifier "REQ102_AC10 et sa relance de nouveau acceptée" '[ $code = 124 ] && [ "$(cat .trace)" = web ]'
+
+  # La commande de relance proposée, telle quelle, avec les mêmes --integ et --e2e ; le double au-delà de 900 s.
+  neuf; echo y >>srv/a.rs; echo 124 >CODE-e2e; tt --limite 1000 --integ srv/a.rs --e2e "e2e/p q.spec.ts"
+  r=$(printf '%s\n' "$sortie" | sed -n 's/^RELANCE POSSIBLE: //p')
+  verifier "REQ102_AC6 mêmes --integ et --e2e, double de la limite atteinte" '[ "$r" = "bash $X/test-tache.sh --limite 2000 --integ srv/a.rs --e2e e2e/p\\ q.spec.ts" ]'
+  rm CODE-e2e; : >.trace; : >.limites; lancer bash -c "$r"
+  verifier "REQ102_AC2 la commande proposée est acceptée" '[ $code = 0 ] && [ "$(limites)" = "2000 2000 2000" ]'
+
+  # Échec sans coupure : jamais de relance.
+  neuf; echo 1 >CODE-web; tt; tt --limite 500
+  verifier "REQ102_AC4 rouge : --limite refusée" 'refusee'
+  tt --accord --limite 500; verifier "REQ102_AC4 rouge : --accord refusée" 'refusee'
+
+  # Coupure avec un échec, loin de la fin du journal.
+  cas() { # titre, ligne de la sortie du test en échec
+    neuf; echo 124 >CODE-web; { echo "$2"; seq -f "suite %g" 100; } >SORTIE-web; tt
+    ligne=$2
+    verifier "REQ102_AC5 $1 : pas de relance, le test est montré" '[ $code = 124 ] && dit "^LIMITE DE TEMPS ATTEINTE: " && ! dit "RELANCE POSSIBLE" && ! dit "aucun test en échec" && printf "%s\n" "$sortie" | grep -qxF -- "ÉCHEC VU: $ligne"'
+    tt --accord --limite 500; verifier "REQ102_AC4 $1 : relance refusée" 'refusee'
+  }
+  cas nextest "        FAIL [   0.010s] (1/3) nx casse"
+  cas "limite propre du test" "     TIMEOUT [  10.004s] (2/3) nx lent"
+  cas "cargo test" "test tri ... FAILED"
+  cas tap "not ok 3 - tri"
+  cas "playwright liste" "  ✘  2 e2e/p.spec.ts:3 › tri (1.2s)"
+  cas "playwright points, échec" "··F··"
+  cas "playwright points, limite du test" "··T"
+  cas "playwright points, x" "x·"
+  cas "node points" ".X."
+  cas "points ASCII" "..F.."
+  neuf; echo 124 >CODE-web
+  printf '%s\n' '<testsuites><testsuite name="nx">' '<testcase name="casse" classname="nx" time="0.1">' '<failure type="test failure">boum</failure>' '</testcase></testsuite></testsuites>' >R-web; tt
+  verifier "REQ102_AC5 rapport JUnit : pas de relance, le test est nommé" '[ $code = 124 ] && ! dit "RELANCE POSSIBLE" && dit "^ÉCHEC VU: nx › casse"'
+  neuf; echo 124 >CODE-web; echo '<testsuite><testcase name="e" classname="nx"><error message="x"/></testcase></testsuite>' >R-web; tt
+  verifier "REQ102_AC5 erreur JUnit : pas de relance" '! dit "RELANCE POSSIBLE" && dit "^ÉCHEC VU: nx › e"'
+
+  # La vraie sortie de cargo-nextest coupé par timeout (DEC-072) : les tests interrompus ne sont pas en échec.
+  neuf; echo 124 >CODE-web
+  cat >SORTIE-web <<'S'
+    Starting 3 tests across 1 binary
+  Cancelling due to signal: 2 tests still running
+     SIGTERM [   2.868s] (2/3) nx long2
+  stdout ───
+
+    running 1 test
+
+    (test aborted with signal 15: SIGTERM)
+
+     SIGTERM [   2.871s] (3/3) nx long
+  stdout ───
+
+    running 1 test
+    FAIL écrit par le test interrompu
+
+    (test aborted with signal 15: SIGTERM)
+
+────────────
+     Summary [   2.872s] 3 tests run: 1 passed, 2 failed, 0 skipped
+     SIGTERM [   2.868s] (2/3) nx long2
+     SIGTERM [   2.871s] (3/3) nx long
+error: test run failed
+S
+  cat >R-web <<'S'
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="4" failures="2" errors="0">
+    <testsuite name="nx" tests="4" errors="0" failures="2">
+        <testcase name="court" classname="fini" time="0.002"/>
+        <testcase name="long2" classname="nx" time="2.868">
+            <failure message="process aborted with signal 15 (SIGTERM)" type="test abort">process aborted with signal 15 (SIGTERM)</failure>
+            <system-out>
+running 1 test
+</system-out>
+            <system-err></system-err>
+        </testcase>
+        <testcase name="autre" classname="nx" time="0.002"/>
+        <testcase name="court2" classname="fini" time="0.002"/>
+    </testsuite>
+</testsuites>
+S
+  tt
+  verifier "REQ102_AC6 nextest coupé : aucun échec vu, relance possible" '[ $code = 124 ] && dit "RELANCE POSSIBLE" && ! dit "ÉCHEC VU"'
+  verifier "REQ102_AC7 fichiers finis : sans ceux d un test interrompu" 'dit "fichiers de tests finis : 1 ;"'
+  # La partie coupée sans rapport : inconnu, même si une partie d avant en a écrit un.
+  neuf; echo '<testsuite><testcase name="a" classname="m"/></testsuite>' >R-web; echo 124 >CODE-e2e; tt --e2e e2e/p.spec.ts
+  verifier "REQ102_AC7 partie coupée sans rapport : inconnu" 'dit "fichiers de tests finis : inconnu ;"'
+
+  # Limite adaptée à la dernière durée verte de chaque partie.
+  neuf; tt --integ srv/a.rs --e2e e2e/p.spec.ts; echo y >>srv/a.rs; tt --integ srv/a.rs --e2e e2e/p.spec.ts
+  verifier "REQ102_AC8 une ligne par partie verte : nom sans les fichiers, durée, date" '[ "$(cut -f1 $D | sort | paste -sd" ")" = "e2e serveur web" ] && [ "$(awk -F"\t" "NF == 3 && \$2 ~ /^[0-9]+\$/ && \$3 ~ /^[0-9]{4}-/" $D | wc -l)" = 3 ]'
+  printf 'serveur\t100\td\nweb\t10\td\ne2e\t30\td\n' >$D; echo y >>srv/a.rs; tt --integ srv/a.rs --e2e e2e/p.spec.ts
+  verifier "REQ102_AC8 trois fois la dernière durée, si c est plus" '[ $code = 0 ] && [ "$(limites)" = "300 60 90" ]'
+  neuf; mkdir -p .kabiri/factory/durees; printf 'web\t50\td\n' >$D; echo 124 >CODE-web; tt
+  verifier "REQ102_AC8 partie coupée : limite relevée, durée verte gardée" '[ $code = 124 ] && [ "$(limites)" = 150 ] && [ "$(cat $D)" = "$(printf "web\t50\td")" ] && dit "limite 150 s"'
+  printf 'web\tabc\n' >$D; echo y >>web/b.ts; tt
+  verifier "REQ102_AC8 durée illisible : la limite du plan" '[ "$(limites)" = 60 ]'
+  neuf; mkdir -p .kabiri/factory/durees; printf 'rapide\t100\td\n' >$D; echo y >neuf.cfg; tt
+  verifier "REQ102_AC8 le test rapide aussi" '[ $code = 0 ] && [ "$(cat .trace)" = rapide ] && [ "$(limites)" = 300 ]'
+  neuf; sed -i 's/^- test zone web web\/: .*/- test zone web web\/: sh t.sh web/' .kabiri/factory/plan.md; tt
+  verifier "REQ102_AC9 commande sans limite : une par défaut" '[ $code = 0 ] && [ "$(limites)" = 300 ]'
+
+  # Vraies coupures.
+  export PATH=$vrai_path
+  neuf; sed -i 's/^- test zone web web\/: .*/- test zone web web\/: timeout -k 1 1 sh t.sh web/' .kabiri/factory/plan.md
+  echo 'sleep 5' >DORT-web; tt
+  verifier "REQ102_AC9 coupure réelle : 124, tracée" '[ $code = 124 ] && head -1 $L | grep -q "^empreinte: .* exit: 124 données: [0-9]* Mo zones: web" && dit "limite 1 s, durée [1-9]"'
+  lancer "$X/verifier-tache.sh" T-002
+  verifier "REQ102_AC9 verifier-tache la refuse" '[ $code = 1 ] && dit "test de tâche rouge (exit 124 : limite de temps atteinte)"'
+  lancer "$X/commit-tache.sh" T-002
+  verifier "REQ102_AC9 commit-tache la refuse" '[ $code = 1 ] && dit "^REFUSÉ"'
+  echo "trap '' TERM; sleep 5" >DORT-web; echo y >>web/b.ts; tt
+  verifier "REQ102_AC9 SIGTERM ignoré (137) : sort en 124" '[ $code = 124 ] && head -1 $L | grep -q " exit: 124 " && dit "^LIMITE DE TEMPS ATTEINTE"'
+  rm DORT-web; echo 137 >CODE-web; echo z >>web/b.ts; tt
+  verifier "REQ102_AC9 137 avant la limite : pas une coupure" '[ $code = 137 ] && ! dit "LIMITE DE TEMPS"'
+fi
+
 if t verifier-tache; then projet vt
   mkdir -p srv && printf '%s\n' "fn REQ001_AC1() {}" >srv/recherche.rs
   "$X/test-tache.sh" >/dev/null
