@@ -151,9 +151,9 @@ pub async fn servir(
         activites.clone(),
     );
     traitement.reprendre_au_lancement();
-    tokio::spawn(
-        async move { tokio::join!(traitement.traiter(), traitement.analyser_les_demandes()) },
-    );
+    let traite = tokio::spawn(async move {
+        tokio::join!(traitement.traiter(), traitement.analyser_les_demandes())
+    });
     tokio::pin!(arret);
     // « Pas maintenant » vaut jusqu'à l'arrêt.
     let remis = Arc::new(AtomicBool::new(false));
@@ -236,6 +236,10 @@ pub async fn servir(
     }
     .await;
     claude.arreter().await;
+    // Chaque ticket mené finit d'écrire avant la fin de Kabiri.
+    if let Err(e) = traite.await {
+        eprintln!("Le traitement s'est arrêté sur une erreur : {e}");
+    }
     oublier_les_questions(&memoire);
     fin
 }

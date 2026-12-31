@@ -14,7 +14,7 @@ use commun::{
     Projet, REUSSIE, Relais, agir, attendre_que, attendre_statut, aucune_session, continuer,
     demande, donnees, dossier_de_session, git, kanban, kanban_sh, lancer, lancer_et,
     lever_la_pause, page, pas_de_session, pause, pret, projet, refus, reussie, revue, script,
-    session, suivi, texte, ticket, verdict, vit,
+    session, suivi, texte, ticket, un_seul_developpement, verdict, vit,
 };
 
 const KABIRI: &str = env!("CARGO_BIN_EXE_kabiri");
@@ -220,6 +220,7 @@ fn REQ013_AC5_sans_verdict_la_session_est_relancee_une_fois() {
 #[test]
 fn REQ014_AC1_AC2_un_echec_met_en_pause_jusqu_a_continuer_ou_un_ticket_mis_dans_pret() {
     let projet = projet();
+    un_seul_developpement(&projet);
     let _kabiri = lancer(&projet, "0");
     agir(&projet, json!({"action": "creer", "texte": "idée"}));
     demande(&projet, "export");

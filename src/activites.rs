@@ -201,6 +201,17 @@ impl Activites {
         action(&self.occupation())
     }
 
+    /// Les tickets menés ou réservés.
+    pub(crate) fn tickets_menes(&self) -> Vec<u64> {
+        let sujets = self.occupation().sujets().into_iter();
+        sujets
+            .filter_map(|sujet| match sujet {
+                Sujet::Ticket(id) => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Aucune activité n'est menée.
     pub fn libre(&self) -> bool {
         self.occupee().is_none()

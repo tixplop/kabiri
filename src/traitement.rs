@@ -1,4 +1,5 @@
-//! Le traitement de « Prêt » : un ticket à la fois, de haut en bas, chacun dans une session neuve.
+//! Le traitement de « Prêt » : de haut en bas, un ou deux développements à la fois (le réglage),
+//! chaque ticket mené dans sa propre tâche et dans une session neuve.
 //! Pendant un développement, les demandes suivantes sont analysées une à une. Sans rien en
 //! développement ni dans « Analyse », la demande part sans analyse.
 //! Un ticket qui n'aboutit pas met en pause, levée par « Continuer » ou par un ticket mis dans
@@ -12,6 +13,7 @@ mod amener;
 
 use std::collections::HashSet;
 use std::fs::File;
+use std::future::Future;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
@@ -21,6 +23,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, RwLock, RwLockReadGuard};
+use tokio::task::JoinSet;
 use tokio::time::sleep;
 
 use crate::activites::{self, Activites, Menee, Occupation, Reservation, construction_interrompue};
@@ -35,6 +38,7 @@ use crate::memoire::{self, Memoire, PRISE_EN_CHARGE};
 use crate::numeros;
 use crate::prise_en_charge;
 use crate::questions::{self, Activite, DEMANDER, Sujet};
+use crate::reglages;
 use crate::retour::{self, Reprise};
 use crate::tickets::{self, Analyse, Erreur, EtatAnalyse, EtatTravail, Genre, Statut, Ticket};
 
@@ -45,14 +49,13 @@ const PAS_ATTENTE: Duration = Duration::from_secs(1);
 /// Secondes laissées à un ticket mis dans « Prêt », le temps de corriger un geste ou de ranger
 /// la colonne ; la variable d'environnement les remplace dans les tests.
 const DELAI: u64 = 15;
-/// Les tickets en développement à la fois.
-const PLACES: usize = 1;
 const REGLAGE_DELAI: &str = "KABIRI_DELAI";
 /// Demandé à une session relancée faute de verdict.
 const RELANCE: &str = "Cette session s'est terminée sans verdict sur le ticket. Reprends là où tu en étais, finis, puis donne le verdict avec kanban.sh, comme demandé.";
 /// L'avis de la page, sans son début en gras.
 const KANBAN_ILLISIBLE: &str = "Le fichier .kabiri/factory/suivis/kanban.json est illisible. Corrige-le ou restaure-le\u{a0}: la page se mettra à jour seule.";
 const SANS_VERDICT: &str = "session terminée sans verdict";
+const ERREUR_INTERNE: &str = "Kabiri a rencontré une erreur interne";
 const LIVRER: &str = "Livrer quand même";
 
 /// La réponse à la confirmation d'une livraison.
@@ -468,6 +471,7 @@ fn evolution_inachevee(memoire: &Memoire, ouverte: bool) -> io::Result<Option<St
     })))
 }
 
+#[derive(Clone)]
 pub(crate) struct Traitement {
     memoire: Arc<Memoire>,
     claude: Arc<Claude>,
@@ -523,12 +527,15 @@ impl Traitement {
         nettoyer(&copie);
     }
 
-    /// Traite « Prêt » jusqu'à l'arrêt de Kabiri.
+    /// Traite « Prêt » jusqu'à l'arrêt de Kabiri, puis attend la fin des tickets menés.
     pub async fn traiter(&self) {
+        let mut menes = JoinSet::new();
         while !self.claude.arrete() {
-            self.avancer().await;
+            while menes.try_join_next().is_some() {}
+            self.avancer(&mut menes).await;
             sleep(PAS).await;
         }
+        while menes.join_next().await.is_some() {}
     }
 
     /// Analyse les demandes, une à la fois, jusqu'à l'arrêt de Kabiri.
@@ -704,9 +711,10 @@ impl Traitement {
         }
     }
 
-    /// Finit l'évolution si « Terminer » l'a demandé. Sinon, hors pause, mène le ticket en cours,
-    /// ou le suivant de « Analyse » ou de « Prêt » si rien ne le retient.
-    async fn avancer(&self) {
+    /// Finit l'évolution si « Terminer » l'a demandé. Sinon, hors pause et s'il reste une place,
+    /// confie à une tâche de `menes` un ticket en cours que rien ne mène, ou le suivant de
+    /// « Analyse » ou de « Prêt » si rien ne le retient.
+    async fn avancer(&self, menes: &mut JoinSet<()>) {
         // Tant que l'import est proposé, aucun ticket n'est traité.
         if import::possible(&self.memoire) {
             return;
@@ -727,27 +735,36 @@ impl Traitement {
         if self.en_pause() {
             return;
         }
+        // Jusqu'à la prise du ticket, aucun retour ne change le projet : il part d'avant ou
+        // d'après.
+        let depart = self.etat.projet.read().await;
+        // Lus avant le kanban : un ticket rendu entre les deux lectures y a déjà son issue.
+        let occupes = self.activites.tickets_menes();
         // Un kanban illisible retient tout : la page le dit, d'après `Etat::vue`.
         let Ok(kanban) = tickets::lire(&self.memoire) else {
             return;
         };
-        // La boucle mène un ticket à la fois : quand elle choisit, elle n'en mène aucun.
-        let Some(ticket) = kanban.a_developper(&[], PLACES) else {
+        let places = reglages::developpements(&self.memoire);
+        let Some(ticket) = kanban.a_developper(&occupes, places) else {
             return;
         };
+        // L'historique et la page retrouvent une commande par son heure (DEC-068) : celle d'un
+        // autre ticket fait attendre la seconde suivante.
+        let maintenant = Some(tickets::maintenant());
+        let autre = |t: &Ticket| t.id != ticket.id && t.commande == maintenant;
+        if kanban.tickets.iter().any(autre) {
+            return;
+        }
         let repris = ticket.statut == Statut::EnCours;
-        // Un seul développement à la fois : le ticket attend aussi la fin de l'atelier. La pause
+        // Une livraison, une revue, un audit et l'atelier ne tournent à côté de rien. La pause
         // est relue une fois la réservation obtenue : un arrêt a pu se glisser entre les deux.
         let reserver = || {
             let reservation = match ticket.genre {
-                Genre::Demande => self.activites.reserver_une_demande(ticket.id, PLACES),
+                Genre::Demande => self.activites.reserver_une_demande(ticket.id, places),
                 _ => self.activites.reserver(Sujet::Ticket(ticket.id)),
             };
             reservation.filter(|_| !self.en_pause())
         };
-        // Jusqu'à la prise du ticket, aucun retour ne change le projet : il part d'avant ou
-        // d'après.
-        let depart = self.etat.projet.read().await;
         let reservation = if repris {
             let Some(reservation) = reserver() else {
                 return;
@@ -761,9 +778,15 @@ impl Traitement {
                 return;
             }
             let memoire = self.memoire.clone();
-            match hors_des_requetes(move || empechement(&memoire)).await {
-                Ok(None) => {}
-                Ok(Some(_)) => {
+            let a_cote = !occupes.is_empty();
+            // À côté d'un autre, chacun a sa copie.
+            let retenu = hors_des_requetes(move || {
+                Ok(empechement(&memoire)?.is_some()
+                    || a_cote && !copie::possible(memoire.projet())?)
+            });
+            match retenu.await {
+                Ok(false) => {}
+                Ok(true) => {
                     drop(depart);
                     return sleep(PAS_ATTENTE).await;
                 }
@@ -793,7 +816,7 @@ impl Traitement {
             }
             reservation
         };
-        self.mener(&reservation, ticket.id, depart).await;
+        self.demarrer(menes, reservation, ticket.id, depart).await;
     }
 
     /// Demande sur la page s'il faut livrer sans ces tickets, et attend la réponse.
@@ -837,10 +860,15 @@ impl Traitement {
         Ok(Accord::SansObjet)
     }
 
-    /// Prend le ticket et le confie à une session neuve, jusqu'à son issue ou son arrêt ; un
-    /// travail fini dans la copie est ensuite amené dans le projet. `depart` est rendu dès le
-    /// ticket pris.
-    async fn mener(&self, reservation: &Reservation, id: u64, depart: RwLockReadGuard<'_, ()>) {
+    /// Prépare et prend le ticket, puis le confie à une tâche de `menes`. `depart` est rendu dès
+    /// le ticket pris.
+    async fn demarrer(
+        &self,
+        menes: &mut JoinSet<()>,
+        reservation: Reservation,
+        id: u64,
+        depart: RwLockReadGuard<'_, ()>,
+    ) {
         let memoire = self.memoire.clone();
         let chantier = match hors_des_requetes(move || preparer_le_chantier(&memoire, id)).await {
             Ok(chantier) => chantier,
@@ -849,10 +877,41 @@ impl Traitement {
         let code = chantier.copie.as_ref().map(|(copie, _)| copie.code());
         let pris = self.prendre(id, chantier.repris, code).await;
         drop(depart);
-        let (session, travail, texte) = match pris {
+        let pris = match pris {
             Ok(pris) => pris,
             Err(e) => return self.non_pris(id, &e).await,
         };
+        let reservation = Arc::new(reservation);
+        let (traitement, sienne) = (self.clone(), reservation.clone());
+        let suite = async move { traitement.mener(&sienne, id, chantier, pris).await };
+        menes.spawn(self.clone().garder(reservation, id, suite));
+    }
+
+    /// Mène `suite`, la suite du ticket. Si elle panique, sa session est arrêtée et le ticket mis
+    /// en pause ; sa place est rendue dans les deux cas, après la pause.
+    async fn garder(
+        self,
+        reservation: Arc<Reservation>,
+        id: u64,
+        suite: impl Future<Output = ()> + Send + 'static,
+    ) {
+        if tokio::spawn(suite).await.is_err() {
+            self.claude.arreter_session(Sujet::Ticket(id)).await;
+            self.etat.interne().sessions.retain(|(mene, _)| *mene != id);
+            self.interrompre(id, ERREUR_INTERNE).await;
+        }
+        drop(reservation);
+    }
+
+    /// Confie le ticket pris à sa session, jusqu'à son issue ou son arrêt ; un travail fini dans
+    /// la copie est ensuite amené dans le projet.
+    async fn mener(
+        &self,
+        reservation: &Reservation,
+        id: u64,
+        chantier: Chantier,
+        (session, travail, texte): (String, Travail, String),
+    ) {
         let (fin, arretee) = if chantier.fini {
             let fin = Fin {
                 reussie: true,
@@ -1110,9 +1169,14 @@ impl Traitement {
         self.etat.en_pause(&self.memoire)
     }
 
+    /// `id`, réservé, est toujours le ticket à prendre.
     fn toujours_a_developper(&self, id: u64) -> bool {
-        let premier = |k: tickets::Kanban| k.a_developper(&[], PLACES).is_some_and(|t| t.id == id);
-        tickets::lire(&self.memoire).is_ok_and(premier)
+        let mut autres = self.activites.tickets_menes();
+        autres.retain(|&mene| mene != id);
+        let places = reglages::developpements(&self.memoire);
+        let choisi =
+            |k: tickets::Kanban| k.a_developper(&autres, places).is_some_and(|t| t.id == id);
+        tickets::lire(&self.memoire).is_ok_and(choisi)
     }
 
     fn analyse_vide(&self) -> bool {

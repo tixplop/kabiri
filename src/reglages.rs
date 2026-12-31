@@ -88,7 +88,6 @@ pub(crate) fn accepter(memoire: &Memoire) -> bool {
 }
 
 /// Le nombre de développements en même temps ; un seul si le fichier est illisible.
-#[cfg_attr(not(test), expect(dead_code, reason = "sans effet avant T-217"))]
 pub(crate) fn developpements(memoire: &Memoire) -> usize {
     lire(memoire).map_or(1, |reglages| {
         usize::from(reglages.developpements.unwrap_or(PAR_DEFAUT).0)

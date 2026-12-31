@@ -4,11 +4,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde_json::Value;
+
 use kabiri::copie::Copie;
 use kabiri::memoire::Memoire;
 use kabiri::tickets::{self, EtatTravail, Statut};
 
-use super::{Projet, ecrire, git, reussie};
+use super::{
+    Appel, FICHIER_KANBAN, Projet, courant, dans_la_session, ecrire, git, reussie, script,
+    transcrire,
+};
 
 /// Un projet avec un premier commit sur `master`, et à côté le dossier d'état.
 pub fn projet() -> Projet {
@@ -116,4 +121,117 @@ pub fn noter_le_travail(projet: &Projet, id: u64, statut: Statut, travail: Optio
         Ok(())
     })
     .expect("kanban");
+}
+
+/// Ce que Kabiri tient dans la mémoire du projet et qu'un ticket ne change pas avant sa fin.
+pub const MEMOIRE: [&str; 4] = ["spec.md", "plan.md", "design.md", "decisions.md"];
+/// Un projet sous git, avec sa mémoire.
+pub fn projet_git() -> Projet {
+    let projet = projet();
+    fs::create_dir_all(projet.memoire("sessions")).expect("faux claude");
+    ecrire(&projet, "vieux.rs", "// vieux\n");
+    commiter(&projet, "vieux");
+    for nom in MEMOIRE {
+        ecrire(
+            &projet,
+            &format!(".kabiri/factory/{nom}"),
+            "Produit: demo\n",
+        );
+    }
+    projet
+}
+
+/// La session écrit ce fichier dans sa copie et le commite.
+pub fn coder(appel: &Appel, nom: &str, contenu: &str) {
+    let code = courant(appel);
+    poser(code.join(nom), contenu);
+    commiter_en_copie(&code, nom);
+}
+
+pub const PLAN: &str = "Produit: demo\n\n## Commandes\n- install: timeout -k 10 30 bash outils/install.sh\n- test: timeout -k 10 60 bash outils/test.sh\n- lint: timeout -k 10 30 bash outils/lint.sh\n";
+
+/// Les témoins que les scripts du projet lisent et écrivent sont à côté de lui : `journal`, ce
+/// qui a tourné ; `retenir`, la suite attend `lacher` ; `rouge`, `lint-rouge`, `commite`,
+/// `modifie` et `install-rouge`, les échecs ; `echecs`, les noms des tests que le rapport de la
+/// suite dit en échec.
+const INSTALL: &str = r#"j=$KABIRI_PROJET/..
+echo "install $(git rev-parse HEAD)" >>"$j/journal"
+[ ! -e "$j/install-rouge" ] || { echo "réseau coupé." ; exit 1; }
+"#;
+const TEST: &str = r#"j=$KABIRI_PROJET/..
+echo "test $(git rev-parse HEAD) $(git status --porcelain | wc -l)" >>"$j/journal"
+if [ -e "$j/retenir" ]; then
+  echo $$ >"$j/pid.tmp" && mv "$j/pid.tmp" "$j/pid"
+  until [ -e "$j/lacher" ] || [ ! -d "$j" ]; do sleep 0.02; done
+  rm -f "$j/lacher"
+fi
+echo fin >>"$j/journal"
+[ ! -e "$j/modifie" ] || echo // modifié >>main.rs
+[ ! -e "$j/commite" ] || git commit --quiet --allow-empty -m "de la suite"
+if [ -e "$j/echecs" ]; then
+  mkdir -p .test-data/junit
+  { echo '<testsuites><testsuite><testcase name="vert" time="1"></testcase>'
+    while read -r nom; do
+      printf '<testcase name="%s" time="1"><failure message="x"/></testcase>\n' "$nom"
+    done <"$j/echecs"
+    echo '</testsuite></testsuites>'; } >.test-data/junit/rapport.xml
+fi
+[ ! -e "$j/rouge" ]
+"#;
+const LINT: &str = r#"j=$KABIRI_PROJET/..
+echo lint >>"$j/journal"
+[ ! -e "$j/lint-rouge" ]
+"#;
+
+/// Un projet sous git avec ses commandes, sa mémoire et la version 1.0.0 livrée.
+pub fn projet_a_fusionner() -> Projet {
+    let projet = projet();
+    fs::create_dir_all(projet.memoire("sessions")).expect("faux claude");
+    for (cle, valeur) in [("user.name", "t"), ("user.email", "t@example.invalid")] {
+        git(&projet, &["config", cle, valeur]);
+    }
+    completer(projet.dossier.join(".gitignore"), ".test-data/\n");
+    ecrire(&projet, "outils/install.sh", INSTALL);
+    ecrire(&projet, "outils/test.sh", TEST);
+    ecrire(&projet, "outils/lint.sh", LINT);
+    ecrire(
+        &projet,
+        "package.json",
+        "{\n  \"name\": \"demo\",\n  \"version\": \"1.0.0\"\n}\n",
+    );
+    commiter(&projet, "socle du produit");
+    git(&projet, &["tag", "v1.0.0"]);
+    ecrire(&projet, ".kabiri/factory/spec.md", "Interface: web\n");
+    ecrire(&projet, ".kabiri/factory/plan.md", PLAN);
+    ecrire(&projet, ".kabiri/factory/design.md", "# Design\n");
+    ecrire(&projet, ".kabiri/factory/decisions.md", "# Décisions\n");
+    projet
+}
+
+/// Un coût dans le suivi de la copie, comme la session l'écrit : la transcription, puis une étape.
+/// La commande est datée `avant`, dans le passé : les dates sont à la seconde, et un appel daté du début
+/// d'un suivi clos dans la même seconde ne compterait pas.
+pub fn depenser_dans_la_copie(projet: &Projet, appel: &Appel, avant: &str) {
+    let code = courant(appel);
+    let suivi: Value =
+        serde_json::from_str(&lu(code.join(".kabiri/factory/suivis/suivi.json"))).expect("suivi");
+    let debut = suivi["debut"].as_str().expect("début");
+    // Le kanban aussi : sinon le verdict ne fermerait pas ce suivi.
+    for fichier in [
+        code.join(".kabiri/factory/suivis/suivi.json"),
+        projet.memoire(FICHIER_KANBAN),
+    ] {
+        poser(fichier.clone(), &lu(fichier).replace(debut, avant));
+    }
+    let id = appel.option("--session-id");
+    transcrire(projet, &id, avant);
+    let mut commande = Command::new("bash");
+    commande
+        .arg(script(appel).with_file_name("suivi.sh"))
+        .args(["étape", "specifier", "en-cours"]);
+    // Claude Code pose la sienne dans ce qu'il lance.
+    let statut = dans_la_session(&mut commande, appel)
+        .env("CLAUDE_CODE_SESSION_ID", &id)
+        .status();
+    assert!(statut.expect("suivi.sh").success());
 }

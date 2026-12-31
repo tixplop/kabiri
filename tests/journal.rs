@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use commun::depot;
 
 use commun::{
-    Appel, Projet, REUSSIE, analyse, attendre_que, courant, demande, donnees, ecrire, git,
+    Projet, REUSSIE, analyse, attendre_que, courant, demande, donnees, ecrire, ecrire_message, git,
     kanban_sh, lancer, lancer_et, lire_exige_la_connexion, pret, projet, projet_avec_analyses,
     revue, session, ticket, verdict,
 };
@@ -28,20 +28,6 @@ fn journal(projet: &Projet, parametres: &str) -> Value {
     let (statut, corps) = lire(projet, parametres);
     assert_eq!(statut, 200, "{corps}");
     corps
-}
-
-/// Ajoute un message à un fichier des transcriptions de cette session, `""` étant la principale.
-fn ecrire_message(projet: &Projet, session: &Appel, suffixe: &str, message: &str) -> PathBuf {
-    let id = session.option("--session-id");
-    let fichier = projet
-        .cache
-        .join(format!("claude/projects/p/{id}{suffixe}"));
-    fs::create_dir_all(fichier.parent().expect("parent")).expect("dossier");
-    let ligne = json!({"type": "assistant", "timestamp": "2026-01-02T10:00:00Z",
-        "message": {"content": [{"type": "text", "text": message}]}});
-    let avant = fs::read_to_string(&fichier).unwrap_or_default();
-    fs::write(&fichier, format!("{avant}{ligne}\n")).expect("transcription");
-    fichier
 }
 
 fn textes(reponse: &Value) -> Vec<&str> {

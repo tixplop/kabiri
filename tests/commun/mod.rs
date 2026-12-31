@@ -1085,6 +1085,20 @@ pub fn transcrire(projet: &Projet, id: &str, date: &str) {
     fs::write(dossier.join(format!("{id}.jsonl")), ligne + "\n").expect("transcription");
 }
 
+/// Ajoute un message à un fichier des transcriptions de cette session, `""` étant la principale.
+pub fn ecrire_message(projet: &Projet, session: &Appel, suffixe: &str, message: &str) -> PathBuf {
+    let id = session.option("--session-id");
+    let fichier = projet
+        .cache
+        .join(format!("claude/projects/p/{id}{suffixe}"));
+    fs::create_dir_all(fichier.parent().expect("parent")).expect("dossier");
+    let ligne = json!({"type": "assistant", "timestamp": "2026-01-02T10:00:00Z",
+        "message": {"content": [{"type": "text", "text": message}]}});
+    let avant = fs::read_to_string(&fichier).unwrap_or_default();
+    fs::write(&fichier, format!("{avant}{ligne}\n")).expect("transcription");
+    fichier
+}
+
 /// Le processus tourne encore.
 pub fn vit(pid: &str) -> bool {
     // Un processus mort pas encore recueilli est à l'état Z.
@@ -1446,4 +1460,9 @@ pub fn evolution_inachevee(projet: &Projet) {
          demande({\"commande\": \"improve\", \"arguments\": \"Trier par durée\"});\n\
          demande({\"commande\": \"review\", \"arguments\": \"dépôt entier\"});\n",
     );
+}
+
+/// Règle « Développements en même temps » sur 1, pour les tests qui n'en mènent qu'un à la fois.
+pub fn un_seul_developpement(projet: &Projet) {
+    ecrire(projet, ".kabiri/reglages.json", "{\"developpements\":1}\n");
 }

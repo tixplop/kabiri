@@ -5,43 +5,23 @@ mod commun;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::{Value, json};
 
 use commun::depot::{
-    self, commiter_en_copie, copie_du_serveur, lu, noter_le_travail, poser, references, sortie,
-    tete,
+    MEMOIRE, coder, commiter_en_copie, copie_du_serveur, depenser_dans_la_copie, lu,
+    noter_le_travail, poser, projet_git, references, sortie, tete,
 };
 use commun::evolution_inachevee;
 use commun::{
-    Appel, FICHIER_KANBAN, PLAN_A_FAIRE, Projet, REUSSIE, Relais, agir, analyse, attendre_la_fin,
-    attendre_que, attendre_statut, aucune_session, continuer, courant, dans_la_session, demande,
-    donnees, dossier_d_analyse, ecrire, git, kanban, kanban_sh, lancer, lancer_et, lever_la_pause,
-    page, pas_de_session, pause, projet, remettre_dans_pret, reussie, script, session, ticket,
-    transcrire, verdict, vit,
+    Appel, PLAN_A_FAIRE, Projet, REUSSIE, Relais, agir, analyse, attendre_la_fin, attendre_que,
+    attendre_statut, aucune_session, continuer, courant, demande, donnees, dossier_d_analyse,
+    ecrire, git, kanban, kanban_sh, lancer, lancer_et, lever_la_pause, page, pas_de_session, pause,
+    projet, remettre_dans_pret, reussie, session, ticket, un_seul_developpement, verdict, vit,
 };
 use kabiri::tickets::Statut;
 
-/// Ce que Kabiri tient dans la mémoire du projet et qu'un ticket ne change pas avant sa fin.
-const MEMOIRE: [&str; 4] = ["spec.md", "plan.md", "design.md", "decisions.md"];
 const INSTANT: &str = "session coupée";
-
-/// Un projet sous git, avec sa mémoire.
-fn projet_git() -> Projet {
-    let projet = depot::projet();
-    fs::create_dir_all(projet.memoire("sessions")).expect("faux claude");
-    ecrire(&projet, "vieux.rs", "// vieux\n");
-    depot::commiter(&projet, "vieux");
-    for nom in MEMOIRE {
-        ecrire(
-            &projet,
-            &format!(".kabiri/factory/{nom}"),
-            "Produit: demo\n",
-        );
-    }
-    projet
-}
 
 /// Le code, la branche et la mémoire de travail du projet.
 fn etat_du_projet(projet: &Projet) -> Vec<String> {
@@ -87,13 +67,6 @@ fn attendre_blocage(projet: &Projet, id: u64) -> String {
         json!({"ticket": id, "genre": "retour", "cause": cause})
     );
     cause
-}
-
-/// La session écrit ce fichier dans sa copie et le commite.
-fn coder(appel: &Appel, nom: &str, contenu: &str) {
-    let code = courant(appel);
-    poser(code.join(nom), contenu);
-    commiter_en_copie(&code, nom);
 }
 
 #[test]
@@ -189,38 +162,10 @@ fn ecrire_dans(code: &Path, nom: &str, contenu: &str) {
     poser(code.join(".kabiri").join(nom), contenu);
 }
 
-/// Un coût dans le suivi de la copie, comme la session l'écrit : la transcription, puis une étape.
-/// La commande est datée dans le passé : les dates sont à la seconde, et un appel daté du début
-/// d'un suivi clos dans la même seconde ne compterait pas.
-fn depenser_dans_la_copie(projet: &Projet, appel: &Appel) {
-    let code = courant(appel);
-    let suivi: Value =
-        serde_json::from_str(&lu(code.join(".kabiri/factory/suivis/suivi.json"))).expect("suivi");
-    let debut = suivi["debut"].as_str().expect("début");
-    let avant = "2026-01-02T10:00:00Z";
-    // Le kanban aussi : sinon le verdict ne fermerait pas ce suivi.
-    for fichier in [
-        code.join(".kabiri/factory/suivis/suivi.json"),
-        projet.memoire(FICHIER_KANBAN),
-    ] {
-        poser(fichier.clone(), &lu(fichier).replace(debut, avant));
-    }
-    let id = appel.option("--session-id");
-    transcrire(projet, &id, avant);
-    let mut commande = Command::new("bash");
-    commande
-        .arg(script(appel).with_file_name("suivi.sh"))
-        .args(["étape", "specifier", "en-cours"]);
-    // Claude Code pose la sienne dans ce qu'il lance.
-    let statut = dans_la_session(&mut commande, appel)
-        .env("CLAUDE_CODE_SESSION_ID", &id)
-        .status();
-    assert!(statut.expect("suivi.sh").success());
-}
-
 #[test]
 fn REQ088_AC1_AC2_AC3_AC6_REQ087_AC2_un_ticket_bloque_garde_son_travail_et_le_reprend() {
     let projet = projet_git();
+    un_seul_developpement(&projet);
     let mut kabiri = lancer(&projet, "0");
     demande(&projet, "export");
     demande(&projet, "tri");
@@ -232,7 +177,7 @@ fn REQ088_AC1_AC2_AC3_AC6_REQ087_AC2_un_ticket_bloque_garde_son_travail_et_le_re
     poser(code.join("neuf.rs"), "// neuf\n");
     fs::remove_file(code.join("vieux.rs")).expect("effacé");
     ecrire_dans(&code, "factory/plan.md", PLAN_A_FAIRE);
-    depenser_dans_la_copie(&projet, &premiere);
+    depenser_dans_la_copie(&projet, &premiere, "2026-01-02T10:00:00Z");
     verdict(&premiere, &["bloqué", "1", "test rouge"]);
     attendre_echec(&projet, 1);
 
@@ -297,6 +242,7 @@ fn REQ088_AC1_AC2_AC3_AC6_REQ087_AC2_un_ticket_bloque_garde_son_travail_et_le_re
 #[test]
 fn REQ014_AC6_AC9_REQ015_AC2_REQ088_AC1_AC6_un_ticket_arrete_garde_son_travail_a_part() {
     let projet = projet_git();
+    un_seul_developpement(&projet);
     let mut kabiri = lancer(&projet, "0");
     agir(&projet, json!({"action": "creer", "texte": "idée"}));
     demande(&projet, "export");
@@ -351,6 +297,7 @@ fn REQ014_AC6_AC9_REQ015_AC2_REQ088_AC1_AC6_un_ticket_arrete_garde_son_travail_a
 #[test]
 fn REQ014_AC4_REQ088_AC8_le_ticket_d_un_kabiri_tue_reprend_dans_la_meme_copie() {
     let projet = projet_git();
+    un_seul_developpement(&projet);
     let mut kabiri = lancer(&projet, "0");
     demande(&projet, "export");
     demande(&projet, "tri");
@@ -378,6 +325,7 @@ fn REQ014_AC4_REQ088_AC8_le_ticket_d_un_kabiri_tue_reprend_dans_la_meme_copie() 
 #[test]
 fn REQ087_AC6_un_retour_coupe_se_termine_ou_s_annule_au_lancement() {
     let projet = projet_git();
+    un_seul_developpement(&projet);
     let tue = |etape: &str| lancer_et(&projet, "0", &[("KABIRI_ARRET_DU_RETOUR", etape)]);
     let mut kabiri = tue("avance");
     demande(&projet, "tri");
@@ -471,6 +419,7 @@ fn REQ087_AC4_une_demande_sans_commit_ramene_sa_memoire() {
 #[test]
 fn REQ077_AC22_REQ080_AC10_la_reprise_garde_l_analyse_lue_dans_la_copie() {
     let projet = projet_git();
+    un_seul_developpement(&projet);
     fs::create_dir_all(projet.memoire("faux-analyses")).expect("faux claude");
     let _kabiri = lancer(&projet, "0");
     demande(&projet, "export");

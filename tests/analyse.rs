@@ -15,7 +15,7 @@ use commun::{
     accepter_les_recommandations, agir, analyse, attendre_que, attente, avec_du_code, continuer,
     courant, demande, depot, donnees, dossier_d_analyse, ecrire, evolution_inachevee, git, kanban,
     lancer, lancer_et, lire_exige_la_connexion, page, pause, pret, projet_avec_analyses, refus,
-    reussie, revue, session, texte, ticket, verdict, vit,
+    reussie, revue, session, texte, ticket, un_seul_developpement, verdict, vit,
 };
 
 /// Une analyse réussie, avec son coût.
@@ -1368,6 +1368,7 @@ fn REQ082_AC2_AC3_AC5_sans_confirmation_ni_ligne_finale_le_ticket_est_developpe(
 #[test]
 fn REQ082_AC1_un_constat_bloquant_clos_ne_retient_plus_une_livraison() {
     let projet = projet_avec_analyses();
+    un_seul_developpement(&projet);
     let _kabiri = lancer(&projet, "0");
     let developpement = occuper_le_developpement(&projet);
     revue(

@@ -11,78 +11,18 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use commun::depot::{
-    self, commiter, commiter_en_copie, completer, copie_du_serveur, lu, noter_le_travail, poser,
-    references, sortie, tete,
+    commiter, commiter_en_copie, completer, copie_du_serveur, lu, noter_le_travail, poser,
+    projet_a_fusionner, references, sortie, tete,
 };
 use commun::{
     Appel, Projet, REUSSIE, Relais, accepter_les_recommandations, agir, attendre_la_fin,
-    attendre_que, attendre_statut, courant, dans_la_session, demande, donnees, ecrire, git, kanban,
+    attendre_que, attendre_statut, courant, dans_la_session, demande, donnees, ecrire, kanban,
     kanban_sh, lancer, lancer_et, lever_la_pause, pas_de_session, pause, remettre_dans_pret,
     reussie, script, session, ticket, transcrire, verdict, vit,
 };
 use kabiri::tickets::{EtatTravail, Statut};
 
 const SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/factory/plugin/scripts");
-
-const PLAN: &str = "Produit: demo\n\n## Commandes\n- install: timeout -k 10 30 bash outils/install.sh\n- test: timeout -k 10 60 bash outils/test.sh\n- lint: timeout -k 10 30 bash outils/lint.sh\n";
-
-/// Les témoins que les scripts du projet lisent et écrivent sont à côté de lui : `journal`, ce
-/// qui a tourné ; `retenir`, la suite attend `lacher` ; `rouge`, `lint-rouge`, `commite`,
-/// `modifie` et `install-rouge`, les échecs ; `echecs`, les noms des tests que le rapport de la
-/// suite dit en échec.
-const INSTALL: &str = r#"j=$KABIRI_PROJET/..
-echo "install $(git rev-parse HEAD)" >>"$j/journal"
-[ ! -e "$j/install-rouge" ] || { echo "réseau coupé." ; exit 1; }
-"#;
-const TEST: &str = r#"j=$KABIRI_PROJET/..
-echo "test $(git rev-parse HEAD) $(git status --porcelain | wc -l)" >>"$j/journal"
-if [ -e "$j/retenir" ]; then
-  echo $$ >"$j/pid.tmp" && mv "$j/pid.tmp" "$j/pid"
-  until [ -e "$j/lacher" ] || [ ! -d "$j" ]; do sleep 0.02; done
-  rm -f "$j/lacher"
-fi
-echo fin >>"$j/journal"
-[ ! -e "$j/modifie" ] || echo // modifié >>main.rs
-[ ! -e "$j/commite" ] || git commit --quiet --allow-empty -m "de la suite"
-if [ -e "$j/echecs" ]; then
-  mkdir -p .test-data/junit
-  { echo '<testsuites><testsuite><testcase name="vert" time="1"></testcase>'
-    while read -r nom; do
-      printf '<testcase name="%s" time="1"><failure message="x"/></testcase>\n' "$nom"
-    done <"$j/echecs"
-    echo '</testsuite></testsuites>'; } >.test-data/junit/rapport.xml
-fi
-[ ! -e "$j/rouge" ]
-"#;
-const LINT: &str = r#"j=$KABIRI_PROJET/..
-echo lint >>"$j/journal"
-[ ! -e "$j/lint-rouge" ]
-"#;
-
-/// Un projet sous git avec ses commandes, sa mémoire et la version 1.0.0 livrée.
-fn projet_a_fusionner() -> Projet {
-    let projet = depot::projet();
-    fs::create_dir_all(projet.memoire("sessions")).expect("faux claude");
-    for (cle, valeur) in [("user.name", "t"), ("user.email", "t@example.invalid")] {
-        git(&projet, &["config", cle, valeur]);
-    }
-    completer(projet.dossier.join(".gitignore"), ".test-data/\n");
-    ecrire(&projet, "outils/install.sh", INSTALL);
-    ecrire(&projet, "outils/test.sh", TEST);
-    ecrire(&projet, "outils/lint.sh", LINT);
-    ecrire(
-        &projet,
-        "package.json",
-        "{\n  \"name\": \"demo\",\n  \"version\": \"1.0.0\"\n}\n",
-    );
-    commiter(&projet, "socle du produit");
-    git(&projet, &["tag", "v1.0.0"]);
-    ecrire(&projet, ".kabiri/factory/spec.md", "Interface: web\n");
-    ecrire(&projet, ".kabiri/factory/plan.md", PLAN);
-    ecrire(&projet, ".kabiri/factory/design.md", "# Design\n");
-    ecrire(&projet, ".kabiri/factory/decisions.md", "# Décisions\n");
-    projet
-}
 
 fn temoin(projet: &Projet, nom: &str) -> PathBuf {
     projet.dossier.with_file_name(nom)

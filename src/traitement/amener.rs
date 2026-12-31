@@ -862,7 +862,8 @@ mod tests {
         fs::write(&ecrit, "tri").expect("fichier");
         let retour = banc.etat.projet.try_write().expect("libre");
 
-        tokio::join!(banc.traitement.avancer(), async {
+        let mut menes = tokio::task::JoinSet::new();
+        tokio::join!(banc.traitement.avancer(&mut menes), async {
             sleep(Duration::from_millis(300)).await;
             assert_eq!(banc.ticket(1).statut, Statut::Pret);
             fs::remove_file(&ecrit).expect("retour fini");
@@ -875,6 +876,29 @@ mod tests {
                 "pris sous le verrou"
             );
         });
+        menes.join_all().await;
+    }
+
+    #[tokio::test]
+    async fn REQ014_AC1_une_tache_qui_panique_rend_sa_place_et_met_en_pause() {
+        let banc = Banc::new("tache-qui-panique");
+        banc.ajouter(
+            json!({"id": 1, "type": "demande", "texte": "tri", "statut": "en-cours",
+            "local": false, "cree": "2026-01-01T00:00:00Z"}),
+        );
+        let reservation = banc.activites.reserver_une_demande(1, 2).expect("place");
+        let reservation = Arc::new(reservation);
+        let traitement = banc.traitement.clone();
+        let suite = async { panic!("panne voulue") };
+        traitement.garder(reservation, 1, suite).await;
+
+        assert_eq!(banc.activites.tickets_menes(), Vec::<u64>::new());
+        assert!(banc.etat.en_pause(&banc.memoire));
+        let cause = banc.ticket(1).cause;
+        assert_eq!(
+            cause.as_deref(),
+            Some("Kabiri a rencontré une erreur interne")
+        );
     }
 
     #[tokio::test]
